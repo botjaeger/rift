@@ -30,7 +30,7 @@ describe() {
     cat <<'EOF'
 fmt      cargo fmt --all --check, and on each vendored crate
 clippy   cargo clippy --workspace --all-targets --locked -- -D warnings, on each vendored crate (all features), and on rift-remote without default features (the relay image)
-test     cargo test --workspace --locked, and each vendored crate (all features); release-manifest.py --self-test;
+test     cargo test --workspace --locked, and each vendored crate (all features); release-manifest.py and leak-soak.py --self-test;
          locally on macOS the workspace tests run throttled (background QoS, 32 threads) like a loaded CI runner
 doc      cargo doc --workspace --no-deps --locked, rustdoc warnings denied
 shell    shellcheck on packaging/*.sh, scripts/*.sh, .githooks/*, bash hooks; zsh -n and fish --no-execute on their hooks
@@ -83,7 +83,8 @@ gate_clippy() {
 }
 gate_test() {
     workspace_test && vendored test --all-features --locked &&
-        python3 scripts/release-manifest.py --self-test
+        python3 scripts/release-manifest.py --self-test &&
+        python3 scripts/leak-soak.py --self-test
 }
 
 # CI's runners are a few slow cores: timing a fast Mac never misses (a 50 ms
@@ -126,10 +127,10 @@ gate_shell() {
     # zsh and fish hooks: syntax only (shellcheck has no zsh/fish mode).
     # A missing shell is a failure: the hook would ship unchecked.
     local rc=0
-    # packages are named for their target, not the build host (the Intel
-    # Mac app is cross-built on Apple silicon)
+    # packages are named for their target, not the build host (the Linux
+    # x86_64 release is built under emulation on Apple silicon)
     local t want got
-    for t in aarch64-apple-darwin=macos-arm64 x86_64-apple-darwin=macos-x86_64 \
+    for t in aarch64-apple-darwin=macos-arm64 \
         x86_64-unknown-linux-gnu=linux-x86_64 aarch64-unknown-linux-gnu=linux-aarch64; do
         want="${t#*=}"
         got="$(. packaging/lib.sh && echo "$(rift_target_os "${t%%=*}")-$(rift_target_arch "${t%%=*}")")"

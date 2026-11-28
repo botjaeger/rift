@@ -25,10 +25,50 @@ import sys
 import tempfile
 import time
 
+MB = 1024 * 1024
+
+
+def leak(samples, warm, budget):
+    """The growth in MB over the measured cycles when it is a leak, else None.
+
+    A leak grows cycle after cycle, so both halves of the measured window grow
+    by more than half the budget. One step and flat again is not one: on a
+    loaded machine a slow cycle overlaps the next, the footprint keeps that
+    peak (freed pages stay counted until reused), and every later cycle fits
+    under it (two `gates.sh all` runs, 2026-11-26: 168 MB, one +16 MB step at
+    cycle 14-16, flat to the end)."""
+    base, last = samples[warm - 1], samples[-1]
+    mid = samples[warm - 1 + (len(samples) - warm) // 2]
+    growth = (last - base) / MB
+    if growth <= budget or min(mid - base, last - mid) / MB <= budget / 2:
+        return None
+    return growth
+
+
+def self_test():
+    mb = lambda xs: [x * MB for x in xs]
+    # the two loaded-machine traces above: a step, then flat
+    step1 = mb([181, 167, 167, 167, 167, 168, 168, 168, 168, 168, 168, 168, 168, 168, 168,
+                179, 179, 182, 182, 182, 182, 184, 184])
+    step2 = mb([181, 168, 168, 168, 168, 168, 168, 168, 168, 168, 168, 168, 168, 184, 184,
+                184, 185, 185, 185, 185, 185, 185, 185])
+    assert leak(step1, 13, 8) is None and leak(step2, 13, 8) is None
+    # a steady leak, even a slow one just over the budget, is caught
+    for per_cycle in (0.9, 1.0, 3.0):
+        steady = mb([168] * 13 + [168 + per_cycle * (i + 1) for i in range(10)])
+        assert leak(steady, 13, 8) is not None, per_cycle
+    # flat is flat
+    assert leak(mb([170] * 23), 13, 8) is None
+    print("leak-soak self-test passed")
+
+
+if sys.argv[1:] == ["--self-test"]:
+    self_test()
+    sys.exit(0)
+
 binary = Path(sys.argv[1]).resolve()
 only = set(sys.argv[2:])
 shown = os.environ.get("RIFT_LEAK_SHOWN") == "1"
-MB = 1024 * 1024
 
 
 def footprint(pid):
@@ -164,8 +204,10 @@ def run(name, steps, warm, measured, budget):
     trace = " ".join(f"{s / MB:.0f}" for s in samples)
     print(f"  {name}: {base / MB:.0f} MB -> {last / MB:.0f} MB over {measured} cycles "
           f"(+{growth:.1f} MB, budget {budget} MB) [{trace}]", flush=True)
-    if growth > budget:
+    if leak(samples, warm, budget) is not None:
         return f"{name}: grew {growth:.1f} MB over {measured} identical cycles (budget {budget} MB)"
+    if growth > budget:
+        print(f"  {name}: one step, then flat: not a leak (see leak())", flush=True)
     return None
 
 

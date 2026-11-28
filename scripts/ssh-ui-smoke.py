@@ -38,6 +38,16 @@ def main():
     for key in ("SSH_AUTH_SOCK", "SSH_AGENT_PID", "ZDOTDIR", "BASH_ENV", "ENV",
                 "ZSH_ENV"):
         env.pop(key, None)
+    # The app's `sh docker unpause` runs under the scratch HOME, where docker
+    # finds no context: pin the daemon the real HOME's context names (Docker
+    # Desktop serves no /var/run/docker.sock by default), or the fixture
+    # stays paused and every reconnect times out
+    if "DOCKER_HOST" not in env:
+        endpoint = subprocess.run(
+            ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+            capture_output=True, text=True, timeout=30).stdout.strip()
+        if endpoint:
+            env["DOCKER_HOST"] = endpoint
     env.update(HOME=str(scratch / "home"), XDG_CONFIG_HOME=str(scratch / "cfg"),
                XDG_DATA_HOME=str(scratch / "data"), RIFT_NO_NOTIFY="1",
                HISTFILE=str(scratch / "home/history"), SHELL="/bin/bash")
