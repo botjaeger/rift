@@ -5,11 +5,16 @@
 
 const REPO = 'botjaeger/rift-releases';
 export const RELEASES_URL = `https://github.com/${REPO}/releases`;
-export const REPO_URL = `https://github.com/${REPO}`;
+/** Rift's source repository. */
+export const SOURCE_URL = 'https://github.com/botjaeger/rift';
+/** Intel Macs are not supported after this release; its page still has their DMG. */
+export const LAST_INTEL_VERSION = '0.35.0';
+export const LAST_INTEL_URL = `${RELEASES_URL}/tag/v${LAST_INTEL_VERSION}`;
 
 interface ApiAsset {
   name: string;
   browser_download_url: string;
+  size: number;
 }
 interface ApiRelease {
   tag_name: string;
@@ -21,6 +26,14 @@ interface ApiRelease {
 export interface Download {
   name: string;
   url: string;
+  /** Bytes. */
+  size: number;
+  /** Decimal megabytes with one decimal: "31.8 MB". */
+  sizeLabel: string;
+}
+
+export function sizeLabel(bytes: number): string {
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
 export interface Release {
@@ -29,11 +42,9 @@ export interface Release {
   isoDate: string;
   notesUrl: string;
   macArm: Download;
-  macIntel: Download;
   deb: Download;
   appImage: Download;
   tarMacArm: Download;
-  tarMacIntel: Download;
   tarLinux: Download;
   /** The Windows beta zip; releases before it have none (the site then names no Windows). */
   windows?: Download;
@@ -46,11 +57,9 @@ export function platforms(r: Release): string {
 
 const PATTERNS = {
   macArm: /^Rift-[\d.]+-arm64\.dmg$/,
-  macIntel: /^Rift-[\d.]+-x86_64\.dmg$/,
   deb: /^rift-terminal_[\d.]+_amd64\.deb$/,
   appImage: /^Rift-[\d.]+-x86_64\.AppImage$/,
   tarMacArm: /^rift-terminal-[\d.]+-macos-arm64\.tar\.gz$/,
-  tarMacIntel: /^rift-terminal-[\d.]+-macos-x86_64\.tar\.gz$/,
   tarLinux: /^rift-terminal-[\d.]+-linux-x86_64\.tar\.gz$/,
   windows: /^Rift-[\d.]+-windows-x86_64\.zip$/,
 } as const;
@@ -76,7 +85,7 @@ async function load(): Promise<Release> {
 
   const optional = (key: keyof typeof PATTERNS): Download | undefined => {
     const asset = data.assets.find((a) => PATTERNS[key].test(a.name));
-    return asset && { name: asset.name, url: asset.browser_download_url };
+    return asset && { name: asset.name, url: asset.browser_download_url, size: asset.size, sizeLabel: sizeLabel(asset.size) };
   };
   const find = (key: keyof typeof PATTERNS): Download => {
     const asset = optional(key);
@@ -91,11 +100,9 @@ async function load(): Promise<Release> {
     isoDate: data.published_at.slice(0, 10),
     notesUrl: data.html_url,
     macArm: find('macArm'),
-    macIntel: find('macIntel'),
     deb: find('deb'),
     appImage: find('appImage'),
     tarMacArm: find('tarMacArm'),
-    tarMacIntel: find('tarMacIntel'),
     tarLinux: find('tarLinux'),
     windows: optional('windows'),
   };

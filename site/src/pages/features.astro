@@ -95,7 +95,7 @@ const count = groups.reduce((n, g) => n + g.rows.length, 0);
       <section class:list={['rule', 'group', { deep: i % 2 === 1 }]} id={g.id} aria-labelledby={`${g.id}-h`}>
         <div class="wrap g-row">
           <div class="g-copy">
-            <h2 class="h-section" id={`${g.id}-h`}>{g.title}</h2>
+            <h2 class="h-section reveal" id={`${g.id}-h`}>{g.title}</h2>
             <p class="lead">{g.lead}</p>
             <dl class="rows">
               {g.rows.map((r) => (
@@ -250,7 +250,7 @@ const count = groups.reduce((n, g) => n + g.rows.length, 0);
 
   <section class="rule glow-section">
     <div class="wrap f-cta">
-      <h2 class="h-section">Try it on your own commands</h2>
+      <h2 class="h-section reveal">Try it on your own commands</h2>
       <div class="actions">
         <a class="btn btn-primary" href={url('/download/')}>Download Rift</a>
         <a class="btn btn-ghost" href={url('/docs/getting-started/')}>Getting started</a>
@@ -311,7 +311,7 @@ const count = groups.reduce((n, g) => n + g.rows.length, 0);
   .dot.amber { background: #e5a01a; } .dot.idle { background: #555; } .dot.err { background: var(--err); } .dot.ok { background: var(--ok); }
   .panes { display: grid; grid-template-columns: 1fr 1fr; }
   .pane { padding: 14px; font-size: 13px; line-height: 1.7; color: #f1f1f1; }
-  .pane + .pane { border-left: 1px solid var(--line-card); opacity: 0.75; }
+  .pane + .pane { border-left: 1px solid var(--line-card); opacity: 0.8; }
   .review { padding: 10px 0 14px; font-size: 13px; line-height: 1.8; }
   .r-file { display: flex; justify-content: space-between; padding: 4px 16px; color: var(--text-strong); }
   .r-line { padding: 0 16px; white-space: pre; overflow-x: auto; color: #d0d0d0; }

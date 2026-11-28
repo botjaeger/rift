@@ -77,7 +77,7 @@ const fmt = (n: number) => (n < 1 ? n.toFixed(2) : n % 1 ? n.toFixed(2) : String
 
   <section class="rule" aria-labelledby="vte-h">
     <div class="wrap section">
-      <h2 class="h-section" id="vte-h">Throughput: vtebench</h2>
+      <h2 class="h-section reveal" id="vte-h">Throughput: vtebench</h2>
       <p class="lead narrow">
         Median time to read 1 MiB of each workload, lower is faster. The previous build and this one ran in turns in the same
         minutes. The gain is frame pacing: frames now wait at least 8.3 ms (120 Hz) after the last one instead of running back to
@@ -110,7 +110,7 @@ const fmt = (n: number) => (n < 1 ? n.toFixed(2) : n % 1 ? n.toFixed(2) : String
 
   <section class="rule deep" aria-labelledby="found-h">
     <div class="wrap section">
-      <h2 class="h-section" id="found-h">What measuring found</h2>
+      <h2 class="h-section reveal" id="found-h">What measuring found</h2>
       <p class="lead narrow">The first runs of the benchmark found real costs. Each was fixed and measured again.</p>
       <div class="found" data-bars>
         {
@@ -141,7 +141,7 @@ const fmt = (n: number) => (n < 1 ? n.toFixed(2) : n % 1 ? n.toFixed(2) : String
 
   <section class="rule" aria-labelledby="comp-h">
     <div class="wrap section">
-      <h2 class="h-section" id="comp-h">Completions on every keystroke</h2>
+      <h2 class="h-section reveal" id="comp-h">Completions on every keystroke</h2>
       <p class="lead narrow">
         The work the completion thread does per keystroke, slowest 5 % (p95). A test fails the build when any p95 passes 5 ms.
         Paths and git refs now read a cached listing after one check; history and command names gained ranking and fuzzy matching
@@ -174,7 +174,7 @@ const fmt = (n: number) => (n < 1 ? n.toFixed(2) : n % 1 ? n.toFixed(2) : String
 
   <section class="rule deep" aria-labelledby="compat-h">
     <div class="wrap section">
-      <h2 class="h-section" id="compat-h">Compatibility</h2>
+      <h2 class="h-section reveal" id="compat-h">Compatibility</h2>
       <p class="lead narrow">Fast only counts if programs draw right. Rift runs the standard terminal test suites.</p>
       <div class="suites">
         <div class="card suite">
@@ -225,7 +225,7 @@ const fmt = (n: number) => (n < 1 ? n.toFixed(2) : n % 1 ? n.toFixed(2) : String
 
   <section class="rule" aria-labelledby="how-h">
     <div class="wrap section">
-      <h2 class="h-section" id="how-h">How it was measured</h2>
+      <h2 class="h-section reveal" id="how-h">How it was measured</h2>
       <p class="lead narrow">
         A benchmark script drives the release build through Rift’s script driver, headless, in a scratch config and data folder,
         and prints one row per scenario. Numbers are wall clock: compare runs on the same machine only.

@@ -1,0 +1,126 @@
+---
+// The home hero's Rift window: three command blocks arrive one after another (two finish while you
+// watch), a command is typed, then ⌘↑ walks the selection up the blocks. CSS only; with reduced
+// motion everything is drawn in its final state (global.css).
+---
+
+<div class="hw rise d2">
+  <div class="glow" aria-hidden="true"></div>
+  <figure class="win mono" role="img" aria-label="A Rift window: three commands shown as blocks with their exit status and duration, and a command being typed">
+    <div class="bar">
+      <div class="lights"><span></span><span></span><span></span></div>
+      <div class="tabs">
+        <span class="tab on">project1</span>
+        <span class="tab">project2</span>
+        <span class="tab"><span class="busy-dot"></span>claude</span>
+      </div>
+      <span class="palette hide-sm">⌘P palette</span>
+    </div>
+
+    <div class="term">
+      <div class="sel"></div>
+
+      <div class="blk b1">
+        <div class="bh">
+          <span class="cmd">git status --short</span>
+          <span class="dir hide-sm">~/code/project1 · main</span>
+          <span class="st ok">✓ 0 · 14ms</span>
+        </div>
+        <div class="o"><span class="warn">&nbsp;M</span> src/server.ts&nbsp;&nbsp;<span class="dim">??</span> notes.md</div>
+      </div>
+
+      <div class="blk b2">
+        <div class="bh">
+          <span class="cmd">pnpm test --run</span>
+          <span class="dir hide-sm">~/code/project1 · main</span>
+          <span class="run"><span class="busy">running…</span><span class="done ok">✓ 0 · 4.2s</span>&nbsp;</span>
+        </div>
+        <div class="out"><div class="o">Tests&nbsp; <span class="ok">214 passed</span> (214) · 18 files</div></div>
+      </div>
+
+      <div class="blk b3 failed">
+        <div class="bh">
+          <span class="cmd">cargo build --release</span>
+          <span class="dir hide-sm">~/code/project2 · main</span>
+          <span class="run"><span class="busy">running…</span><span class="done err">✕ 101 · 38.1s</span>&nbsp;</span>
+        </div>
+        <div class="out"><div class="o"><span class="err">error[E0425]</span>: cannot find value `cfg` in this scope</div></div>
+      </div>
+
+      <div class="b4 prompt">
+        <span class="ctx">~/code/project1 on <span class="branch">main</span></span>
+        <span class="line"><span class="acc">❯</span> <span class="typed">git commit -m "fix: retry the upload once"</span><span class="caret"></span></span>
+      </div>
+    </div>
+  </figure>
+  <p class="hw-hint mono"><span class="chip">⌘↑</span><span class="chip">⌘↓</span> move between blocks · <span class="chip">⌥⇧⌘C</span> copies only the output</p>
+</div>
+
+<style>
+  .hw { min-width: 0; position: relative; }
+  .glow { position: absolute; inset: 8% -4% -6% 6%; background: radial-gradient(ellipse at 50% 40%, #19aad826, transparent 65%); filter: blur(30px); pointer-events: none; }
+  .win { position: relative; margin: 0; background: var(--surface); border: 1px solid #ffffff1a; border-radius: 14px; box-shadow: 0 40px 80px -30px #000000, 0 0 0 1px #00000080; overflow: hidden; }
+  .bar { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-bottom: 1px solid #ffffff10; background: #0f1114; }
+  .lights { display: flex; gap: 7px; }
+  .lights span { width: 11px; height: 11px; border-radius: 50%; background: #3a3d44; }
+  .tabs { display: flex; gap: 4px; font-size: 12px; min-width: 0; overflow: hidden; }
+  .tab { padding: 5px 12px; color: var(--text-faint); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .tab.on { border-radius: 6px; background: #ffffff0f; color: var(--text-bright); box-shadow: inset 0 -2px 0 var(--accent); }
+  .busy-dot { width: 6px; height: 6px; border-radius: 50%; background: #e5a01a; }
+  .palette { margin-left: auto; font-size: 11px; color: var(--text-faint); white-space: nowrap; }
+
+  .term { position: relative; padding: 14px 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.6; --bh: calc(3.2em + 16px); --h1: var(--bh); --h2: var(--bh); --h3: var(--bh); --y1: 14px; --y2: calc(22px + var(--bh)); --y3: calc(30px + 2 * var(--bh)); }
+  /* Every block two lines tall, so the walking selection (--y*, --h*) lands on each exactly. */
+  .blk { padding: 8px 12px; border-radius: 8px; background: #ffffff05; height: var(--bh); overflow: hidden; }
+  .blk.failed { background: #f8514912; box-shadow: inset 2px 0 0 #f85149; }
+  .bh { display: flex; gap: 12px; align-items: baseline; min-width: 0; }
+  .cmd { color: var(--text-bright); font-weight: 500; white-space: nowrap; }
+  .dir { color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .st, .run { margin-left: auto; white-space: nowrap; }
+  .o { color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ok { color: #3fb950; }
+  .err { color: #f85149; }
+  .warn { color: #e5a01a; }
+  .dim { color: var(--text-faint); }
+  .prompt { padding: 10px 12px 4px; display: flex; flex-direction: column; gap: 2px; }
+  .ctx { color: var(--text-faint); font-size: 12px; }
+  .branch { color: var(--link); }
+  .line { color: var(--text-bright); white-space: nowrap; }
+  .acc { color: var(--accent); }
+  .hw-hint { margin: 14px 4px 0; font-size: 12px; color: var(--text-faint); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+  /* Blocks arrive one after another, once. */
+  .blk, .b4 { opacity: 0; transform: translateY(8px); animation: rise .5s cubic-bezier(.2, .8, .2, 1) forwards; }
+  .b1 { animation-delay: .9s; } .b2 { animation-delay: 1.7s; } .b3 { animation-delay: 2.7s; } .b4 { animation-delay: 3.9s; }
+  .run { position: relative; display: inline-block; min-width: 74px; text-align: right; }
+  .run .busy, .run .done { position: absolute; right: 0; top: 0; white-space: nowrap; }
+  .run .busy { color: var(--text-faint); animation: hw-out .2s linear forwards; }
+  .run .done { opacity: 0; animation: fade .25s linear forwards; }
+  .b2 .run .busy, .b2 .run .done { animation-delay: 2.45s; }
+  .b3 .run .busy, .b3 .run .done { animation-delay: 3.6s; }
+  .out { display: grid; grid-template-rows: 0fr; animation: hw-open .45s ease forwards; }
+  .out > div { overflow: hidden; }
+  .b2 .out { animation-delay: 2.5s; } .b3 .out { animation-delay: 3.65s; }
+  .typed { display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom; width: 0; max-width: 100%; animation: hw-type 1.4s steps(42, end) 4.3s forwards; }
+  .caret { display: inline-block; width: 8px; height: 17px; background: var(--accent); vertical-align: -3px; margin-left: 2px; animation: hw-blink 1.1s steps(1) infinite; }
+  /* ⌘↑ walks the selection up, slowly, after everything has landed. */
+  .sel { position: absolute; left: 10px; right: 10px; border: 1.5px solid var(--accent); border-radius: 8px; pointer-events: none; opacity: 0; animation: hw-walk 9s ease-in-out 6.2s infinite; }
+  .hw-hint { opacity: 0; animation: fade .4s ease 6.6s forwards; }
+
+  @media (max-width: 420px) { .term { font-size: 11.5px; } .bh { gap: 8px; } }
+
+  @keyframes hw-out { to { opacity: 0; } }
+  @keyframes hw-open { to { grid-template-rows: 1fr; } }
+  @keyframes hw-type { to { width: 42ch; } }
+  @keyframes hw-blink { 50% { opacity: 0; } }
+  @keyframes hw-walk {
+    0% { opacity: 0; top: var(--y3); height: var(--h3); }
+    6% { opacity: 1; }
+    30% { top: var(--y3); height: var(--h3); }
+    40% { top: var(--y2); height: var(--h2); }
+    64% { top: var(--y2); height: var(--h2); }
+    74% { top: var(--y1); height: var(--h1); }
+    92% { opacity: 1; top: var(--y1); height: var(--h1); }
+    100% { opacity: 0; top: var(--y1); height: var(--h1); }
+  }
+</style>

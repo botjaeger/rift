@@ -3,6 +3,8 @@ import { url } from '../lib/url';
 import '../styles/global.css';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
+import { platformFromUA } from '../lib/platform.mjs';
+import { getRelease } from '../lib/release';
 
 interface Props {
   title: string;
@@ -13,6 +15,16 @@ interface Props {
 const { title, description, page, noindex = false } = Astro.props;
 const canonical = new URL(Astro.url.pathname, Astro.site).href;
 const ogImage = new URL(url('/og.png'), Astro.site).href;
+const hasWindows = Boolean((await getRelease()).windows);
+// <html data-platform>: the visitor's system (the docs' key tables read it). <html data-get>: the
+// download offered first, macOS where the release has no build for that system. Pages show the
+// matching [data-for] variant with CSS (global.css), so nothing switches after the first paint.
+const platformScript = `(() => {
+  const d = document.documentElement.dataset;
+  const p = (${platformFromUA.toString()})(navigator.userAgent || '');
+  d.platform = p;
+  d.get = p === 'win' && !${hasWindows} ? 'mac' : p;
+})();`;
 ---
 
 <!doctype html>
@@ -22,10 +34,11 @@ const ogImage = new URL(url('/og.png'), Astro.site).href;
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <!-- Marks JavaScript as on before the first paint, so controls that need it show without a layout shift. -->
     <script is:inline>document.documentElement.classList.add('js');</script>
+    <script is:inline set:html={platformScript} />
     <title>{title}</title>
     <meta name="description" content={description} />
     {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
-    <meta name="theme-color" content="#050505" />
+    <meta name="theme-color" content="#0b0c0e" />
     <link rel="icon" href={url('/favicon.ico')} sizes="48x48" />
     <link rel="icon" href={url('/favicon-32.png')} type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href={url('/apple-touch-icon.png')} />
@@ -48,7 +61,7 @@ const ogImage = new URL(url('/og.png'), Astro.site).href;
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Funnel+Display:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
     />
   </head>
   <body>

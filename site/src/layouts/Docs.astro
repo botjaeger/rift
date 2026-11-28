@@ -19,7 +19,8 @@ const docs = await getDocs();
   <!-- Runs before the tables draw, so a Linux visitor never sees the macOS keys flash first. -->
   <script is:inline>
     (() => {
-      let os = /Linux|X11/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? 'linux' : 'mac';
+      // data-platform: src/lib/platform.mjs, set by Base.astro's first-paint script. Windows and Linux share the tables' second view.
+      let os = (document.documentElement.dataset.platform ?? 'mac') === 'mac' ? 'mac' : 'linux';
       try {
         const saved = localStorage.getItem('rift-docs-os');
         if (saved === 'mac' || saved === 'linux') os = saved;

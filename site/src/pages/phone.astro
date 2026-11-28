@@ -74,7 +74,7 @@ const security = [
   <section class="rule" id="how" aria-labelledby="how-h">
     <div class="wrap section two">
       <div>
-        <h2 class="h-section" id="how-h">Pair in three steps</h2>
+        <h2 class="h-section reveal" id="how-h">Pair in three steps</h2>
         <ol class="steps">
           {
             steps.map((s, i) => (
@@ -117,7 +117,7 @@ const security = [
 
   <section class="rule deep" id="scan" aria-labelledby="scan-h">
     <div class="wrap section">
-      <h2 class="h-section" id="scan-h">What the code carries</h2>
+      <h2 class="h-section reveal" id="scan-h">What the code carries</h2>
       <p class="lead narrow">
         The QR code is a <code>rift-remote://pair</code> link. It tells the phone how to reach your computer (its addresses on your
         network, a Tailscale or other private-network address, and the relay) and your computer’s key, which the phone pins. It
@@ -134,7 +134,7 @@ const security = [
 
   <section class="rule" id="can" aria-labelledby="can-h">
     <div class="wrap section">
-      <h2 class="h-section" id="can-h">What your phone can do</h2>
+      <h2 class="h-section reveal" id="can-h">What your phone can do</h2>
       <p class="lead narrow">A view-only phone watches. A phone that may run commands can also act, and your computer shows each thing it does.</p>
       <PhoneShowcase />
     </div>
@@ -142,7 +142,7 @@ const security = [
 
   <section class="rule deep" id="connects" aria-labelledby="connects-h">
     <div class="wrap section">
-      <h2 class="h-section" id="connects-h">How it connects</h2>
+      <h2 class="h-section reveal" id="connects-h">How it connects</h2>
       <p class="lead narrow">
         The app tries your computer’s own addresses first and the relay second, and reconnects at once when your phone changes
         networks. Coming home moves it back to the direct path.
@@ -170,7 +170,7 @@ const security = [
 
   <section class="rule" id="security" aria-labelledby="security-h">
     <div class="wrap section">
-      <h2 class="h-section" id="security-h">Security</h2>
+      <h2 class="h-section reveal" id="security-h">Security</h2>
       <p class="lead narrow">A phone that can run commands is as powerful as your keyboard, so Rift treats the network and the relay as untrusted.</p>
       <SecurityFlow />
       <div class="grid">
@@ -189,7 +189,7 @@ const security = [
 
   <section class="rule glow-section" id="get" aria-labelledby="get-h">
     <div class="wrap section ph-cta">
-      <h2 class="h-section" id="get-h">Get the app</h2>
+      <h2 class="h-section reveal" id="get-h">Get the app</h2>
       <div class="store-links">
         <a class="btn btn-ghost placeholder" href="#get">[APP STORE LINK]</a>
         <a class="btn btn-ghost placeholder" href="#get">[GOOGLE PLAY LINK]</a>

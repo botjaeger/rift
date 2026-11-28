@@ -1,32 +1,27 @@
 ---
 import { url } from '../lib/url';
-import { RELEASES_URL, getRelease } from '../lib/release';
+import { RELEASES_URL, SOURCE_URL } from '../lib/release';
 
 interface Props {
   page: 'home' | 'download' | 'features' | 'phone' | 'performance' | 'docs' | 'about' | 'other';
 }
 const { page } = Astro.props;
-const release = await getRelease();
 ---
 
 <footer class="site-footer">
   <div class="wrap footer-row">
     <span class="footer-brand"><img src={url('/rift-40.png')} alt="" width="20" height="20" loading="lazy" />Rift</span>
+    <span>No account · no telemetry · one TOML file</span>
     {
       page === 'download' ? (
-        <>
-          <span>Linux needs a Vulkan, OpenGL or software (Mesa) GPU driver.</span>
-          <a class="push" href={RELEASES_URL}>Older versions</a>
-        </>
+        <a class="push" href={RELEASES_URL}>Older versions</a>
       ) : (
-        <>
-          <a href={url('/features/')}>Features</a>
-          <a href={url('/docs/')}>Documentation</a>
-          <a href={url('/about/')}>About</a>
+        <div class="footer-links">
           <a href={RELEASES_URL}>Releases</a>
-          <a href={release.notesUrl}>Changelog</a>
-          <span class="push">[LICENSE]</span>
-        </>
+          <a href={url('/docs/')}>Docs</a>
+          <a href={url('/about/')}>About</a>
+          <a href={SOURCE_URL}>GitHub</a>
+        </div>
       )
     }
   </div>
