@@ -8,6 +8,50 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.36.0 — 2026-11-29
+
+Copy from the file viewer, side panels that stay with their tab, and a round
+of smaller fixes across find, the palette, block menus and Settings.
+
+### New
+
+- **Copy from the file viewer** — ⌘A selects every line, ⌘C copies the
+  selected lines (or the whole file when none are selected), dragging selects
+  the lines you pass, and the header has a copy button (also ⋮ › Copy
+  contents). ⌘C copies a file's path in the file explorer and the hunk you
+  stand on in code review.
+- **Find buttons** — the find bar (⌘F) has ↑ and ↓ to step between matches
+  and × to close it.
+- **A folder for new tabs** — Settings › New tabs start in › Custom now shows
+  a Folder field to type it in; a folder that does not exist is refused with
+  the reason.
+
+### Improved
+
+- **Side panels per tab** — the file explorer and the review panel belong to
+  the tab you opened them in; a new tab starts without them.
+- **Tabs on the same folder** — a second tab on the same folder reads
+  `src · 2`, so the two can be told apart. A renamed tab keeps its name.
+- **Block buttons** — a block's copy and menu buttons show while the pointer
+  is anywhere on the block, not only on its header.
+- **Block menu** — every copy action sits together (Copy as HTML and Copy as
+  Markdown right after Copy both), and Compare with previous run has its own
+  icon.
+- **Palette** — Command history shows its shortcut (⌃R), and the result count
+  only appears once you type.
+- **Time on this tab** — shows `<1m` in its first minute instead of `0m`.
+- **Phone alerts** — alerts that arrive while the previous one is still being
+  sent wait their turn instead of being dropped.
+- **Apple silicon only** — macOS releases are for Apple silicon Macs; Intel
+  Macs keep 0.35.0.
+
+### Fixed
+
+- **⌘A in Settings fields** — selects the text instead of closing Settings
+  and losing what you typed; typing or pasting replaces it.
+- **Shells after a service hiccup** — Rift no longer gives up reconnecting to
+  a running shell a moment before its last chance to.
+
 ## 0.35.0 — 2026-11-25
 
 Rift comes to Windows as a beta download, and what you type while a shell is
