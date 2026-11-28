@@ -447,28 +447,77 @@ impl Pusher {
     }
 }
 
-/// The devices with an ntfy post under way: at most one each, so a slow or
-/// dead ntfy server holds up only the device that named it.
-#[derive(Clone, Default)]
-pub(crate) struct InFlight(Arc<Mutex<HashSet<String>>>);
+/// One ntfy POST: target URL, headers, body.
+type NtfyPost = (String, Vec<String>, String);
 
-/// One device's post under way; dropping it ends it.
-pub(crate) struct Flight(InFlight, String);
+/// The devices with an ntfy post under way: at most one sender each, so a
+/// slow or dead ntfy server holds up only the device that named it. Alerts
+/// for a device whose post is under way wait behind it (at most
+/// [`PUSH_RATE`]: the rate allows no more a minute) instead of being lost.
+#[derive(Clone, Default)]
+pub(crate) struct InFlight(Arc<Mutex<HashMap<String, Vec<NtfyPost>>>>);
+
+/// One device's sender; dropping it before [`Flight::next`] said "done"
+/// (a panic) ends it too.
+pub(crate) struct Flight {
+    set: InFlight,
+    device: String,
+    done: bool,
+}
 
 impl InFlight {
-    /// Start a post for `device`; `None` while one is still under way.
-    pub(crate) fn begin(&self, device: &str) -> Option<Flight> {
-        self.0
-            .lock()
-            .unwrap()
-            .insert(device.to_string())
-            .then(|| Flight(self.clone(), device.to_string()))
+    /// Start a sender for `device` with `posts` (handed back to send);
+    /// `None` while one is under way, which then takes `posts` after its
+    /// own (beyond [`PUSH_RATE`] waiting, the rest are dropped).
+    pub(crate) fn begin(
+        &self,
+        device: &str,
+        posts: Vec<NtfyPost>,
+    ) -> Option<(Flight, Vec<NtfyPost>)> {
+        let mut set = self.0.lock().unwrap();
+        if let Some(waiting) = set.get_mut(device) {
+            let room = PUSH_RATE.saturating_sub(waiting.len());
+            if posts.len() > room {
+                log::info!(
+                    "remote: {} ntfy alert(s) to {device} dropped (too many waiting)",
+                    posts.len() - room
+                );
+            }
+            waiting.extend(posts.into_iter().take(room));
+            return None;
+        }
+        set.insert(device.to_string(), Vec::new());
+        let flight = Flight {
+            set: self.clone(),
+            device: device.to_string(),
+            done: false,
+        };
+        Some((flight, posts))
+    }
+}
+
+impl Flight {
+    /// The posts that arrived while the last ones were sent; empty: the
+    /// sender is done (in the same lock, so nothing arrives unseen).
+    fn next(&mut self) -> Vec<NtfyPost> {
+        let mut set = self.set.0.lock().unwrap();
+        let waiting = set
+            .get_mut(&self.device)
+            .map(std::mem::take)
+            .unwrap_or_default();
+        if waiting.is_empty() {
+            set.remove(&self.device);
+            self.done = true;
+        }
+        waiting
     }
 }
 
 impl Drop for Flight {
     fn drop(&mut self) {
-        self.0.0.lock().unwrap().remove(&self.1);
+        if !self.done {
+            self.set.0.lock().unwrap().remove(&self.device);
+        }
     }
 }
 
@@ -532,8 +581,8 @@ fn send_loop(
 }
 
 /// Post `device`'s `alerts` (one batch) to their ntfy topic, one after
-/// another on a thread of their own; dropped (and logged) while the
-/// device's previous batch is still under way.
+/// another on a thread of their own; while the device's previous batch is
+/// still under way they wait behind it (`InFlight`).
 fn post_ntfy(
     flying: &InFlight,
     device: &str,
@@ -541,14 +590,7 @@ fn post_ntfy(
     redirect: &NtfyRedirect,
     host_key: &str,
 ) {
-    let Some(flight) = flying.begin(device) else {
-        log::info!(
-            "remote: {} ntfy alert(s) to {device} dropped (the previous post is still under way)",
-            alerts.len()
-        );
-        return;
-    };
-    let requests: Vec<(String, Vec<String>, String)> = alerts
+    let requests: Vec<NtfyPost> = alerts
         .iter()
         .filter_map(|a| {
             let topic = a.ntfy.as_deref()?;
@@ -565,16 +607,24 @@ fn post_ntfy(
             Some((target, headers, body))
         })
         .collect();
+    let Some((mut flight, mut batch)) = flying.begin(device, requests) else {
+        return;
+    };
     let who = device.to_string();
     let spawned = std::thread::Builder::new()
         .name("remote-ntfy".into())
         .spawn(move || {
-            let _flight = flight;
-            for (target, headers, body) in requests {
-                let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
-                // the reply is not read: ntfy reports nothing to act on
-                if let Err(e) = post(&target, &headers, &body) {
-                    log::warn!("remote: ntfy alert to {who}: {e}");
+            loop {
+                for (target, headers, body) in batch {
+                    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+                    // the reply is not read: ntfy reports nothing to act on
+                    if let Err(e) = post(&target, &headers, &body) {
+                        log::warn!("remote: ntfy alert to {who}: {e}");
+                    }
+                }
+                batch = flight.next();
+                if batch.is_empty() {
+                    break;
                 }
             }
         });
@@ -997,13 +1047,27 @@ mod tests {
 
     #[test]
     fn one_ntfy_post_per_device_is_under_way_at_a_time() {
+        let post = |n: &str| (n.to_string(), Vec::new(), String::new());
         let f = InFlight::default();
-        let a = f.begin("a").expect("first");
-        assert!(f.begin("a").is_none(), "a second while the first runs");
-        let b = f.begin("b").expect("another device is not held up");
-        drop(a);
-        assert!(f.begin("a").is_some(), "free again once it ended");
+        let (mut a, first) = f.begin("a", vec![post("1")]).expect("first");
+        assert_eq!(first, [post("1")], "the sender gets its own posts back");
+        // a second batch while the first runs waits behind it, not lost
+        assert!(f.begin("a", vec![post("2"), post("3")]).is_none());
+        let (b, _) = f.begin("b", vec![]).expect("another device is not held up");
+        // at most PUSH_RATE wait
+        assert!(
+            f.begin("a", (0..PUSH_RATE).map(|i| post(&i.to_string())).collect())
+                .is_none()
+        );
+        let waiting = a.next();
+        assert_eq!(waiting.len(), PUSH_RATE);
+        assert_eq!(waiting[..2], [post("2"), post("3")]);
+        assert!(a.next().is_empty(), "nothing more: the sender is done");
+        assert!(f.begin("a", vec![]).is_some(), "free again once it ended");
+        // a sender that ended without saying done (a panic) frees it too
         drop(b);
+        let (b2, _) = f.begin("b", vec![]).expect("freed by the drop");
+        drop(b2);
     }
 
     #[test]

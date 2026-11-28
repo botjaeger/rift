@@ -19,6 +19,7 @@ impl App {
         let c = &self.config;
         match id {
             "shell" => c.shell.clone().unwrap_or_default(),
+            "working_directory.path" => c.working_directory.clone(),
             "remote_listen" => c.remote_listen.clone(),
             "global_hotkey" => c.global_hotkey.clone(),
             "hotkey_window_screen" => c.hotkey_window_screen.clone(),
@@ -60,6 +61,7 @@ impl App {
         self.commit_text_edit(false);
         let text = self.settings_text(id);
         self.win.settings.text_edit = Some((id, text));
+        self.win.settings.text_all_selected = false;
     }
 
     /// End the edit: save the draft when it is valid. `keep`: a draft that
@@ -127,6 +129,30 @@ impl App {
                     found
                 });
             }
+            // empty: back to the pane you were in (Previous)
+            "working_directory.path" if t.is_empty() => {
+                c.working_directory = "previous".into();
+            }
+            "working_directory.path" => {
+                if matches!(t, "previous" | "home") {
+                    c.working_directory = t.to_string();
+                } else {
+                    let home = rift_core::sys::home_os().map(std::path::PathBuf::from);
+                    let dir = match (t.strip_prefix('~'), &home) {
+                        (Some(rest), Some(h)) if rest.is_empty() || rest.starts_with('/') => {
+                            h.join(rest.trim_start_matches('/'))
+                        }
+                        _ => std::path::PathBuf::from(t),
+                    };
+                    if !dir.is_absolute() {
+                        return Err(format!("{t} is not a full path (start it with / or ~)"));
+                    }
+                    if !dir.is_dir() {
+                        return Err(format!("{t} is not a folder"));
+                    }
+                    c.working_directory = t.to_string();
+                }
+            }
             "remote_listen" => {
                 t.parse::<std::net::SocketAddr>()
                     .map_err(|_| format!("{t:?} is not IP:PORT"))?;
@@ -175,15 +201,21 @@ impl App {
     }
 
     /// Keys while a text field is edited: text, ⌫ (⌥⌫ / ⌘⌫ clear it), ⏎
-    /// (save; a value that is not valid stays), Esc (cancel), ⌘V (paste).
-    /// Tab and other chords end the edit (saved when valid) and act as
-    /// usual. Returns whether the key was taken.
+    /// (save; a value that is not valid stays), Esc (cancel), ⌘V (paste),
+    /// ⌘A (select the draft: typing replaces it, ⌫ clears it). Tab and
+    /// other chords end the edit (saved when valid) and act as usual.
+    /// Returns whether the key was taken.
     pub(super) fn text_edit_key(&mut self, event: &input::KeyPress) -> bool {
         use winit::keyboard::{Key, NamedKey};
         if self.win.settings.text_edit.is_none() {
             return false;
         }
         let mods = self.win.modifiers;
+        if let Some((_, draft)) = self.win.settings.text_edit.as_mut()
+            && select_all_key(&mut self.win.settings.text_all_selected, draft, event, mods)
+        {
+            return true;
+        }
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => {
                 self.win.settings.text_edit = None;
@@ -244,9 +276,13 @@ impl App {
         if !self.win.settings.open {
             return false;
         }
+        let replace = std::mem::take(&mut self.win.settings.text_all_selected);
         let Some((id, draft)) = self.win.settings.text_edit.as_mut() else {
             return false;
         };
+        if replace {
+            draft.clear();
+        }
         let multiline = matches!(*id, "collection.send" | "collection.sample");
         let text = if multiline { text } else { text.trim() };
         let clean: String = text
@@ -263,10 +299,45 @@ impl App {
     }
 }
 
+/// ⌘A in a Settings text field (`draft`, also the relay's): selects it, and
+/// a selected draft is replaced by typed text or cleared by ⌫ (⌘V keeps
+/// the selection: the paste replaces it). True when the key was used up.
+pub(super) fn select_all_key(
+    selected: &mut bool,
+    draft: &mut String,
+    event: &input::KeyPress,
+    mods: winit::keyboard::ModifiersState,
+) -> bool {
+    use winit::keyboard::{Key, NamedKey};
+    if input::primary(mods)
+        && let Key::Character(c) = &event.logical_key
+        && c.eq_ignore_ascii_case("a")
+    {
+        *selected = true;
+        return true;
+    }
+    if mods.super_key() || mods.control_key() || !std::mem::take(selected) {
+        return false;
+    }
+    if event.logical_key == Key::Named(NamedKey::Backspace) {
+        draft.clear();
+        return true;
+    }
+    if event
+        .text
+        .as_ref()
+        .is_some_and(|t| !t.is_empty() && !t.chars().any(char::is_control))
+    {
+        draft.clear();
+    }
+    false
+}
+
 /// How a field is named in a "not saved" toast.
 fn text_label(id: &str) -> &'static str {
     match id {
         "shell" => "Shell path",
+        "working_directory.path" => "Folder",
         "remote_listen" => "Listen address",
         "global_hotkey" => "Global hotkey",
         "hotkey_window_screen" => "Screen",

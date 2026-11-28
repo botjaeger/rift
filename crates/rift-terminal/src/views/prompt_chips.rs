@@ -223,10 +223,12 @@ pub struct Elapsed {
     pub counting: bool,
 }
 
-/// `2h 05m`, `12m`, `0m` (minute resolution, like the clock chips).
+/// `2h 05m`, `12m`, `<1m` (minute resolution, like the clock chips; under
+/// a minute reads `<1m`, never a bare `0m`).
 pub fn elapsed_text(d: std::time::Duration) -> String {
     let m = d.as_secs() / 60;
     match m / 60 {
+        0 if m == 0 => "<1m".to_string(),
         0 => format!("{m}m"),
         h => format!("{h}h {:02}m", m % 60),
     }
@@ -872,7 +874,8 @@ mod tests {
     #[test]
     fn elapsed_counts_hours_and_minutes() {
         let s = std::time::Duration::from_secs;
-        assert_eq!(elapsed_text(s(59)), "0m");
+        assert_eq!(elapsed_text(s(59)), "<1m");
+        assert_eq!(elapsed_text(s(60)), "1m");
         assert_eq!(elapsed_text(s(12 * 60 + 30)), "12m");
         assert_eq!(elapsed_text(s(3600)), "1h 00m");
         assert_eq!(elapsed_text(s(26 * 3600 + 5 * 60)), "26h 05m");

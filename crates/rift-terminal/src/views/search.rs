@@ -124,7 +124,9 @@ pub fn query_scroll(text_w: f32, avail: f32) -> f32 {
 /// find's Aa and .*, the filter's Aa .* ! ±N. `scope` = find limited to a
 /// block: an "in block: COMMAND ×" chip after the magnifier. Returns
 /// the toggle chip rects in `toggles` order, then the scope chip's.
-/// `selected`: the whole query is selected (⌘A).
+/// `selected`: the whole query is selected (⌘A). `nav`: find's previous /
+/// next / close buttons at the right edge (their rects, in that order, are
+/// the second value; empty without `nav`).
 #[allow(clippy::too_many_arguments)]
 pub fn render(
     layer: &mut Layer,
@@ -140,7 +142,8 @@ pub fn render(
     toggles: &[(&str, bool)],
     selected: bool,
     scope: Option<&str>,
-) -> Vec<[f32; 4]> {
+    nav: bool,
+) -> (Vec<[f32; 4]>, Vec<[f32; 4]>) {
     let scope = scope.map(|cmd| {
         let cmd: String = if cmd.chars().count() > 22 {
             cmd.chars().take(21).chain(['…']).collect()
@@ -152,7 +155,13 @@ pub fn render(
     let scope_w = scope.as_deref().map_or(0.0, |s| {
         engine.measure(s, 11.0, FONT_SANS, Weight::MEDIUM) + 34.0
     });
-    let bar_w = 340.0 + 30.0 * toggles.len() as f32 + scope_w;
+    const NAV_BTN: f32 = 24.0;
+    let nav_w = if nav {
+        3.0 * (NAV_BTN + 2.0) + 9.0
+    } else {
+        0.0
+    };
+    let bar_w = 340.0 + 30.0 * toggles.len() as f32 + scope_w + nav_w;
     let bar_h = 44.0;
     let x = w - bar_w - 16.0;
     let y = top + 10.0;
@@ -194,15 +203,14 @@ pub fn render(
         layer.text(lb, x + 16.0, y + 15.0, theme.warning);
         qx = x + 10.0 + lw + 12.0 + 10.0;
     } else {
-        layer.bordered(
-            [x + 14.0, y + 15.0],
-            [11.0, 11.0],
-            Color::TRANSPARENT,
+        // the same magnifier as the palette's and Settings' search fields
+        super::icons::draw(
+            layer,
+            super::icons::Icon::Search,
+            [x + 21.0, y + bar_h / 2.0],
+            16.0,
             theme.text_dim,
-            4.0,
-            1.6,
         );
-        layer.rect([x + 23.5, y + 24.5], [5.0, 1.7], theme.text_dim, 1.0);
     }
     // find limited to the selected block: its chip; a click widens
     let mut scope_rect = None;
@@ -233,6 +241,37 @@ pub fn render(
     // toggle chips (Aa match case, .* regex, ! invert, ±N context), right edge
     let mut rects = Vec::new();
     let mut right = x + bar_w - 12.0;
+    // previous / next match and close, right edge, after a divider
+    let mut nav_rects = Vec::new();
+    if nav {
+        use super::icons::{Icon, draw};
+        right += 4.0;
+        for icon in [Icon::Close, Icon::ChevronDown, Icon::ChevronUp] {
+            let r = [
+                right - NAV_BTN,
+                y + (bar_h - NAV_BTN) / 2.0,
+                NAV_BTN,
+                NAV_BTN,
+            ];
+            draw(
+                layer,
+                icon,
+                [r[0] + NAV_BTN / 2.0, r[1] + NAV_BTN / 2.0],
+                if icon == Icon::Close { 11.0 } else { 14.0 },
+                theme.text_dim,
+            );
+            nav_rects.push(r);
+            right = r[0] - 2.0;
+        }
+        nav_rects.reverse(); // previous, next, close
+        layer.rect(
+            [right - 3.0, y + 12.0],
+            [1.0, bar_h - 24.0],
+            theme.border,
+            0.0,
+        );
+        right -= 9.0;
+    }
     if !toggles.is_empty() {
         for (text, on) in toggles.iter().rev().copied() {
             let cw = if text.chars().count() > 2 { 32.0 } else { 26.0 };
@@ -332,7 +371,7 @@ pub fn render(
             0.0,
         );
     }
-    rects
+    (rects, nav_rects)
 }
 
 #[cfg(test)]

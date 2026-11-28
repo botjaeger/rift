@@ -1006,6 +1006,9 @@ struct WindowState {
     editor_cols: usize,
     /// Find-bar toggle chips: [match case, regex] (last frame).
     search_chips: Vec<[f32; 4]>,
+    /// Find-bar buttons: [previous match, next match, close] (last frame;
+    /// empty while the block filter edits).
+    search_nav: Vec<[f32; 4]>,
     settings: SettingsState,
     slider_drag: Option<(&'static str, [f32; 4])>,
     search: SearchState,
@@ -1124,6 +1127,10 @@ struct WindowState {
     /// often a change of them repainted: hover styling follows the mouse.
     hover_sig: u64,
     hover_repaints: u32,
+    /// Every visible block's rows (last frame): a block's header shows its
+    /// buttons while the pointer is anywhere on it, so crossing into
+    /// another block repaints like entering a hit rect.
+    block_spans: Vec<[f32; 4]>,
     /// Unfocused panes the last frame washed (`dim_inactive_panes`; dump).
     dimmed_panes: usize,
     /// Tooltips of this frame's controls, in click priority
@@ -1185,6 +1192,9 @@ struct WindowState {
     /// The viewer pane (`VIEWER_PANE` leaf) has keyboard focus rather than
     /// its tab's `active_pane` shell.
     viewer_focus: bool,
+    /// The tab (`TabState::uid`) whose side panels `explorer` and `review`
+    /// show (`App::sync_tab_panels`).
+    panels_tab: Option<u64>,
     /// Inline tab rename in progress: (tab index, edited title).
     rename: Option<(usize, String)>,
     /// Tab groups and the header being renamed (`tab_groups`).
@@ -1348,9 +1358,7 @@ fn welcome_entries(keymap: &rift_core::Keymap) -> Vec<crate::views::welcome::Ent
             icon: Icon::History,
             title: "Command history",
             detail: "Search everything you ran",
-            keys: rift_core::Binding::parse("ctrl+r")
-                .map(|b| b.chips())
-                .unwrap_or_default(),
+            keys: crate::views::palette::history_shortcut(),
         },
         Entry {
             icon: Icon::Folder,
@@ -2201,6 +2209,7 @@ impl WindowState {
             editor_anchor: (0.0, 0.0),
             editor_cols: 80,
             search_chips: Vec::new(),
+            search_nav: Vec::new(),
             settings: SettingsState::default(),
             slider_drag: None,
             search: SearchState::default(),
@@ -2270,6 +2279,7 @@ impl WindowState {
             window_pos: None,
             restore_size: None,
             hover_sig: 0,
+            block_spans: Vec::new(),
             hover_repaints: 0,
             dimmed_panes: 0,
             tips: Vec::new(),
@@ -2296,6 +2306,7 @@ impl WindowState {
             viewer_rect: [0.0; 4],
             config_viewer: false,
             viewer_focus: false,
+            panels_tab: None,
             rename: None,
             rename_fresh: false,
             groups: Default::default(),
@@ -3415,6 +3426,9 @@ impl App {
         items.extend(unmasked);
         items.extend([
             MenuItem::new("Copy both", MenuAction::CopyBoth).enabled(has_output),
+            // every copy sits in this group: the formatted ones beside Copy both
+            MenuItem::new("Copy as HTML", MenuAction::CopyHtml),
+            MenuItem::new("Copy as Markdown", MenuAction::CopyMarkdown),
             MenuItem::new("Copy working directory", MenuAction::CopyCwd).enabled(has_cwd),
             MenuItem::new("Copy git branch", MenuAction::CopyBranch).enabled(has_branch),
             MenuItem::new("Re-run command", MenuAction::Rerun)
@@ -3590,6 +3604,8 @@ impl App {
         let mut items = vec![
             MenuItem::new("Insert path", MenuAction::ViewerInsertPath),
             MenuItem::new("Copy path", MenuAction::ViewerCopyPath),
+            MenuItem::new("Copy contents", MenuAction::ViewerCopyContents)
+                .enabled(self.win.viewer.has_text()),
             MenuItem::new("Find in file", MenuAction::ViewerFind).sep(),
         ];
         // the selected lines, else the line the viewer stands on
@@ -3796,9 +3812,16 @@ impl App {
                 return;
             }
             MenuAction::ViewerCopyPath => {
-                if let Some(p) = self.win.viewer.path.clone() {
-                    self.copy_to_clipboard(p.to_string_lossy().into_owned());
+                if let Some(p) = self.win.viewer.path.clone()
+                    && self.copy_to_clipboard(p.to_string_lossy().into_owned())
+                {
+                    // as the explorer's Copy path
+                    self.toast_done("Path copied".into());
                 }
+                return;
+            }
+            MenuAction::ViewerCopyContents => {
+                self.copy_viewer(false);
                 return;
             }
             MenuAction::ViewerFind => {
@@ -4640,7 +4663,9 @@ impl App {
                         matches!(h.target, ClickTarget::PaletteMode(_)) && inside(&h.rect)
                     }),
             ))
-        } else if self.win.search.open && self.win.search_chips.iter().any(inside) {
+        } else if self.win.search.open
+            && (self.win.search_chips.iter().any(inside) || self.win.search_nav.iter().any(inside))
+        {
             Some(CursorIcon::Pointer)
         } else if (!self.win.settings.open
             || (self.win.config_viewer && inside(&self.win.viewer_rect)))
@@ -4817,6 +4842,43 @@ impl App {
     }
 
     /// Copy `text`; `false` (after telling the user) when it failed.
+    /// Copy the file viewer's text: with `selection`, the selected lines
+    /// (the edit buffer's selection while editing) when there are some;
+    /// otherwise the whole file.
+    fn copy_viewer(&mut self, selection: bool) {
+        let v = &self.win.viewer;
+        let picked = if !selection {
+            None
+        } else if let Some(e) = &v.edit {
+            // a text editor's ⌘C: the selection or nothing (as its own key)
+            let Some(t) = e.buffer.selected_text().map(str::to_string) else {
+                return;
+            };
+            Some(t)
+        } else {
+            v.selected_text()
+        };
+        let (text, what) = match picked {
+            Some(t) => {
+                let n = t.split('\n').count();
+                (
+                    t,
+                    format!("Copied {n} line{}", if n == 1 { "" } else { "s" }),
+                )
+            }
+            None => match v.contents() {
+                Some(t) => (t, "Copied file contents".to_string()),
+                None => {
+                    self.toast("Nothing to copy: this file shows no text".into());
+                    return;
+                }
+            },
+        };
+        if self.copy_to_clipboard(text) {
+            self.toast_done(what);
+        }
+    }
+
     fn copy_to_clipboard(&mut self, text: String) -> bool {
         self.copy_rich_to_clipboard(text, None)
     }
@@ -4951,6 +5013,9 @@ impl App {
         if self.win.settings.open
             && let Some(draft) = self.win.settings.remote.relay_edit.as_mut()
         {
+            if std::mem::take(&mut self.win.settings.text_all_selected) {
+                draft.clear();
+            }
             let clean: String = text.trim().chars().filter(|c| !c.is_control()).collect();
             if draft.len() + clean.len() <= MAX_RELAY_URL {
                 draft.push_str(&clean);
@@ -5196,6 +5261,31 @@ impl App {
             .collect()
     }
 
+    /// Find: to the previous (`back`) or next match, scrolled into view
+    /// (Enter / ⇧Enter, ⌘G / ⇧⌘G, the bar's arrows).
+    fn step_match(&mut self, back: bool) {
+        self.refresh_search_if_stale();
+        if back {
+            self.win.search.prev();
+        } else {
+            self.win.search.next();
+        }
+        self.jump_to_match();
+    }
+
+    /// Closes find (Esc, the bar's ×) and returns the pane to its bottom.
+    fn close_find(&mut self) {
+        self.win.search.close();
+        if let Some(pane) = self
+            .win
+            .tabs
+            .get_mut(self.win.active)
+            .and_then(|t| t.active_mut())
+        {
+            pane.view_offset = 0;
+        }
+    }
+
     /// Search-mode keyboard handling.
     fn handle_search_key(&mut self, event: &input::KeyPress, mods: ModifiersState) {
         use winit::keyboard::{Key, NamedKey};
@@ -5225,41 +5315,19 @@ impl App {
             } else if let Key::Character(s) = &event.logical_key
                 && s.to_ascii_lowercase() == "g"
             {
-                self.refresh_search_if_stale();
-                if shift {
-                    self.win.search.prev();
-                } else {
-                    self.win.search.next();
-                }
-                self.jump_to_match();
+                self.step_match(shift);
                 self.blink_epoch = Instant::now();
             }
             return;
         }
         match &event.logical_key {
-            Key::Named(NamedKey::Escape) => {
-                self.win.search.close();
-                if let Some(pane) = self
-                    .win
-                    .tabs
-                    .get_mut(self.win.active)
-                    .and_then(|t| t.active_mut())
-                {
-                    pane.view_offset = 0;
-                }
-            }
+            Key::Named(NamedKey::Escape) => self.close_find(),
             // F3 / ⇧F3: Warp's find next / previous on Windows and Linux
             Key::Named(NamedKey::Enter) | Key::Named(NamedKey::F3)
                 if event.logical_key == Key::Named(NamedKey::Enter)
                     || !cfg!(target_os = "macos") =>
             {
-                self.refresh_search_if_stale();
-                if shift {
-                    self.win.search.prev();
-                } else {
-                    self.win.search.next();
-                }
-                self.jump_to_match();
+                self.step_match(shift);
             }
             Key::Named(NamedKey::Backspace) => {
                 if std::mem::take(&mut self.win.search.all_selected) {
@@ -8805,7 +8873,9 @@ impl App {
     fn spawn_tab_at(&mut self, cwd: Option<std::path::PathBuf>) {
         self.win.settings.open = false;
         let (lw, lh) = self.logical_size();
-        let (_, lw) = self.content_span(lw);
+        // a new tab opens without side panels (`TabPanels::default`): its
+        // shell starts at the width it keeps, not the current tab's
+        let lw = lw - self.rail_w();
         let pad = self.config.paddings(false);
         let cols =
             ((lw - pad.left - pad.right - terminal::BLOCK_INDENT) / self.cell_w).max(2.0) as usize;
@@ -8813,6 +8883,7 @@ impl App {
         let session = self.spawn_session(cols, rows, cwd);
         self.win.tabs.push(TabState::new(self.new_pane(session)));
         self.win.active = self.win.tabs.len() - 1;
+        self.sync_tab_panels();
         self.save_session();
     }
 
@@ -9614,6 +9685,51 @@ impl App {
     }
 
     /// Point the explorer at the active pane's project (on cwd change).
+    /// The side panels belong to a tab: when another tab became the active
+    /// one, keep the explorer and review panel as the tab left had them and
+    /// show the new tab's (a new tab: both closed).
+    fn sync_tab_panels(&mut self) {
+        let shown = crate::state::TabPanels {
+            explorer: self.win.explorer.open,
+            review: self.win.review.open,
+            review_maximized: self.win.review.maximized,
+        };
+        // kept current on every call, so a tab dragged to another window
+        // takes its panels along
+        if let Some(had) = self.win.panels_tab
+            && let Some(t) = self.win.tabs.iter_mut().find(|t| t.uid == had)
+        {
+            t.panels = shown;
+        }
+        let current = self.win.tabs.get(self.win.active).map(|t| t.uid);
+        if current == self.win.panels_tab {
+            return;
+        }
+        self.win.panels_tab = current;
+        let Some(tab) = self.win.tabs.get(self.win.active) else {
+            return;
+        };
+        let p = tab.panels;
+        if p == shown {
+            return;
+        }
+        self.win.explorer.open = p.explorer;
+        if !p.explorer {
+            self.win.explorer.focused = false;
+        }
+        if self.win.review.open != p.review {
+            self.win.review.drop_keys();
+        }
+        self.win.review.open = p.review;
+        self.win.review.maximized = p.review_maximized;
+        if p.explorer {
+            self.follow_explorer();
+        }
+        if p.explorer || p.review {
+            self.request_review();
+        }
+    }
+
     fn follow_explorer(&mut self) {
         if !self.win.explorer.open {
             return;
@@ -10085,6 +10201,7 @@ impl App {
                         self.open_viewer_menu(at);
                     }
                     ViewerHit::RunCode(block) => self.ask_run_code_block(block),
+                    ViewerHit::Copy => self.copy_viewer(false),
                 }
                 return true;
             }
@@ -10098,10 +10215,11 @@ impl App {
                     self.win.viewer.edit_press(mx, my, extend);
                     return true;
                 }
-                // a source line: select it (⇧ extends)
+                // a source line: select it (⇧ extends; a drag selects on)
                 if let Some(line) = self.win.viewer.line_at(self.win.mouse.1) {
                     let extend = self.win.modifiers.shift_key();
                     self.win.viewer.select(line, extend);
+                    self.win.viewer.line_drag = true;
                     return true;
                 }
                 // its header bar is the pane's title bar: drag to move
@@ -10589,6 +10707,7 @@ impl App {
                 .gradient([0.0, 0.0], [w, h], g.from, g.to, g.vertical, 0.0);
         }
         let mut hits = Vec::new();
+        let mut block_spans = Vec::new();
         let mut focus_hits = Vec::new(); // lowest priority, appended last
         // chips that only explain themselves on hover (Elapsed)
         let mut info_chips = Vec::new();
@@ -10711,6 +10830,7 @@ impl App {
 
         let Some(tab) = tabs.get_mut(active_tab_idx) else {
             self.win.hits = hits;
+            self.win.block_spans = block_spans;
             self.win.info_chips = info_chips;
             return;
         };
@@ -11130,6 +11250,7 @@ impl App {
                 scroll_bar::push_hit(&mut hits, hit, pane.scrollbar.track, pr.id);
             }
             pane.last_display_len = out.display_len;
+            pane.hovered_block = out.hovered_block;
             pane.drawn_cursor = out.cursor;
             pane.art_cells = out.art_cells;
             pane.rows = out.rows;
@@ -11146,6 +11267,7 @@ impl App {
                 pane.session.term.lock().selection.is_some()
             };
             any_running |= out.any_running;
+            block_spans.extend(out.block_spans);
             for hb in out.hits {
                 hits.push(Hit {
                     rect: hb.rect,
@@ -11192,6 +11314,7 @@ impl App {
             pane.url_hits = out.url_hits;
             pane.sticky_hit = None;
             let sticky_block = out.sticky_block;
+            let hovered_block = out.hovered_block;
             let sticky_open = out.sticky_open;
 
             if booting {
@@ -11599,6 +11722,7 @@ impl App {
                     &pane.session,
                     sticky,
                     pane.selected_block == Some(sticky),
+                    hovered_block == Some(sticky),
                 )
             {
                 pane.sticky_hit = Some((sh.rect, sticky));
@@ -11829,6 +11953,7 @@ impl App {
                         ],
                         false,
                         None,
+                        false,
                     )
                 }
                 _ => search::render(
@@ -11847,11 +11972,13 @@ impl App {
                     ],
                     search_state.all_selected,
                     search_state.scope.as_ref().map(|(_, cmd)| cmd.as_str()),
+                    true,
                 ),
             };
-            self.win.search_chips = chips;
+            (self.win.search_chips, self.win.search_nav) = chips;
         } else {
             self.win.search_chips.clear();
+            self.win.search_nav.clear();
         }
 
         // ── layer 3: the Settings tab's page ──
@@ -12515,6 +12642,7 @@ impl App {
 
         hits.extend(focus_hits);
         self.win.hits = hits;
+        self.win.block_spans = block_spans;
         self.win.info_chips = info_chips;
         // a background tab's spinner turns too, an indeterminate
         // progress bar sweeps, and a waiting agent's dot pulses
@@ -12697,6 +12825,7 @@ impl App {
             let (text, keys) = match hit {
                 ViewerHit::Close => ("Close file".into(), self.tip_keys("close_pane")),
                 ViewerHit::Menu => ("More actions".into(), None),
+                ViewerHit::Copy => ("Copy contents".into(), None),
                 ViewerHit::RunCode(_) => ("Run in the terminal pane (asks first)".into(), None),
                 ViewerHit::Save => match edit.map_or(0, |e| e.errors()) {
                     0 => ("Save config.toml".into(), save_keys),
@@ -13032,6 +13161,8 @@ impl App {
     }
 
     fn redraw(&mut self, window: &Window) {
+        // the active tab's side panels
+        self.sync_tab_panels();
         // the theme picker's live preview (or its revert once it closed)
         self.sync_theme_preview();
         self.win.last_frame = Instant::now();
@@ -13246,6 +13377,9 @@ impl App {
     }
 
     fn handle_action(&mut self, action: AppAction, event_loop: &ActiveEventLoop) {
+        // a tab switched since the last frame: its panels first, so a toggle
+        // acts on the tab now active
+        self.sync_tab_panels();
         match action {
             AppAction::NewTab => self.spawn_new_tab(),
             AppAction::ClosePane => {
@@ -13328,6 +13462,14 @@ impl App {
             // the menu's Select All while find has the keys
             AppAction::SelectAll if self.win.search.open && !self.win.filter_editing => {
                 self.select_search_query();
+            }
+            // the file viewer: every line (config.toml: the whole buffer)
+            AppAction::SelectAll if self.viewer_focused() => {
+                if let Some(e) = self.win.viewer.edit.as_mut() {
+                    e.buffer.select_all();
+                } else {
+                    self.win.viewer.select_all();
+                }
             }
             AppAction::SelectAll => {
                 let editor_active = self.win.editor_active;
@@ -13498,6 +13640,8 @@ impl App {
             }
             AppAction::BookmarkPrev | AppAction::BookmarkClosestPrev => self.jump_bookmark(-1),
             AppAction::BookmarkNext | AppAction::BookmarkClosestNext => self.jump_bookmark(1),
+            // the file viewer: its selected lines, else the whole file
+            AppAction::Copy if self.viewer_focused() => self.copy_viewer(true),
             AppAction::Copy => {
                 let editor_sel = self
                     .win
@@ -13910,6 +14054,7 @@ impl App {
         }
         self.win.active = idx;
         self.win.tabs[idx].clear_activity();
+        self.sync_tab_panels();
         self.save_session();
     }
 
@@ -15587,13 +15732,17 @@ impl App {
         use crate::views::review_panel::StopAct;
         use winit::keyboard::{Key, NamedKey};
         let mods = self.win.modifiers;
-        // app shortcuts pass; the panel keeps the keys
-        if mods.super_key() || mods.control_key() || mods.alt_key() {
+        // ⌘C copies what `c` does (the focused hunk), not the terminal's
+        // text under the panel
+        let copy = input::app_action(event, mods, &self.keymap) == Some(AppAction::Copy);
+        // other app shortcuts pass; the panel keeps the keys
+        if !copy && (mods.super_key() || mods.control_key() || mods.alt_key()) {
             return false;
         }
         let maximized = self.review_maximized();
         let r = &mut self.win.review;
         let act = match &event.logical_key {
+            _ if copy => Some(StopAct::Copy),
             Key::Named(NamedKey::Escape) => {
                 r.drop_keys();
                 return true;
@@ -15707,9 +15856,20 @@ impl App {
 
     /// Tree keys while the explorer has focus: ↑↓ move, ← collapse or go
     /// to the parent, → expand, Enter opens (⌥Enter inserts the path), Esc
-    /// hands focus back to the terminal. False for anything else.
+    /// hands focus back to the terminal, ⌘C copies the selected row's path
+    /// (as its menu's Copy path). False for anything else.
     fn handle_explorer_key(&mut self, event: &input::KeyPress) -> bool {
         use winit::keyboard::{Key, NamedKey};
+        if input::app_action(event, self.win.modifiers, &self.keymap) == Some(AppAction::Copy) {
+            if !event.released
+                && !event.repeat
+                && let Some(row) = self.win.explorer.selected_row().cloned()
+                && self.copy_to_clipboard(row.path.to_string_lossy().into_owned())
+            {
+                self.toast_done("Path copied".into());
+            }
+            return true;
+        }
         match &event.logical_key {
             Key::Named(NamedKey::ArrowDown) => self.win.explorer.move_selection(1),
             Key::Named(NamedKey::ArrowUp) => self.win.explorer.move_selection(-1),
@@ -16934,8 +17094,9 @@ impl App {
 
     pub(crate) fn on_cursor_moved(&mut self, pos: (f32, f32), window: &Window) {
         self.win.mouse = pos;
-        // a press in the config.toml pane's text selects as it drags
-        if self.win.viewer.edit_drag(pos.0, pos.1) {
+        // a press in the config.toml pane's text selects as it drags, and
+        // one on a source line selects the lines it passes
+        if self.win.viewer.edit_drag(pos.0, pos.1) || self.win.viewer.line_drag_to(pos.1) {
             window.request_redraw();
         }
         // a hidden tab strip slides in at the top edge (`tab_bar`)
@@ -16955,6 +17116,13 @@ impl App {
             .fold(0u64, |s, (i, _)| {
                 s.wrapping_mul(31).wrapping_add(i as u64 + 1)
             });
+        let inside = |r: &[f32; 4]| {
+            pos.0 >= r[0] && pos.0 < r[0] + r[2] && pos.1 >= r[1] && pos.1 < r[1] + r[3]
+        };
+        let block = self.win.block_spans.iter().position(inside);
+        let sig = sig
+            .wrapping_mul(31)
+            .wrapping_add(block.map_or(0, |i| i as u64 + 1) << 32);
         if sig != self.win.hover_sig {
             self.win.hover_sig = sig;
             self.win.hover_repaints += 1;
@@ -17359,10 +17527,12 @@ impl App {
             return;
         }
         if state == ElementState::Released {
-            // a drag selecting in the config.toml pane ends
+            // a drag selecting in the config.toml pane, or over source
+            // lines, ends
             if let Some(e) = self.win.viewer.edit.as_mut() {
                 e.dragging = false;
             }
+            self.win.viewer.line_drag = false;
             // a held Settings › Profiles row: dropped, or clicked
             if self.release_profile_row() {
                 window.request_redraw();
@@ -17637,6 +17807,18 @@ impl App {
                     }
                 }
                 None => self.win.palette.open = false,
+            }
+            window.request_redraw();
+            return;
+        }
+        // find's previous / next / close buttons
+        if self.win.search.open
+            && !self.over_maximized_review()
+            && let Some(i) = self.win.search_nav.iter().position(inside)
+        {
+            match i {
+                0 | 1 => self.step_match(i == 0),
+                _ => self.close_find(),
             }
             window.request_redraw();
             return;
@@ -18208,6 +18390,7 @@ impl App {
             Some(ClickTarget::RemoteRelay) => {
                 if self.win.settings.remote.relay_edit.is_none() {
                     self.win.settings.remote.relay_edit = Some(self.config.remote_relay.clone());
+                    self.win.settings.text_all_selected = false;
                 }
                 self.win.settings.focus = Some(ClickTarget::RemoteRelay);
             }
@@ -18508,6 +18691,7 @@ impl App {
             Some(ClickTarget::SettingsEditToolbar) => self.open_toolbar_editor(),
             Some(ClickTarget::SettingsSegment(id, v)) => {
                 use rift_core::{Bell, CursorStyle, InputPosition, PromptMode};
+                let mut custom_dir = false;
                 let c = &mut self.config;
                 match *id {
                     "cursor_style" => {
@@ -18621,13 +18805,13 @@ impl App {
                     "working_directory" => match v {
                         0 => c.working_directory = "previous".into(),
                         1 => c.working_directory = "home".into(),
-                        // a custom path is typed in config.toml; keep one already set
+                        // Custom: its Folder field shows (home until one is
+                        // typed) and takes the keyboard; a path already set stays
                         _ => {
                             if matches!(c.working_directory.trim(), "" | "previous" | "home") {
-                                self.toast(
-                                    "Set working_directory = \"/path\" in config.toml".into(),
-                                );
+                                c.working_directory = "~".into();
                             }
+                            custom_dir = true;
                         }
                     },
                     "bell" => {
@@ -18702,6 +18886,9 @@ impl App {
                 }
                 self.save_config();
                 self.apply_config();
+                if custom_dir {
+                    self.start_text_edit("working_directory.path");
+                }
             }
             Some(ClickTarget::SettingsCycle(id)) => self.open_select(id),
             Some(ClickTarget::SettingsSlider(id)) => {
@@ -20086,7 +20273,13 @@ impl App {
                     .arg("-c")
                     .arg(&cmd)
                     .status();
-                log::info!("script: sh {cmd:?} -> {status:?}");
+                // a failed step is easy to miss and leaves the run's world
+                // other than the script expects: warn
+                if status.as_ref().is_ok_and(|s| s.success()) {
+                    log::info!("script: sh {cmd:?} -> {status:?}");
+                } else {
+                    log::warn!("script: sh {cmd:?} failed -> {status:?}");
+                }
             }
             Step::Focus(f) => {
                 self.win.focused = f;
@@ -21809,9 +22002,12 @@ impl App {
                 if s.scope.is_some() {
                     chips.push(("Search the whole pane".to_string(), None));
                 }
+                let nav =
+                    ["Previous match", "Next match", "Close find"].map(|l| (l.to_string(), None));
                 chips
                     .into_iter()
                     .zip(&self.win.search_chips)
+                    .chain(nav.into_iter().zip(&self.win.search_nav))
                     .map(|(c, r)| chip(c, r))
                     .collect()
             };
@@ -22061,6 +22257,7 @@ impl App {
                 .map(|(r, hit)| match hit {
                     ViewerHit::Close => control("Close viewer".into(), Role::Button, false, *r),
                     ViewerHit::Menu => control("Viewer menu".into(), Role::Button, false, *r),
+                    ViewerHit::Copy => control("Copy contents".into(), Role::Button, false, *r),
                     ViewerHit::Mode(m) => control(
                         if *m {
                             self.win.viewer.rendered_label()
@@ -23329,13 +23526,14 @@ impl App {
                 );
                 let _ = writeln!(
                     out,
-                    "    editor_selection={:?} carets={:?} subshell={:?} filter={:?} correction={:?} sticky={:?} reverse_screen={} row_kinds={}",
+                    "    editor_selection={:?} carets={:?} subshell={:?} filter={:?} correction={:?} sticky={:?} hovered_block={:?} reverse_screen={} row_kinds={}",
                     p.editor.selected_text(),
                     p.editor.extra,
                     p.subshell.as_ref().map(|o| (o.command.as_str(), o.shown)),
                     p.filter,
                     p.correction,
                     p.sticky_hit.map(|(_, b)| b),
+                    p.hovered_block,
                     p.session.term.lock().reverse_screen(),
                     // the drawn rows: G grid, H header, _ blank pad
                     p.rows
@@ -24524,6 +24722,14 @@ impl App {
             return false;
         };
         let mods = self.win.modifiers;
+        if settings_text::select_all_key(
+            &mut self.win.settings.text_all_selected,
+            draft,
+            event,
+            mods,
+        ) {
+            return true;
+        }
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => self.win.settings.remote.relay_edit = None,
             Key::Named(NamedKey::Enter) => {
@@ -26138,6 +26344,7 @@ impl ApplicationHandler<UserEvent> for App {
         let Some(window) = self.win.window.clone() else {
             return;
         };
+        self.sync_tab_panels();
         if let Some(a11y) = &mut self.win.a11y {
             a11y.process_event(&window, &event);
         }
@@ -26181,6 +26388,11 @@ impl ApplicationHandler<UserEvent> for App {
                 self.win.hint_hold = None;
                 if !f {
                     self.win.pending_sel = None;
+                    // so does a drag selecting in the file viewer
+                    self.win.viewer.line_drag = false;
+                    if let Some(e) = self.win.viewer.edit.as_mut() {
+                        e.dragging = false;
+                    }
                 } else if self.win.settings.open {
                     // back from System Settings: show what was chosen there
                     self.refresh_notify_permission();
@@ -26315,6 +26527,7 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, mut event: UserEvent) {
         self.route_user_event(&mut event);
+        self.sync_tab_panels();
         match event {
             UserEvent::PtyWakeup(pane) => {
                 if let Some((_, seen)) = &mut self.latency_probe {
@@ -26749,6 +26962,9 @@ impl ApplicationHandler<UserEvent> for App {
         let _pass = crate::stall::PassEnd;
         self.open_queued_windows(event_loop);
         self.each_window(|app| app.sync_focus());
+        // a tab that changed in any window (closed, moved in or out) takes
+        // its panels along before the next event reads them
+        self.each_window(|app| app.sync_tab_panels());
         // git and Docker status of the windows in use, on their beat
         self.each_window(|app| {
             if status_watched(app.win.focused, app.phone_connected()) {
@@ -26896,6 +27112,36 @@ fn caret_key(key: &EditorKey, pairs: bool) -> Option<CaretOp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The explorer and review panel are the active tab's (`TabPanels`):
+    /// every way into the app syncs them before reading them, and so does
+    /// every function that makes another tab the active one by switching or
+    /// spawning. A new entry point or tab switcher that skips the sync shows
+    /// one tab's panels over another.
+    #[test]
+    fn every_entry_point_syncs_the_tab_panels() {
+        let src = include_str!("app.rs");
+        let body = |sig: &str| {
+            let at = src.find(sig).unwrap_or_else(|| panic!("{sig} not found"));
+            let rest = &src[at..];
+            // up to the next method at the same indent
+            &rest[..rest[1..].find("\n    fn ").map_or(rest.len(), |e| e + 1)]
+        };
+        for sig in [
+            "    fn window_event(",
+            "    fn user_event(",
+            "    fn about_to_wait(",
+            "    fn redraw(&mut self",
+            "    fn handle_action(",
+            "    fn switch_tab(",
+            "    fn spawn_tab_at(",
+        ] {
+            assert!(
+                body(sig).contains("sync_tab_panels()"),
+                "{sig} does not call sync_tab_panels"
+            );
+        }
+    }
 
     /// A copy the clipboard refused (another process took it meanwhile) is
     /// written again: two refusals still copy, three report the error.

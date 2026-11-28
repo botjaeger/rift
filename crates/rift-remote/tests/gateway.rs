@@ -998,6 +998,30 @@ fn ack(v: &Value) -> (bool, &str) {
     )
 }
 
+/// Send `msgs` in one burst, then read their acks: (ok, error) in sending
+/// order (matched by `id`). A per-second rate test sends this way, so the
+/// window measures the gateway, not one round trip per message on a loaded
+/// test machine.
+fn burst(ch: &mut Ch, msgs: Vec<Value>) -> Vec<(bool, String)> {
+    let ids: Vec<String> = msgs
+        .iter()
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect();
+    for m in msgs {
+        put(ch, m);
+    }
+    let mut by_id = std::collections::HashMap::new();
+    for _ in 0..ids.len() {
+        let v = recv_t(ch, "ack");
+        let (ok, error) = ack(&v);
+        by_id.insert(
+            v["id"].as_str().unwrap().to_string(),
+            (ok, error.to_string()),
+        );
+    }
+    ids.iter().map(|id| by_id.remove(id).unwrap()).collect()
+}
+
 // --- handshake, pairing, authentication -----------------------------------
 
 #[test]
@@ -2009,17 +2033,14 @@ fn run_and_keys_are_rate_limited_per_connection() {
     assert_eq!(got[..4], [(true, ""); 4]);
     assert_eq!(got[4], (false, "rate"));
     // keys: 20 messages per second, counted separately from run
-    let mut acks = Vec::new();
-    for i in 0..21 {
-        put(
-            &mut ch,
-            json!({"t":"keys","id":format!("k{i}"),"pane":12,"keys":["up"]}),
-        );
-        acks.push(recv_t(&mut ch, "ack"));
-    }
-    let got: Vec<(bool, &str)> = acks.iter().map(ack).collect();
-    assert_eq!(got[..20], [(true, ""); 20]);
-    assert_eq!(got[20], (false, "rate"));
+    let got = burst(
+        &mut ch,
+        (0..21)
+            .map(|i| json!({"t":"keys","id":format!("k{i}"),"pane":12,"keys":["up"]}))
+            .collect(),
+    );
+    assert_eq!(got[..20], vec![(true, String::new()); 20]);
+    assert_eq!(got[20], (false, "rate".to_string()));
     // per connection: another connection of the same device is not limited
     let mut second = env.login(&key);
     put(
@@ -2831,23 +2852,32 @@ fn ntfy_urls_are_validated_and_cleared() {
 
 #[test]
 fn ntfy_alerts_are_rate_limited_per_device() {
-    let ntfy = PushSink::start(|_| "{}".to_string());
+    // a slow ntfy server: each post is still under way when the next alert comes
+    let ntfy = PushSink::start(|_| {
+        std::thread::sleep(Duration::from_millis(150));
+        "{}".to_string()
+    });
     let to = ntfy.url.clone();
     let env = start(move |c| c.ntfy_redirect = to_sink(&to));
     register_then_close(
         &env,
         json!({"t":"push","token":null,"ntfy":NTFY,"long_ms":1,"show_command":false,"failures_only":false}),
     );
+    // 13 commands finishing close together: each alert arrives while the
+    // one before is still being posted, so they wait behind it (never
+    // lost to it), and the 13th is over the rate
     for id in 3..3 + 13 {
         env.fake.edit(12, |b| b.push(finished(id, "true", 0, 5)));
-        let want = (id as usize - 2).min(12);
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while ntfy.count() < want {
-            assert!(Instant::now() < deadline, "alert {want} did not come");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // let that post's curl end: one post per device is under way at a time
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while ntfy.count() < 12 {
+        assert!(
+            Instant::now() < deadline,
+            "{} of 12 alerts came",
+            ntfy.count()
+        );
+        std::thread::sleep(Duration::from_millis(20));
     }
     std::thread::sleep(Duration::from_millis(800));
     assert_eq!(ntfy.count(), 12, "at most 12 a minute");
@@ -3423,18 +3453,21 @@ fn a_view_device_may_not_paste() {
 fn text_counts_against_the_keys_rate() {
     let env = start(|_| {});
     let (_k, mut ch, _) = env.pair(Permission::Operate);
-    let mut got = Vec::new();
-    for i in 0..21 {
-        let msg = if i % 2 == 0 {
-            json!({"t":"keys","id":format!("{i}"),"pane":12,"keys":["up"]})
-        } else {
-            json!({"t":"text","id":format!("{i}"),"pane":12,"text":"j"})
-        };
-        put(&mut ch, msg);
-        got.push(ack(&recv_t(&mut ch, "ack")).1.to_string());
-    }
-    assert_eq!(got[..20], vec![String::new(); 20]);
-    assert_eq!(got[20], "rate");
+    let got = burst(
+        &mut ch,
+        (0..21)
+            .map(|i| {
+                if i % 2 == 0 {
+                    json!({"t":"keys","id":format!("{i}"),"pane":12,"keys":["up"]})
+                } else {
+                    json!({"t":"text","id":format!("{i}"),"pane":12,"text":"j"})
+                }
+            })
+            .collect(),
+    );
+    let errors: Vec<&str> = got.iter().map(|(_, e)| e.as_str()).collect();
+    assert_eq!(errors[..20], [""; 20]);
+    assert_eq!(errors[20], "rate");
 }
 
 // --- Phase 3: screen ------------------------------------------------------------
@@ -4691,14 +4724,15 @@ fn view_devices_scroll_a_view_but_never_send_the_wheel_to_a_program() {
 fn scroll_has_its_own_rate_apart_from_keys() {
     let env = start(|_| {});
     let (_k, mut ch, _) = env.pair(Permission::Operate);
-    let mut got = Vec::new();
-    for i in 0..=rift_remote::SCROLL_RATE {
-        put(
-            &mut ch,
-            json!({"t":"scroll","id":format!("s{i}"),"pane":12,"lines":1}),
-        );
-        got.push(ack(&recv_t(&mut ch, "ack")).1.to_string());
-    }
+    let got: Vec<String> = burst(
+        &mut ch,
+        (0..=rift_remote::SCROLL_RATE)
+            .map(|i| json!({"t":"scroll","id":format!("s{i}"),"pane":12,"lines":1}))
+            .collect(),
+    )
+    .into_iter()
+    .map(|(_, e)| e)
+    .collect();
     assert_eq!(got[..rift_remote::SCROLL_RATE], vec![String::new(); 40]);
     assert_eq!(got[rift_remote::SCROLL_RATE], "rate");
     // keys still go: scrolling never spends typing's budget

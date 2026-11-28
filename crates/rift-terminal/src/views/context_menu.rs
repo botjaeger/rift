@@ -96,6 +96,7 @@ pub enum MenuAction {
     // file viewer ⋮
     ViewerInsertPath,
     ViewerCopyPath,
+    ViewerCopyContents,
     ViewerFind,
     ViewerRendered(bool),
     ViewerClose,
@@ -260,6 +261,7 @@ fn icon(action: MenuAction) -> Option<Icon> {
         | CopyCwd
         | Copy
         | ViewerCopyPath
+        | ViewerCopyContents
         | LinkCopy
         | CopyHtml
         | CopyMarkdown
@@ -273,7 +275,7 @@ fn icon(action: MenuAction) -> Option<Icon> {
         CustomTabColor(_) => Icon::Themes,
         ToggleStickyHeader => Icon::ChevronUp,
         SaveOutput | ExportBuffer => Icon::File,
-        ComparePrevious | CompareSelected => Icon::Refresh,
+        ComparePrevious | CompareSelected => Icon::Compare,
         ReinputCommands => Icon::Terminal,
         ClearFilter => Icon::Close,
         CopyBranch => Icon::Branch,

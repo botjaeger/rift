@@ -705,8 +705,10 @@ Rift app, so it works in builds without an Apple Developer Program account.
 - An ntfy alert is a POST to the device's topic URL (with `curl`, https
   only, 5 s to connect and 15 s in all, the reply not read or logged), on a
   thread per device: a slow or dead ntfy server holds up no other device
-  and no Expo post. While a device's post is under way its next alerts are
-  dropped (logged), so one dead server costs at most one thread. The body is the
+  and no Expo post. While a device's post is under way its next alerts wait
+  behind it, at most 12 (the per-minute rate; more are dropped and
+  logged), and the same thread posts them next, so one dead server costs at
+  most one thread and a few queued alerts. The body is the
   Expo subtitle (`Finished in 113ms · <host>`); at most 4096 bytes (ntfy turns longer ones into attachments).
   Headers: `Title` the same words as the Expo title (as an RFC 2047
   `=?UTF-8?B?…?=` word when it is not printable ASCII, e.g. a host named

@@ -53,6 +53,8 @@ pub enum Icon {
     Play,
     /// ✎ (a preview that opens its editor).
     Pencil,
+    /// ⇄ (compare two outputs).
+    Compare,
 }
 
 /// Draws `icon` centred on `c` at `size` px (the 16-unit box scaled).
@@ -311,6 +313,13 @@ pub fn draw(layer: &mut Layer, icon: Icon, c: [f32; 2], size: f32, color: Color)
                 ],
             );
             poly(layer, &[(9.5, 4.0), (12.0, 6.5)]);
+        }
+        Icon::Compare => {
+            // → over ←
+            poly(layer, &[(2.5, 5.0), (13.5, 5.0)]);
+            poly(layer, &[(10.5, 2.0), (13.5, 5.0), (10.5, 8.0)]);
+            poly(layer, &[(13.5, 11.0), (2.5, 11.0)]);
+            poly(layer, &[(5.5, 8.0), (2.5, 11.0), (5.5, 14.0)]);
         }
         Icon::Lock => {
             rect(layer, 3.0, 7.0, 10.0, 7.0, 1.5);

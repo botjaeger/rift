@@ -900,8 +900,8 @@ edge_steps = [
     "key cmd+up",
     "key ctrl+m",
     "wait 200",
-    *["key down"] * 9,
-    "key enter",
+    # by name: a row count breaks whenever the menu gains a row
+    "a11y click Collapse",
     "wait 300",
     # a selected block scopes find to it: clear the selection so the search
     # covers the pane, as this check intends
@@ -1857,7 +1857,7 @@ run_prompt("elapsed", [f"dump {pc}/elapsed-before.txt", "type ls /nonexistent-di
 assert 'prompt_chips_shown=["Cwd:' in (pc / "elapsed-before.txt").read_text()
 assert '"Elapsed:' not in (pc / "elapsed-before.txt").read_text()
 after = (pc / "elapsed-after.txt").read_text()
-assert '"Elapsed:0m"]' in after, after
+assert '"Elapsed:<1m"]' in after, after
 line_h, shown = grid_rows(after)
 start = int(re.search(r'cmd="ls /nonexistent-dir".*?output_start=Some\((\d+)\)', after)[1])
 out_at = f"300 {next(y for a, y in shown if a == start) + line_h / 2:.0f}"
@@ -2875,8 +2875,8 @@ gone, kept, zeroed = run_counted("reset2", [
 ], 7200)
 assert elapsed_of(gone)[2] == "None", gone
 assert elapsed_of(kept)[2] != "None", kept
-assert elapsed_of(zeroed)[0] == "Some(0)" and '"Elapsed:0m"' in zeroed, zeroed
-assert 'elapsed_tip=Some("Counted 0m · paused")' in zeroed, zeroed
+assert elapsed_of(zeroed)[0] == "Some(0)" and '"Elapsed:<1m"' in zeroed, zeroed
+assert 'elapsed_tip=Some("Counted <1m · paused")' in zeroed, zeroed
 # panes that run at the same time count once (6 s + 6 s, 2.5 s apart: about 8
 # s, never 12), the palette action zeroes the tab, and the session file takes
 # the total when the command ends (a crash must not lose it)
@@ -3259,6 +3259,75 @@ x, y, w, h = map(int, re.search(r'"https://e\.io@(\d+),(\d+),(\d+),(\d+)"',
                                 (fp / "alt-at.txt").read_text()).groups())
 fp_log = run_fp("alt", [f"click {int(x + 30 * cell_w)} {y + h // 2}", "wait 200"])
 assert fp_log.count(f"headless: not opening {fp_whole}\n") == 1, fp_log[-3000:]
+
+# the file viewer copies its own text, never the terminal's under it: ⌘C
+# with no selection copies the whole file (tabs kept), ⇧↓ then ⌘C the
+# selected lines, ⌘A every line, and the header's copy button the file
+import urllib.parse
+vcp = scratch / "viewer-copy"
+for sub in ("cfg/rift", "data", "work"):
+    (vcp / sub).mkdir(parents=True, exist_ok=True)
+(vcp / "cfg/rift/config.toml").write_text(
+    'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n'
+    'sync_os_theme = false\n' + f'working_directory = {json.dumps(str(vcp / "work"))}\n')
+(vcp / "work/sample.txt").write_text("alpha\n\tbeta tab\ngamma\n")
+(vcp / "t.rift").write_text("\n".join([
+    "wait_prompt", "type echo TERMINALTEXT\\n", "wait 500",
+    "link rift://action/open_file?path=" + urllib.parse.quote(str(vcp / "work/sample.txt")),
+    "wait 800", "key cmd+c", "wait 100", f"dump {vcp}/whole.txt",
+    "key shift+down", "key cmd+c", "wait 100", f"dump {vcp}/two.txt",
+    "key cmd+a", "key cmd+c", "wait 100", f"dump {vcp}/all.txt",
+    "click_on Copy contents", "wait 100", f"dump {vcp}/button.txt",
+    # the explorer focused: ⌘C copies its row's path, not the terminal's text
+    "key escape", "key escape", "key shift+cmd+e", "wait 600", "key down", "key cmd+c",
+    "wait 100", f"dump {vcp}/explorer.txt", "quit"]) + "\n")
+with (vcp / "log.txt").open("w") as log:
+    rc = subprocess.run([str(binary), "--script", str(vcp / "t.rift"), "--headless"],
+                        env=dict(env, XDG_CONFIG_HOME=str(vcp / "cfg"),
+                                 XDG_DATA_HOME=str(vcp / "data"),
+                                 BASH_SILENCE_DEPRECATION_WARNING="1"),
+                        stdout=log, stderr=log, timeout=60).returncode
+assert rc == 0, died("viewer copy run failed", vcp / "log.txt")
+def vcp_clip(name):
+    return re.search(r"^clipboard=(.*)$", (vcp / f"{name}.txt").read_text(), re.M)[1]
+assert vcp_clip("whole") == r'"alpha\n\tbeta tab\ngamma\n"', vcp_clip("whole")
+assert '"Copied file contents"' in (vcp / "whole.txt").read_text()
+assert vcp_clip("two") == r'"alpha\n\tbeta tab"', vcp_clip("two")
+assert vcp_clip("all") == r'"alpha\n\tbeta tab\ngamma"', vcp_clip("all")
+assert '"Copied 3 lines"' in (vcp / "all.txt").read_text()
+assert vcp_clip("button") == r'"alpha\n\tbeta tab\ngamma\n"', vcp_clip("button")
+assert vcp_clip("explorer").endswith('/work/sample.txt"'), vcp_clip("explorer")
+
+# the explorer and the review panel belong to a tab: a new tab opens without
+# them (also when a toggle follows ⌘T before any frame), and switching back
+# shows each tab's own
+tpn = scratch / "tab-panels"
+for sub in ("cfg/rift", "data", "work"):
+    (tpn / sub).mkdir(parents=True, exist_ok=True)
+(tpn / "cfg/rift/config.toml").write_text(
+    'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n'
+    'sync_os_theme = false\n' + f'working_directory = {json.dumps(str(tpn / "work"))}\n')
+(tpn / "t.rift").write_text("\n".join([
+    "wait_prompt", "key shift+cmd+e", "key shift+cmd+g", "wait 300", f"dump {tpn}/a.txt",
+    "key cmd+t", "wait_prompt", "wait 200", f"dump {tpn}/b.txt",
+    "key shift+cmd+e", "wait 200", "key cmd+1", "wait 300", f"dump {tpn}/c.txt",
+    "key cmd+2", "wait 300", f"dump {tpn}/d.txt",
+    "key cmd+t", "key shift+cmd+g", "wait_prompt", "wait 200", f"dump {tpn}/e.txt",
+    "key cmd+2", "wait 300", f"dump {tpn}/f.txt", "quit"]) + "\n")
+with (tpn / "log.txt").open("w") as log:
+    rc = subprocess.run([str(binary), "--script", str(tpn / "t.rift"), "--headless"],
+                        env=dict(env, XDG_CONFIG_HOME=str(tpn / "cfg"),
+                                 XDG_DATA_HOME=str(tpn / "data"),
+                                 BASH_SILENCE_DEPRECATION_WARNING="1"),
+                        stdout=log, stderr=log, timeout=60).returncode
+assert rc == 0, died("tab panels run failed", tpn / "log.txt")
+def tpn_panels(name):
+    t = (tpn / f"{name}.txt").read_text()
+    return (re.search(r"^explorer=(\w+)", t, re.M)[1], re.search(r"^review=(\w+)", t, re.M)[1])
+for name, want in (("a", ("true", "true")), ("b", ("false", "false")),
+                   ("c", ("true", "true")), ("d", ("true", "false")),
+                   ("e", ("false", "true")), ("f", ("true", "false"))):
+    assert tpn_panels(name) == want, (name, tpn_panels(name))
 
 # a link on the alternate screen of a program that tracks the mouse (Claude
 # Code, Codex) is a link too: the hand, the tooltip after the rest time, and
@@ -4337,11 +4406,19 @@ assert 'correction=Some("git status")' in corr["git"], corr["git"][:2000]
 
 # an agent idle at its own prompt (Claude Code's "✳" title) does not spin;
 # one working (a spinner frame in its title) does
+# Every run writes agent-bin/ready once its title or mode is out (a command
+# line gets it before its `sleep 3`, the fake agents write it themselves):
+# the dump waits for that, not a fixed time (a loaded machine started the
+# program after 800 ms). A run that never writes it fails here, not later.
 def agent_run(name, title_octal, command=None):
+    ready = sw / "agent-bin" / "ready"
+    ready.parent.mkdir(exist_ok=True)
+    ready.unlink(missing_ok=True)
     typed = command or f"printf '\\\\033]0;{title_octal} Claude Code\\\\007'; sleep 3"
+    typed = typed.replace("sleep 3", f"touch {ready}; sleep 3", 1)
     (sw / f"{name}.rift").write_text("\n".join([
         "resize 1000 500", "wait_prompt",
-        f"type {typed}\\n", "wait 800",
+        f"type {typed}\\n", f"wait_file {ready} 15000", "wait 400",
         f"dump {sw}/{name}.txt", "quit"]) + "\n")
     with (sw / f"{name}.log").open("w") as log:
         rc = subprocess.run([str(binary), "--script", str(sw / f"{name}.rift"), "--headless"],
@@ -4350,6 +4427,7 @@ def agent_run(name, title_octal, command=None):
                                      BASH_SILENCE_DEPRECATION_WARNING="1"),
                             stdout=log, stderr=log, timeout=60).returncode
     assert rc == 0, died(f"agent {name} run failed", sw / f"{name}.log")
+    assert ready.exists(), f"agent {name}: the run never wrote {ready}"
     return (sw / f"{name}.txt").read_text()
 
 idle = agent_run("agent-idle", "\\\\342\\\\234\\\\263")
@@ -4360,7 +4438,7 @@ assert 'title="⠐ Claude Code"' in busy and "running=true" in busy, busy[:2000]
 # a braille spinner frame while working
 (sw / "agent-bin").mkdir(exist_ok=True)
 fake_codex = sw / "agent-bin" / "codex"
-fake_codex.write_text("#!/bin/sh\nprintf \"\\033]0;$1\\007\"\nsleep 3\n")
+fake_codex.write_text("#!/bin/sh\nprintf \"\\033]0;$1\\007\"\ntouch \"$(dirname \"$0\")/ready\"\nsleep 3\n")
 fake_codex.chmod(0o755)
 codex_idle = agent_run("codex-idle", "", f"{fake_codex} shift")
 assert 'title="shift"' in codex_idle and "running=false" in codex_idle, codex_idle[:2000]
@@ -4373,7 +4451,7 @@ assert "agent=Codex agent_state=working" in codex_busy, codex_busy[:2000]
 # works) and a full-screen program spin only on a working signal (a working
 # title or OSC 9;4 progress); a plain command spins
 fake_opencode = sw / "agent-bin" / "opencode"
-fake_opencode.write_text("#!/bin/sh\nprintf \"\\033]0;OC | Project\\007\"\nsleep 3\n")
+fake_opencode.write_text("#!/bin/sh\nprintf \"\\033]0;OC | Project\\007\"\ntouch \"$(dirname \"$0\")/ready\"\nsleep 3\n")
 fake_opencode.chmod(0o755)
 oc_idle = agent_run("opencode-idle", "", str(fake_opencode))
 assert ("running=false" in oc_idle and "agent=OpenCode agent_state=done" in oc_idle), oc_idle[:2000]
@@ -4401,16 +4479,22 @@ for sub in ("cfg/rift", "data", "bin", "work"):
 fake_claude = at / "bin" / "claude"
 fake_claude.write_text(
     # Claude Code's working title (◐): an agent works only while it says so
-    "#!/bin/sh\nprintf '\\033]0;\\342\\227\\220 work\\007'\necho working\nsleep 2\n"
+    # (each state also leaves a marker the script waits for: a fixed wait
+    # after typing missed the title on a loaded machine)
+    "#!/bin/sh\nprintf '\\033]0;\\342\\227\\220 work\\007'\necho working\n"
+    "touch \"$(dirname \"$0\")/working\"\nsleep 2\n"
     "printf '\\033]777;notify;Claude Code;Claude needs your permission to use Bash\\007'\n"
-    "sleep \"$2\"\nexit \"$1\"\n")
+    "touch \"$(dirname \"$0\")/waiting\"\nsleep \"$2\"\nexit \"$1\"\n")
 fake_claude.chmod(0o755)
+for marker in ("working", "waiting"):
+    (at / "bin" / marker).unlink(missing_ok=True)
 wt = at / "work" / "repo.worktrees"
 (at / "t.rift").write_text("\n".join([
     "resize 1100 560", "focus on", "wait_prompt",
-    "type claude 0 3\\n", "wait 1000", f"dump {at}/working.txt",
-    "wait 2200", f"dump {at}/waiting.txt",
-    "key cmd+t", "wait_prompt", "type sleep 6\\n", "wait 3000", f"dump {at}/done.txt",
+    "type claude 0 3\\n", f"wait_file {at}/bin/working 15000", "wait 300",
+    f"dump {at}/working.txt",
+    f"wait_file {at}/bin/waiting 15000", "wait 300", f"dump {at}/waiting.txt",
+    "key cmd+t", "wait_prompt", "type sleep 6\\n", "wait 3600", f"dump {at}/done.txt",
     "key cmd+1", "wait 400", f"dump {at}/seen.txt",
     "type mkdir repo && cd repo && git init -q -b main && "
     "git -c user.name=t -c user.email=t@x commit -q --allow-empty -m init && "
@@ -9542,6 +9626,20 @@ quiet = ts_run("quiet", "dot", [
     "key cmd+t", "key cmd+t", "key cmd+t", "wait 4000", "dump {d}/a.txt"])
 quiet_states = re.findall(r'status=(\S+)', re.search(r"^strip .*$", quiet("a"), re.M)[0])
 assert quiet_states == ["activity/own", "-", "-", "-"], quiet_states
+# one folder in two tabs: the second is numbered (`src · 2`), the detailed
+# style's second line still says where the folder lives; a renamed third
+# tab on it keeps its name
+same = ts_run("same-folder", "detailed", [
+    "type cd {d}/w/a/src\\n", "wait 300", "key cmd+t", "wait_prompt",
+    "type cd {d}/w/a/src\\n", "wait 300", "key cmd+t", "wait_prompt",
+    "type cd {d}/w/a/src\\n", "wait 300", "key ctrl+alt+r", "type src\\n",
+    "wait 600", "dump {d}/a.txt"])
+same_strip = re.search(r"^strip .* tabs=(\[.*\])$", same("a"), re.M)[1]
+same_tabs = [re.match(r'"(.*?)" status=\S+ hint=\S+ idle_line="(.*?)"', t).groups()
+             for t in json.loads(same_strip)]
+assert [t[0] for t in same_tabs] == ["src", "src · 2", "src"], same_tabs
+assert same_tabs[0][1] == same_tabs[1][1] and same_tabs[1][1].endswith("/w/a"), same_tabs
+assert 'Tab "src · 2' in same("a"), same("a")[-2000:]
 
 # remote-page: off, Settings › Remote access is one card (the switch) and
 # the paired phones with Revoke only: no connection tiles, pairing, check
@@ -10037,6 +10135,52 @@ ux_run("quit", ["type sleep 100\\n", "wait 700", "key cmd+w", "wait 400", f"dump
 q = (ux / "q.txt").read_text()
 assert 'AlertDialog "Close the last tab and quit?"' in q, q[-3000:]
 
+# block hover: a block's header shows its copy and menu buttons while the
+# pointer is anywhere on the block, its output rows included, not only on
+# the header row; crossing into another block repaints at once.
+bh = scratch / "block-hover"
+(bh / "cfg/rift").mkdir(parents=True, exist_ok=True)
+(bh / "data").mkdir(exist_ok=True)
+(bh / "cfg/rift/config.toml").write_text(f'shell = "/bin/bash"\nrestore_session = false\n'
+                                          f'working_directory = {json.dumps(str(bh))}\n')
+ys = list(range(40, 480, 8))
+bh_steps = ["wait_prompt", "resize 900 500", "type seq 1 6\\n", "wait 600", "type seq 10 13\\n", "wait 600"]
+for y in ys:
+    bh_steps += [f"move 300 {y}", "wait 40", f"dump {bh}/y{y}.txt"]
+(bh / "t.rift").write_text("\n".join(bh_steps + ["quit"]) + "\n")
+with (bh / "app.log").open("w") as log:
+    rc = subprocess.run([str(binary), "--script", str(bh / "t.rift"), "--headless"],
+                        env=dict(env, XDG_CONFIG_HOME=str(bh / "cfg"), XDG_DATA_HOME=str(bh / "data")),
+                        stdout=log, stderr=log, timeout=120).returncode
+assert rc == 0, died("block hover run failed", bh / "app.log")
+over = {}
+for y in ys:
+    t = (bh / f"y{y}.txt").read_text()
+    hovered = re.search(r"hovered_block=(\S+) reverse_screen", t)[1]
+    over.setdefault(hovered, []).append((y, int(re.search(r"hover_repaints=(\d+)", t)[1])))
+blocks = sorted((k for k in over if k != "None"), key=lambda k: over[k][0][0])
+assert len(blocks) >= 2, over
+# seq 1 6 is 7 rows, seq 10 13 is 5: far more than one 8px step each
+first, second = over[blocks[-2]], over[blocks[-1]]
+assert len(first) >= 8 and len(second) >= 5, over
+# inside one block the pointer moves without a repaint
+assert first[-1][1] == first[2][1], over
+# one jump from the first block's output to the second's (no header row in
+# between, so no button rect changes) still repaints
+a, b = first[len(first) // 2][0], second[len(second) // 2 + 1][0]
+(bh / "jump.rift").write_text("\n".join(bh_steps[:6] + [
+    f"move 300 {a}", "wait 100", f"dump {bh}/j0.txt",
+    f"move 300 {b}", "wait 100", f"dump {bh}/j1.txt", "quit"]) + "\n")
+with (bh / "jump.log").open("w") as log:
+    rc = subprocess.run([str(binary), "--script", str(bh / "jump.rift"), "--headless"],
+                        env=dict(env, XDG_CONFIG_HOME=str(bh / "cfg"), XDG_DATA_HOME=str(bh / "data")),
+                        stdout=log, stderr=log, timeout=120).returncode
+assert rc == 0, died("block hover jump run failed", bh / "jump.log")
+j0, j1 = ((bh / f"j{i}.txt").read_text() for i in (0, 1))
+reps = [int(re.search(r"hover_repaints=(\d+)", t)[1]) for t in (j0, j1)]
+assert reps[1] == reps[0] + 1, (a, b, reps)
+assert re.search(r"hovered_block=(\S+) reverse", j1)[1] == blocks[-1], (a, b, j1[-1500:])
+
 # typed-ahead: what is typed while the shell still starts waits in the
 # command line for its first prompt (even a shell that drops typed-ahead
 # input, as a fast-prompt zshrc does, loses nothing), and a command entered
@@ -10062,6 +10206,50 @@ if shutil.which("zsh"):
     assert re.search(r'block 0 state=done .*cmd="cd [^"]*target"', t), t[-2000:]
 else:
     print("typed-ahead: skipped (no zsh)", flush=True)
+
+# UX review 2026-11-28: find's ↑ ↓ × buttons; the palette's Command history
+# row shows its fixed key; every copy in one group of the block menu; Settings
+# › New tabs start in › Custom shows a Folder field (refused when missing,
+# saved when a folder, empty = Previous); ⌘A in a Settings text field selects
+# the draft instead of leaving Settings
+ux = scratch / "ux-review-1128"
+(ux / "start").mkdir(parents=True)
+UX_FIND, UX_PALETTE = ("cmd+f", "cmd+p") if MAC else ("ctrl+shift+f", "ctrl+shift+p")
+run_own("ux-review-1128", "", [
+    "type seq 1 30\\n", "wait 500", f"key {UX_FIND}", "type 2", "wait 300", f"dump {ux}/find.txt",
+    "a11y click Previous match", "wait 200", f"dump {ux}/prev.txt",
+    "a11y click Next match", "wait 200", f"dump {ux}/next.txt",
+    "a11y click Close find", "wait 200", f"dump {ux}/closed.txt",
+    f"key {UX_PALETTE}", "wait 300", f"dump {ux}/palette.txt", "key escape",
+    "key ctrl+m", "wait 300", f"dump {ux}/menu.txt", "key escape",
+    f"key {P}+,", "wait 500", "click_on New tabs start in: Custom", "wait 300",
+    f"dump {ux}/custom.txt", f"sh cp {ux}/cfg/rift/config.toml {ux}/custom.toml",
+    f"key {P}+a", f"type {ux}/missing", "key enter", "wait 300", f"dump {ux}/missing.txt",
+    f"key {P}+a", f"type {ux}/start", "key enter", "wait 300",
+    f"sh cp {ux}/cfg/rift/config.toml {ux}/start.toml",
+    f"click_on Folder: {ux}/start", "wait 200", f"key {P}+a", "key backspace", "key enter",
+    "wait 300", f"sh cp {ux}/cfg/rift/config.toml {ux}/previous.toml",
+    "click_on Shell path: /bin/bash", "type abc", f"key {P}+a", "wait 100",
+    f"dump {ux}/select-all.txt", "type /bin/sh", f"dump {ux}/replaced.txt", "key escape"])
+uxrd = lambda name: (ux / f"{name}.txt").read_text()
+find_at = lambda name: re.search(r"search=(\w+) query=\"[^\"]*\" matches=\d+ total=\d+ current=(\d+)", uxrd(name)).groups()
+# find starts on the newest match; ↑ steps back one, ↓ forward again
+first = int(find_at("find")[1])
+assert find_at("find")[0] == "true" and first > 0, find_at("find")
+assert find_at("prev") == ("true", str(first - 1)), (first, find_at("prev"))
+assert find_at("next") == ("true", str(first)), (first, find_at("next"))
+assert find_at("closed")[0] == "false", find_at("closed")
+assert re.search(r'"Command history, [^"]+"', uxrd("palette")), uxrd("palette")[:3000]
+assert 'menu_items=["Copy command", "Copy output", "Copy both", "Copy as HTML", "Copy as Markdown", ' \
+    '"Copy working directory", "Copy git branch", "Re-run command"' in uxrd("menu"), uxrd("menu")[:3000]
+assert 'text_edit=Some(("working_directory.path", "~")' in uxrd("custom"), uxrd("custom")[:3000]
+assert 'working_directory = "~"' in (ux / "custom.toml").read_text()
+assert "is not a folder" in uxrd("missing") and "settings=true" in uxrd("missing"), uxrd("missing")[:3000]
+assert f'working_directory = "{ux}/start"' in (ux / "start.toml").read_text(), (ux / "start.toml").read_text()
+assert 'working_directory = "previous"' in (ux / "previous.toml").read_text()
+assert "settings=true" in uxrd("select-all") and 'text_edit=Some(("shell", "/bin/bashabc")' in uxrd("select-all"), \
+    uxrd("select-all")[:3000]
+assert 'text_edit=Some(("shell", "/bin/sh")' in uxrd("replaced"), uxrd("replaced")[:3000]
 
 # settings-collections: the four structured editors save real TOML, validate
 # on their UI, and feed actual action, masking and tab-color consumers.

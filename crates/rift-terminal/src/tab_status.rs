@@ -158,12 +158,15 @@ pub struct TitleInput<'a> {
 }
 
 /// The tabs' shown titles: a given name as is; a folder name that two
-/// folder-titled tabs share shows `parent/name` on both.
+/// folder-titled tabs share shows `parent/name` on both; tabs that are not
+/// renamed and still read the same (one folder twice) number the second
+/// and later ones (`src`, `src · 2`).
 pub fn titles(tabs: &[TitleInput]) -> Vec<String> {
     fn folder_of<'a>(t: &TitleInput<'a>) -> Option<&'a str> {
         t.custom.is_none().then_some(t.cwd).flatten()
     }
-    tabs.iter()
+    let mut out: Vec<String> = tabs
+        .iter()
         .map(|t| {
             if let Some(name) = t.custom {
                 return name.to_string();
@@ -184,13 +187,34 @@ pub fn titles(tabs: &[TitleInput]) -> Vec<String> {
                 name.to_string()
             }
         })
-        .collect()
+        .collect();
+    let base = out.clone();
+    for i in 0..out.len() {
+        if tabs[i].custom.is_some() {
+            continue;
+        }
+        let n = (0..i)
+            .filter(|&j| tabs[j].custom.is_none() && base[j] == base[i])
+            .count();
+        if n > 0 {
+            out[i] = format!("{}{NUMBER_MARK}{}", out[i], n + 1);
+        }
+    }
+    out
 }
+
+/// Joins a repeated title and its number (`src · 2`).
+const NUMBER_MARK: &str = " \u{b7} ";
 
 /// The part of `cwd` the shown `title` leaves out (`~/zzz` under `rift`):
 /// the detailed style's idle second line. Empty for home itself.
 pub fn rest_of_path(cwd: &str, title: &str) -> String {
     let cwd = cwd.trim_end_matches('/');
+    // a numbered repeat (`src · 2`) sits under its folder's name
+    let title = match title.rsplit_once(NUMBER_MARK) {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => title,
+    };
     match cwd.strip_suffix(title) {
         Some(rest) if cwd != title => rest.trim_end_matches('/').to_string(),
         _ => String::new(),
@@ -449,10 +473,19 @@ mod tests {
             ]),
             ["rift/src", "flow/src", "flow"]
         );
-        // two tabs on the same folder: no parent needed, it is one folder
+        // one folder in several tabs: the second and later are numbered
         assert_eq!(
-            titles(&[t(None, Some("~/a/src")), t(None, Some("~/a/src"))]),
-            ["src", "src"]
+            titles(&[
+                t(None, Some("~/a/src")),
+                t(None, Some("~/a/src")),
+                t(Some("src"), Some("~/a/src")),
+                t(None, Some("~/a/src")),
+            ]),
+            ["src", "src \u{b7} 2", "src", "src \u{b7} 3"]
+        );
+        assert_eq!(
+            titles(&[t(None, None), t(None, None)]),
+            ["shell", "shell \u{b7} 2"]
         );
         // a renamed tab does not make its folder ambiguous
         assert_eq!(
@@ -473,6 +506,7 @@ mod tests {
         assert_eq!(rest_of_path("~/zzz/rift", "rift"), "~/zzz");
         assert_eq!(rest_of_path("~/zzz/rift/src", "rift/src"), "~/zzz");
         assert_eq!(rest_of_path("~", "~"), "");
+        assert_eq!(rest_of_path("~/zzz/rift", "rift \u{b7} 2"), "~/zzz");
         assert_eq!(rest_of_path("/tmp", "tmp"), "");
         // a renamed tab: its title is no part of the path
         assert_eq!(rest_of_path("~/zzz/rift", "build"), "");

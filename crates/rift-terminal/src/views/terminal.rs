@@ -142,6 +142,12 @@ pub struct RenderOutput {
     /// this frame took: the app must not lock them again while the reader
     /// thread is busy).
     pub sticky_open: bool,
+    /// The block under the pointer (any of its rows: header or output),
+    /// whose header shows its copy and menu buttons.
+    pub hovered_block: Option<BlockId>,
+    /// Each visible block's rows as one rect: the pointer crossing from one
+    /// to another repaints, so the hovered header follows it.
+    pub block_spans: Vec<[f32; 4]>,
     /// The jump-to-bottom button (`jump_to_bottom_button`): its rect and
     /// the block under the pointer that runs past the bottom of the pane.
     pub jump_bottom: Option<([f32; 4], BlockId)>,
@@ -3208,6 +3214,28 @@ pub fn render(
             grid.line_h + 0.5
         }
     };
+    // the block under the pointer, on any of its rows: its header shows
+    // its buttons, not only while the pointer is on the header itself
+    let pointed = grid
+        .mouse
+        .filter(|&(mx, my)| mx >= grid.x && mx < grid.right && my >= grid.y)
+        .and_then(|(_, my)| visible.get(((my - grid.y) / grid.line_h) as usize))
+        .and_then(owner);
+    out.hovered_block = pointed;
+    let mut last: Option<BlockId> = None;
+    for (r, dl) in visible.iter().enumerate() {
+        let id = owner(dl);
+        if let Some(id) = id {
+            let y = grid.y + r as f32 * grid.line_h;
+            match out.block_spans.last_mut() {
+                Some(span) if last == Some(id) => span[3] = y + grid.line_h - span[1],
+                _ => out
+                    .block_spans
+                    .push([grid.x, y, grid.right - grid.x, grid.line_h]),
+            }
+        }
+        last = id;
+    }
     for (r, dl) in visible.iter().enumerate() {
         let y = grid.y + r as f32 * grid.line_h;
         match dl {
@@ -3367,7 +3395,18 @@ pub fn render(
                 let bh = border_h(r);
                 let context = shows_context(&blocks, *bi);
                 render_header(
-                    layer, engine, theme, grid, block, y, bh, sel, note, context, &mut out,
+                    layer,
+                    engine,
+                    theme,
+                    grid,
+                    block,
+                    y,
+                    bh,
+                    sel,
+                    pointed == Some(block.id),
+                    note,
+                    context,
+                    &mut out,
                 );
             }
         }
@@ -3440,6 +3479,7 @@ pub struct StickyHits {
 
 /// Draw the pinned header for `block` at the viewport top (layer 2 — an
 /// opaque bg on layer 1 could not cover layer-1 row text).
+#[allow(clippy::too_many_arguments)]
 pub fn render_sticky_header(
     layer: &mut Layer,
     engine: &mut TextEngine,
@@ -3448,6 +3488,7 @@ pub fn render_sticky_header(
     session: &Session,
     block_id: BlockId,
     selected: bool,
+    pointed: bool,
 ) -> Option<StickyHits> {
     let block = session
         .blocks
@@ -3482,6 +3523,7 @@ pub fn render_sticky_header(
         y,
         grid.line_h + 0.5,
         selected,
+        pointed,
         None,
         // the sticky header stands for the blocks scrolled under it: always
         // its folder and branch
@@ -4140,6 +4182,7 @@ fn render_header(
     y: f32,
     border_h: f32,
     selected: bool,
+    pointed: bool,
     filter_note: Option<&str>,
     show_context: bool,
     out: &mut RenderOutput,
@@ -4327,11 +4370,12 @@ fn render_header(
 
     // the copy icon (two overlapping rounded-rect outlines, a check for a
     // moment after a copy) and the menu's three stacked dots: only while
-    // the pointer is on the header or the block is selected (their place
-    // stays reserved, so nothing shifts)
-    let hovered = grid
-        .mouse
-        .is_some_and(|(mx, my)| mx >= grid.x && mx < right && my >= y && my < y + grid.line_h);
+    // the pointer is on the block (header or output) or the block is
+    // selected (their place stays reserved, so nothing shifts)
+    let hovered = pointed
+        || grid
+            .mouse
+            .is_some_and(|(mx, my)| mx >= grid.x && mx < right && my >= y && my < y + grid.line_h);
     let copied = grid.copied == Some(block.id);
     if hovered || selected || copied {
         let ic = theme.text_muted;

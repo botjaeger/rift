@@ -54,7 +54,8 @@ Sticky command header, turns it off). Per pane, `toggle_sticky_header` (or
 the pane menu) minimizes it to a small tab at the top right; a click on the
 tab restores it. Hovering the duration shows the full time and when the
 command ended. A header's copy button and its ⋮ menu button (the block's
-context menu, as a right-click) show only on hover; a copy turns the button
+context menu, as a right-click) show while the pointer is anywhere on the
+block, header or output; a copy turns the button
 into a check for 1.5 s and toasts "Copied output".
 Block element characters (U+2580–U+259F), the legacy-computing sextants and
 eighth blocks (U+1FB00–U+1FB3B, U+1FB70–U+1FB8B), box drawing (U+2500–U+257F)
@@ -226,7 +227,7 @@ pipes or devices. RTF is not offered.
   the cwd, not above home: project name and running/total containers,
   `down` when none run, `off` when Docker is not running; `docker compose
   ps` in the background after each command), date,
-  12- and 24-hour time, time on this tab (`elapsed`: hourglass, `2h 05m`
+  12- and 24-hour time, time on this tab (`elapsed`: hourglass, `2h 05m`, `<1m` in its first minute,
   since the tab's first submitted command, hidden before it; it restarts
   with each new shell and is kept only when a restart reattaches the same
   shell; its hover card says when it started, with the date after 24 hours).
@@ -1036,7 +1037,8 @@ Each becomes a `rift://action/new_tab` link (`new_window` with
   alone for 300 ms and each tab shows its number in the ×'s place), reopen
   closed (⇧⌘T restores the tab's cwd, its name, colour, pin and group (while the group still has tabs) and its place in the strip, with a fresh shell; stack of 10).
 - Tab titles and status: a tab is named for its focused pane's folder
-  (`parent/name` when two tabs share the folder name), or the name it was
+  (`parent/name` when two tabs share the folder name, `src · 2` for a
+  second tab on the same folder), or the name it was
   given; the program's own title is its tooltip's. It shows one status, the
   most urgent of its panes (needs you › failed › working › done › new
   output), as a ring or dashed when it is another pane's; `tab_style`
@@ -2322,7 +2324,9 @@ arrows then ⏎) that adds the next 2,000 in the same order, so every entry is
 reachable (a folder is read no further than 100,000 entries, ignored ones
 included; past that a notice says so). A file opens in a read-only viewer pane (or the editor `file_editor` names), the leftmost column of the tab
 (line numbers, keyword/string/comment highlighting, 4 MB limit, binary
-detection, ⌘F finds in the file; CSV and TSV files open as a table, with a
+detection, ⌘F finds in the file, ⌘A selects every line and ⌘C copies the
+selected lines or, with none, the whole file, as does the header's copy
+button and ⋮ › Copy contents; CSV and TSV files open as a table, with a
 Table | Raw switch: the header row pinned, records numbered and striped,
 columns as wide as their widest cell up to 48 characters, numbers aligned
 right, quoted fields with commas and line breaks read as one cell, a `;`

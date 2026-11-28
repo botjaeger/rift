@@ -119,8 +119,9 @@ removes both within a moment.
 - One tab per shell session group. Its **title** is the name it was given
   (*Rename tab*), else the folder of its focused pane (`~` for home; before
   any directory is known, the program's OSC 0/2 title): two tabs on folders
-  of the same name both show `parent/name` (`rift/src`, `flow/src`); a
-  renamed tab does not count. The title follows the focused pane of a split
+  of the same name both show `parent/name` (`rift/src`, `flow/src`), and
+  tabs on the same folder number the second and later ones (`src`,
+  `src · 2`); a renamed tab does not count and keeps its name. The title follows the focused pane of a split
   tab, as code review does. A program's own title (an agent's session name,
   `vim main.rs`) is never the tab's: it is in the tab's tooltip, without an
   agent's status glyph (`◑`, `✳`), which would repeat the tab's status. As
@@ -314,7 +315,9 @@ row of one repository they would repeat.
 
 A 260 px panel left of the panes (right of the vertical rail when it is on)
 showing the active pane's project: the enclosing git working tree, else the
-pane's directory. It follows the pane when `cd` leaves the project.
+pane's directory. It follows the pane when `cd` leaves the project. It
+belongs to the tab it was opened in: a new tab opens without it, and
+switching tabs shows each tab's own.
 
 - Header: project name in uppercase, collapse all (chevron), refresh. An
   empty folder says `Empty folder`; before the shell has reported its
@@ -333,8 +336,9 @@ pane's directory. It follows the pane when `cd` leaves the project.
 - Click a folder to expand it, a file to open it in the viewer; ⌥-click
   inserts the quoted path into the command line.
 - Keys once clicked: ↑ ↓ move, ← collapses or goes to the parent, → expands,
-  ⏎ opens a file or toggles a folder (⌥⏎ inserts the path), Esc returns focus to the terminal. Any other
-  key goes to the terminal.
+  ⏎ opens a file or toggles a folder (⌥⏎ inserts the path), ⌘C copies the
+  row's path, Esc returns focus to the terminal. Any other key goes to the
+  terminal.
 - Listings and git colors reload when a command finishes, after a review
   action, and on ↻.
 - Right-click a row: Open (a folder: Expand or collapse) · Copy path · Copy
@@ -356,8 +360,9 @@ pane (click, ⌥⌘arrows) and ⌘W, Esc or ✕ closes it. Its header is the
 pane's title bar (same height, drags the pane): the path centred (it moves
 to the left edge when the pane is too narrow to centre it), then, for
 Markdown files, a **Rendered | Raw** switch (CSV and TSV files: **Table |
-Raw**), ⋮ (Insert path, Copy path, Find in file, Send to agent…, Show
-raw/rendered/table, Close) and ✕.
+Raw**), a copy button (the whole file's text), ⋮ (Insert path, Copy path,
+Copy contents, Find in file, Send to agent…, Show raw/rendered/table, Close)
+and ✕.
 
 CSV and TSV files open as a **Table**: the header row pinned under the title
 bar in bold `text_bright` on a 5 % `fg` wash with a `border` hairline, the
@@ -367,10 +372,13 @@ with `…`; a line break in a quoted field shows as `⏎`), numbers aligned
 right, ` │ ` separators in `text_muted`. A wide table scrolls sideways under
 the row numbers. **Raw** shows the file's text; ⌘F switches to it.
 
-In the source view a click selects a line and ⇧-click or ⇧↑ ⇧↓ extend the
-selection (an `accent` wash with a 2 px bar at the left edge); Esc clears it
-before it closes the viewer. `a` or ⋮ › Send to agent… sends the selected
-lines (else the top line on screen) to a pane; see Code review below.
+In the source view a click selects a line, a drag selects the lines it
+passes (scrolling on past the top or bottom edge), and ⇧-click or ⇧↑ ⇧↓
+extend the selection (an `accent` wash with a 2 px bar at the left edge); Esc clears it
+before it closes the viewer. ⌘A selects every line; ⌘C copies the
+selected lines, or the whole file when none are (a toast says which). `a`
+or ⋮ › Send to agent… sends the selected lines (else the top line on
+screen) to a pane; see Code review below.
 
 Markdown files (`.md`, `.markdown`, `.mdx`…) open **Rendered**: headings
 (H1/H2 with a rule), paragraphs wrapped to the pane, bullet, numbered and
@@ -460,7 +468,9 @@ finds in the text.
 A 460 px panel right of the panes listing the repository's changes. The
 header shows the branch, the base chip (`Uncommitted ▾` or `vs <branch> ▾`)
 and total `+added −removed`; ⤢ maximizes and ↻ reloads. The panel is opaque
-(`bg`) even with a translucent window. The title reads `CODE REVIEW`. An
+(`bg`) even with a translucent window. Like the explorer it is the tab's
+own (open, closed or maximized per tab; a new tab opens without it). The
+title reads `CODE REVIEW`. An
 error notice (a failed action) shows as a red strip under the header. With
 nothing to list the body says `Loading changes…`, `Not a git repository`,
 `No changes — working tree clean` or (against a branch) `No changes against
@@ -549,7 +559,7 @@ nothing to list the body says `Loading changes…`, `Not a git repository`,
   `accent` focus ring on the section, file or hunk band it stands on. ↑ ↓ (`j`
   `k`, ⇥ ⇧⇥) move between sections, files and the hunks of expanded files,
   ← → fold and unfold, Enter / Space toggle, `s` stage, `u` unstage, `r` revert
-  (it keeps its confirm dialog), `o` open, `c` copy the hunk, `a` send the hunk
+  (it keeps its confirm dialog), `o` open, `c` (or ⌘C) copy the hunk, `a` send the hunk
   or file to an agent; on a section `s` /
   `u` act on every file. After a write the focus stays at its place (a staged
   hunk moves it to the file's next hunk). Esc returns the keys to the command
@@ -589,7 +599,9 @@ Each command becomes a block via shell-integration OSC 133 markers:
     while it runs; `Took … · restored from a previous session` for a
     restored block). The copy button and the ⋮ menu button (three stacked
     dots, the block's context menu dropping down from it) show only while the
-    pointer is on the header or the block is selected; their place stays
+    pointer is on the block (its header or any of its output rows; a block
+    scrolled under the sticky header shows them there) or the block is
+    selected; their place stays
     reserved. After a copy the copy button is a green check for 1.5 s and a
     toast says "Copied output" ("Nothing to copy…" for a block without
     output). On the sticky header both buttons act on the block; only the
@@ -989,7 +1001,7 @@ field: what you type narrows the rows (any case, anywhere in the command).
 
 Fuzzy-find modal (nucleo matcher), 640 px, radius 8, over a dimmed window:
 the query with a magnifier, the result count (`N results`, left of the `esc`
-cap, hidden when the query leaves no room) and `esc`, mode chips (**Actions** `>` ·
+cap, while a query filters; hidden when the query leaves no room) and `esc`, mode chips (**Actions** `>` ·
 **History** `#` · **Sessions** `@`), grouped rows with
 icons, match highlighting and shortcut key caps, and a footer `↑ ↓ navigate
 · ⏎ run · ⇥ next mode`. Typing a mode's prefix into an empty query, ⇥, or a
@@ -1189,7 +1201,9 @@ Nothing else changes on screen.
 
 Bar overlay above the pane's sticky command header; live yellow highlight of
 all matches, orange for the current one.
-Enter/⇧Enter or ⌘G/⇧⌘G cycle matches (viewport jumps to each), Esc closes.
+Enter/⇧Enter or ⌘G/⇧⌘G cycle matches (viewport jumps to each), Esc closes;
+the bar's ↑ ↓ buttons step to the previous / next match and its × closes it
+(after a divider at the right edge; buttons in the accessibility tree too).
 ⌘A selects the query (a `selection` band; typing replaces it, ⌫ clears it,
 ⌘C copies it); ⌫ removes a whole character. Two toggle chips at the right:
 `Aa` match case (⌥C) and `.*` regular expression (⌥R), also toggle buttons
@@ -1229,11 +1243,11 @@ the accessibility tree (*Match case*, *Regular expression*, *Invert match*,
 ## Block context menu (right-click or ⌃M)
 
 Copy command · Copy output · Copy output unmasked (only while
-`mask_secrets` is on) · Copy both · Copy working directory ·
-Copy git branch · Re-run command · Filter output…/Turn off output filter/Turn
-on output filter · Send output to command… · Bookmark/Remove bookmark ·
-Collapse/Expand · Scroll to top of block · Scroll to bottom of block · Copy
-as HTML · Copy as Markdown · Save output… · Compare with previous run (how
+`mask_secrets` is on) · Copy both · Copy as HTML · Copy as Markdown · Copy
+working directory · Copy git branch · Re-run command · Filter output…/Turn
+off output filter/Turn on output filter · Send output to command… ·
+Bookmark/Remove bookmark · Collapse/Expand · Scroll to top of block · Scroll
+to bottom of block · Save output… · Compare with previous run (⇄ icon; how
 long ago; disabled with the reason: *none found*, *not finished*, *remote
 host unknown*) · Clear output filter (when the block has one) · Open in
 viewer (only on a block that printed one local Markdown file — `cat`,
@@ -1300,8 +1314,9 @@ Close tab · Close other tabs · Close tabs to the right.
 **Group menu** (right-click a group's pill or rail header): Collapse group /
 Expand group · Rename group · Ungroup · Close group.
 
-**File viewer menu** (⋮): Insert path · Copy path · Find in file · Send to
-agent… · Show raw / Show rendered (Markdown files only) · Close.
+**File viewer menu** (⋮): Insert path · Copy path · Copy contents · Find in
+file · Send to agent… · Show raw / Show rendered (Markdown files only) ·
+Close.
 
 **Profile menu** (the `+` button's ⌄), **pane menu**, **block menu** and
 **explorer menu**: see *Tab bar*, *Split panes*, *Block context menu* and
@@ -1355,7 +1370,8 @@ with `…`); the row grows to fit.
   the page are swallowed rather than reaching the terminal.
 - **Text fields** (the relay's, `Shell path`, `Global hotkey`, a profile's
   fields, …): a click edits one (accent border, caret at the end); typing
-  and ⌘V fill it, ⌫ deletes (⌘⌫ / ⌥⌫ clear it), ⏎ saves, Esc cancels, Tab
+  and ⌘V fill it, ⌫ deletes (⌘⌫ / ⌥⌫ clear it), ⌘A selects the text (a
+  `selection` band; typing, ⌫ or a paste replaces it), ⏎ saves, Esc cancels, Tab
   or a click elsewhere saves. A value that is not valid is never written:
   ⏎ keeps it in the field to fix, a click away drops it; a toast (a
   profile's: a red line in its form) says why. Lists (`Font features`,
@@ -1399,7 +1415,10 @@ with `…`); the row grows to fit.
     lines kept in the buffer*). Profiles have a page of their own.
   - Session: `Restore saved sessions on normal launches` toggle (crash
     recovery and updates restore regardless), `New tabs start in` segmented
-    `Previous | Home | Custom` (a custom path is set in config.toml),
+    `Previous | Home | Custom` (Custom shows a `Folder` text field under it,
+    focused on the switch and filled with `~` until a path is typed; a path
+    that is not an existing folder is refused with the reason, empty goes
+    back to Previous),
     `Warn before closing running commands` toggle,
     `Save block output for restore` toggle (*Output can contain secrets;
     turning this off deletes it*; `save_transcripts`), `Keep shells running

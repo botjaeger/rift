@@ -1214,6 +1214,9 @@ pub struct PaneState {
     pub last_exit: Option<i32>,
     /// Frame cache for mouse → grid mapping (see terminal::RowKind).
     pub rows: Vec<crate::views::terminal::RowInfo>,
+    /// The block under the pointer last frame (its header shows its
+    /// buttons; dump).
+    pub hovered_block: Option<rift_core::block::BlockId>,
     pub last_grid: Option<crate::views::terminal::GridLayout>,
     /// The space the grid gets, in points (whole cells fit in it); window
     /// resizes in characters size the window around it.
@@ -1394,6 +1397,7 @@ impl PaneState {
             docker: None,
             last_exit: None,
             rows: Vec::new(),
+            hovered_block: None,
             last_grid: None,
             text_area: (0.0, 0.0),
             layout_window: (0.0, 0.0),
@@ -1629,6 +1633,20 @@ pub struct TabState {
     pub group: Option<u64>,
     /// Picked with ⌘-click / ⇧-click for "Group tabs".
     pub picked: bool,
+    /// Unique for the process: tells a tab apart after the strip reorders.
+    pub uid: u64,
+    /// The side panels this tab shows (the window's explorer and review
+    /// panel take them while the tab is active): a new tab opens with both
+    /// closed.
+    pub panels: TabPanels,
+}
+
+/// A tab's side panels, kept while another tab is active.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TabPanels {
+    pub explorer: bool,
+    pub review: bool,
+    pub review_maximized: bool,
 }
 
 /// Tab color names, in menu order (Warp's palette); rendered from theme ANSI
@@ -1637,8 +1655,11 @@ pub const TAB_COLORS: [&str; 6] = rift_core::tab_color::NAMES;
 
 impl TabState {
     pub fn new(pane: PaneState) -> Self {
+        static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = pane.session.id;
         TabState {
+            uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            panels: TabPanels::default(),
             root: PaneNode::Leaf(id),
             active_pane: id,
             panes: vec![pane],

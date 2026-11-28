@@ -280,6 +280,14 @@ pub fn action_title(titles: &std::collections::HashMap<String, String>, action: 
     })
 }
 
+/// The history pane's fixed key (⌃R at the command line; not a keymap
+/// action), shown wherever *Command history* is offered.
+pub fn history_shortcut() -> Vec<String> {
+    rift_core::Binding::parse("ctrl+r")
+        .map(|b| b.chips())
+        .unwrap_or_default()
+}
+
 /// App actions, settings and dynamic launch/theme entries.
 pub fn base_items(
     theme_names: &[String],
@@ -299,7 +307,10 @@ pub fn base_items(
 
     let mut items = vec![
         item("Search in terminal", "search", PaletteAction::Search),
-        item("Command history", "history", PaletteAction::OpenHistory),
+        Item {
+            shortcut: history_shortcut(),
+            ..item("Command history", "history", PaletteAction::OpenHistory)
+        },
         item(
             "Go to tab, pane or block",
             "session_switcher",
@@ -1267,7 +1278,8 @@ pub fn render(
     let count = counted(results.len(), "result");
     let cw = engine.measure(&count, 11.5, FONT_SANS, Weight::NORMAL);
     let qw_now = engine.measure(&state.query, 15.0, FONT_SANS, Weight::NORMAL);
-    if qx + qw_now + 24.0 < esc_x - 12.0 - cw {
+    // only a filtered list is counted: the whole catalogue's size says nothing
+    if !state.query.trim().is_empty() && qx + qw_now + 24.0 < esc_x - 12.0 - cw {
         layer.text(
             sans(engine, &count, 11.5, Weight::NORMAL),
             esc_x - 12.0 - cw,
@@ -1652,7 +1664,11 @@ mod tests {
         let items = base_items(&["dark-default".into()], &[], &keymap);
 
         assert!(items.len() >= 42);
-        assert!(items.iter().any(|i| i.title == "Command history"));
+        // ⌃R is fixed, not in the keymap: the row still shows it, as the
+        // welcome list does
+        let history = items.iter().find(|i| i.title == "Command history").unwrap();
+        assert_eq!(history.shortcut, history_shortcut());
+        assert!(!history.shortcut.is_empty());
         assert!(items.iter().any(|i| i.title == "Maximize active pane"));
         assert!(items.iter().any(|i| i.title == "Copy block output"));
 

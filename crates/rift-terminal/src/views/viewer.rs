@@ -431,6 +431,8 @@ pub struct ViewerState {
     /// Selected source lines (0-based): (anchor, cursor). A click picks a
     /// line, ⇧-click and ⇧↑ ⇧↓ extend; "Send to agent…" sends them.
     pub sel: Option<(usize, usize)>,
+    /// A press on a source line is held: moving the pointer extends `sel`.
+    pub line_drag: bool,
     /// The file's exact text (valid UTF-8 only): what an edit starts from.
     raw: Option<String>,
     /// Editing config.toml (Settings › Open config.toml only).
@@ -451,6 +453,8 @@ pub enum ViewerHit {
     Close,
     /// The ⋮ button: the viewer menu (insert path, copy path, find).
     Menu,
+    /// The copy button: the whole file's text.
+    Copy,
     /// Rendered | Raw segments (Markdown files).
     Mode(bool),
     /// A rendered shell code block's Run button (index into `markdown`).
@@ -688,6 +692,29 @@ impl ViewerState {
         self.sel = Some((anchor, i));
     }
 
+    /// The pointer moved with the button held since a press on a line:
+    /// extend the selection to the line under it (past the top or bottom
+    /// edge: the next line that way, scrolled into view). False when no
+    /// such drag is on or nothing changed.
+    pub fn line_drag_to(&mut self, y: f32) -> bool {
+        if !self.line_drag || self.lines.is_empty() || self.showing_rendered() {
+            return false;
+        }
+        let Some((anchor, cursor)) = self.sel else {
+            return false;
+        };
+        let raw = ((y - self.body_top + self.scroll - 12.0) / LINE).floor();
+        let to = raw.clamp(0.0, (self.lines.len() - 1) as f32) as usize;
+        let before = self.scroll;
+        if y < self.body_top {
+            self.scroll_by(-LINE);
+        } else if y > self.body_top + self.view_h {
+            self.scroll_by(LINE);
+        }
+        self.sel = Some((anchor, to));
+        to != cursor || self.scroll != before
+    }
+
     /// ⇧↑ / ⇧↓: move the selection's moving end `delta` lines (starting at
     /// the top line on screen), scrolling it into view.
     pub fn extend_by(&mut self, delta: isize) {
@@ -718,6 +745,55 @@ impl ViewerState {
             None if self.showing_rendered() => None,
             None => Some((self.top_line(), self.top_line())),
         }
+    }
+
+    /// ⌘A: select every source line (a no-op without text, and on the
+    /// rendered page or table, which show no selection: ⌘C copies the whole
+    /// file there anyway).
+    pub fn select_all(&mut self) {
+        if !self.lines.is_empty() && self.error.is_none() && !self.showing_rendered() {
+            self.sel = Some((0, self.lines.len() - 1));
+        }
+    }
+
+    /// The file has text to copy (loaded, not binary or too large).
+    pub fn has_text(&self) -> bool {
+        self.edit.is_some() || (!self.lines.is_empty() && self.error.is_none())
+    }
+
+    /// The whole file's text: the edit buffer while editing, else the
+    /// file's exact text (tabs kept), else its lines.
+    pub fn contents(&self) -> Option<String> {
+        if let Some(e) = &self.edit {
+            return Some(e.buffer.buffer.clone());
+        }
+        if !self.has_text() {
+            return None;
+        }
+        Some(match &self.raw {
+            Some(raw) => raw.clone(),
+            None => self.lines.join("\n"),
+        })
+    }
+
+    /// The selected lines' text (tabs kept where the file is UTF-8); none
+    /// on the rendered page or table, where the selection does not show.
+    pub fn selected_text(&self) -> Option<String> {
+        if self.edit.is_some() || !self.has_text() || self.showing_rendered() {
+            return None;
+        }
+        let (a, b) = self.sel?;
+        let (a, b) = (a.min(b), a.max(b).min(self.lines.len() - 1));
+        Some(match &self.raw {
+            Some(raw) => raw
+                .split('\n')
+                .skip(a)
+                .take(b - a + 1)
+                .map(|l| l.trim_end_matches('\r'))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            None => self.lines[a..=b].join("\n"),
+        })
     }
 
     pub fn page(&self) -> f32 {
@@ -1288,6 +1364,19 @@ pub fn render(
     hits.push((close, ViewerHit::Close));
     hits.push((menu, ViewerHit::Menu));
     let mut controls_left = menu[0] - 6.0;
+    // copy (the whole file), beside ⋮ as on a block
+    if state.has_text() {
+        let copy = [menu[0] - 2.0 - 24.0, close[1], 24.0, 24.0];
+        icons::draw(
+            layer,
+            Icon::Copy,
+            [copy[0] + 12.0, cy],
+            13.0,
+            theme.text_dim,
+        );
+        hits.push((copy, ViewerHit::Copy));
+        controls_left = copy[0] - 6.0;
+    }
     if let Some(edit) = &state.edit {
         controls_left = edit_controls(
             layer,
@@ -2574,6 +2663,70 @@ mod tests {
         viewer.reveal_line = Some(2);
         assert!(viewer.accept(rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap()));
         assert!(!viewer.showing_table());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn copy_takes_the_files_own_text() {
+        let dir = std::env::temp_dir().join(format!("rift-viewer-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let load = |name: &str, bytes: &[u8]| {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            let mut v = ViewerState::default();
+            v.load(&p);
+            v
+        };
+        // tabs and CRLF kept in the whole file; lines drop the CR
+        let mut v = load("a.txt", b"one\r\n\ttwo\r\nthree\r\n");
+        assert_eq!(v.contents().as_deref(), Some("one\r\n\ttwo\r\nthree\r\n"));
+        assert_eq!(v.selected_text(), None, "no selection");
+        v.select(2, false);
+        v.select(1, true);
+        assert_eq!(v.selected_text().as_deref(), Some("\ttwo\nthree"));
+        v.select_all();
+        assert_eq!(v.sel, Some((0, 2)));
+        assert_eq!(v.selected_text().as_deref(), Some("one\n\ttwo\nthree"));
+        // not UTF-8: the shown lines (tabs as spaces, U+FFFD)
+        let v = load("b.txt", b"a\xff\n\tb\n");
+        assert_eq!(v.contents().as_deref(), Some("a\u{fffd}\n    b"));
+        // nothing to copy: binary, empty
+        let v = load("c.bin", b"a\0b");
+        assert!(!v.has_text() && v.contents().is_none());
+        let mut v = load("d.txt", b"");
+        v.select_all();
+        assert!(!v.has_text() && v.sel.is_none());
+        // the rendered page shows no selection: ⌘A selects nothing there,
+        // and one made in Raw is not what ⌘C copies once it is hidden
+        let mut v = load("e.md", b"# T\n\nbody\n");
+        assert!(v.showing_rendered());
+        v.select_all();
+        assert_eq!(v.sel, None);
+        v.set_rendered(false);
+        v.select_all();
+        assert_eq!(v.selected_text().as_deref(), Some("# T\n\nbody"));
+        v.set_rendered(true);
+        assert_eq!(v.selected_text(), None);
+        assert_eq!(v.contents().as_deref(), Some("# T\n\nbody\n"));
+        // a press on a line then a drag selects the lines passed; past the
+        // bottom edge it scrolls on; after the release nothing follows
+        let mut v = load("f.txt", "x\n".repeat(50).as_bytes());
+        (v.body_top, v.view_h) = (100.0, 200.0);
+        v.select(1, false);
+        v.line_drag = true;
+        assert!(v.line_drag_to(100.0 + 12.0 + 3.0 * LINE + 5.0));
+        assert_eq!(v.sel, Some((1, 3)));
+        assert!(v.line_drag_to(400.0), "past the bottom edge");
+        assert!(v.scroll > 0.0);
+        v.line_drag = false;
+        let held = v.sel;
+        assert!(!v.line_drag_to(100.0 + 12.0 + 5.0));
+        assert_eq!(v.sel, held);
+        // config.toml being edited: the buffer, never the file as loaded
+        let mut v = editing("a = 1\n");
+        v.edit.as_mut().unwrap().buffer.buffer = "a = 2\n".into();
+        assert_eq!(v.contents().as_deref(), Some("a = 2\n"));
+        assert_eq!(v.selected_text(), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

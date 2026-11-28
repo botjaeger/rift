@@ -106,9 +106,9 @@ impl App {
         has_filter: bool,
     ) -> Vec<MenuItem> {
         let mut items = vec![
-            MenuItem::new("Copy as HTML", MenuAction::CopyHtml).sep(),
-            MenuItem::new("Copy as Markdown", MenuAction::CopyMarkdown),
-            MenuItem::new("Save output…", MenuAction::SaveOutput).enabled(has_output),
+            MenuItem::new("Save output…", MenuAction::SaveOutput)
+                .enabled(has_output)
+                .sep(),
             match self.previous_run(pane_id, block) {
                 Ok((_, age)) => MenuItem::new(
                     format!("Compare with previous run ({age})"),

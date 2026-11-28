@@ -456,6 +456,8 @@ pub struct SettingsState {
     /// The text field being edited (`ClickTarget::SettingsText`): its id
     /// and draft. ⏎ or a click away saves it, Esc cancels.
     pub text_edit: Option<(&'static str, String)>,
+    /// ⌘A selected the whole draft: typing replaces it, ⌫ clears it.
+    pub text_all_selected: bool,
     /// Settings › Profiles: the profile whose edit form is open.
     pub profile_open: Option<usize>,
     /// Settings › Profiles: why the last change was not saved (shown in the
@@ -1375,6 +1377,7 @@ pub fn render(
         stops,
         scroll: state.scroll,
         edit: state.text_edit.as_ref().map(|(id, t)| (*id, t.as_str())),
+        edit_all: state.text_all_selected,
         blink_on,
     };
     if searching {
@@ -1709,6 +1712,8 @@ struct Form<'a> {
     scroll: f32,
     /// The text field being edited and its draft.
     edit: Option<(&'static str, &'a str)>,
+    /// The edited draft is wholly selected (⌘A).
+    edit_all: bool,
     blink_on: bool,
 }
 
@@ -1886,9 +1891,14 @@ impl Form<'_> {
     /// A setting changed from its default: an accent dot after the label
     /// and ↺ (reset) left of the control at `control_x`.
     fn changed(&mut self, id: &'static str, y: f32, control_x: f32) {
-        // a row's key is listed (a profile's fields stand for the list)
+        // a row's key is listed (a profile's fields stand for the list; a
+        // field editing part of a listed row's key, `<key>.path`, leaves the
+        // dot and ↺ to that row)
         debug_assert!(
-            ROWS.contains(&id) || id.starts_with("profile.") || id.starts_with("collection."),
+            ROWS.contains(&id)
+                || id.starts_with("profile.")
+                || id.starts_with("collection.")
+                || id.strip_suffix(".path").is_some_and(|k| ROWS.contains(&k)),
             "Settings row {id} is missing from settings::ROWS"
         );
         if self.hidden || !is_changed(self.current, self.defaults, id) {
@@ -2627,6 +2637,15 @@ impl Form<'_> {
                         let mut it = shown.chars();
                         it.next();
                         shown = it.as_str();
+                    }
+                    if self.edit_all && !shown.is_empty() {
+                        let tw = self.engine.measure(shown, 13.0, FONT_SANS, Weight::NORMAL);
+                        self.layer.rect(
+                            [tx - 1.0, r[1] + 5.0],
+                            [tw + 2.0, 18.0],
+                            theme.selection,
+                            2.0,
+                        );
                     }
                     if !shown.is_empty() {
                         self.layer.text(
@@ -5346,6 +5365,21 @@ fn general_page(form: &mut Form, config: &Config, update: &UpdateLine) {
         wd,
         "working_directory",
     );
+    // Custom: the folder itself, editable here as in config.toml
+    if wd == 2 {
+        let y = form.y;
+        form.text_row(
+            y,
+            &TextRow {
+                label: "Folder",
+                desc: "Where new tabs start (~ expands); a missing folder starts at home",
+                value: config.working_directory.trim(),
+                placeholder: "~/code",
+                id: "working_directory.path",
+                read_only: false,
+            },
+        );
+    }
     let y = form.y;
     form.toggle(
         y,

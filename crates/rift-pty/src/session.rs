@@ -874,21 +874,26 @@ const RESUME_WINDOW: std::time::Duration = if cfg!(test) {
 };
 
 /// `resume` until it answers, backing off up to 2 s between tries, for at
-/// most [`RESUME_WINDOW`]. A service that answers that the session is gone
-/// (`NotFound`) is final at once.
+/// most `window` ([`RESUME_WINDOW`]); the last try lands at its end rather
+/// than being skipped because the next back-off would cross it. A service
+/// that answers that the session is gone (`NotFound`) is final at once.
 fn resume_patiently(
     resume: &mut Resume,
     from: u64,
+    window: std::time::Duration,
 ) -> std::io::Result<(crate::uds::UnixStream, bool)> {
-    let until = std::time::Instant::now() + RESUME_WINDOW;
+    let until = std::time::Instant::now() + window;
     let mut wait = std::time::Duration::from_millis(100);
     loop {
         match resume(from) {
             Ok(v) => return Ok(v),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(e),
-            Err(e) if std::time::Instant::now() + wait > until => return Err(e),
-            Err(_) => {
-                std::thread::sleep(wait);
+            Err(e) => {
+                let now = std::time::Instant::now();
+                if now >= until {
+                    return Err(e);
+                }
+                std::thread::sleep(wait.min(until - now));
                 wait = (wait * 2).min(std::time::Duration::from_secs(2));
             }
         }
@@ -1194,13 +1199,14 @@ impl Reader {
                             std::thread::sleep(std::time::Duration::from_millis(
                                 100 * u64::from(resumes),
                             ));
-                            let (fresh, truncated) = match resume_patiently(&mut resume, next_seq) {
-                                Ok(v) => v,
-                                Err(e) => {
-                                    lost = e.kind() != std::io::ErrorKind::NotFound;
-                                    break;
-                                }
-                            };
+                            let (fresh, truncated) =
+                                match resume_patiently(&mut resume, next_seq, RESUME_WINDOW) {
+                                    Ok(v) => v,
+                                    Err(e) => {
+                                        lost = e.kind() != std::io::ErrorKind::NotFound;
+                                        break;
+                                    }
+                                };
                             let Ok(writer) = fresh.try_clone() else {
                                 lost = true;
                                 break;
@@ -4977,6 +4983,32 @@ mod tests {
             (0..4).map(|i| t.grid()[Line(0)][Column(i)].c).collect()
         };
         assert_eq!(row, "abcd");
+    }
+
+    /// Four refusals take tries at 0, 100, 300 and 700 ms of a 1.4 s window;
+    /// the next back-off (800 ms) would cross its end, and 700 ms are left.
+    /// Those 700 ms still get a try (at the window's end), and the service
+    /// back by then keeps the pane. 700 ms of slack: no timing flake under
+    /// a loaded machine (the old rule gave up there).
+    #[test]
+    fn the_back_off_never_skips_the_last_try_in_the_window() {
+        use std::os::unix::net::UnixStream;
+        let (back, _peer) = UnixStream::pair().unwrap();
+        let mut back = Some(back);
+        let mut refusals = 4;
+        let mut resume: Resume = Box::new(move |_| {
+            if refusals > 0 {
+                refusals -= 1;
+                return Err(std::io::ErrorKind::ConnectionRefused.into());
+            }
+            let s = back.take().ok_or_else(|| std::io::Error::other("gone"))?;
+            Ok((s, false))
+        });
+        let window = std::time::Duration::from_millis(1400);
+        assert!(
+            resume_patiently(&mut resume, 0, window).is_ok(),
+            "the last try in the window"
+        );
     }
 
     /// A reattached shell whose last OSC 7 left the service's ring: the

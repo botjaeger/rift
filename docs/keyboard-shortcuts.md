@@ -327,8 +327,10 @@ With the file viewer open, ⌘F finds in the file instead: type the query
 
 ## File viewer and commit message keys
 
-File viewer (focused): click selects a line, ⇧-click or ⇧↑ ⇧↓ extend the
-selection · `a` sends the selected lines (else the top line on screen) to an
+File viewer (focused): click selects a line, a drag selects the lines it
+passes, ⇧-click or ⇧↑ ⇧↓ extend the
+selection · ⌘A selects every line · ⌘C copies the selected lines (none
+selected: the whole file) · `a` sends the selected lines (else the top line on screen) to an
 agent pane through the target picker · Esc clears the selection, then closes
 the viewer.
 
@@ -393,7 +395,7 @@ Esc (or the palette shortcut again) close · Enter run selected · ↑/↓ move 
 
 ## Code review keys
 
-⌥⌘G (`focus_review`) opens the review panel if needed and gives it the keyboard; a 2 px `accent` ring marks the row it stands on · ↑ ↓ / `j` `k` / ⇥ ⇧⇥ move between sections, files and the hunks of expanded files · Home / End first / last · ← / `h` folds the section or file (else steps out to the file or section) · → / `l` unfolds (else steps in) · Enter or Space folds or unfolds · `s` stages and `u` unstages the file or hunk (on a section: all) · `r` reverts an unstaged file or hunk after the confirm dialog · `o` opens the file · `c` copies the hunk · `a` sends the hunk or file to an agent pane (a picker; Enter pastes, no Enter after it) · against a branch `s` `u` `r` only say why they are off · Esc gives the keys back to the command line (maximized: the first Esc, then a second restores the panel). Any other plain key leaves the panel and goes to the command line; ⌘ ⌃ ⌥ chords stay app shortcuts. Confirm dialogs: ⇥ ⇧⇥ ← → move between the buttons, Enter presses the focused one, Esc cancels.
+⌥⌘G (`focus_review`) opens the review panel if needed and gives it the keyboard; a 2 px `accent` ring marks the row it stands on · ↑ ↓ / `j` `k` / ⇥ ⇧⇥ move between sections, files and the hunks of expanded files · Home / End first / last · ← / `h` folds the section or file (else steps out to the file or section) · → / `l` unfolds (else steps in) · Enter or Space folds or unfolds · `s` stages and `u` unstages the file or hunk (on a section: all) · `r` reverts an unstaged file or hunk after the confirm dialog · `o` opens the file · `c` (or ⌘C) copies the hunk · `a` sends the hunk or file to an agent pane (a picker; Enter pastes, no Enter after it) · against a branch `s` `u` `r` only say why they are off · Esc gives the keys back to the command line (maximized: the first Esc, then a second restores the panel). Any other plain key leaves the panel and goes to the command line; ⌘ ⌃ ⌥ chords (but ⌘C) stay app shortcuts. Confirm dialogs: ⇥ ⇧⇥ ← → move between the buttons, Enter presses the focused one, Esc cancels.
 
 ## Settings keys
 
