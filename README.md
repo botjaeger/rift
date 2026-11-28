@@ -124,8 +124,8 @@ from the DMG (in a writable folder such as Applications) and the AppImage
 update themselves: *Update Rift* appears in the tab bar when a new release
 is out, and updating keeps your tabs and running shells.
 
-**macOS** — download `Rift-<version>-<arch>.dmg` (`arm64` for Apple silicon,
-`x86_64` for Intel), open it and drag Rift to Applications. The bundle is
+**macOS** (Apple silicon) — download `Rift-<version>-arm64.dmg`, open it and
+drag Rift to Applications. The bundle is
 ad-hoc signed, not notarized, so macOS refuses the first launch ("Apple could
 not verify “Rift”"). Allow it once: click *Done*, then System Settings →
 Privacy & Security → *Open Anyway*, or run
@@ -152,7 +152,7 @@ AppImages need FUSE 2, which Ubuntu 24.04 no longer installs. If you see
 `--appimage-extract-and-run`.
 
 **Tarball** — `rift-terminal-<version>-<os>-<arch>.tar.gz` (`macos-arm64`,
-`macos-x86_64`, `linux-x86_64`) holds the binary,
+`linux-x86_64`) holds the binary,
 the `.desktop` file, the icon and `docs/`; put `rift-terminal` on your
 `PATH`.
 
@@ -171,7 +171,8 @@ More in [getting started](docs/getting-started.md).
 
 To run a release:
 
-- **macOS** 11 or newer (Apple silicon or Intel).
+- **macOS** 11 or newer on Apple silicon. Intel Macs are not supported
+  after v0.35.0, their last release (it keeps working; it gets no updates).
 - **Linux** x86_64 with a Vulkan, OpenGL or software (Mesa) GPU driver, on
   X11 or Wayland.
 - **Windows** 10 (1809) or newer, x64 (Windows on ARM runs it too): a beta.

@@ -24,8 +24,8 @@ VERSION="$(rift_version)"
 APP="$TARGET_DIR/Rift.app"
 [ -d "$APP" ] || rift_die "no $APP — run packaging/make-app.sh first"
 
-# Name the DMG after the architecture the BINARY was built for, not the host:
-# CI cross-builds x86_64 on an arm64 runner and vice versa.
+# Name the DMG after the architecture the BINARY was built for, not the host
+# (a cross-built bundle names its own).
 if [ -z "$ARCH" ]; then
     ARCH="$(lipo -archs "$APP/Contents/MacOS/rift-terminal" 2>/dev/null | tr ' ' '-')"
     [ -n "$ARCH" ] || ARCH="$(uname -m)"

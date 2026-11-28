@@ -469,7 +469,7 @@ build, so each update lost them.
 | `packaging/make-dmg.sh` | macOS | `target/Rift-<version>-<arch>.dmg` (run `make-app.sh` first) |
 | `packaging/make-deb.sh` | Linux | `target/rift-terminal_<version>_<arch>.deb` |
 | `packaging/make-appimage.sh` | Linux | `target/Rift-<version>-<arch>.AppImage` (pins appimagetool 1.9.1 and verifies SHA-256 before every execution, including cached copies) |
-| `packaging/make-tarball.sh` | both | `target/rift-terminal-<version>-<os>-<arch>.tar.gz`, named for the `--target` triple (`macos-arm64`, `macos-x86_64`, `linux-x86_64`), not the build host |
+| `packaging/make-tarball.sh` | both | `target/rift-terminal-<version>-<os>-<arch>.tar.gz`, named for the `--target` triple (`macos-arm64`, `linux-x86_64`), not the build host |
 
 The version lives only in `[workspace.package]` of `Cargo.toml`. Every bump
 needs a matching `## <version> — <date>` entry at the top of `CHANGELOG.md`:
@@ -487,8 +487,8 @@ downloaded). The app's updater reads
    `scripts/gates.sh all`, commit, and push a tag `vX.Y.Z` (the tag must
    equal the Cargo.toml version).
 2. The tag runs `.github/workflows/release.yml`: the validation workflow
-   alongside the package builds — Rift.app/DMG/tarball for Apple silicon and
-   Intel (both on `macos-14`; Intel is cross-compiled), the `.deb`, AppImage
+   alongside the package builds — Rift.app/DMG/tarball for Apple silicon
+   (`macos-14`; Intel Macs are not supported after v0.35.0), the `.deb`, AppImage
    and tarball for Linux. Once validation and all package builds pass,
    `latest.json` is written by `scripts/release-manifest.py` from the
    downloaded artifacts (version,

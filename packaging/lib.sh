@@ -19,9 +19,9 @@ rift_default_target_dir() {
 }
 
 # The OS and architecture a build is FOR, from its --target triple (the host
-# when empty): CI cross-builds the Intel Mac app on an Apple-silicon runner, so
-# `uname -m` would name both macOS packages arm64. Architectures follow the
-# DMG names: arm64/x86_64 on macOS, aarch64/x86_64 on Linux.
+# when empty): the Linux x86_64 release is built under emulation on Apple
+# silicon, where `uname -m` names the host. Architectures follow the package
+# names: arm64 on macOS (Apple silicon only), aarch64/x86_64 on Linux.
 rift_target_os() {
     case "${1:-}" in
         *-apple-darwin) echo macos ;;

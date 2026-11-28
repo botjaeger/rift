@@ -61,11 +61,10 @@ cp "$BIN" "$APP/Contents/MacOS/rift-terminal"
 cp "$ICNS" "$APP/Contents/Resources/rift.icns"
 
 # The Dock tile plugin: the chosen `app_icon` while Rift is not running
-# (packaging/docktile/RiftDockTile.m). Both architectures, so a cross-built
-# bundle carries a loadable plugin too.
+# (packaging/docktile/RiftDockTile.m). Apple silicon only, as the app.
 PLUGIN="$APP/Contents/PlugIns/RiftDockTile.docktileplugin"
 mkdir -p "$PLUGIN/Contents/MacOS" "$PLUGIN/Contents/Resources"
-clang -bundle -fobjc-arc -mmacosx-version-min=11.0 -arch arm64 -arch x86_64 \
+clang -bundle -fobjc-arc -mmacosx-version-min=11.0 -arch arm64 \
     -framework AppKit -o "$PLUGIN/Contents/MacOS/RiftDockTile" packaging/docktile/RiftDockTile.m
 cp assets/icon/variants/*.png "$PLUGIN/Contents/Resources/"
 cat > "$PLUGIN/Contents/Info.plist" <<PLIST

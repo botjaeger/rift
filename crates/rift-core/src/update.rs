@@ -8,7 +8,6 @@
 //! {"version": "0.2.0", "date": "2026-11-01", "protocol": 1,
 //!  "notes": "…", "url": "https://github.com/…/releases/tag/v0.2.0",
 //!  "assets": {"macos-aarch64": {"url": "…dmg", "sha256": "…", "kind": "dmg"},
-//!             "macos-x86_64":  {"url": "…dmg", "sha256": "…", "kind": "dmg"},
 //!             "linux-x86_64":  {"url": "…AppImage", "sha256": "…", "kind": "appimage"}}}
 //! ```
 //!

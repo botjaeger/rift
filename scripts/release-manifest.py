@@ -9,8 +9,11 @@ usage: scripts/release-manifest.py VERSION ARTIFACT_DIR [-o latest.json]
 ARTIFACT_DIR is searched recursively for this version's assets:
 
   Rift-VERSION-arm64.dmg         -> macos-aarch64
-  Rift-VERSION-x86_64.dmg        -> macos-x86_64
   Rift-VERSION-x86_64.AppImage   -> linux-x86_64
+
+(No macos-x86_64: Intel Macs are not supported after v0.35.0. An Intel
+install that reads a manifest without it says the release has no download
+for it and stays where it is.)
 
 Each asset's URL is BASE_URL/<file name>; BASE_URL defaults to the public
 release's download folder,
@@ -33,7 +36,6 @@ REPO = Path(__file__).resolve().parents[1]
 RELEASES = "https://github.com/botjaeger/rift-releases/releases"
 ASSETS = {
     "macos-aarch64": ("Rift-{v}-arm64.dmg", "dmg"),
-    "macos-x86_64": ("Rift-{v}-x86_64.dmg", "dmg"),
     "linux-x86_64": ("Rift-{v}-x86_64.AppImage", "appimage"),
 }
 
@@ -146,6 +148,8 @@ def self_test():
                      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
                      "kind": "dmg"}, a
         assert m["assets"]["linux-x86_64"]["kind"] == "appimage", m
+        # an Intel Mac DMG left in the folder is not offered
+        assert "macos-x86_64" not in m["assets"], m
         # a version without a changelog section (even with its asset), or a
         # missing asset, fails
         (d / "Rift-1.3.0-arm64.dmg").write_bytes(b"new")

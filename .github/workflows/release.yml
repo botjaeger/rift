@@ -29,13 +29,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # both on Apple silicon: the Intel build is cross-compiled (the
-        # macos-13 Intel runners are retired)
+        # Apple silicon only: Intel Macs are not supported after v0.35.0
+        # (their last release)
         include:
           - target: aarch64-apple-darwin
             arch: arm64
-          - target: x86_64-apple-darwin
-            arch: x86_64
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4

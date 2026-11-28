@@ -7,8 +7,8 @@
 # Usage: scripts/release-local.sh vX.Y.Z
 #
 # Builds a clean checkout of the tag (a temporary git worktree, so the
-# working tree may hold anything): the two
-# macOS targets natively (Intel cross-compiled, as in CI), Linux x86_64 in
+# working tree may hold anything): macOS for Apple silicon natively (Intel
+# Macs are not supported after v0.35.0, their last release), Linux x86_64 in
 # docker (packaging/linux-verify.Dockerfile on linux/amd64, emulated on Apple
 # silicon), and the Windows x86_64 beta zip cross-built with mingw-w64
 # (packaging/make-windows-zip.sh). Run scripts/gates.sh all on that commit first: this builds, it
@@ -42,17 +42,15 @@ cp scripts/release-manifest.py "$SRC/scripts/"
 cd "$SRC"
 unset CARGO_TARGET_DIR
 
-for pair in aarch64-apple-darwin:arm64 x86_64-apple-darwin:x86_64; do
-    target="${pair%%:*}" arch="${pair##*:}"
-    rustup target add "$target" >/dev/null
-    rm -f target/*.dmg target/*.tar.gz
-    # one fixed identity: macOS keeps users' privacy grants across updates
-    packaging/make-app.sh --target "$target" --sign "${RIFT_SIGN_IDENTITY:-Rift Signing}"
-    packaging/make-dmg.sh --arch "$arch"
-    packaging/make-tarball.sh --target "$target" --no-build
-    mkdir -p "$DIST/macos-$arch"
-    mv target/*.dmg target/*.tar.gz "$DIST/macos-$arch/"
-done
+target=aarch64-apple-darwin arch=arm64
+rustup target add "$target" >/dev/null
+rm -f target/*.dmg target/*.tar.gz
+# one fixed identity: macOS keeps users' privacy grants across updates
+packaging/make-app.sh --target "$target" --sign "${RIFT_SIGN_IDENTITY:-Rift Signing}"
+packaging/make-dmg.sh --arch "$arch"
+packaging/make-tarball.sh --target "$target" --no-build
+mkdir -p "$DIST/macos-$arch"
+mv target/*.dmg target/*.tar.gz "$DIST/macos-$arch/"
 
 # its own target dir: an amd64 build must not reuse the arm64 linux gate's
 LINUX_TARGET=target/linux-amd64
