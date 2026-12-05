@@ -1,5 +1,5 @@
 use rift_core::{
-    Bell, BlockSpacing, Color, Config, CursorStyle, InputPosition, Keymap, NewTabPlacement,
+    Bell, BlockSpacing, Color, Config, CursorStyle, InputPosition, Keymap, Layout, NewTabPlacement,
     PromptMode, TabBarVisibility, TabCloseButton, TabCloseSide, TabLayout, TabStyle, Theme,
     ToolbarItem,
 };
@@ -90,7 +90,7 @@ impl Page {
                 // shown through words(): "Alt+↑ Alt+↓" off macOS
                 "The shells and programs tabs open with. Drag a row (or ⌥↑ ⌥↓) to reorder."
             }
-            Page::Appearance => "Fonts, cursor, window and theme. Changes apply as you make them.",
+            Page::Appearance => "Layout, theme, fonts and window. Changes apply as you make them.",
             Page::Features => "The command line and blocks.",
             Page::Terminal => "Mouse, clipboard and keys inside the terminal.",
             Page::Files => "Where files open, and the file explorer.",
@@ -869,6 +869,7 @@ pub const ROWS: &[&str] = &[
     "always_on_top",
     "snap_to_cells",
     "resize_overlay",
+    "layout",
     "tab_layout",
     "tab_style",
     "tab_close_button",
@@ -1427,9 +1428,13 @@ pub fn render(
             form.y += ROW_H;
         }
     } else {
+        // Appearance opens on its Layout group, its tab colour rules next
+        if state.page == Page::Appearance {
+            appearance_layout(&mut form, config);
+        }
         collections::page(&mut form, config, state, state.page);
         match state.page {
-            Page::Appearance => appearance_page(&mut form, config),
+            Page::Appearance => appearance_settings(&mut form, config),
             Page::General => general_page(&mut form, config, &state.update),
             Page::Profiles => profiles_page(&mut form, config, state),
             Page::Actions => {}
@@ -2308,24 +2313,63 @@ impl Form<'_> {
     /// a radio and its name, Dot tagged Default); a card picks its style
     /// (`SettingsSegment("tab_style", i)`).
     fn tab_style_cards(&mut self, y: f32, active: usize) {
-        const NAMES: [&str; 3] = ["Dot", "Underline", "Detailed"];
-        const ABOUT: [&str; 3] = [
-            "A dot by the title",
-            "The title underlined",
-            "The state in words",
-        ];
+        self.picture_cards(
+            y,
+            "tab_style",
+            ("Tab style", "How a tab shows what its panes are doing"),
+            &["Dot", "Underline", "Detailed"],
+            &[
+                "A dot by the title",
+                "The title underlined",
+                "The state in words",
+            ],
+            active,
+            Self::mini_tabs,
+        );
+    }
+
+    /// `layout`: Cards (tagged Default) and Classic, each card a small
+    /// picture of the window (`SettingsSegment("layout", i)`).
+    fn layout_cards(&mut self, y: f32, active: usize) {
+        self.picture_cards(
+            y,
+            "layout",
+            ("Layout", "How panes and tabs sit in the window"),
+            &["Cards", "Classic"],
+            &["Rounded panes with a gap", "Tab strip, flush panes"],
+            active,
+            Self::mini_layout,
+        );
+    }
+
+    /// A row of picture cards for setting `id`: one per name, `draw`
+    /// painting its picture, a radio, the name (the first tagged
+    /// Default) and its `about` line; a card picks its value
+    /// (`SettingsSegment(id, i)`).
+    #[allow(clippy::too_many_arguments)]
+    fn picture_cards(
+        &mut self,
+        y: f32,
+        id: &'static str,
+        (label, desc): (&str, &str),
+        names: &[&str],
+        about: &[&str],
+        active: usize,
+        draw: fn(&mut Self, [f32; 4], usize),
+    ) {
         const ILLUS_H: f32 = 58.0;
         const CARD_H: f32 = ILLUS_H + 46.0;
         const GAP: f32 = 12.0;
-        self.label_desc("Tab style", "How a tab shows what its panes are doing", y);
-        self.changed("tab_style", y, self.right());
+        self.label_desc(label, desc, y);
+        self.changed(id, y, self.right());
         if self.hidden {
             return;
         }
         let top = self.y + 4.0;
         self.y = top + CARD_H + 10.0;
+        // three to a row, so a pair keeps the same card size
         let w = ((self.card_w - 2.0 * GAP) / 3.0).floor();
-        for (i, name) in NAMES.iter().enumerate() {
+        for (i, name) in names.iter().enumerate() {
             let r = [self.x + i as f32 * (w + GAP), top, w, CARD_H];
             let on = i == active;
             if self.visible(r[1], r[3]) {
@@ -2346,7 +2390,7 @@ impl Form<'_> {
                     if on { 1.5 } else { 1.0 },
                 );
                 let illus = [r[0] + 6.0, r[1] + 6.0, r[2] - 12.0, ILLUS_H - 6.0];
-                self.mini_tabs(illus, i);
+                draw(self, illus, i);
                 // radio, name, Default
                 let cy = r[1] + ILLUS_H + 16.0;
                 let rx = r[0] + 12.0;
@@ -2386,7 +2430,7 @@ impl Form<'_> {
                     );
                 }
                 let about =
-                    super::palette::elide_to(self.engine, ABOUT[i], 12.0, FONT_SANS, w - 24.0);
+                    super::palette::elide_to(self.engine, about[i], 12.0, FONT_SANS, w - 24.0);
                 self.layer.text(
                     sans(self.engine, &about, 12.0, Weight::NORMAL),
                     rx,
@@ -2394,12 +2438,71 @@ impl Form<'_> {
                     self.theme.text_muted,
                 );
             }
-            self.push_hit(r, ClickTarget::SettingsSegment("tab_style", i as u8));
+            self.push_hit(r, ClickTarget::SettingsSegment(id, i as u8));
             self.name_last(format!(
-                "Tab style: {name}, {}{}",
-                ABOUT[i].to_lowercase(),
+                "{label}: {name}, {}{}",
+                about[i].to_lowercase(),
                 if on { ", selected" } else { "" }
             ));
+        }
+    }
+
+    /// The picture on layout card `layout` (0 cards, 1 classic): a tab
+    /// rail or strip and two panes, as rounded cards with a gap or flush
+    /// with a divider.
+    fn mini_layout(&mut self, r: [f32; 4], layout: usize) {
+        let theme = self.theme;
+        self.layer
+            .rect([r[0], r[1]], [r[2], r[3]], theme.ground(theme.bg), 5.0);
+        if layout == 0 {
+            // side rail with two tab rows, two cards
+            let rail = 30.0;
+            self.layer.rect(
+                [r[0], r[1]],
+                [rail, r[3]],
+                theme.ground(theme.bg_chrome),
+                5.0,
+            );
+            for (k, fill) in [theme.selected(), Color::TRANSPARENT]
+                .into_iter()
+                .enumerate()
+            {
+                self.layer.rect(
+                    [r[0] + 4.0, r[1] + 6.0 + k as f32 * 10.0],
+                    [rail - 8.0, 7.0],
+                    fill,
+                    2.0,
+                );
+            }
+            let (x0, y0) = (r[0] + rail + 4.0, r[1] + 4.0);
+            let (w, h) = (r[0] + r[2] - 4.0 - x0, r[3] - 8.0);
+            let half = ((w - 4.0) / 2.0).floor();
+            self.layer
+                .bordered([x0, y0], [half, h], theme.card(), theme.focus(), 4.0, 1.0);
+            self.layer.bordered(
+                [x0 + half + 4.0, y0],
+                [w - half - 4.0, h],
+                theme.card(),
+                theme.border,
+                4.0,
+                1.0,
+            );
+        } else {
+            // tab strip on top, two flush panes and a divider
+            let strip = 12.0;
+            self.layer.rect(
+                [r[0], r[1]],
+                [r[2], strip],
+                theme.ground(theme.bg_chrome),
+                5.0,
+            );
+            self.layer
+                .rect([r[0] + 6.0, r[1] + 3.0], [26.0, strip - 3.0], theme.bg, 2.0);
+            let mid = (r[0] + r[2] / 2.0).floor();
+            self.layer
+                .rect([mid, r[1] + strip], [1.0, r[3] - strip], theme.border, 0.0);
+            self.layer
+                .hline(r[0], r[1] + strip, r[2], 1.0, theme.border);
         }
     }
 
@@ -4929,6 +5032,36 @@ pub fn profile_icon_label(icon: Option<&str>) -> String {
 }
 
 fn appearance_page(form: &mut Form, config: &Config) {
+    appearance_layout(form, config);
+    appearance_settings(form, config);
+}
+
+/// Appearance's first group: Layout (Cards or Classic) and Tab position.
+fn appearance_layout(form: &mut Form, config: &Config) {
+    form.group("Layout");
+    let y = form.y;
+    form.layout_cards(
+        y,
+        match config.layout {
+            Layout::Cards => 0,
+            Layout::Classic => 1,
+        },
+    );
+    let y = form.y;
+    form.segment(
+        y,
+        "Tab position",
+        &["Top", "Side"],
+        match config.tab_layout {
+            TabLayout::Horizontal => 0,
+            TabLayout::Vertical => 1,
+        },
+        "tab_layout",
+    );
+}
+
+/// Appearance below its Layout group: font, cursor, window, theme, tabs.
+fn appearance_settings(form: &mut Form, config: &Config) {
     form.group("Font");
     let y = form.y;
     form.select(y, "Font family", &config.font_family, "font_family");
@@ -5184,17 +5317,6 @@ fn appearance_page(form: &mut Form, config: &Config) {
     );
 
     form.group("Tabs");
-    let y = form.y;
-    form.segment(
-        y,
-        "Tab position",
-        &["Top", "Side"],
-        match config.tab_layout {
-            TabLayout::Horizontal => 0,
-            TabLayout::Vertical => 1,
-        },
-        "tab_layout",
-    );
     let y = form.y;
     form.tab_style_cards(
         y,

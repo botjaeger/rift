@@ -142,6 +142,32 @@ pub struct HandleRect {
 pub const HANDLE: f32 = 1.0;
 /// Extra grab width on each side of the divider for dragging it.
 pub const HANDLE_GRAB: f32 = 4.0;
+/// Cards layout: the gap between two pane cards and around them.
+pub const CARD_GAP: f32 = 6.0;
+/// Cards layout: a pane card's corner radius.
+pub const CARD_RADIUS: f32 = 8.0;
+
+/// The cards layout from the flush one: `rects`, laid out in `area` with
+/// 1 px dividers, each pulled back from every edge it shares with another
+/// pane so two cards stand [`CARD_GAP`] apart, the divider in the middle of
+/// the gap (the drag math keeps working on the flush layout).
+pub fn as_cards(rects: &mut [PaneRect], area: [f32; 4]) {
+    let half = (CARD_GAP - HANDLE) / 2.0;
+    let [ax, ay, aw, ah] = area;
+    for r in rects {
+        let [x, y, w, h] = r.rect;
+        let left = if x > ax + 0.5 { half } else { 0.0 };
+        let top = if y > ay + 0.5 { half } else { 0.0 };
+        let right = if x + w < ax + aw - 0.5 { half } else { 0.0 };
+        let bottom = if y + h < ay + ah - 0.5 { half } else { 0.0 };
+        r.rect = [
+            x + left,
+            y + top,
+            (w - left - right).max(0.0),
+            (h - top - bottom).max(0.0),
+        ];
+    }
+}
 /// Flex weight of a new pane (Warp's `DEFAULT_FLEX_VALUE`): it takes an
 /// equal share next to siblings that were never resized.
 pub const DEFAULT_FLEX: f32 = 1.0;
@@ -816,6 +842,35 @@ mod tests {
         // growing it is allowed, by the step asked
         assert!(root.move_divider(&[], 0, narrow, 5.0, false));
         assert!((first(&root) - 35.0).abs() < 0.01);
+    }
+
+    /// Cards: every pair of neighbours stands `CARD_GAP` apart and the
+    /// outer edges stay on the area, at any nesting.
+    #[test]
+    fn cards_keep_the_gap_between_neighbours_and_the_edges_on_the_area() {
+        let mut root = PaneNode::Leaf(1);
+        root.split(1, 2, Axis::Horizontal);
+        root.split(2, 3, Axis::Vertical);
+        let area = [10.0, 20.0, 801.0, 601.0];
+        let (mut panes, _) = rects(&root, area);
+        as_cards(&mut panes, area);
+        let r = |id: PaneId| panes.iter().find(|p| p.id == id).unwrap().rect;
+        let (a, b, c) = (r(1), r(2), r(3));
+        // left of the area, top, bottom, right
+        assert_eq!(a[0], 10.0);
+        assert_eq!(a[1], 20.0);
+        assert!((a[1] + a[3] - 621.0).abs() < 0.01);
+        assert!((b[0] + b[2] - 811.0).abs() < 0.01);
+        // the gaps
+        assert!(
+            (b[0] - (a[0] + a[2]) - CARD_GAP).abs() < 0.01,
+            "{a:?} {b:?}"
+        );
+        assert!(
+            (c[1] - (b[1] + b[3]) - CARD_GAP).abs() < 0.01,
+            "{b:?} {c:?}"
+        );
+        assert_eq!(b[0], c[0]);
     }
 
     fn rects(root: &PaneNode, area: [f32; 4]) -> (Vec<PaneRect>, Vec<HandleRect>) {

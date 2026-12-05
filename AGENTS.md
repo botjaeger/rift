@@ -12,9 +12,14 @@ written in Rust (winit, wgpu, glyphon, alacritty_terminal). It implements the
 Claude Design project `b819116d-9d1b-4daa-a29d-edc798d62544` 1:1 (files
 `Runway.dc.html` and `Runway Design Spec.dc.html`; fetch them with the
 DesignSync tool when a pixel value or design intent is in question). Metrics
-come from that spec — never improvise visual values. Colors mirror Warp's
-default themes (user decision 2026-10-16; supersedes the spec's colors; the
-tokens are in DESIGN.md and `crates/rift-core/src/theme/`). Keybindings follow
+come from that spec — never improvise visual values. The default look is the
+cards design (user decision 2026-11-30; the artifact canvas "Rift redesign:
+cards"; `layout = "cards"`, Classic keeps the Runway look): pane cards, the
+side tab rail, Files/Changes pills, Graphite and Paper themes derived from
+four colours and ANSI, Geist as the interface font (DESIGN.md, Theme model
+and Cards layout). The `dark-default`/`light-default` themes mirror Warp's
+(user decision 2026-10-16; the tokens are in DESIGN.md and
+`crates/rift-core/src/theme/`). Keybindings follow
 Warp's default macOS layout (user decision; supersedes spec §4: ⌘K = clear
 blocks, ⌘P = palette).
 
@@ -284,7 +289,7 @@ built from `docs/`, `README.md` and the keymap at build time
 
 ### Assets
 
-Fonts (JetBrains Mono ×6 faces, Hack ×4 faces, Inter variable, a Nerd
+Fonts (JetBrains Mono ×6 faces, Hack ×4 faces, Geist variable, a Nerd
 Font symbols subset), builtin themes and shell hooks are embedded with `include_bytes!`/`include_str!`; the binary has no
 runtime assets. Shell-integration files are materialized to
 `~/.local/share/rift/` on first spawn; zsh loads through a ZDOTDIR shim that

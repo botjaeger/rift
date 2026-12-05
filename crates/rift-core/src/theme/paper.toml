@@ -1,0 +1,18 @@
+# Rift builtin theme: Paper, the default light theme of the cards design
+# (2026-11-30). The short form, like Graphite: every other colour is worked
+# out from these (`Theme::derive`).
+name = "Paper"
+
+background = "#f2f1ed"
+foreground = "#2e2e33"
+selection = "#c9d4e6"
+# the canvas drew #3f5a80; 2/255 lighter so the accent keeps 3:1 inside the
+# phone's black selection-handle ring (mobile-next terminal-palette test)
+cursor = "#415c82"
+
+ansi = [
+    "#2e2e33", "#c0392f", "#2f8a4f", "#9a6a0c",
+    "#2a63a0", "#8a4aa3", "#1f7a80", "#d8d6d1",
+    "#6e6e76", "#b0332a", "#2f7a4c", "#86590a",
+    "#3f5a80", "#753c8c", "#176a70", "#fdfdfc",
+]

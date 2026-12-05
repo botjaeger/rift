@@ -11,6 +11,37 @@ design source for the current look is the *Rift Terminal Redesign* canvas
 (Claude Design artifact: start session, tabs, panes, moving panes, reading
 pane, history, autocomplete, palette, settings, controls, menus, panels).
 
+## Cards layout (default)
+
+`layout = "cards"` (Settings › Appearance › Layout: Cards or Classic; the
+change applies at once). The canvas *Rift redesign: cards* is its design
+source; Classic is the look described in the sections below where they
+differ.
+
+- **Panes** are cards: radius 8, a 6 px gap between them and to the window's
+  edges, a 1 px border (the focused pane of a split in the focus colour).
+  Every pane has a 32 px head: its icon, the title left-aligned, the split,
+  menu and close buttons; a single pane's head does not drag.
+- **Tabs** sit in the side rail by default (`tab_layout = "vertical"`; Top
+  keeps the strip). A row: shell tile, title, status at the right end (× on
+  hover), the folder and branch below, PR and pane count on the right, and
+  `+added −removed` under the active tab.
+- **Top bar**: + and the profile menu over the panes; on the right the
+  **Files** and **Changes** pills (Changes shows `+added −removed`; the
+  open panel's pill is lit) and the bell. The pills' accessible names are
+  "Files" and "Changes".
+- **Files and Changes panels** open on the right as cards (Changes
+  outermost; Files to its left). Files is headed by its folder's name,
+  Changes by CHANGES.
+- **Blocks**: the command row is a band across the block; a successful
+  block has no rule and shows ✓ after its duration; a failed one keeps its
+  red rule and `✕ n` badge, a running one its accent rule; a selected block
+  is ringed in the focus colour (red when it failed) instead of the wide
+  rule and wash.
+- **Colours** come from Graphite (dark) and Paper (light) by default
+  ([configuration.md](configuration.md), Themes); the interface font is
+  Geist.
+
 ## Window chrome
 
 - Custom title-bar-free window; traffic lights close / minimize / maximize,

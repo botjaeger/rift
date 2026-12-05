@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
 pub const FONT_MONO: &str = "JetBrains Mono";
-pub const FONT_SANS: &str = "Inter";
+/// The interface font (the cards design, 2026-11-30): Geist, variable,
+/// embedded.
+pub const FONT_SANS: &str = "Geist";
 /// Nerd Font symbols (brand and tool marks on the prompt chips, the running
 /// spinner): an embedded subset of the glyphs Rift draws.
 pub const FONT_SYMBOLS: &str = "Symbols Nerd Font";
@@ -44,7 +46,7 @@ const HACK: [&[u8]; 4] = [
     include_bytes!("../../../assets/fonts/Hack-Italic.ttf"),
     include_bytes!("../../../assets/fonts/Hack-BoldItalic.ttf"),
 ];
-const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Variable.ttf");
+const GEIST: &[u8] = include_bytes!("../../../assets/fonts/Geist-Variable.ttf");
 const SYMBOLS: &[u8] = include_bytes!("../../../assets/fonts/SymbolsNerdFont-subset.ttf");
 
 /// A face fit for the terminal grid: outline glyphs (not bitmap-only) and
@@ -175,20 +177,19 @@ impl TextEngine {
             for face in HACK {
                 db.load_font_data(face.to_vec());
             }
-            db.load_font_data(INTER.to_vec());
+            db.load_font_data(GEIST.to_vec());
             db.load_font_data(SYMBOLS.to_vec());
-            // The embedded file's family is "Inter Variable" with a single
-            // weight-400 face, so `Family::Name("Inter")` never matched: normal
-            // text only reached it through fallback, and MEDIUM/SEMIBOLD/BOLD
-            // sans text fell back to the monospace family. Register the face
-            // as "Inter" under every weight; rendering applies the `wght`
-            // axis from the requested weight.
-            let inter: Vec<_> = db
+            // A variable file holds a single weight-400 face, so a request
+            // for MEDIUM/SEMIBOLD/BOLD sans text would fall back to the
+            // monospace family. Register the face under the family name at
+            // every weight; rendering applies the `wght` axis from the
+            // requested weight.
+            let sans: Vec<_> = db
                 .faces()
                 .filter(|f| f.families.iter().any(|(n, _)| n.starts_with(FONT_SANS)))
                 .cloned()
                 .collect();
-            for face in inter {
+            for face in sans {
                 for w in (100..=900).step_by(100) {
                     let mut clone = face.clone();
                     clone.families = vec![(
@@ -460,9 +461,22 @@ mod tests {
         assert!(is_terminal_font(JBM_REGULAR, 0));
         assert!(HACK.iter().all(|f| is_terminal_font(f, 0)));
         // proportional, symbol-only and malformed faces are not
-        assert!(!is_terminal_font(INTER, 0));
+        assert!(!is_terminal_font(GEIST, 0));
         assert!(!is_terminal_font(SYMBOLS, 0));
         assert!(!is_terminal_font(b"not a font", 0));
+    }
+
+    /// `FONT_SANS` names the embedded interface face: were they to differ,
+    /// every interface label would quietly fall back to another font.
+    #[test]
+    fn the_interface_family_is_the_embedded_face() {
+        let mut db = glyphon::fontdb::Database::new();
+        db.load_font_data(GEIST.to_vec());
+        assert!(
+            db.faces()
+                .any(|f| f.families.iter().any(|(n, _)| n.starts_with(FONT_SANS))),
+            "{FONT_SANS} is not the embedded face's family"
+        );
     }
 
     /// `width` through `cache`, counting the times it shaped.

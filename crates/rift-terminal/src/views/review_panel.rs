@@ -1237,6 +1237,7 @@ pub fn render(
     theme: &Theme,
     state: &mut ReviewPanelState,
     rect: [f32; 4],
+    framed: bool,
 ) -> Vec<([f32; 4], ReviewHit)> {
     let [x, y, w, h] = rect;
     let mut hits = Vec::new();
@@ -1247,14 +1248,18 @@ pub fn render(
     state.send_rows.clear();
     state.side_rect = [0.0; 4];
     // solid: the panel never shows the window's translucency or wallpaper
-    layer.rect([x, y], [w, h], theme.bg, 0.0);
-    if !state.maximized {
-        layer.rect([x, y], [1.0, h], theme.border, 0.0);
+    // (framed: the caller drew its solid card, the cards layout)
+    if !framed {
+        layer.rect([x, y], [w, h], theme.bg, 0.0);
+        if !state.maximized {
+            layer.rect([x, y], [1.0, h], theme.border, 0.0);
+        }
     }
 
-    // ── header ──
+    // ── header ── (cards: named as its pill, Changes)
+    let title = if framed { "CHANGES" } else { "CODE REVIEW" };
     layer.text(
-        text(engine, "CODE REVIEW", 11.0, FONT_SANS, Weight::SEMIBOLD),
+        text(engine, title, 11.0, FONT_SANS, Weight::SEMIBOLD),
         x + 16.0,
         y + 12.0,
         theme.text_dim,
@@ -1281,7 +1286,7 @@ pub fn render(
         theme.text_dim,
     );
     hits.push((maximize, ReviewHit::Maximize));
-    let title_w = engine.measure("CODE REVIEW", 11.0, FONT_SANS, Weight::SEMIBOLD);
+    let title_w = engine.measure(title, 11.0, FONT_SANS, Weight::SEMIBOLD);
     // the counts' left edge: the base chip stops before it
     let mut header_room = maximize[0] - 10.0;
     if let Some(review) = state.model().cloned() {

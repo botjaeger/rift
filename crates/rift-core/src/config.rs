@@ -238,9 +238,21 @@ impl PromptChip {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum TabLayout {
-    #[default]
     Horizontal,
+    /// The default since the cards design (2026-11-30).
+    #[default]
     Vertical,
+}
+
+/// How the window draws its panes: as rounded cards with a gap between
+/// them (the cards design, the default), or flush with 1 px dividers
+/// (the look before it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    #[default]
+    Cards,
+    Classic,
 }
 
 /// How a tab in the top strip shows its status: a dot before the title,
@@ -694,7 +706,7 @@ pub struct Config {
     #[serde(deserialize_with = "lenient::cursor_hollow_unfocused")]
     pub cursor_hollow_unfocused: bool,
     pub cursor_blink: bool,
-    /// Theme name: builtin (`dark-default`, `catppuccin-mocha`, `tokyo-night`)
+    /// Theme name: builtin (`graphite`, `paper`, `dark-default`, …)
     /// or a file stem in `~/.config/rift/themes/`.
     pub theme: String,
     pub scrollback: usize,
@@ -835,6 +847,8 @@ pub struct Config {
     pub wheel_zoom: bool,
     pub input_position: InputPosition,
     pub blocks_start: BlocksStart,
+    /// Panes as cards (rounded, a gap between them) or flush (`classic`).
+    pub layout: Layout,
     pub tab_layout: TabLayout,
     /// How a tab in the top strip shows its status.
     pub tab_style: TabStyle,
@@ -1076,6 +1090,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
+        let classic = classic_defaults();
         Config {
             font_family: "Hack".into(),
             font_size: 13.0,
@@ -1083,7 +1098,7 @@ impl Default for Config {
             cursor_style: CursorStyle::Block,
             cursor_hollow_unfocused: false,
             cursor_blink: true,
-            theme: "dark-default".into(),
+            theme: if classic { "dark-default" } else { "graphite" }.into(),
             scrollback: 10_000,
             window_padding: 8.0,
             window_padding_left: None,
@@ -1110,7 +1125,7 @@ impl Default for Config {
             shell: None,
             default_profile: None,
             discover_shells: true,
-            theme_light: "light-default".into(),
+            theme_light: if classic { "light-default" } else { "paper" }.into(),
             sync_os_theme: false,
             window_opacity: 0.5,
             window_blur: 20,
@@ -1123,7 +1138,16 @@ impl Default for Config {
             wheel_zoom: false,
             input_position: InputPosition::Bottom,
             blocks_start: BlocksStart::Bottom,
-            tab_layout: TabLayout::Horizontal,
+            layout: if classic {
+                Layout::Classic
+            } else {
+                Layout::Cards
+            },
+            tab_layout: if classic {
+                TabLayout::Horizontal
+            } else {
+                TabLayout::Vertical
+            },
             tab_style: TabStyle::Dot,
             tab_close_button: TabCloseButton::Hover,
             tab_close_side: TabCloseSide::Right,
@@ -1131,8 +1155,22 @@ impl Default for Config {
             new_tab_placement: NewTabPlacement::End,
             tab_switch_order: TabSwitchOrder::InOrder,
             app_icon: AppIcon::Default,
-            toolbar_left: vec![ToolbarItem::Explorer],
-            toolbar_right: vec![ToolbarItem::Notifications, ToolbarItem::Review],
+            // the cards design: Files and Changes beside the inbox at the
+            // right end; before it, the explorer led the strip
+            toolbar_left: if classic {
+                vec![ToolbarItem::Explorer]
+            } else {
+                Vec::new()
+            },
+            toolbar_right: if classic {
+                vec![ToolbarItem::Notifications, ToolbarItem::Review]
+            } else {
+                vec![
+                    ToolbarItem::Explorer,
+                    ToolbarItem::Review,
+                    ToolbarItem::Notifications,
+                ]
+            },
             tab_bar_with_one_tab: true,
             sticky_command_header: true,
             block_spacing: BlockSpacing::Compact,
@@ -1256,6 +1294,17 @@ pub const DEFAULT_RELAY: &str = "wss://rift-relay.playhaws.com";
 /// default relay is not used, so tests never reach the public relay. A relay
 /// the config names explicitly still is.
 pub const NO_DEFAULT_RELAY_ENV: &str = "RIFT_NO_DEFAULT_RELAY";
+
+/// Test plumbing: `1` makes the defaults the look before the cards design
+/// (flush panes, tabs on top, Dark Default / Light Default), which the
+/// scripted UI regressions written before it assume (`scripts/ui-smoke.py`
+/// sets it; its cards sections clear it). Inherited by every process a
+/// scripted run starts.
+pub const CLASSIC_DEFAULTS_ENV: &str = "RIFT_SCRIPT_CLASSIC";
+
+fn classic_defaults() -> bool {
+    std::env::var_os(CLASSIC_DEFAULTS_ENV).is_some_and(|v| v == "1")
+}
 
 fn relay_of(setting: &str, no_default: bool) -> Option<&str> {
     let relay = setting.trim();
@@ -2322,7 +2371,14 @@ mod tests {
     fn toolbar_keeps_the_old_layout_and_reads_back() {
         use ToolbarItem::*;
         let mut c: Config = toml::from_str("font_size = 14").unwrap();
-        assert_eq!(c.toolbar(), (vec![Explorer], vec![Notifications, Review]));
+        // the default: Files, Changes and the bell on the right (cards), or
+        // the explorer left of the tabs (classic defaults, scripted runs)
+        let want = if classic_defaults() {
+            (vec![Explorer], vec![Notifications, Review])
+        } else {
+            (vec![], vec![Explorer, Review, Notifications])
+        };
+        assert_eq!(c.toolbar(), want);
         c.toolbar_left = vec![Review, Palette];
         c.toolbar_right = vec![Notifications];
         // a saved config reads back the same
@@ -2445,7 +2501,7 @@ mod tests {
     fn partial_file_fills_defaults() {
         let c: Config = toml::from_str("font_size = 15.0").unwrap();
         assert_eq!(c.font_size, 15.0);
-        assert_eq!(c.theme, "dark-default");
+        assert_eq!(c.theme, "graphite");
         assert!(c.ligatures);
     }
 

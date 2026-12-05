@@ -1,8 +1,10 @@
 //! Title bar of a split pane (Warp pane header): a terminal icon, the
 //! pane's title centred (a spinner before it while a command runs), and split / ⋮ (pane menu) / × (close) on the right
-//! while the pane is focused or hovered. Pressing the bar and dragging moves
-//! the pane (see `App::drop_pane`); the drop zone and the dragged chip are
-//! drawn here too.
+//! while the pane is focused or hovered. In the cards layout every pane
+//! has one, as the card's head: the icon, the title and its folder on the
+//! left, a hairline under it. Pressing the bar and dragging moves the pane
+//! (see `App::drop_pane`); the drop zone and the dragged chip are drawn
+//! here too.
 
 use rift_core::{Color, Theme};
 use rift_pty::PaneId;
@@ -53,6 +55,8 @@ pub fn render(
     read_only: bool,
     mouse: Option<(f32, f32)>,
     id: PaneId,
+    cards: bool,
+    draggable: bool,
     hits: &mut Vec<Hit>,
 ) {
     let [x, y, w, h] = rect;
@@ -64,10 +68,22 @@ pub fn render(
     };
     let hovered = over(rect);
 
-    // a shade under the pane ground; the focused pane's carries an accent edge
-    layer.rect([x, y], [w, h], Color::BLACK.with_alpha(0.08), 0.0);
-    if active {
-        layer.rect([x, y], [w, 2.0], theme.accent, 0.0);
+    if cards {
+        // the card's head: a hairline under it; focus shows on the card's
+        // border, not here
+        layer.rect(
+            [x + 1.0, y + h - 1.0],
+            [w - 2.0, 1.0],
+            theme.selected(),
+            0.0,
+        );
+    } else {
+        // a shade under the pane ground; the focused pane's carries an
+        // accent edge
+        layer.rect([x, y], [w, h], Color::BLACK.with_alpha(0.08), 0.0);
+        if active {
+            layer.rect([x, y], [w, 2.0], theme.accent, 0.0);
+        }
     }
     // a read-only pane shows a lock in place of the terminal mark
     icons::draw(
@@ -77,9 +93,13 @@ pub fn render(
         } else {
             Icon::Terminal
         },
-        [x + 8.0 + 7.0, cy],
+        [x + if cards { 10.0 + 7.0 } else { 8.0 + 7.0 }, cy],
         14.0,
-        if active { theme.accent } else { theme.text_dim },
+        if active && !cards {
+            theme.accent
+        } else {
+            theme.text_dim
+        },
     );
 
     // split, ⋮ and × at the right edge: shown while focused or hovered
@@ -110,7 +130,14 @@ pub fn render(
     // the title centres on the pane, elided clear of the buttons; a running
     // command's spinner leads it
     let spin_w = if running { 13.0 + 6.0 } else { 0.0 };
-    let room = (w - 2.0 * (x + w - split[0]) - 8.0 - spin_w).max(0.0);
+    // cards: the title starts after the icon; else it centres, clear of
+    // the buttons on both sides
+    let start = x + 10.0 + 14.0 + 8.0;
+    let room = if cards {
+        (split[0] - 6.0 - start - spin_w).max(0.0)
+    } else {
+        (w - 2.0 * (x + w - split[0]) - 8.0 - spin_w).max(0.0)
+    };
     let measure =
         |engine: &mut TextEngine, s: &str| engine.measure(s, TITLE_SIZE, FONT_SANS, Weight::NORMAL);
     let label = super::editor::elide_head(title, room, |s| measure(engine, s));
@@ -129,12 +156,16 @@ pub fn render(
             0.0
         };
         let whole = tw + if dw > 0.0 { gap + dw } else { 0.0 };
-        let color = if active {
+        let color = if active || cards {
             theme.text_bright
         } else {
             theme.text_dim
         };
-        let lx = (x + (w - whole - spin_w) / 2.0).round();
+        let lx = if cards {
+            start.round()
+        } else {
+            (x + (w - whole - spin_w) / 2.0).round()
+        };
         if running {
             glyphs::draw_spinner(layer, [lx + 6.5, cy], 13.0, color);
         }
@@ -154,10 +185,12 @@ pub fn render(
             );
         }
     }
-    hits.push(Hit {
-        rect,
-        target: ClickTarget::PaneHeader(id),
-    });
+    if draggable {
+        hits.push(Hit {
+            rect,
+            target: ClickTarget::PaneHeader(id),
+        });
+    }
 }
 
 /// The drop zone under a dragged pane: an accent wash and edge, with what

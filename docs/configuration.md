@@ -173,8 +173,8 @@ cursor_style  = "block"           # block | bar | underline | hollow | double_un
 cursor_hollow_unfocused = false   # outline the cursor outside the focused pane of the
                                   # focused window (off: it keeps cursor_style there)
 cursor_blink  = true              # the cursor toggles every 550 ms
-theme         = "dark-default"    # builtin, or a stem in ~/.config/rift/themes
-theme_light   = "light-default"   # theme used while the OS is light (needs sync_os_theme)
+theme         = "graphite"        # builtin, or a stem in ~/.config/rift/themes
+theme_light   = "paper"           # theme used while the OS is light (needs sync_os_theme)
 sync_os_theme = false             # follow the OS appearance: theme = dark, theme_light = light
 scrollback    = 10000             # lines kept per pane, clamped 0–1000000
                                   # (the Settings stepper offers 1000–1000000)
@@ -223,7 +223,11 @@ restore_session = true            # reopen saved tabs + cwds on launch (e.g. aft
 save_transcripts = false          # also save finished blocks' output and replay it
                                   # (marked "restored") on relaunch; off = deleted
                                   # (with mask_secrets on, saved masked)
-tab_layout    = "horizontal"      # horizontal (tabs on top) | vertical (side rail)
+layout        = "cards"           # cards (rounded panes with a 6 px gap, Files and
+                                  # Changes as cards on the right) | classic (flush
+                                  # panes, the explorer on the left); Settings ›
+                                  # Appearance › Layout
+tab_layout    = "vertical"        # vertical (side rail) | horizontal (tabs on top)
 tab_style     = "dot"             # dot | underline | detailed: how a tab on top shows
                                   # its status — a dot before the title, the title
                                   # underlined in the status colour, or a second line
@@ -243,8 +247,10 @@ tab_switch_order = "in_order"    # in_order | mru: ⌃Tab / ⌃⇧Tab step the s
                                   # last used first with a switcher while ⌃ is held
 tab_bar_with_one_tab = true       # false: no tab in the strip (and no vertical rail)
                                   # while one tab is open; the bar's buttons and + stay
-toolbar_left  = ["explorer"]      # toolbar buttons left of the tabs, in order
-toolbar_right = ["notifications", "review"]  # and at the strip's right end; each of
+toolbar_left  = []                # toolbar buttons left of the tabs, in order
+toolbar_right = ["explorer", "review", "notifications"]  # and at the bar's right end
+                                  # (in cards, explorer and review are the Files and
+                                  # Changes pills); each of
                                   # explorer | review | notifications | palette |
                                   # settings, in neither list = hidden (listed twice:
                                   # the first place wins; an unknown name is skipped)
@@ -514,7 +520,8 @@ applies external edits without restarting.
 
 ## Themes
 
-Built-ins, in picker order: `dark-default`, `light-default`,
+Built-ins, in picker order: `graphite` (the default dark theme), `paper`
+(the default light theme), `dark-default`, `light-default`,
 `catppuccin-mocha`, `tokyo-night`, `catppuccin-latte`, `dracula`,
 `gruvbox-dark`, `gruvbox-light`, `monokai`, `nord`, `one-dark`,
 `solarized-dark`, `solarized-light` (each scheme's published palette; the
@@ -543,7 +550,27 @@ to.
 
 ### Rift TOML themes
 
-A theme TOML must set every token (only `background_image`, `bg_gradient`
+**Short form** (Graphite and Paper are written this way): four colors and
+the sixteen ANSI ones; Rift derives every other token (DESIGN.md, Theme
+model). A `[colors]` table overrides any derived token by name: `card`,
+`selected`, `band`, `focus`, `working`, `diff_added`, `diff_removed`, the
+full-form tokens below, and `syntax.command` / `flag` / `string` /
+`ghost`. An unknown name in `[colors]` is an error.
+
+```toml
+name       = "My theme"
+background = "#0b0b0c"
+foreground = "#d4d4d8"
+selection  = "#2a3550"
+cursor     = "#a7b4c6"   # also the accent
+ansi = ["#2a2a2e", "#e5706a", "#5fb37a", "#e3c25a", "#7b93d6", "#c88ad6", "#5fb0b5", "#c9c9cf",
+        "#55555c", "#f0928c", "#86cf9c", "#f0d585", "#a1b3e6", "#dcaee6", "#88cdd1", "#ededf0"]
+
+[colors]
+focus = "#55657c"
+```
+
+**Full form**: a theme TOML with `bg` sets every token (only `background_image`, `bg_gradient`
 and `accent_gradient` are optional):
 `bg`, `bg_chrome`, `bg_gutter`, `surface`, `border`, `pane_border_inactive`,
 `fg`, `text_bright`, `text_ui`, `text_dim`, `text_muted`, `accent`,
@@ -551,7 +578,7 @@ and `accent_gradient` are optional):
 `search_active`, `ansi` (16 colors), and a `[syntax]` table with `command`,
 `flag`, `string` and `ghost`. Colors are `#rgb`, `#rrggbb` or `#rrggbbaa`. A
 file with a missing token or a bad color does not load: Rift shows a toast
-naming the error, keeps `dark-default`, and the picker labels the file
+naming the error, uses Graphite, and the picker labels the file
 "(invalid theme file)".
 
 ### Warp YAML themes

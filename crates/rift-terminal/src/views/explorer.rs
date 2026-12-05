@@ -337,11 +337,15 @@ pub fn render(
     theme: &Theme,
     state: &mut ExplorerState,
     rect: [f32; 4],
+    framed: bool,
 ) -> Vec<([f32; 4], ExplorerHit)> {
     let [x, y, w, h] = rect;
     let mut hits = Vec::new();
-    layer.rect([x, y], [w, h], theme.ground(theme.bg_chrome), 0.0);
-    layer.rect([x + w - 1.0, y], [1.0, h], theme.border, 0.0);
+    // framed: the caller drew its card (the cards layout)
+    if !framed {
+        layer.rect([x, y], [w, h], theme.ground(theme.bg_chrome), 0.0);
+        layer.rect([x + w - 1.0, y], [1.0, h], theme.border, 0.0);
+    }
 
     // ── header: project name, collapse-all, refresh ──
     let title = state

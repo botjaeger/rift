@@ -649,6 +649,8 @@ fn screen_has_text(session: &rift_pty::Session) -> bool {
 const PANE_PAD: f32 = SIDE_PAD;
 /// Title bar of a split pane (Warp pane header): title, ⋮ menu, × close.
 const PANE_HEADER_H: f32 = 28.0;
+/// A pane card's head in the cards layout (the cards design: 32 px).
+const CARD_HEADER_H: f32 = 32.0;
 /// Pointer travel before a press on a pane header becomes a pane drag.
 const PANE_DRAG_SLOP: f32 = 4.0;
 
@@ -1331,8 +1333,9 @@ fn pane_shows_text(pane: &crate::state::PaneState) -> bool {
 }
 
 /// The welcome list's rows, with shortcuts from the live keymap (row `i`
-/// runs `welcome_action(i)`).
-fn welcome_entries(keymap: &rift_core::Keymap) -> Vec<crate::views::welcome::Entry> {
+/// runs `welcome_action(i)`). In `cards` the explorer is named as its
+/// pill reads (Files).
+fn welcome_entries(keymap: &rift_core::Keymap, cards: bool) -> Vec<crate::views::welcome::Entry> {
     use crate::views::icons::Icon;
     use crate::views::welcome::Entry;
     let keys = |actions: &[&str]| {
@@ -1362,7 +1365,7 @@ fn welcome_entries(keymap: &rift_core::Keymap) -> Vec<crate::views::welcome::Ent
         },
         Entry {
             icon: Icon::Folder,
-            title: "File explorer",
+            title: if cards { "Files" } else { "File explorer" },
             detail: "Browse and read project files",
             keys: keys(&["toggle_explorer"]),
         },
@@ -2522,7 +2525,7 @@ impl App {
                 .generation
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         }
-        // a theme that does not load falls back to Dark Default: say so once
+        // a theme that does not load falls back to Graphite: say so once
         // per broken name instead of only logging it
         let wanted = if self.config.sync_os_theme && self.os_light {
             &self.config.theme_light
@@ -2531,7 +2534,7 @@ impl App {
         };
         let error = rift_core::theme::try_load_by_name(wanted)
             .err()
-            .map(|e| format!("Theme {wanted:?}: {e}; using Dark Default"));
+            .map(|e| format!("Theme {wanted:?}: {e}; using Graphite"));
         if error.is_some() && error != self.theme_error {
             self.toast_error(error.clone().unwrap_or_default());
         }
@@ -9628,8 +9631,9 @@ impl App {
     /// the review panel).
     fn content_span(&self, w: f32) -> (f32, f32) {
         let (ex, rv) = self.panel_widths(w);
-        let x0 = self.rail_w() + ex;
-        (x0, w - x0 - rv)
+        // cards: Files and Changes both sit on the right
+        let x0 = self.rail_w() + if self.cards() { 0.0 } else { ex };
+        (x0, w - self.rail_w() - ex - rv)
     }
 
     /// Reload the review model on a background thread: the top bar's
@@ -10107,16 +10111,36 @@ impl App {
     }
 
     /// Rects of the visible explorer and review panels (zero width = hidden).
+    /// Classic: the explorer flush on the left, the review on the right.
+    /// Cards: both on the right (Changes outermost), each a card with the
+    /// card gap on its right and below.
     fn panel_rects(&self) -> ([f32; 4], [f32; 4]) {
         let (w, h) = self.logical_size();
         let (ex, rv) = self.panel_widths(w);
         let rail = self.rail_w();
+        let bar = self.bar_h();
+        if self.cards() {
+            let g = crate::pane::CARD_GAP;
+            let card = |x: f32, cw: f32| {
+                if cw > 0.0 {
+                    [x, bar, cw - g, h - bar - g]
+                } else {
+                    [x, bar, 0.0, h - bar]
+                }
+            };
+            let review = if self.review_maximized() {
+                [rail + g, bar, w - rail - 2.0 * g, h - bar - g]
+            } else {
+                card(w - rv, rv)
+            };
+            return (card(w - rv - ex, ex), review);
+        }
         let review = if self.review_maximized() {
-            [rail, self.bar_h(), w - rail, h - self.bar_h()]
+            [rail, bar, w - rail, h - bar]
         } else {
-            [w - rv, self.bar_h(), rv, h - self.bar_h()]
+            [w - rv, bar, rv, h - bar]
         };
-        ([rail, self.bar_h(), ex, h - self.bar_h()], review)
+        ([rail, bar, ex, h - bar], review)
     }
 
     /// The review panel covers the panes (its ⤢ button). The pane layout
@@ -10300,31 +10324,49 @@ impl App {
         let Some(tab) = self.win.tabs.get(self.win.active) else {
             return (panes, handles);
         };
-        let (x0, w) = self.content_span(w);
+        let area = self.pane_area(w, h);
         // ⇧⌘⏎ zoom: the zoomed pane takes the whole content rect (no handles
         // → no drag targets); hidden panes keep streaming, just not laid out
         if let Some(z) = tab.zoomed
             && tab.is_split()
             && tab.panes.iter().any(|p| p.session.id == z)
         {
-            panes.push(PaneRect {
-                id: z,
-                rect: [x0, self.bar_h(), w, h - self.bar_h()],
-            });
+            panes.push(PaneRect { id: z, rect: area });
             return (panes, handles);
         }
         if tab.root.is_split() {
             // flush panes (Warp): the whole content rect, 1px dividers; the
-            // viewer pane is one of the leaves
-            let area = [x0, self.bar_h(), w, h - self.bar_h()];
+            // viewer pane is one of the leaves. Cards pull each pane back
+            // from its neighbours (`pane::as_cards`).
             tab.root.layout(area, &mut panes, &mut handles, vec![]);
+            if self.cards() {
+                crate::pane::as_cards(&mut panes, area);
+            }
         } else {
             panes.push(PaneRect {
                 id: tab.active_pane,
-                rect: [x0, self.bar_h(), w, h - self.bar_h()],
+                rect: area,
             });
         }
         (panes, handles)
+    }
+
+    /// The cards layout is on (`layout = "cards"`).
+    fn cards(&self) -> bool {
+        self.config.layout == rift_core::Layout::Cards
+    }
+
+    /// The rect the panes share: the content span under the top bar, inset
+    /// by the card gap on the sides and the bottom in the cards layout.
+    fn pane_area(&self, w: f32, h: f32) -> [f32; 4] {
+        let (x0, w) = self.content_span(w);
+        let top = self.bar_h();
+        if self.cards() {
+            let g = crate::pane::CARD_GAP;
+            [x0 + g, top, (w - 2.0 * g).max(0.0), (h - top - g).max(0.0)]
+        } else {
+            [x0, top, w, h - top]
+        }
     }
 
     fn build_scene(&mut self, w: f32, h: f32) {
@@ -10399,6 +10441,8 @@ impl App {
             right: toolbar_right,
             palette_open: self.win.palette.open,
             settings_open: self.win.settings.open,
+            cards: self.cards(),
+            rail_w: self.rail_w(),
         };
         let notification_entries = if self.win.notifications.open {
             self.notification_entries()
@@ -10455,6 +10499,7 @@ impl App {
                 .collect()
         };
         let (explorer_w, review_w) = self.panel_widths(w);
+        let (ex_rect, rv_rect) = self.panel_rects();
         let viewer_label = self.win.viewer.path.as_ref().map(|p| {
             self.win
                 .explorer
@@ -10605,6 +10650,10 @@ impl App {
             self.win.rail.focused,
             self.win.rail.panes,
         );
+        let rail_shortcut = self
+            .keymap
+            .preferred("focus_rail_search")
+            .map(|b| b.label());
         // one tab and tab_bar_with_one_tab off: no tab in the strip (its
         // buttons and + stay; the rail is gone, rail_w() is 0)
         let strip_tabs: &[tabbar::TabInfo] = if self.tabs_shown() { &tab_infos } else { &[] };
@@ -10768,6 +10817,7 @@ impl App {
                     query: &rail_query,
                     focused: rail_focused,
                     panes: rail_panes,
+                    shortcut: rail_shortcut.as_deref(),
                 },
                 h,
                 blink,
@@ -10839,11 +10889,17 @@ impl App {
             return;
         };
         let split = tab.effective_split();
+        let cards = config_ref.layout == rift_core::Layout::Cards;
+        terminal::CARDS.store(cards, std::sync::atomic::Ordering::Relaxed);
+        // a framed pane has a title bar and its own padding: each pane of a
+        // split, and every pane in the cards layout (the card's head)
+        let framed = split || cards;
+        let header_h = if cards { CARD_HEADER_H } else { PANE_HEADER_H };
         let clock_now = Instant::now();
         tab.sync_clock(clock_now);
         let elapsed = tab.elapsed(config_ref.elapsed_counts, clock_now);
 
-        if split {
+        if split && !cards {
             // gutter fill
             scene.layer(0).rect(
                 [rail_w, bar],
@@ -10859,12 +10915,15 @@ impl App {
         // brighter whatever shows through a translucent window.
         for handle in handles.iter().filter(|_| !settings_open) {
             let [hx, hy, hw, hh] = handle.rect;
-            scene
-                .layer(0)
-                .rect([hx, hy], [hw, hh], inactive_dim(&theme, INACTIVE_LIFT), 0.0);
-            scene
-                .layer(0)
-                .rect([hx, hy], [hw, hh], theme.pane_border_inactive, 0.0);
+            // cards: the gap between the cards is the divider
+            if !cards {
+                scene
+                    .layer(0)
+                    .rect([hx, hy], [hw, hh], inactive_dim(&theme, INACTIVE_LIFT), 0.0);
+                scene
+                    .layer(0)
+                    .rect([hx, hy], [hw, hh], theme.pane_border_inactive, 0.0);
+            }
             let g = crate::pane::HANDLE_GRAB;
             let grab = match handle.axis {
                 Axis::Horizontal => [hx - g, hy, hw + 2.0 * g, hh],
@@ -10885,7 +10944,7 @@ impl App {
             let is_active_pane = pr.id == tab.active_pane && !viewer_has_focus;
             let editor_vis = Self::editor_visible(pane);
             // soft-wrap width of this pane's command editor
-            let editor_area_w = if split {
+            let editor_area_w = if framed {
                 pr.rect[2] - PANE_PAD * 2.0
             } else {
                 pr.rect[2] - pad.left - pad.right
@@ -10960,12 +11019,12 @@ impl App {
             }
 
             // a split pane's content sits below its title bar
-            let body = if split {
+            let body = if framed {
                 [
                     pr.rect[0],
-                    pr.rect[1] + PANE_HEADER_H,
+                    pr.rect[1] + header_h,
                     pr.rect[2],
-                    pr.rect[3] - PANE_HEADER_H,
+                    pr.rect[3] - header_h,
                 ]
             } else {
                 pr.rect
@@ -10988,7 +11047,7 @@ impl App {
                         .contains(rift_pty::alacritty_terminal::term::TermMode::ALT_SCREEN);
                 let (x, y, pw, ph) = if bare {
                     (rect[0], rect[1], rect[2], rect[3])
-                } else if split {
+                } else if framed {
                     (
                         rect[0] + PANE_PAD,
                         rect[1] + PANE_PAD,
@@ -11010,7 +11069,7 @@ impl App {
                 let editor_h = if bare {
                     0.0
                 } else if !editor_vis && !handing_off {
-                    if split { PANE_PAD } else { pad.bottom }
+                    if framed { PANE_PAD } else { pad.bottom }
                 } else {
                     editor::editor_height(&pane.editor.buffer, prompt_mode, ed_cols, chip_rows)
                 };
@@ -11025,7 +11084,7 @@ impl App {
                 desktop_grid = (cols, rows);
                 let program_h = if bare {
                     0.0
-                } else if split {
+                } else if framed {
                     PANE_PAD
                 } else {
                     pad.bottom
@@ -11035,7 +11094,7 @@ impl App {
                 pane.program_grid = Some((cols, program_rows, cell_px));
                 let (cols, rows) = pane.fitted(cols, rows);
                 let y = if editor_vis && input_top {
-                    y + editor_h - (if split { PANE_PAD } else { pad.top - 4.0 })
+                    y + editor_h - (if framed { PANE_PAD } else { pad.top - 4.0 })
                 } else if !editor_vis && bottom_up {
                     // a program owns the screen (Claude Code, vim): its last
                     // row sits on the bottom padding and the part of a row
@@ -11100,8 +11159,8 @@ impl App {
                         editor::editor_height(&pane.editor.buffer, prompt_mode, ed_cols, chip_rows);
                     let (top, bottom) = if input_top {
                         let zone_top = pr.rect[1]
-                            + if split {
-                                PANE_HEADER_H + PANE_PAD - 4.0
+                            + if framed {
+                                header_h + PANE_PAD - 4.0
                             } else {
                                 4.0
                             };
@@ -11123,16 +11182,34 @@ impl App {
                 None => grid,
             };
 
-            // pane chrome (design 02)
-            if split {
-                // flush, square panes; focus shows as the corner mark and the
-                // wash over the others (Warp's style)
-                scene.layer(0).rect(
-                    [pr.rect[0], pr.rect[1]],
-                    [pr.rect[2], pr.rect[3]],
-                    theme.ground(theme.bg),
-                    0.0,
-                );
+            // pane chrome (design 02; the cards design)
+            if framed {
+                if cards {
+                    // a rounded card; the focused one of a split carries
+                    // the focus border
+                    let edge = if split && is_active_pane {
+                        theme.focus()
+                    } else {
+                        theme.border
+                    };
+                    scene.layer(0).bordered(
+                        [pr.rect[0], pr.rect[1]],
+                        [pr.rect[2], pr.rect[3]],
+                        theme.card_fill(),
+                        edge,
+                        crate::pane::CARD_RADIUS,
+                        1.0,
+                    );
+                } else {
+                    // flush, square panes; focus shows as the corner mark
+                    // and the wash over the others (Warp's style)
+                    scene.layer(0).rect(
+                        [pr.rect[0], pr.rect[1]],
+                        [pr.rect[2], pr.rect[3]],
+                        theme.ground(theme.bg),
+                        0.0,
+                    );
+                }
                 // title bar: the program's title, else the command that runs
                 // or ran last with its directory after it (muted), else the
                 // directory: split panes in one folder tell apart
@@ -11166,7 +11243,7 @@ impl App {
                     scene.layer(1),
                     engine,
                     &theme,
-                    [pr.rect[0], pr.rect[1], pr.rect[2], PANE_HEADER_H],
+                    [pr.rect[0], pr.rect[1], pr.rect[2], header_h],
                     &title,
                     &detail,
                     is_active_pane,
@@ -11174,6 +11251,8 @@ impl App {
                     pane.session.read_only(),
                     chrome_mouse.filter(|_| self.win.pane_drag.is_none()),
                     pr.id,
+                    cards,
+                    split,
                     &mut hits,
                 );
                 focus_hits.push(Hit {
@@ -11342,21 +11421,21 @@ impl App {
                     b
                 };
                 // where the input line will appear
-                let (lx, zone_y) = if split {
+                let (lx, zone_y) = if framed {
                     (body[0] + PANE_PAD, body[1] + PANE_PAD - 4.0)
                 } else {
                     (pr.rect[0] + pad.left, pr.rect[1] + 4.0)
                 };
                 let top = if input_top {
                     zone_y
-                } else if split {
+                } else if framed {
                     pr.rect[1] + pr.rect[3] - editor::editor_height("", prompt_mode, 1, 1)
                 } else {
                     h - editor::editor_height("", prompt_mode, 1, 1)
                 };
                 // the editor's divider, already where it will be (Warp)
                 let zone_w = pr.rect[2]
-                    - if split {
+                    - if framed {
                         PANE_PAD * 2.0
                     } else {
                         pad.left + pad.right
@@ -11379,7 +11458,7 @@ impl App {
             if editor_vis {
                 let eh =
                     editor::editor_height(&pane.editor.buffer, prompt_mode, ed_cols, chip_rows);
-                let area = match (split, input_top) {
+                let area = match (framed, input_top) {
                     (true, false) => [
                         pr.rect[0] + PANE_PAD,
                         pr.rect[1] + pr.rect[3] - eh,
@@ -11493,7 +11572,7 @@ impl App {
                 } else {
                     [pr.rect[0], pr.rect[1], pr.rect[2], area[1] - pr.rect[1]]
                 };
-                let entries = welcome_entries(keymap_ref);
+                let entries = welcome_entries(keymap_ref, cards);
                 // not under the completion panel or the history pane: two
                 // lists of commands at once
                 if fresh
@@ -11552,7 +11631,7 @@ impl App {
             }
 
             // clip pane text to its rect
-            if split {
+            if framed {
                 for t in &mut layer.texts[text_start..] {
                     t.bounds = Some(TextBounds {
                         left: (pr.rect[0] + 2.0) as i32,
@@ -11586,7 +11665,7 @@ impl App {
             if pane.composer.open {
                 let bottom = pr.rect[1] + pr.rect[3];
                 let ch = crate::views::composer::height(&pane.editor.buffer, ed_cols).min(body[3]);
-                let (inset_l, inset_r) = if split {
+                let (inset_l, inset_r) = if framed {
                     (PANE_PAD, PANE_PAD)
                 } else {
                     (pad.left, pad.right)
@@ -11756,8 +11835,9 @@ impl App {
             }
 
             // inactive panes wash lighter (darker on a light theme); the
-            // focused one's title bar carries the accent edge
-            if split && !is_active_pane && pane_dim > 0.0 {
+            // focused one's title bar carries the accent edge. Cards show
+            // focus on the focused card's border instead.
+            if split && !cards && !is_active_pane && pane_dim > 0.0 {
                 scene.layer(2).rect(
                     [pr.rect[0], pr.rect[1]],
                     [pr.rect[2], pr.rect[3]],
@@ -11769,13 +11849,33 @@ impl App {
         }
 
         // ── layer 1: side panels beside the panes ──
+        // cards: each panel is a card (the explorer's at the window's
+        // opacity, the review's solid), drawn here; the panel draws inside
+        // its border
+        let panel_card = |layer: &mut rift_renderer::Layer, r: [f32; 4], fill: rift_core::Color| {
+            layer.bordered(
+                [r[0], r[1]],
+                [r[2], r[3]],
+                fill,
+                theme.border,
+                crate::pane::CARD_RADIUS,
+                1.0,
+            );
+            [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0]
+        };
         self.win.explorer_hits = if explorer_w > 0.0 && !settings_open {
+            let rect = if cards {
+                panel_card(scene.layer(1), ex_rect, theme.card_fill())
+            } else {
+                ex_rect
+            };
             crate::views::explorer::render(
                 scene.layer(1),
                 engine,
                 &theme,
                 &mut self.win.explorer,
-                [rail_w, bar, explorer_w, h - bar],
+                rect,
+                cards,
             )
         } else {
             Vec::new()
@@ -11788,20 +11888,32 @@ impl App {
         self.win.review_hits =
             if self.win.review.open && self.win.review.maximized && !settings_open {
                 // over the panes and their overlays (layer 2), under the palette
+                let rect = if cards {
+                    panel_card(scene.layer(3), rv_rect, theme.card())
+                } else {
+                    rv_rect
+                };
                 crate::views::review_panel::render(
                     scene.layer(3),
                     engine,
                     &theme,
                     &mut self.win.review,
-                    [rail_w, bar, w - rail_w, h - bar],
+                    rect,
+                    cards,
                 )
             } else if review_w > 0.0 && !settings_open {
+                let rect = if cards {
+                    panel_card(scene.layer(1), rv_rect, theme.card())
+                } else {
+                    rv_rect
+                };
                 crate::views::review_panel::render(
                     scene.layer(1),
                     engine,
                     &theme,
                     &mut self.win.review,
-                    [w - review_w, bar, review_w, h - bar],
+                    rect,
+                    cards,
                 )
             } else {
                 Vec::new()
@@ -12702,10 +12814,25 @@ impl App {
             ClickTarget::SettingsEditPrompt => ("Edit prompt".into(), None),
             ClickTarget::SettingsEditToolbar => ("Edit toolbar".into(), None),
             ClickTarget::SettingsPlaySound(_) => ("Play this sound".into(), None),
-            ClickTarget::ToggleExplorer => {
-                ("File explorer".into(), self.tip_keys("toggle_explorer"))
-            }
-            ClickTarget::ToggleReview => ("Review changes".into(), self.tip_keys("toggle_review")),
+            // cards: named as the pills read (Files, Changes)
+            ClickTarget::ToggleExplorer => (
+                if self.cards() {
+                    "Files"
+                } else {
+                    "File explorer"
+                }
+                .into(),
+                self.tip_keys("toggle_explorer"),
+            ),
+            ClickTarget::ToggleReview => (
+                if self.cards() {
+                    "Changes"
+                } else {
+                    "Review changes"
+                }
+                .into(),
+                self.tip_keys("toggle_review"),
+            ),
             ClickTarget::ReviewUnavailable => ("No repository on the Settings tab".into(), None),
             ClickTarget::ToggleNotifications => {
                 ("Notifications".into(), self.tip_keys("attention_center"))
@@ -13937,8 +14064,7 @@ impl App {
                     _ => (Axis::Vertical, step),
                 };
                 let (lw, lh) = self.logical_size();
-                let (x0, w) = self.content_span(lw);
-                let area = [x0, self.bar_h(), w, lh - self.bar_h()];
+                let area = self.pane_area(lw, lh);
                 if let Some(tab) = self.win.tabs.get_mut(self.win.active)
                     && tab.zoomed.is_none()
                     && tab.root.resize_pane(area, tab.active_pane, axis, delta)
@@ -18736,6 +18862,13 @@ impl App {
                             .unwrap_or(&"write")
                             .to_string();
                     }
+                    "layout" => {
+                        c.layout = if *v == 1 {
+                            rift_core::Layout::Classic
+                        } else {
+                            rift_core::Layout::Cards
+                        }
+                    }
                     "tab_layout" => {
                         c.tab_layout = if *v == 1 {
                             rift_core::TabLayout::Vertical
@@ -21328,7 +21461,7 @@ impl App {
                     label.push_str(&format!(", running {job}"));
                 }
                 // title bar buttons, and the welcome rows of a fresh pane
-                let welcome = welcome_entries(&self.keymap);
+                let welcome = welcome_entries(&self.keymap, self.cards());
                 let controls = self
                     .win
                     .hits
@@ -22168,7 +22301,12 @@ impl App {
             // unreadable or cut folders: their notices are read out too
             let notices: Vec<&str> = self.win.explorer.notices().collect();
             out.push(PanelNode {
-                label: "File explorer".into(),
+                label: if self.cards() {
+                    "Files"
+                } else {
+                    "File explorer"
+                }
+                .into(),
                 rect: Some(ex_rect),
                 text: (!notices.is_empty()).then(|| notices.join("\n")),
                 controls,
@@ -22245,7 +22383,12 @@ impl App {
                 })
                 .collect();
             out.push(PanelNode {
-                label: "Code review".into(),
+                label: if self.cards() {
+                    "Changes"
+                } else {
+                    "Code review"
+                }
+                .into(),
                 rect: Some(rv_rect),
                 text: None,
                 controls,
@@ -23122,6 +23265,17 @@ impl App {
         // Edit toolbar: the toolbar config.toml holds, the draft's two
         // sides, the drag, the keyboard's item, Restore / Save usable, and
         // its click targets
+        // the window's look (`layout`, `tab_layout`) and its side panels'
+        // rects (Files, Changes; zero width = closed)
+        let (ex_rect, rv_rect) = self.panel_rects();
+        let _ = writeln!(
+            out,
+            "look layout={:?} tab_layout={:?} files={:?} changes={:?}",
+            self.config.layout,
+            self.config.tab_layout,
+            ex_rect.map(|v| v.round()),
+            rv_rect.map(|v| v.round()),
+        );
         let _ = writeln!(
             out,
             "toolbar={:?}|{:?} toolbar_editor={:?} toolbar_editor_hits={:?}",

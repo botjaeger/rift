@@ -53,9 +53,18 @@ pub struct Search<'a> {
     pub focused: bool,
     /// The panes view is on (its toggle lights).
     pub panes: bool,
+    /// The shortcut that focuses the field (`focus_rail_search`), shown
+    /// at its right end while it is empty.
+    pub shortcut: Option<&'a str>,
 }
 
 const ROW_H: f32 = 54.0;
+/// The current tab's third line: its repository's `+added −removed`.
+const DIFF_LINE_H: f32 = 18.0;
+/// Corner radius of a row's box (the cards design).
+const ROW_RADIUS: f32 = 7.0;
+/// A row's box sits this far in from the rail's edges.
+const ROW_INSET: f32 = 6.0;
 const PIN_ROW_H: f32 = 32.0;
 const GROUP_ROW_H: f32 = 28.0;
 const PANE_ROW_H: f32 = 28.0;
@@ -63,13 +72,27 @@ const SECTION_H: f32 = 24.0;
 const NO_MATCH_H: f32 = 44.0;
 /// Height of a "+N above" / "+N more" line.
 const MORE_H: f32 = 28.0;
-const SEARCH_H: f32 = 26.0;
+const SEARCH_H: f32 = 28.0;
 
-fn row_h(row: &RailRow, tabs: &[TabInfo]) -> f32 {
+/// The `+added −removed` the current tab's row shows on a third line.
+fn diff_line(tab: &TabInfo, is_active: bool) -> Option<(usize, usize)> {
+    tab.marks
+        .diff
+        .filter(|(a, d)| is_active && !tab.marks.pinned && a + d > 0)
+}
+
+fn row_h(row: &RailRow, tabs: &[TabInfo], active: usize) -> f32 {
     match row {
         RailRow::Section(_) => SECTION_H,
         RailRow::Group(_) => GROUP_ROW_H,
         RailRow::Tab(i) if tabs.get(*i).is_some_and(|t| t.marks.pinned) => PIN_ROW_H,
+        RailRow::Tab(i)
+            if tabs
+                .get(*i)
+                .is_some_and(|t| diff_line(t, *i == active).is_some()) =>
+        {
+            ROW_H + DIFF_LINE_H
+        }
         RailRow::Tab(_) => ROW_H,
         RailRow::Pane(_) => PANE_ROW_H,
         RailRow::NoMatch => NO_MATCH_H,
@@ -184,13 +207,13 @@ pub fn render(
     layer.bordered(
         [field[0], field[1]],
         [field[2], field[3]],
-        theme.ground(theme.bg),
+        Color::TRANSPARENT,
         if search.focused {
             theme.accent
         } else {
             theme.border
         },
-        4.0,
+        ROW_RADIUS,
         1.0,
     );
     icons::draw(
@@ -204,14 +227,25 @@ pub fn render(
     let room = field[0] + field[2] - 6.0 - tx;
     if search.query.is_empty() {
         let b = make_text(engine, "Search tabs", 12.0, FONT_SANS, Weight::NORMAL);
-        layer.text(b, tx, field[1] + 5.0, theme.text_muted);
+        layer.text(b, tx, field[1] + 6.0, theme.text_muted);
+        // the shortcut that gets here, at the field's right end
+        if let Some(key) = search.shortcut.filter(|_| !search.focused) {
+            let kw = engine.measure(key, 10.5, mono_family(), Weight::NORMAL);
+            let b = make_text(engine, key, 10.5, mono_family(), Weight::NORMAL);
+            layer.text(
+                b,
+                field[0] + field[2] - 8.0 - kw,
+                field[1] + 7.5,
+                theme.text_muted,
+            );
+        }
         if search.focused && blink_on {
             layer.rect([tx - 1.0, field[1] + 6.0], [1.5, 14.0], theme.accent, 0.0);
         }
     } else {
         let shown = elide(engine, search.query, 12.0, room);
         let b = make_text(engine, &shown, 12.0, FONT_SANS, Weight::NORMAL);
-        layer.text(b, tx, field[1] + 5.0, theme.text_bright);
+        layer.text(b, tx, field[1] + 6.0, theme.text_bright);
         if search.focused && blink_on {
             let w = engine.measure(&shown, 12.0, FONT_SANS, Weight::NORMAL);
             layer.rect(
@@ -226,21 +260,21 @@ pub fn render(
         rect: field,
         target: ClickTarget::RailSearch,
     });
-    if search.panes {
-        layer.rect(
-            [toggle[0], toggle[1]],
-            [toggle[2], toggle[3]],
-            theme.accent.with_alpha(0.14),
-            4.0,
-        );
+    let toggle_fill = if search.panes {
+        theme.accent.with_alpha(0.14)
     } else if inside(toggle, mouse) {
-        layer.rect(
-            [toggle[0], toggle[1]],
-            [toggle[2], toggle[3]],
-            theme.text_ui.with_alpha(0.08),
-            4.0,
-        );
-    }
+        theme.text_ui.with_alpha(0.08)
+    } else {
+        Color::TRANSPARENT
+    };
+    layer.bordered(
+        [toggle[0], toggle[1]],
+        [toggle[2], toggle[3]],
+        toggle_fill,
+        theme.border,
+        ROW_RADIUS,
+        1.0,
+    );
     icons::draw(
         layer,
         Icon::SplitDown,
@@ -259,7 +293,7 @@ pub fn render(
 
     let top = bar_h() + 8.0 + SEARCH_H + 6.0;
     let avail = (h - 36.0 - top).max(0.0);
-    let heights: Vec<f32> = rows.iter().map(|r| row_h(r, tabs)).collect();
+    let heights: Vec<f32> = rows.iter().map(|r| row_h(r, tabs, active)).collect();
     let active_row = rows
         .iter()
         .position(|r| matches!(r, RailRow::Tab(i) if *i == active))
@@ -294,8 +328,8 @@ pub fn render(
         let rh = heights[k];
         match row {
             RailRow::Section(label) => {
-                let b = make_text(engine, label, 10.5, FONT_SANS, Weight::MEDIUM);
-                layer.text(b, 14.0, y + 6.0, theme.text_muted);
+                let b = make_text(engine, label, 11.0, FONT_SANS, Weight::MEDIUM);
+                layer.text(b, 16.0, y + 7.0, theme.text_muted);
             }
             RailRow::NoMatch => {
                 let b = make_text(engine, "No tabs match", 12.0, FONT_SANS, Weight::NORMAL);
@@ -457,9 +491,11 @@ fn pane_row(
     });
 }
 
-/// One tab's row: its mark (alert, activity or colour dot; agent, spinner,
-/// sync or lock), title, the directory and branch line with the pane count
-/// and the repository's stats, and ×. A pinned tab's row is one line.
+/// One tab's row, a rounded box (filled while current): its icon (a shell
+/// tile; settings, sync, lock or pin), title and status mark (alert,
+/// activity) at the right end where × shows on hover; the directory and
+/// branch line with the pull request and pane count; the current tab's
+/// repository changes on a third line. A pinned tab's row is one line.
 #[allow(clippy::too_many_arguments)]
 fn tab_row(
     layer: &mut Layer,
@@ -475,52 +511,42 @@ fn tab_row(
     hits: &mut Vec<Hit>,
 ) {
     let compact = tab.marks.pinned;
-    if is_active {
-        // square row on the pane ground, edged in the accent
-        layer.rect(
-            [row[0], row[1]],
-            [row[2], row[3]],
-            theme.ground(theme.bg),
-            0.0,
-        );
-        layer.rect(
-            [row[0], row[1]],
-            [2.0, row[3]],
-            tab.color.or(tab.marks.group_color).unwrap_or(theme.accent),
-            0.0,
-        );
-    } else if tab.marks.picked {
-        layer.rect(
-            [row[0], row[1]],
-            [row[2], row[3]],
-            theme.accent.with_alpha(0.14),
-            0.0,
-        );
-    }
-    // a grouped tab sits indented under its header, on its colour
+    // a grouped tab sits indented under its header, its group's colour
+    // along its box's left edge (the cards design)
     let indent = if tab.marks.group_color.is_some() {
-        10.0
+        16.0
     } else {
         0.0
     };
-    if let Some(c) = tab.marks.group_color.filter(|_| !is_active) {
-        layer.rect([row[0] + 6.0, row[1] + 6.0], [2.0, row[3] - 12.0], c, 1.0);
+    let bx = row[0] + ROW_INSET + indent;
+    let boxr = [
+        bx,
+        row[1] + 1.0,
+        row[0] + row[2] - ROW_INSET - bx,
+        row[3] - 2.0,
+    ];
+    let fill = if is_active {
+        Some(theme.selected())
+    } else if tab.marks.picked {
+        Some(theme.accent.with_alpha(0.14))
+    } else if hovered {
+        Some(theme.text_ui.with_alpha(0.04))
+    } else {
+        None
+    };
+    if let Some(fill) = fill {
+        layer.rect([boxr[0], boxr[1]], [boxr[2], boxr[3]], fill, ROW_RADIUS);
     }
-    let mut cx = row[0] + 14.0 + indent;
+    if let Some(c) = tab.marks.group_color.or(tab.color) {
+        layer.rect([boxr[0], boxr[1]], [2.0, boxr[3]], c, 1.0);
+    }
+    let mut cx = bx + 10.0;
     let line1 = if compact {
         row[1] + (PIN_ROW_H - 17.0) / 2.0
     } else {
         row[1] + 9.0
     };
-    // its status (the dot style's mark), else its colour
-    if let Some(st) = tab.status {
-        status_mark(layer, theme, st, tab.pulse, [cx + 7.0, line1 + 8.5]);
-        cx += 14.0 + 8.0;
-    } else if let Some(c) = tab.color {
-        layer.circle([cx + 3.5, line1 + 8.0], 8.0, c);
-        cx += 14.0;
-    }
-    let close_x = row[0] + row[2] - 20.0;
+    let close_x = row[0] + row[2] - ROW_INSET - 20.0;
     let ink = if is_active {
         theme.text_ui
     } else {
@@ -537,10 +563,23 @@ fn tab_row(
     } else {
         None
     };
-    if let Some((icon, icon_color)) = icon {
-        icons::draw(layer, icon, [cx + 7.0, line1 + 8.5], 14.0, icon_color);
-        cx += 14.0 + 8.0;
+    match icon {
+        Some((icon, icon_color)) => {
+            icons::draw(layer, icon, [cx + 8.0, line1 + 8.5], 14.0, icon_color);
+        }
+        // a shell's tile: the terminal mark on a small rounded square
+        None => {
+            layer.rect([cx, line1 + 0.5], [16.0, 16.0], theme.border, 4.0);
+            icons::draw(
+                layer,
+                Icon::Terminal,
+                [cx + 8.0, line1 + 8.5],
+                11.0,
+                theme.text_dim,
+            );
+        }
     }
+    cx += 16.0 + 8.0;
 
     let title_color = if is_active {
         theme.text_bright
@@ -571,7 +610,7 @@ fn tab_row(
             layer.rect([cx + tw + 1.0, line1 + 1.0], [1.5, 15.0], theme.accent, 0.0);
         }
     } else {
-        let title = elide(engine, &tab.title, 12.5, close_x - 8.0 - cx);
+        let title = elide(engine, &tab.title, 12.5, close_x - 6.0 - cx);
         let weight = if is_active {
             Weight::MEDIUM
         } else {
@@ -582,34 +621,43 @@ fn tab_row(
     }
 
     if !compact {
-        // second line: directory · branch, pane count, sync; the stats right
+        // second line: directory · branch (and sync) on the left; the pull
+        // request and the pane count on the right
         let mut sub = tab.subtitle.clone();
-        if let Some(p) = (tab.panes > 1).then(|| format!("{} panes", tab.panes)) {
-            sub = if sub.is_empty() {
-                p
-            } else {
-                format!("{sub} · {p}")
-            };
-        }
         if tab.sync {
             sub.push_str(" · synced");
         }
         let line2 = line1 + 20.0;
-        let stats_x = draw_stats(
-            layer,
-            engine,
-            theme,
-            // the current tab's row only (see `pane_row`)
-            tab.marks.diff.filter(|_| is_active),
-            tab.marks.pr,
-            row[0] + row[2] - 12.0,
-            line2,
-        );
-        let sx = row[0] + 14.0 + indent;
-        let sub = elide_start(engine, &sub, 11.0, stats_x - 6.0 - sx);
+        let right = boxr[0] + boxr[2] - 10.0;
+        let mut stats_x = draw_stats(layer, engine, theme, None, tab.marks.pr, right, line2);
+        if tab.panes > 1 {
+            let p = format!("{} panes", tab.panes);
+            let pw = engine.measure(&p, 11.0, FONT_SANS, Weight::NORMAL);
+            let gap = if stats_x < right { 6.0 } else { 0.0 };
+            stats_x -= gap + pw;
+            let b = make_text(engine, &p, 11.0, FONT_SANS, Weight::NORMAL);
+            layer.text(b, stats_x, line2, theme.text_muted);
+        }
+        let sx = bx + 10.0;
+        let sub = elide_start(engine, &sub, 11.0, stats_x - 8.0 - sx);
         if !sub.is_empty() {
             let b = make_text(engine, &sub, 11.0, FONT_SANS, Weight::NORMAL);
             layer.text(b, sx, line2, theme.text_muted);
+        }
+        // third line, the current tab's only: its repository's changes
+        // (every row of one repository would repeat them, see `pane_row`)
+        if let Some(diff) = diff_line(tab, is_active) {
+            let line3 = line2 + DIFF_LINE_H;
+            let mut x = sx;
+            for (text, color) in [
+                (format!("+{}", diff.0), theme.success),
+                (format!("−{}", diff.1), theme.error),
+            ] {
+                let w = engine.measure(&text, 11.0, mono_family(), Weight::MEDIUM);
+                let b = make_text(engine, &text, 11.0, mono_family(), Weight::MEDIUM);
+                layer.text(b, x, line3, color);
+                x += w + 6.0;
+            }
         }
     }
 
@@ -619,7 +667,7 @@ fn tab_row(
     let shows_close = super::tabbar::shows_close(close_button, tab, hovered);
     if let Some(h) = &tab.hint {
         let w = engine.measure(h, 11.0, FONT_SANS, Weight::MEDIUM) + 8.0;
-        let right = row[0] + row[2] - 8.0;
+        let right = boxr[0] + boxr[2] - 6.0;
         layer.rect(
             [right - w, line1],
             [w, 16.0],
@@ -645,6 +693,10 @@ fn tab_row(
                 ClickTarget::TabClose(i)
             },
         });
+    } else if let Some(st) = tab.status {
+        // its status (the dot style's mark) at the row's right end, where
+        // the × shows on hover
+        status_mark(layer, theme, st, tab.pulse, [close_x + 5.0, line1 + 8.5]);
     }
     if let Some(p) = tab.progress {
         draw_progress(layer, theme, row[0], row[1] + row[3], row[2], p);

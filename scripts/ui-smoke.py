@@ -22,6 +22,11 @@ import time
 for inherited in ("ZDOTDIR", "RIFT_ORIG_ZDOTDIR", "RIFT_INTEGRATION_BASH",
                   "RIFT_INTEGRATION_ZSH", "RIFT_PANE_ID", "RIFT_PANE_URL"):
     os.environ.pop(inherited, None)
+# The sections were written for the look before the cards design
+# (2026-11-30): flush panes, tabs on top, Dark Default. This keeps those
+# defaults for every run they start (rift_core::config::CLASSIC_DEFAULTS_ENV);
+# the cards sections run without it.
+os.environ["RIFT_SCRIPT_CLASSIC"] = "1"
 
 # --list, --only NAME[,NAME] and --shard K/N run the sections below in groups
 # (scripts/ui_smoke_sections.py); without them the file runs top to bottom
@@ -291,10 +296,9 @@ steps = [
     "a11y click Appearance",
     "wait 100",
     # font size, not font family: a machine with one monospace font has
-    # nothing to cycle to
-    "key tab",
-    "key tab",
-    "key tab",
+    # nothing to cycle to (past Layout's two cards and Tab position's two
+    # options, which open the page)
+    *["key tab"] * 7,
     f"dump {scratch}/settings-focus.txt",
     cp(cfg / "config.toml", scratch / "settings-before.toml"),
     "key space",
@@ -9761,8 +9765,8 @@ for sub in ("cfg/rift", "data"):
 (tg / "t.rift").write_text("\n".join([
     "resize 1180 900", "wait_prompt", "key cmd+,", "wait 300", "key end", "wait 600",
     f"dump {tg}/all.txt",
-    "a11y click Show: Light  4", "wait 300", f"dump {tg}/light.txt",
-    "a11y click Show: All  13", "wait 300",
+    "a11y click Show: Light  5", "wait 300", f"dump {tg}/light.txt",
+    "a11y click Show: All  15", "wait 300",
     "a11y click Dracula", "wait 600", f"dump {tg}/dracula.txt",
     "focus on", *["key tab"] * 4, "wait 200", f"dump {tg}/first.txt",
     "key right", "key down", "wait 200", f"dump {tg}/walked.txt",
@@ -9780,17 +9784,18 @@ with (tg / "log.txt").open("w") as log:
                         stdout=log, stderr=log, timeout=90).returncode
 assert rc == 0, died("themes-grid run failed", tg / "log.txt")
 grid = (tg / "all.txt").read_text()
-for row in ('RadioButton "Show: All  13, selected"', 'RadioButton "Show: Dark  9"',
-            'RadioButton "Show: Light  4"', 'RadioButton "Dark Default, active"',
+for row in ('RadioButton "Show: All  15, selected"', 'RadioButton "Show: Dark  10"',
+            'RadioButton "Show: Light  5"', 'RadioButton "Dark Default, active"',
             'RadioButton "Solarized Light"'):
     assert row in grid, (row, grid[-3000:])
 light = (tg / "light.txt").read_text()
 assert 'RadioButton "Light Default"' in light and 'RadioButton "Dracula"' not in light, light[-3000:]
 assert 'RadioButton "Dracula, active"' in (tg / "dracula.txt").read_text()
 assert 'settings_focus=Some(SettingsTheme(0))' in (tg / "first.txt").read_text()
-# 0 1 2 / 3 4 5 …: → from 0 is 1, ↓ from 1 is 4 (Catppuccin Latte)
+# 0 1 2 / 3 4 5 …: → from 0 is 1, ↓ from 1 is 4 (Catppuccin Mocha, after
+# Graphite, Paper, Dark Default and Light Default)
 assert 'settings_focus=Some(SettingsTheme(4))' in (tg / "walked.txt").read_text()
-assert tomllib.loads((tg / "walked.toml").read_text())["theme"] == "catppuccin-latte"
+assert tomllib.loads((tg / "walked.toml").read_text())["theme"] == "catppuccin-mocha"
 assert 'Nord theme"' in (tg / "search.txt").read_text(), (tg / "search.txt").read_text()[-2000:]
 assert tomllib.loads((tg / "searched.toml").read_text())["theme"] == "nord"
 assert (tg / "cfg/rift/themes").is_dir(), "Open themes folder made no folder"
@@ -10260,6 +10265,58 @@ assert 'working_directory = "previous"' in (ux / "previous.toml").read_text()
 assert "settings=true" in uxrd("select-all") and 'text_edit=Some(("shell", "/bin/bashabc")' in uxrd("select-all"), \
     uxrd("select-all")[:3000]
 assert 'text_edit=Some(("shell", "/bin/sh")' in uxrd("replaced"), uxrd("replaced")[:3000]
+
+# cards layout (the default since 2026-12-05; this run drops
+# RIFT_SCRIPT_CLASSIC): panes are cards 6 px apart and 6 px in from the
+# window's edges, the tabs sit in the side rail, Files and Changes open as
+# cards on the right (Changes outermost) under pills named Files and Changes,
+# and Settings › Appearance › Layout › Classic writes `layout = "classic"`
+# and lays the panes flush at once
+cl = scratch / "cards-layout"
+(cl / "cfg/rift").mkdir(parents=True)
+(cl / "cfg/rift/config.toml").write_text(
+    'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n')
+cd_steps = [
+    # (Linux and Windows split and close with Ctrl+Shift: Ctrl+D is EOF)
+    "resize 1440 800", "wait_prompt", f"key {'cmd+d' if MAC else 'ctrl+shift+d'}", "wait 1500",
+    f"dump {cl}/split.txt",
+    f"key {'shift+cmd+e' if MAC else 'ctrl+alt+shift+e'}", "wait 500", f"dump {cl}/files.txt",
+    f"key {P}+,", "wait 500", "click_on Appearance", "wait 300",
+    "click_on Layout: Classic, tab strip, flush panes", "wait 600",
+    f"sh cp {cl}/cfg/rift/config.toml {cl}/classic.toml", "key escape", f"key {'cmd+w' if MAC else 'ctrl+shift+w'}", "wait 500",
+    f"dump {cl}/classic.txt", "quit",
+]
+(cl / "t.rift").write_text("\n".join(cd_steps) + "\n")
+cd_env = {k: v for k, v in env.items() if k != "RIFT_SCRIPT_CLASSIC"}
+with (cl / "log.txt").open("w") as log:
+    rc = subprocess.run([str(binary), "--script", str(cl / "t.rift"), "--headless"],
+                        env=dict(cd_env, XDG_CONFIG_HOME=str(cl / "cfg"), XDG_DATA_HOME=str(cl / "data")),
+                        stdout=log, stderr=log, timeout=90).returncode
+assert rc == 0, died("cards layout run failed", cl / "log.txt")
+cdr = lambda name: (cl / f"{name}.txt").read_text()
+def cd_panes(name):
+    return sorted(tuple(float(v) for v in m) for m in re.findall(
+        r"^  pane_rect \d+ x=([\d.]+) y=([\d.]+) w=([\d.]+) h=([\d.]+)$", cdr(name), re.M))
+def cd_look(name):
+    return re.search(r"^look layout=(\w+) tab_layout=(\w+) files=\[([^\]]*)\] changes=\[([^\]]*)\]$",
+                     cdr(name), re.M).groups()
+look = cd_look("split")
+assert look[:2] == ("Cards", "Vertical"), look
+a, b = cd_panes("split")
+# 6 px between the two cards, 6 px from the window's right edge
+assert abs(b[0] - (a[0] + a[2]) - 6.0) <= 1.0 and abs(1440 - (b[0] + b[2]) - 6.0) <= 1.0, (a, b)
+files = [float(v) for v in cd_look("files")[2].split(",")]
+# Files: a card on the right, 6 px in from the edge, the panes left of it
+assert files[2] > 0 and abs(1440 - (files[0] + files[2]) - 6.0) <= 1.0, files
+assert max(p[0] + p[2] for p in cd_panes("files")) <= files[0] - 5.0, (cd_panes("files"), files)
+assert '"Files, ' in cdr("split") and '"Changes, ' in cdr("split"), cdr("split")[:3000]
+assert 'layout = "classic"' in (cl / "classic.toml").read_text(), (cl / "classic.toml").read_text()
+look = cd_look("classic")
+assert look[0] == "Classic", look
+# classic: the explorer back on the left of the panes, flush
+files = [float(v) for v in look[2].split(",")]
+assert files[2] > 0 and min(p[0] for p in cd_panes("classic")) >= files[0] + files[2] - 1.0, \
+    (files, cd_panes("classic"))
 
 # settings-collections: the four structured editors save real TOML, validate
 # on their UI, and feed actual action, masking and tab-color consumers.

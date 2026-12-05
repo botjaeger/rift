@@ -103,6 +103,126 @@ pub struct Theme {
     /// (see [`Theme::window_ground`] and [`Theme::ground`]).
     #[serde(skip, default = "one")]
     pub ground_alpha: f32,
+
+    /// The cards design's colours that the fields above do not hold, each
+    /// worked out from the ground, the text and the ANSI colours unless the
+    /// theme's `[colors]` table names it (see [`Theme::card`] and the rest).
+    #[serde(default, rename = "colors", skip_serializing_if = "Tokens::is_empty")]
+    pub tokens: Tokens,
+}
+
+/// Overrides for the colours the cards design derives (a theme's
+/// `[colors]` table). `None` = worked out from the theme.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tokens {
+    /// A pane card's fill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Color>,
+    /// A selected row or the active pill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<Color>,
+    /// A block's command row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band: Option<Color>,
+    /// The focused card's border.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<Color>,
+    /// Something running (spinners, the working state).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working: Option<Color>,
+    /// A removed line's ground in a diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed: Option<Color>,
+    /// An added line's ground in a diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added: Option<Color>,
+}
+
+impl Tokens {
+    /// The names a `[colors]` table may give these.
+    pub const NAMES: [&'static str; 7] = [
+        "card",
+        "selected",
+        "band",
+        "focus",
+        "working",
+        "diff_removed",
+        "diff_added",
+    ];
+
+    pub fn is_empty(&self) -> bool {
+        *self == Tokens::default()
+    }
+}
+
+/// A theme in the short form: the ground, the text, the selection, an
+/// optional cursor and the 16 ANSI colours; `[colors]` overrides any
+/// colour worked out from them, by its field name.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShortTheme {
+    name: String,
+    background: Color,
+    foreground: Color,
+    #[serde(default)]
+    selection: Option<Color>,
+    #[serde(default)]
+    cursor: Option<Color>,
+    ansi: [Color; 16],
+    #[serde(default)]
+    colors: toml::Table,
+    #[serde(default)]
+    background_image: Option<BackgroundImage>,
+}
+
+/// `c` with its saturation scaled by `keep` (0 = grey, 1 = unchanged),
+/// keeping its lightness.
+fn desaturate(c: Color, keep: f32) -> Color {
+    let grey = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+    let g = Color {
+        r: grey,
+        g: grey,
+        b: grey,
+        a: c.a,
+    };
+    g.mix(c, keep)
+}
+
+/// Each way a colour of the cards design is worked out, dark and light
+/// (the share of the second colour mixed into the first).
+mod mix {
+    /// chrome (rail, tab bar): ground toward the text
+    pub const CHROME: f32 = 0.015;
+    /// card: dark, ground toward the text; light, ground toward white
+    pub const CARD_DARK: f32 = 0.03;
+    pub const CARD_LIGHT: f32 = 0.85;
+    /// raised (menus, palette, dialogs)
+    pub const RAISED_DARK: f32 = 0.06;
+    pub const RAISED_LIGHT: f32 = 0.9;
+    /// selected row, active pill
+    pub const SELECTED_DARK: f32 = 0.09;
+    pub const SELECTED_LIGHT: f32 = 0.07;
+    /// border
+    pub const BORDER_DARK: f32 = 0.11;
+    pub const BORDER_LIGHT: f32 = 0.09;
+    /// band (block command row): over the card
+    pub const BAND_DARK: f32 = 0.07;
+    pub const BAND_LIGHT: f32 = 0.05;
+    /// strong text: the text 60 % of the way to white (dark) or black (light)
+    pub const STRONG: f32 = 0.6;
+    /// secondary text
+    pub const DIM: f32 = 0.75;
+    /// muted text (then raised to 4.5:1 on the card)
+    pub const MUTED_DARK: f32 = 0.62;
+    pub const MUTED_LIGHT: f32 = 0.67;
+    /// focus border: the card toward the accent
+    pub const FOCUS_DARK: f32 = 0.55;
+    pub const FOCUS_LIGHT: f32 = 0.65;
+    /// needs-you: ANSI yellow toward ANSI red
+    pub const NEEDS_YOU: f32 = 0.33;
+    /// diff line grounds: the ground toward ANSI red / green
+    pub const DIFF: f32 = 0.2;
 }
 
 impl Theme {
@@ -193,8 +313,219 @@ impl Theme {
         }
     }
 
+    /// Parse a theme file: the short form (`background`, `foreground`,
+    /// `selection`, `cursor`, `ansi`, `[colors]`) or the full token set.
     pub fn parse_toml(s: &str) -> Result<Self, toml::de::Error> {
+        let table: toml::Table = toml::from_str(s)?;
+        if table.contains_key("background") && !table.contains_key("bg") {
+            let short: ShortTheme = toml::from_str(s)?;
+            return Self::from_short(short);
+        }
         toml::from_str(s)
+    }
+
+    /// A theme worked out from a short-form file, then its `[colors]`
+    /// overrides applied by field name.
+    fn from_short(short: ShortTheme) -> Result<Self, toml::de::Error> {
+        use serde::de::Error as _;
+        let mut theme = Self::derive(
+            &short.name,
+            short.background,
+            short.foreground,
+            short.selection,
+            short.cursor,
+            short.ansi,
+        );
+        theme.background_image = short.background_image;
+        if short.colors.is_empty() {
+            return Ok(theme);
+        }
+        let mut table = toml::Table::try_from(&theme).map_err(toml::de::Error::custom)?;
+        let mut tokens = toml::Table::new();
+        for (key, value) in short.colors {
+            if Tokens::NAMES.contains(&key.as_str()) {
+                tokens.insert(key, value);
+            } else if let Some(syntax) = key.strip_prefix("syntax.") {
+                match table.get_mut("syntax").and_then(|v| v.as_table_mut()) {
+                    Some(t) if t.contains_key(syntax) => {
+                        t.insert(syntax.to_string(), value);
+                    }
+                    _ => return Err(toml::de::Error::custom(format!("unknown colour {key:?}"))),
+                }
+            } else if key != "ansi" && key != "name" && table.get(&key).is_some_and(|v| v.is_str())
+            {
+                table.insert(key, value);
+            } else {
+                return Err(toml::de::Error::custom(format!("unknown colour {key:?}")));
+            }
+        }
+        if !tokens.is_empty() {
+            table.insert("colors".into(), toml::Value::Table(tokens));
+        }
+        let mut out: Theme = table.try_into()?;
+        out.ground_alpha = 1.0;
+        Ok(out)
+    }
+
+    /// The whole token set worked out from a ground `bg`, text `fg`, a
+    /// selection, an optional cursor and the ANSI colours (the cards
+    /// design's theme model).
+    pub fn derive(
+        name: &str,
+        bg: Color,
+        fg: Color,
+        selection: Option<Color>,
+        cursor: Option<Color>,
+        ansi: [Color; 16],
+    ) -> Self {
+        let light = bg.luminance() > 0.5;
+        let pick = |dark: f32, lite: f32| if light { lite } else { dark };
+        let card = if light {
+            bg.mix(Color::WHITE, mix::CARD_LIGHT)
+        } else {
+            bg.mix(fg, mix::CARD_DARK)
+        };
+        let raised = if light {
+            bg.mix(Color::WHITE, mix::RAISED_LIGHT)
+        } else {
+            bg.mix(fg, mix::RAISED_DARK)
+        };
+        let border = bg.mix(fg, pick(mix::BORDER_DARK, mix::BORDER_LIGHT));
+        let toward = if light { Color::BLACK } else { Color::WHITE };
+        let accent = cursor.unwrap_or_else(|| desaturate(ansi[4], 0.6));
+        let dim = bg.mix(fg, mix::DIM).with_min_contrast(card, 4.5);
+        let muted = bg
+            .mix(fg, pick(mix::MUTED_DARK, mix::MUTED_LIGHT))
+            .with_min_contrast(card, 4.5);
+        Theme {
+            name: name.to_string(),
+            bg,
+            bg_chrome: bg.mix(fg, mix::CHROME),
+            bg_gutter: bg,
+            surface: raised,
+            border,
+            pane_border_inactive: border,
+            fg,
+            text_bright: fg.mix(toward, mix::STRONG),
+            text_ui: fg,
+            text_dim: dim,
+            text_muted: muted,
+            accent,
+            success: ansi[2],
+            error: ansi[1],
+            warning: ansi[3].mix(ansi[1], mix::NEEDS_YOU),
+            cursor: cursor.unwrap_or(accent),
+            selection: selection.unwrap_or_else(|| accent.with_alpha(0.35)),
+            search_match: ansi[3],
+            search_active: ansi[3].mix(ansi[1], 0.5),
+            syntax: SyntaxColors {
+                command: accent,
+                flag: ansi[12],
+                string: ansi[3],
+                ghost: bg.mix(fg, 0.4),
+            },
+            ansi,
+            background_image: None,
+            bg_gradient: None,
+            accent_gradient: None,
+            ground_alpha: 1.0,
+            tokens: Tokens::default(),
+        }
+    }
+
+    /// A pane card's fill (cards layout).
+    pub fn card(&self) -> Color {
+        self.tokens.card.unwrap_or_else(|| {
+            if self.is_light() {
+                self.bg.mix(Color::WHITE, mix::CARD_LIGHT)
+            } else {
+                self.bg.mix(self.fg, mix::CARD_DARK)
+            }
+        })
+    }
+
+    /// A pane card's fill as drawn: the card colour, at the window's
+    /// opacity while it is translucent (a card is a surface on the ground,
+    /// not part of it, so it keeps showing as a card).
+    pub fn card_fill(&self) -> Color {
+        let c = self.card();
+        if self.ground_alpha < 1.0 {
+            c.with_alpha(self.ground_alpha)
+        } else {
+            c
+        }
+    }
+
+    /// A selected row's or the active pill's fill.
+    pub fn selected(&self) -> Color {
+        self.tokens.selected.unwrap_or_else(|| {
+            let t = if self.is_light() {
+                mix::SELECTED_LIGHT
+            } else {
+                mix::SELECTED_DARK
+            };
+            self.bg.mix(self.fg, t)
+        })
+    }
+
+    /// A block's command row, over the card.
+    pub fn band(&self) -> Color {
+        self.tokens.band.unwrap_or_else(|| {
+            let t = if self.is_light() {
+                mix::BAND_LIGHT
+            } else {
+                mix::BAND_DARK
+            };
+            if self.is_light() {
+                self.card().mix(self.fg, t)
+            } else {
+                self.bg.mix(self.fg, t)
+            }
+        })
+    }
+
+    /// A block's command row as drawn: the band, at the window's opacity
+    /// while it is translucent (as [`Theme::card_fill`]).
+    pub fn band_fill(&self) -> Color {
+        let c = self.band();
+        if self.ground_alpha < 1.0 {
+            c.with_alpha(self.ground_alpha)
+        } else {
+            c
+        }
+    }
+
+    /// The focused card's border: the card toward the accent (on a dark
+    /// ground, the accent halfway to ANSI blue, so a grey accent still
+    /// reads as a focus colour).
+    pub fn focus(&self) -> Color {
+        self.tokens.focus.unwrap_or_else(|| {
+            if self.is_light() {
+                self.card().mix(self.accent, mix::FOCUS_LIGHT)
+            } else {
+                self.card()
+                    .mix(self.accent.mix(self.working(), 0.5), mix::FOCUS_DARK)
+            }
+        })
+    }
+
+    /// Something running: ANSI blue.
+    pub fn working(&self) -> Color {
+        self.tokens.working.unwrap_or(self.ansi[4])
+    }
+
+    /// A removed diff line's ground.
+    pub fn diff_removed(&self) -> Color {
+        self.tokens
+            .diff_removed
+            .unwrap_or_else(|| self.bg.mix(self.ansi[1], mix::DIFF))
+    }
+
+    /// An added diff line's ground.
+    pub fn diff_added(&self) -> Color {
+        self.tokens
+            .diff_added
+            .unwrap_or_else(|| self.bg.mix(self.ansi[2], mix::DIFF))
     }
 
     /// True when the terminal ground is bright enough to want dark text.
@@ -205,7 +536,7 @@ impl Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        builtin::dark_default()
+        builtin::graphite()
     }
 }
 
@@ -226,13 +557,13 @@ const USER_THEME_EXTS: [&str; 3] = ["toml", "yaml", "yml"];
 /// Resolve a theme by config name: `~/.config/rift/themes/<name>.{toml,yaml,yml}`
 /// first (a file named like a builtin replaces it, so a Warp `dracula.yaml`
 /// imported before Dracula became a builtin keeps showing), then the
-/// builtin, else dark-default.
+/// builtin, else Graphite.
 ///
 /// `.yaml`/`.yml` files are read as Warp themes (see [`parse_warp_yaml`]).
 pub fn load_by_name(name: &str) -> Theme {
     try_load_by_name(name).unwrap_or_else(|e| {
-        log::warn!("theme {name:?}: {e}; using dark-default");
-        builtin::dark_default()
+        log::warn!("theme {name:?}: {e}; using Graphite");
+        builtin::graphite()
     })
 }
 
@@ -542,7 +873,7 @@ mod tests {
         assert!(BUILTIN_NAMES.len() >= 13);
         for name in BUILTIN_NAMES {
             let t = builtin::by_name(name).unwrap();
-            let light = name.contains("light") || name.contains("latte");
+            let light = name.contains("light") || name.contains("latte") || name == "paper";
             assert_eq!(t.is_light(), light, "{name}");
             // the colour ANSI slots stay visible on the ground (black and
             // white are the ground's own shade on one side or the other);
@@ -606,8 +937,119 @@ mod tests {
         assert_eq!(load_by_name("dark-default").name, "Dark Default");
         assert_eq!(
             load_by_name("definitely-not-a-theme").name,
-            "Dark Default",
+            "Graphite",
             "unknown falls back"
         );
+    }
+
+    /// Distance between two colours: the largest channel difference, 0..=255.
+    fn off(a: Color, hex: &str) -> u8 {
+        let b = Color::hex(hex).unwrap();
+        let d = |x: f32, y: f32| ((x - y).abs() * 255.0).round() as u8;
+        d(a.r, b.r).max(d(a.g, b.g)).max(d(a.b, b.b))
+    }
+
+    /// Graphite and Paper, worked out from their short files, land on the
+    /// cards design's colours (ThemeModel and Light boards, 2026-11-30)
+    /// within 4/255 a channel (the state and focus colours, which the boards
+    /// picked by eye, within 24/255).
+    #[test]
+    fn graphite_and_paper_derive_the_boards_colours() {
+        let g = builtin::graphite();
+        for (label, c, hex) in [
+            ("chrome", g.bg_chrome, "#0d0d0f"),
+            ("card", g.card(), "#111113"),
+            ("raised", g.surface, "#18181b"),
+            ("selected", g.selected(), "#1d1d21"),
+            ("border", g.border, "#222226"),
+            ("band", g.band(), "#1a1a1d"),
+            ("text_strong", g.text_bright, "#ededf0"),
+            ("muted", g.text_muted, "#8b8b93"),
+            ("accent", g.accent, "#a7b4c6"),
+            ("focus", g.focus(), "#55657c"),
+            ("working", g.working(), "#7b93d6"),
+            ("needs_you", g.warning, "#e3a64a"),
+            ("failed", g.error, "#e5706a"),
+            ("done", g.success, "#5fb37a"),
+            ("diff_removed", g.diff_removed(), "#3a1f21"),
+            ("diff_added", g.diff_added(), "#1b3324"),
+        ] {
+            let d = off(c, hex);
+            assert!(d <= 24, "graphite {label}: {} vs {hex} ({d})", c.to_hex());
+            if !matches!(
+                label,
+                "focus" | "needs_you" | "diff_removed" | "diff_added" | "muted"
+            ) {
+                assert!(d <= 4, "graphite {label}: {} vs {hex} ({d})", c.to_hex());
+            }
+        }
+        let p = builtin::paper();
+        assert!(p.is_light());
+        for (label, c, hex) in [
+            ("chrome", p.bg_chrome, "#efeeea"),
+            ("card", p.card(), "#fdfdfc"),
+            ("selected", p.selected(), "#e4e2dd"),
+            ("border", p.border, "#e0ded9"),
+            ("band", p.band(), "#f1f0ec"),
+            ("text_strong", p.text_bright, "#17171a"),
+            ("muted", p.text_muted, "#6e6e76"),
+            ("accent", p.accent, "#3f5a80"),
+            ("focus", p.focus(), "#7d8ea8"),
+        ] {
+            let d = off(c, hex);
+            assert!(d <= 12, "paper {label}: {} vs {hex} ({d})", c.to_hex());
+        }
+        // text stays readable on the card in both
+        for t in [&g, &p] {
+            assert!(t.text_muted.contrast(t.card()) >= 4.5, "{}", t.name);
+            assert!(t.text_dim.contrast(t.card()) >= 4.5, "{}", t.name);
+        }
+    }
+
+    /// The short form: four colours and ANSI make a whole theme, and
+    /// `[colors]` overrides a field or a derived colour by name; an unknown
+    /// name is an error, not a silent no-op.
+    #[test]
+    fn a_short_theme_derives_the_rest_and_takes_overrides() {
+        let base = "name = \"Mine\"\nbackground = \"#101010\"\nforeground = \"#e0e0e0\"\nansi = [\"#000000\", \"#cc3333\", \"#33cc33\", \"#cccc33\", \"#3366cc\", \"#cc33cc\", \"#33cccc\", \"#cccccc\", \"#555555\", \"#ff5555\", \"#55ff55\", \"#ffff55\", \"#5588ff\", \"#ff55ff\", \"#55ffff\", \"#ffffff\"]\n";
+        let t = Theme::parse_toml(base).unwrap();
+        assert_eq!(t.name, "Mine");
+        assert_eq!(t.bg.to_hex(), "#101010");
+        assert_eq!(t.error.to_hex(), "#cc3333");
+        // no cursor: the accent is ANSI blue, desaturated
+        assert_ne!(t.accent.to_hex(), "#3366cc");
+        assert_eq!(t.cursor.to_hex(), t.accent.to_hex());
+        assert!(t.tokens.is_empty());
+
+        let with = format!(
+            "{base}[colors]\naccent = \"#ff8800\"\ncard = \"#202020\"\n\"syntax.flag\" = \"#123456\"\n"
+        );
+        let t = Theme::parse_toml(&with).unwrap();
+        assert_eq!(t.accent.to_hex(), "#ff8800");
+        assert_eq!(t.card().to_hex(), "#202020");
+        assert_eq!(t.syntax.flag.to_hex(), "#123456");
+        // the derived colours that read the accent follow the override
+        assert_ne!(
+            t.focus().to_hex(),
+            Theme::parse_toml(base).unwrap().focus().to_hex()
+        );
+
+        let bad = format!("{base}[colors]\nacent = \"#ff8800\"\n");
+        let e = Theme::parse_toml(&bad).unwrap_err().to_string();
+        assert!(e.contains("acent"), "{e}");
+        assert!(Theme::parse_toml(&format!("{base}bogus = 1\n")).is_err());
+    }
+
+    /// A full-form theme may name the cards design's colours in `[colors]`
+    /// too; without them they are worked out.
+    #[test]
+    fn a_full_theme_takes_card_colours() {
+        let t = builtin::dark_default();
+        assert!(t.tokens.is_empty());
+        assert_eq!(t.card().to_hex(), t.bg.mix(t.fg, 0.03).to_hex());
+        let src = format!("{}\n[colors]\ncard = \"#222222\"\n", builtin::DARK_DEFAULT);
+        assert_eq!(Theme::parse_toml(&src).unwrap().card().to_hex(), "#222222");
+        let src = format!("{}\n[colors]\ncrad = \"#222222\"\n", builtin::DARK_DEFAULT);
+        assert!(Theme::parse_toml(&src).is_err());
     }
 }

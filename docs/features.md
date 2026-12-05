@@ -933,7 +933,8 @@ Each becomes a `rift://action/new_tab` link (`new_window` with
   icon stay the default: rewriting a signed bundle's icon breaks its
   signature). On Linux it is the window icon; docks keep the installed
   hicolor icon.
-- **Themes**: thirteen builtins (`dark-default`, `light-default`,
+- **Themes**: fifteen builtins (`graphite` and `paper`, the defaults, written
+  as four colours and ANSI with every other token derived; `dark-default`, `light-default`,
   `catppuccin-mocha`, `tokyo-night`, `catppuccin-latte`, `dracula`,
   `gruvbox-dark`, `gruvbox-light`, `monokai`, `nord`, `one-dark`,
   `solarized-dark`, `solarized-light`) plus user themes in

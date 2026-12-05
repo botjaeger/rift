@@ -79,6 +79,25 @@ fn snap_rect(pos: [f32; 2], size: [f32; 2], scale: f32) -> ([f32; 2], [f32; 2]) 
 /// Set when a frame drew blinking text: the app keeps repainting to blink it.
 pub static BLINK_DRAWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// `layout = "cards"`: blocks draw as the cards design has them (a band
+/// behind the command row, no rule beside a successful block, a ring
+/// around a selected one). The app sets it before each frame.
+pub static CARDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn cards() -> bool {
+    CARDS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The rule beside a block on the desktop: [`state_rule`], except that in
+/// cards a successful block has none (transparent, so its output keeps
+/// the block indent). The phone's rules stay [`state_rule`].
+fn desk_rule(state: &BlockState, theme: &Theme) -> Option<Color> {
+    match state {
+        BlockState::Done { exit: Some(0), .. } if cards() => Some(Color::TRANSPARENT),
+        _ => state_rule(state, theme),
+    }
+}
+
 /// Block content indent: 2px border + 14px padding (design).
 pub const BLOCK_INDENT: f32 = 16.0;
 /// Vertical gap between consecutive blocks' left borders (design 01).
@@ -3176,15 +3195,24 @@ pub fn render(
             .find(|(s, e, _)| abs >= *s && abs < *e)
             .map(|r| r.2)
     };
-    let row_selected = |abs: u64| sel_at(abs).is_some();
+    // cards: a selected block is ringed (drawn after the rows), its rule
+    // and rows stay as they are
+    let ring = cards();
+    let sel_rule = |abs: u64| if ring { None } else { sel_at(abs) };
+    let row_selected = |abs: u64| sel_rule(abs).is_some();
     let header_sel_color = |b: &Block| selection_color(theme, b);
 
     // only selected blocks get a wash; exit state lives on the left
     // border and badge alone (design 01: unselected failed blocks are not tinted)
-    let row_bg = |abs: u64| -> Option<Color> { sel_at(abs).map(|c| c.with_alpha(0.08)) };
+    let row_bg = |abs: u64| -> Option<Color> { sel_rule(abs).map(|c| c.with_alpha(0.08)) };
 
     // block membership for border drawing: abs line → block state color
-    let border_color = |abs: u64| block_rule_at(&blocks, theme, live_end, abs);
+    let border_color = |abs: u64| {
+        blocks
+            .iter()
+            .find(|b| abs >= b.prompt_start && abs < b.end.unwrap_or(live_end))
+            .and_then(|b| desk_rule(&b.state, theme))
+    };
 
     // which block a display line belongs to: the last row before a change
     // of block shortens its border so blocks sit 2px apart (design 01:
@@ -3260,7 +3288,7 @@ pub fn render(
                     grid.x
                 } else if let Some(color) = border_color(*abs) {
                     if is_sel {
-                        let c = sel_at(*abs).unwrap_or(theme.accent);
+                        let c = sel_rule(*abs).unwrap_or(theme.accent);
                         layer.rect([grid.x, y], [3.0, border_h(r)], c, 0.0);
                     } else {
                         layer.rect([grid.x, y], [2.0, border_h(r)], color, 0.0);
@@ -3350,7 +3378,7 @@ pub fn render(
                         wash_row(layer, grid, y, bg);
                     }
                     if let Some(color) = border_color(abs) {
-                        let (w, c) = match sel_at(abs) {
+                        let (w, c) = match sel_rule(abs) {
                             Some(c) => (3.0, c),
                             None => (2.0, color),
                         };
@@ -3371,7 +3399,7 @@ pub fn render(
             DisplayLine::Header(bi) => {
                 let block = &blocks[*bi];
                 let sel = selected.contains(&block.id);
-                if sel {
+                if sel && !ring {
                     wash_row(layer, grid, y, header_sel_color(block).with_alpha(0.08));
                 }
                 // block dividers: a rule above every header but the top
@@ -3409,6 +3437,34 @@ pub fn render(
                     &mut out,
                 );
             }
+        }
+    }
+
+    // cards: a 1 px ring around each selected block's visible rows (the
+    // focus colour; a failed block keeps its error colour)
+    if ring && !alt_screen {
+        for b in blocks.iter().filter(|b| selected.contains(&b.id)) {
+            let mut rows = visible
+                .iter()
+                .enumerate()
+                .filter(|(_, dl)| owner(dl) == Some(b.id))
+                .map(|(r, _)| r);
+            let Some(first) = rows.next() else { continue };
+            let last = rows.next_back().unwrap_or(first);
+            let y0 = grid.y + first as f32 * grid.line_h;
+            let y1 = grid.y + (last + 1) as f32 * grid.line_h;
+            let edge = match b.state {
+                BlockState::Done { exit: Some(n), .. } if n != 0 => theme.error,
+                _ => theme.focus(),
+            };
+            layer.bordered(
+                [grid.x - 2.0, y0],
+                [grid.right - grid.x + 4.0, y1 - y0],
+                Color::TRANSPARENT,
+                edge,
+                6.0,
+                1.0,
+            );
         }
     }
 
@@ -3503,7 +3559,8 @@ pub fn render_sticky_header(
     layer.rect(
         [rect[0], rect[1] - 4.0],
         [rect[2], rect[3] + 4.0],
-        theme.bg,
+        // in cards it sits on the card, not the ground
+        if cards() { theme.card() } else { theme.bg },
         0.0,
     );
     layer.hline(
@@ -4105,9 +4162,24 @@ fn render_header(
         BlockState::Prompt => return,
     };
 
-    // left border across the header row: the selected block's 3 px edge
-    // runs through its header too
-    if selected {
+    // cards: the command row is a band across the block; a successful
+    // block has no rule (its ✓ follows the duration) and a selected one
+    // is ringed by the caller instead of the 3 px edge
+    let cards = cards();
+    let done_ok = matches!(block.state, BlockState::Done { exit: Some(0), .. });
+    if cards {
+        layer.rect(
+            [grid.x, y],
+            [grid.right - grid.x, grid.line_h],
+            theme.band_fill(),
+            0.0,
+        );
+        if !done_ok {
+            layer.rect([grid.x, y], [2.0, border_h], border, 0.0);
+        }
+    } else if selected {
+        // left border across the header row: the selected block's 3 px
+        // edge runs through its header too
         layer.rect(
             [grid.x, y],
             [3.0, border_h],
@@ -4168,7 +4240,9 @@ fn render_header(
     let menu_w = 9.0;
     let menu_x = right - menu_w - 4.0;
     let icon_x = menu_x - icon_w - 9.0;
-    let badge_left = icon_x - 10.0 - duration_w - badge_w;
+    // cards: a successful block's ✓ sits after its duration
+    let check_w = if cards && done_ok { 16.0 } else { 0.0 };
+    let badge_left = icon_x - 10.0 - check_w - duration_w - badge_w;
     // a gap before the pill, so "comm…" never touches it
     let left_limit = badge_left - 10.0;
 
@@ -4314,8 +4388,13 @@ fn render_header(
         }
     }
 
-    // duration, right-aligned in its column
+    // duration, right-aligned in its column (cards: then the ✓)
     let mut cursor_x = icon_x - 10.0;
+    if check_w > 0.0 {
+        let cbuf = make_text(engine, "✓", 12.0, grid.line_h, FONT_SANS, Weight::MEDIUM);
+        layer.text(cbuf, cursor_x - 10.0, y, theme.success);
+        cursor_x -= check_w;
+    }
     if !duration_text.is_empty() {
         let w = duration_text.chars().count() as f32 * dur_cell;
         let dbuf = make_text(

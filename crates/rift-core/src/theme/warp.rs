@@ -219,6 +219,7 @@ pub fn parse_warp_yaml(name: &str, src: &str) -> Result<Theme, String> {
         bg_gradient: w.background.gradient(),
         accent_gradient: w.accent.gradient(),
         ground_alpha: 1.0,
+        tokens: super::Tokens::default(),
     })
 }
 

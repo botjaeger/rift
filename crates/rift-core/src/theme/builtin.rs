@@ -1,15 +1,20 @@
 use super::Theme;
 use std::sync::OnceLock;
 
+pub const GRAPHITE: &str = include_str!("graphite.toml");
+pub const PAPER: &str = include_str!("paper.toml");
 pub const DARK_DEFAULT: &str = include_str!("dark-default.toml");
 pub const LIGHT_DEFAULT: &str = include_str!("light-default.toml");
 pub const CATPPUCCIN_MOCHA: &str = include_str!("catppuccin-mocha.toml");
 pub const TOKYO_NIGHT: &str = include_str!("tokyo-night.toml");
 
 /// Every builtin theme as (config name, TOML source), in picker display
-/// order: Rift's two defaults and the first two schemes it shipped, then
-/// the well-known schemes alphabetically.
-pub const SOURCES: [(&str, &str); 13] = [
+/// order: the cards design's two defaults (Graphite, Paper), Rift's earlier
+/// two defaults and the first two schemes it shipped, then the well-known
+/// schemes alphabetically.
+pub const SOURCES: [(&str, &str); 15] = [
+    ("graphite", GRAPHITE),
+    ("paper", PAPER),
     ("dark-default", DARK_DEFAULT),
     ("light-default", LIGHT_DEFAULT),
     ("catppuccin-mocha", CATPPUCCIN_MOCHA),
@@ -40,6 +45,14 @@ pub fn by_name(name: &str) -> Option<Theme> {
 
 fn named(name: &str) -> Theme {
     by_name(name).expect("builtin theme")
+}
+
+pub fn graphite() -> Theme {
+    named("graphite")
+}
+
+pub fn paper() -> Theme {
+    named("paper")
 }
 
 pub fn dark_default() -> Theme {

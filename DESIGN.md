@@ -7,6 +7,11 @@ DesignSync tool when a value is not listed here. Never invent a color, size,
 radius or duration: take it from the spec, the theme tokens, or an existing
 constant.
 
+The default look is the cards design (user decision 2026-11-30, built
+2026-12-05; the canvas "Rift redesign: cards"): it supersedes Runway's
+chrome where they differ, and `layout = "classic"` keeps the Runway look
+(see [Cards layout](#cards-layout)).
+
 ## Principles
 
 - **Content first.** Terminal output is the product. Chrome is quiet: one
@@ -25,9 +30,10 @@ constant.
 ## Color tokens
 
 Every rendered color resolves from a theme token (`rift_core::Theme`,
-`crates/rift-core/src/theme/`). Values below are `dark-default`.
+`crates/rift-core/src/theme/`). Values below are `dark-default`; the
+default themes are now Graphite and Paper ([Theme model](#theme-model)).
 
-The default themes mirror Warp's colors on Rift's layout (user decision
+The `dark-default` and `light-default` themes mirror Warp's colors on Rift's layout (user decision
 2026-10-16; it supersedes the spec's colors, not its metrics): `dark-default`
 is Warp's "Dark" (background `#050505`, foreground `#ffffff`, accent
 `#19aad8`), `light-default` Warp's "Light". Warp derives its UI colors by
@@ -59,7 +65,8 @@ contrast floor is it darkened along its hue (noted in the theme files).
 | `syntax.command` / `flag` / `string` / `ghost` | `#19aad8` / `#a5d5fe` / `#fefdc2` / `#696969` | the command line in the editor and block headers (command, flags, strings; `ghost` the suggestion); keywords and numbers in the file viewer and review diff |
 | `ansi[0..16]` | Warp Dark (`#616161` `#ff8272` `#b4fa72` `#fefdc2` `#a5d5fe` `#ff8ffd` `#d0d1fe` `#f1f1f1`, bright `#8e8e8e` `#ffc4bd` `#d6fcb9` `#fefdd5` `#c1e3fe` `#ffb1fe` `#e5e6fe` `#feffff`) | Program colors |
 
-Builtin themes: `dark-default`, `light-default`, `catppuccin-mocha`,
+Builtin themes: `graphite` (default dark), `paper` (default light),
+`dark-default`, `light-default`, `catppuccin-mocha`,
 `tokyo-night`, `catppuccin-latte`, `dracula`, `gruvbox-dark`,
 `gruvbox-light`, `monokai`, `nord`, `one-dark`, `solarized-dark`,
 `solarized-light` (`theme/builtin.rs`). A Warp YAML theme is mapped onto the
@@ -89,12 +96,58 @@ card stop 1 px short of each side so they never cross the border.
 |---|---|---|
 | Terminal grid | Hack (default) or JetBrains Mono, both embedded; any installed monospace family via `font_family` | 13 px default (`font_size`), line height 1.2 (Warp; the spec drew 1.65) |
 | Command editor | JetBrains Mono | 13 px, 20 px lines (Warp's size) |
-| UI chrome, palette, settings | Inter (variable, embedded) | per spec per surface |
+| UI chrome, palette, settings | Geist (variable, embedded; `FONT_SANS`) | per spec per surface |
 | Emphasis | JetBrains Mono Medium, SemiBold, Bold, Italic, Bold Italic; Hack Bold, Italic, Bold Italic (static faces) | — |
 | Prompt chip marks | Symbols Nerd Font (embedded subset, `views/glyphs.rs`) | 12 px on chips, 13 px in menus, tabs and title bars |
 
 Fonts are embedded; the binary has no runtime assets. Text is shaped by
 glyphon; shaped runs are cached by content.
+
+## Theme model
+
+A theme file needs four colors and the sixteen ANSI ones: `background`,
+`foreground`, `selection`, `cursor`, `ansi` (short form, detected by a
+`background` key without `bg`). Every other token is derived
+(`Theme::derive`, mix constants in `theme::mix`), and a `[colors]` table
+overrides any of them by name (`card`, `selected`, `band`, `focus`,
+`working`, `diff_added`, `diff_removed`, the legacy tokens, `syntax.<key>`;
+an unknown name is an error).
+
+| Derived | Dark | Light |
+|---|---|---|
+| `card` (pane card) | `bg` 3 % toward `fg` | `bg` 85 % toward white |
+| `surface` (raised: menus, palette, dialogs) | 6 % toward `fg` | 90 % toward white |
+| `selected` (active row, pill) | `bg` 9 % toward `fg` | 7 % |
+| `border` | 11 % | 9 % |
+| `band` (block command row) | `bg` 7 % toward `fg` | `card` 5 % toward `fg` |
+| `text_bright` | `fg` 60 % toward white | `fg` 60 % toward black |
+| `text_dim` / `text_muted` | `fg` toward `bg`, at least 4.5:1 on `card` | same |
+| `focus` (focused card border, selected block ring) | `card` 55 % toward accent and ANSI blue | `card` 65 % toward accent |
+| `accent` | `cursor`, else ANSI blue desaturated to 60 % | same |
+| `warning` (needs you) | ANSI yellow 33 % toward ANSI red | same |
+| `diff_added` / `diff_removed` | `bg` 20 % toward ANSI green / red | same |
+
+Graphite: background `#0b0b0c`, foreground `#d4d4d8`, selection `#2a3550`,
+cursor `#a7b4c6`. Paper: background `#f2f1ed`, foreground `#2e2e33`,
+selection `#c9d4e6`, cursor `#415c82` (`theme/graphite.toml`,
+`theme/paper.toml`). `graphite_and_paper_derive_the_boards_colours` holds
+the derivation to the canvas.
+
+## Cards layout
+
+`layout = "cards"` (default). Classic keeps flush panes and the tab strip.
+
+| Element | Value | Constant |
+|---|---|---|
+| Pane card radius / border / gap (between cards and to the window edge) | 8 px / 1 px `border` (`focus` on the focused pane of a split) / 6 px | `pane::CARD_RADIUS`, `CARD_GAP` |
+| Card head (every pane) | 32 px, icon at 17 px, title `text_bright` at 32 px, `selected` hairline below | `CARD_HEADER_H` |
+| Card fill | `card`, at the window's opacity while translucent | `Theme::card_fill` |
+| Tabs | side rail by default (`tab_layout = "vertical"`): rows inset 6 px, radius 7, `selected` fill when active, shell tile, status at the right end; line 2 folder and branch, PR, panes; line 3 `+a −d` on the active tab | `rail::ROW_INSET`, `ROW_RADIUS` |
+| Rail search | 28 px, radius 7, shortcut on the right | `rail::SEARCH_H` |
+| Top bar Files / Changes pills | 28 px, radius 7; Changes shows `+a −d`; active pill `selected` with a `border` edge | `tabbar::TOOL_PILL_H` |
+| Files and Changes panels | right side (Changes outermost), each a card with the gap on its right and below | `App::panel_rects` |
+| Block command row | `band` across the block; ✓ in `success` after the duration of a successful block, which has no rule; failed keeps its 2 px `error` rule, running its accent rule | `terminal::CARDS`, `desk_rule` |
+| Selected block | 1 px `focus` ring (`error` on a failed block), radius 6, no wash | — |
 
 ## Metrics
 

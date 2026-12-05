@@ -145,7 +145,8 @@ def main():
         *field("Rule directory: none", str(root / "project")),
         *field("Rule color: blue", "wrong"), *click("Save tab color rule"), *capture("color-invalid"),
         *field("Rule color: wrong", "#123456"), *click("Save tab color rule"), *capture("color-saved"),
-        'key escape', *(['key tab','wait 80'] * 10), 'key right', *capture('color-slider-draft'),
+        # past Appearance's Layout cards and Tab position (4 stops) first
+        'key escape', *(['key tab','wait 80'] * 14), 'key right', *capture('color-slider-draft'),
         *click('Save tab color rule'), *capture('color-slider-saved'),
         *click('Pick rule color cyan'), *click('Save tab color rule'), *capture('color-named'),
         *field('Rule color: cyan','#123456'), *click('Save tab color rule'),

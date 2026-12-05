@@ -452,6 +452,11 @@ pub struct PanelButtons {
     pub right: Vec<ToolbarItem>,
     pub palette_open: bool,
     pub settings_open: bool,
+    /// The cards layout: Files and Changes are labelled pills, and the bar
+    /// is the window ground right of the rail (its chrome over the rail).
+    pub cards: bool,
+    /// The side rail's width (0 with the tabs on top).
+    pub rail_w: f32,
 }
 
 /// Height of the "Update Rift" chip.
@@ -553,8 +558,47 @@ fn inside(r: [f32; 4], p: Option<(f32, f32)>) -> bool {
 }
 
 /// Width of a toolbar button, the review button's ± included: the
-/// `+added −removed` counts live in the prompt's chip, not here too.
+/// `+added −removed` counts live in the prompt's chip, not here too (the
+/// cards layout's Changes pill shows them, as its design does).
 const TOOLBAR_ITEM_W: f32 = 26.0;
+/// Height of a cards-layout pill (Files, Changes).
+const TOOL_PILL_H: f32 = 28.0;
+
+/// A pill's icon, label and (Changes) `+added −removed` counts.
+type PillParts = (Icon, &'static str, Option<(usize, usize)>);
+
+/// The cards layout's labelled pill for `item`: its label and, for
+/// Changes, the working tree's counts. `None` for the icon buttons.
+fn pill_parts(panels: &PanelButtons, item: ToolbarItem) -> Option<PillParts> {
+    if !panels.cards {
+        return None;
+    }
+    match item {
+        ToolbarItem::Explorer => Some((Icon::Folder, "Files", None)),
+        ToolbarItem::Review => Some((
+            Icon::Branch,
+            "Changes",
+            panels
+                .diff
+                .filter(|(a, d)| a + d > 0 && !panels.review_unavailable),
+        )),
+        _ => None,
+    }
+}
+
+/// A toolbar item's width: a pill's from its label, else the icon button's.
+fn item_w(engine: &mut TextEngine, panels: &PanelButtons, item: ToolbarItem) -> f32 {
+    let Some((_, label, diff)) = pill_parts(panels, item) else {
+        return TOOLBAR_ITEM_W;
+    };
+    let mut w = 10.0 + 14.0 + 7.0 + engine.measure(label, 12.5, FONT_SANS, Weight::NORMAL) + 10.0;
+    if let Some((a, d)) = diff {
+        for t in [format!("+{a}"), format!("−{d}")] {
+            w += 6.0 + engine.measure(&t, 11.0, rift_renderer::mono_family(), Weight::NORMAL);
+        }
+    }
+    w
+}
 
 /// A toolbar button's icon (`None` for code review: its ± is drawn).
 pub fn toolbar_icon(item: ToolbarItem) -> Option<Icon> {
@@ -668,6 +712,7 @@ fn window_buttons(
 #[allow(clippy::too_many_arguments)]
 fn toolbar_item(
     layer: &mut Layer,
+    engine: &mut TextEngine,
     theme: &Theme,
     panels: &PanelButtons,
     item: ToolbarItem,
@@ -677,6 +722,67 @@ fn toolbar_item(
     hits: &mut Vec<Hit>,
 ) -> [f32; 4] {
     let size = 26.0;
+    if let Some((icon, label, diff)) = pill_parts(panels, item) {
+        let w = item_w(engine, panels, item);
+        let rect = [x, by - (TOOL_PILL_H - size) / 2.0, w, TOOL_PILL_H];
+        let hover = inside(rect, mouse);
+        let (on, target) = if item == ToolbarItem::Explorer {
+            (panels.explorer_open, ClickTarget::ToggleExplorer)
+        } else if panels.review_unavailable {
+            (false, ClickTarget::ReviewUnavailable)
+        } else {
+            (panels.review_open, ClickTarget::ToggleReview)
+        };
+        if on {
+            layer.bordered(
+                [rect[0], rect[1]],
+                [rect[2], rect[3]],
+                theme.selected(),
+                theme.border,
+                7.0,
+                1.0,
+            );
+        } else if hover && !panels.review_unavailable {
+            layer.rect(
+                [rect[0], rect[1]],
+                [rect[2], rect[3]],
+                lift(theme, 0.06),
+                7.0,
+            );
+        }
+        let ink = if panels.review_unavailable && item == ToolbarItem::Review {
+            theme.text_muted.with_alpha(0.45)
+        } else if on {
+            theme.text_bright
+        } else {
+            theme.text_dim
+        };
+        let cy = rect[1] + TOOL_PILL_H / 2.0;
+        icons::draw(layer, icon, [rect[0] + 10.0 + 7.0, cy], 14.0, ink);
+        let mut tx = rect[0] + 10.0 + 14.0 + 7.0;
+        let b = make_text(engine, label, 12.5, FONT_SANS, Weight::NORMAL);
+        layer.text(b, tx, cy - 8.0, ink);
+        tx += engine.measure(label, 12.5, FONT_SANS, Weight::NORMAL);
+        if let Some((a, d)) = diff {
+            for (t, color) in [
+                (format!("+{a}"), theme.success),
+                (format!("−{d}"), theme.error),
+            ] {
+                tx += 6.0;
+                let b = make_text(
+                    engine,
+                    &t,
+                    11.0,
+                    rift_renderer::mono_family(),
+                    Weight::NORMAL,
+                );
+                layer.text(b, tx, cy - 7.0, color);
+                tx += engine.measure(&t, 11.0, rift_renderer::mono_family(), Weight::NORMAL);
+            }
+        }
+        hits.push(Hit { rect, target });
+        return rect;
+    }
     let rect = [x, by, TOOLBAR_ITEM_W, size];
     let hover = inside(rect, mouse);
     let (icon, on, target) = match item {
@@ -787,8 +893,17 @@ pub fn render(
     hits: &mut Vec<Hit>,
 ) {
     let bar = bar_h();
-    layer.rect([0.0, 0.0], [w, bar], theme.ground(theme.bg_chrome), 0.0);
-    layer.hline(0.0, bar - 1.0, w, 1.0, theme.border);
+    if panels.cards && panels.rail_w > 0.0 {
+        // cards, tabs on the side: the rail's chrome runs up to the top
+        // edge, and the bar right of it is the window ground the cards sit on
+        let rw = panels.rail_w;
+        layer.rect([0.0, 0.0], [rw, bar], theme.ground(theme.bg_chrome), 0.0);
+        layer.rect([rw - 1.0, 0.0], [1.0, bar], theme.border, 0.0);
+        layer.rect([rw, 0.0], [w - rw, bar], theme.ground(theme.bg), 0.0);
+    } else {
+        layer.rect([0.0, 0.0], [w, bar], theme.ground(theme.bg_chrome), 0.0);
+        layer.hline(0.0, bar - 1.0, w, 1.0, theme.border);
+    }
 
     // Warp layout: the toolbar's left buttons right after the traffic
     // lights (default: the file explorer toggle), its right buttons at the
@@ -811,16 +926,22 @@ pub fn render(
     let mut lx = lead + 2.0;
     for item in &panels.left {
         // a narrow window keeps room for a tab and + (later buttons go)
-        if lx + TOOLBAR_ITEM_W > w - MIN_TAB_W - 40.0 {
+        if lx + item_w(engine, &panels, *item) > w - MIN_TAB_W - 40.0 {
             break;
         }
-        let rect = toolbar_item(layer, theme, &panels, *item, lx, by, mouse, hits);
+        let rect = toolbar_item(layer, engine, theme, &panels, *item, lx, by, mouse, hits);
         lx = rect[0] + rect[2] + 4.0;
     }
     let tabs_x = if panels.left.is_empty() {
         lead + 2.0
     } else {
         lx + 4.0
+    };
+    // cards, tabs on the side: + starts the main column, right of the rail
+    let tabs_x = if panels.cards && panels.rail_w > 0.0 {
+        tabs_x.max(panels.rail_w + 8.0)
+    } else {
+        tabs_x
     };
     // right to left from the strip's end (Windows: left of its window
     // buttons)
@@ -830,13 +951,14 @@ pub fn render(
         right_x -= 3.0 * crate::win_frame::BUTTON_W;
     }
     for item in panels.right.iter().rev() {
-        let width = TOOLBAR_ITEM_W;
+        let width = item_w(engine, &panels, *item);
         // never over the tabs: the leftmost ones go first in a narrow window
         if right_x - width < tabs_x + MIN_TAB_W + 40.0 {
             break;
         }
         let rect = toolbar_item(
             layer,
+            engine,
             theme,
             &panels,
             *item,
