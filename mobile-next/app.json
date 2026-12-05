@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Rift Next",
+    "name": "Rift",
     "slug": "rift-mobile-next",
     "scheme": [
       "rift",
@@ -34,10 +34,8 @@
     "android": {
       "package": "dev.botjaeger.rift.next",
       "adaptiveIcon": {
-        "backgroundColor": "#050505",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#232326"
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [

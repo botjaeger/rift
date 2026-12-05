@@ -51,20 +51,12 @@ describe("the message box and the Attach sheet", () => {
     expect(composer).not.toContain("SystemPasteButton");
     expect(composer).not.toContain("ImagePicker");
   });
-  it("iOS's Paste row is an ordinary row whose word is the system paste control, not a clipboard read", () => {
+  it("Paste is an ordinary row that reads the clipboard, never iOS's paste control", () => {
+    // UIPasteControl got no paste on a phone inside this sheet, which iOS draws scaled (2026-12-05)
     const attach = src("src/app/attach.tsx");
-    const at = attach.indexOf("hasSystemPasteButton ? (");
-    expect(at).toBeGreaterThan(0);
-    const native = attach.slice(at, attach.indexOf(") : (", at));
-    expect(native).toContain("<SystemPasteButton");
-    // the system's word "Paste" (label mode) in the row's title place, on the row's own ground
-    expect(native).not.toContain("labelled");
-    expect(native).toMatch(/<SystemPasteButton\s+ground=\{colors\.surface\}\s+ink=\{colors\.text\}/);
-    expect(native).toContain("<Text style={styles.pasteLine}>{PASTE_LINE}</Text>");
-    expect(native).toContain('<Icon name="forward" size={CHEVRON}');
-    expect(native).not.toContain("Clipboard.");
-    expect(native).not.toContain("readClipboard");
-    expect(src("modules/rift-keys/ios/RiftPasteButton.swift")).toContain("UIPasteControl(configuration: config)");
+    expect(attach).toContain('<Row icon="paste" title="Paste" line={PASTE_LINE} disabled={busy} onPress={() => void paste()} />');
+    expect(attach).toContain("await readClipboard(Clipboard, clipboardFiles, rules)");
+    expect(attach).not.toContain("SystemPasteButton");
   });
   it("Attach has the four routes and returns through the pane's own store, never a draft write", () => {
     const attach = src("src/app/attach.tsx");
@@ -120,8 +112,6 @@ describe("the key row", () => {
     // the Attach sheet's Paste row: the list's ground and the accent of its sibling rows' icons
     expect(paste).toContain("config.baseBackgroundColor = ground ?? rowGround");
     expect(paste).toContain("config.baseForegroundColor = ink ?? accent");
-    // the Attach sheet's Paste row: the word alone, on the card's ground in the row's text colour
-    expect(src("src/app/attach.tsx")).toMatch(/<SystemPasteButton\s+ground=\{colors\.surface\}\s+ink=\{colors\.text\}/);
     expect(src("modules/rift-keys/ios/RiftPasteModule.swift")).toContain('Prop("ground")');
   });
   it("never scrolls: two rows of keys, so the screen above keeps its size", () => {

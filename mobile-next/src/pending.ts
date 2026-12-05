@@ -1,9 +1,9 @@
 // What waits in a pane's message box until Send: images, files and long texts, each a token in the
-// draft at its place (draftTokens.ts). The Attach sheet and the paste buttons put them here; Composer
+// draft at its place (draftTokens.ts). The Attach sheet and the key row's Paste put them here; Composer
 // places them and sends the draft in order. Pure but for the one store the views share: `pending`.
 
 import { draftParts, fileLabel, imageLabel, insertText, reconcile, textLabel, type DraftPart, type Reconciled, type Selection, placeToken, type Token } from "./draftTokens";
-import { base64Bytes, AT_PROMPT, clipboardImageProblem, CLIPBOARD_REFUSED, clipboardAttachment, clipboardText, type ClipboardImage, type ImageClipboard, type NativeFile, type TextClipboard, fileAttachment, imageBase64 } from "./upload";
+import { base64Bytes, AT_PROMPT, clipboardImageProblem, CLIPBOARD_REFUSED, clipboardAttachment, clipboardText, type ClipboardImage, type ImageClipboard, type NativeFile, type TextClipboard, imageBase64 } from "./upload";
 import { MAX_UPLOAD_BYTES } from "./protocol/types";
 
 /** How many items wait in one message box: the computer takes them one at a time. */
@@ -77,7 +77,7 @@ export function attachedItem(att: ClipboardImage, rules: AttachRules, name?: str
 }
 
 /**
- * The clipboard read without iOS's paste button: its image, else its file, else its text. An
+ * The clipboard read (iOS asks "Allow Paste"): its image, else its file, else its text. An
  * image or file is only looked for where one can go (`rules.image`); the text is the field's.
  */
 export async function readClipboard(
@@ -93,17 +93,6 @@ export async function readClipboard(
   if (text.kind === "refused") return { kind: "error", message: CLIPBOARD_REFUSED };
   if (text.kind === "empty") return { kind: "error", message: "The clipboard is empty." };
   return { kind: "text", text: text.text };
-}
-
-/** What iOS's paste button handed over, as something that waits. */
-export function nativeAttached(
-  paste: { text: string } | { image: string } | { file: NativeFile },
-  rules: AttachRules,
-): Attached {
-  // a clipboard that holds an empty string: nothing to paste, said as readClipboard says it
-  if ("text" in paste) return paste.text === "" ? { kind: "error", message: "The clipboard is empty." } : { kind: "text", text: paste.text };
-  if ("image" in paste) return attachedItem(photoAttachment(paste.image), rules);
-  return attachedItem(fileAttachment(paste.file), rules, paste.file.name);
 }
 
 /** The wait between two items going out: over the gateway's `UPLOAD_RATE` of one a second. */

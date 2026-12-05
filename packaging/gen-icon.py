@@ -16,7 +16,7 @@ Outputs (all under assets/icon/):
   rift-menubar.png                36 px menu bar template icon embedded in the binary (macOS)
   variants/<name>.png             512 px app icon choices (`app_icon`), embedded in the
                                   binary and the macOS Dock tile plugin
-and mobile/assets/icon.png (iOS, opaque) and adaptive-icon.png (Android foreground).
+and {mobile,mobile-next}/assets/icon.png (iOS, opaque) and adaptive-icon.png (Android foreground).
 """
 
 from __future__ import annotations
@@ -236,11 +236,13 @@ def main() -> int:
 
     # the phone companion: iOS draws the whole square under its own mask; Android keeps
     # adaptive-icon foregrounds inside the central 2/3 (the safe zone)
-    mobile = ROOT / "mobile" / "assets"
-    mobile.mkdir(parents=True, exist_ok=True)
-    render_mobile(colors, 1.0, opaque=True).save(mobile / "icon.png")
-    render_mobile(colors, 0.62, opaque=False).save(mobile / "adaptive-icon.png")
-    print("wrote mobile/assets/icon.png, adaptive-icon.png")
+    # (the Expo app and its native rewrite carry the same two files)
+    for app in ("mobile", "mobile-next"):
+        mobile = ROOT / app / "assets"
+        mobile.mkdir(parents=True, exist_ok=True)
+        render_mobile(colors, 1.0, opaque=True).save(mobile / "icon.png")
+        render_mobile(colors, 0.62, opaque=False).save(mobile / "adaptive-icon.png")
+        print(f"wrote {app}/assets/icon.png, adaptive-icon.png")
 
     variants = OUT / "variants"
     variants.mkdir(parents=True, exist_ok=True)

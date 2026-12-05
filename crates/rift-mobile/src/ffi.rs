@@ -344,6 +344,14 @@ pub extern "C" fn rift_view_alt_screen(view: *mut View) -> bool {
     on
 }
 
+/// The pane's columns as the computer has them (0 before any).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_pane_cols(view: *mut View) -> u32 {
+    let mut cols = 0;
+    with(view, |v| cols = v.pane_cols() as u32);
+    cols
+}
+
 /// The document row the cursor is on (0 = the oldest history row).
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_cursor_row(view: *mut View) -> u32 {

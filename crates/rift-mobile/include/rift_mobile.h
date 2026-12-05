@@ -86,6 +86,9 @@ bool rift_view_wheel_mode(RiftView *view);
 /* A full-screen program shows (at its own size or held tall): a pull past
    the document's ends goes to it as wheel steps. */
 bool rift_view_alt_screen(RiftView *view);
+/* The pane's columns as the computer has them (0 before any): more than the
+   fit the phone asked for while the computer's window is in use. */
+uint32_t rift_view_pane_cols(RiftView *view);
 /* The document row the cursor is on (0 = the oldest history row): where a
    program held tall works. */
 uint32_t rift_view_cursor_row(RiftView *view);

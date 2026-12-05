@@ -11,7 +11,6 @@ const announce = vi.fn();
 function draw(props: Record<string, unknown>, edit?: (s: string) => string) {
   const deps = uiDeps("ios", {
     "@/controlKeys": controlKeys,
-    "../../modules/rift-keys": { hasSystemPasteButton: false, SystemPasteButton: "SystemPasteButton" },
   });
   deps["react-native"] = {
     ...(deps["react-native"] as object),

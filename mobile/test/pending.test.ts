@@ -4,7 +4,6 @@ import {
   boxAlive,
   PendingStore,
   MAX_PENDING,
-  nativeAttached,
   pendingOf,
   photoAttachment,
   readClipboard,
@@ -83,18 +82,6 @@ describe("the clipboard without iOS's paste button", () => {
   it("a file copied on Android waits under its extension", async () => {
     const files = { clipFile: async () => ({ status: "ok" as const, name: "a.pdf", data: "aGk=" }) };
     expect(await readClipboard(cb({}), files, open)).toMatchObject({ kind: "item", item: { kind: "file", ext: "pdf", name: "a.pdf" } });
-  });
-});
-
-describe("what iOS's paste button handed over", () => {
-  it("routes text, an image and a file", () => {
-    expect(nativeAttached({ text: "hi" }, prompt)).toEqual({ kind: "text", text: "hi" });
-    // an empty string on the clipboard: said, not a silent close
-    expect(nativeAttached({ text: "" }, prompt)).toEqual({ kind: "error", message: "The clipboard is empty." });
-    expect(nativeAttached({ image: PNG }, open)).toMatchObject({ kind: "item", item: { kind: "image" } });
-    expect(nativeAttached({ file: { status: "ok", name: "r.pdf", data: "aGk=" } }, open)).toMatchObject({ kind: "item", item: { name: "r.pdf" } });
-    expect(nativeAttached({ file: { status: "too_large" } }, open)).toMatchObject({ kind: "error" });
-    expect(nativeAttached({ image: PNG }, prompt)).toEqual({ kind: "error", message: AT_PROMPT });
   });
 });
 

@@ -219,10 +219,9 @@ describe("the opening card", () => {
 
 describe("the keys", () => {
   const row = src("ui/ControlRow.tsx");
-  it("labels in JetBrains Mono Bold 14 on the surface with the #ffffff24 rim; Paste as the word", () => {
+  it("labels in JetBrains Mono Bold 14 on the surface with the #ffffff24 rim", () => {
     expect(row).toMatch(/key: \{[\s\S]*?borderWidth: 1,\s*borderColor: colors\.borderStrong,/);
     expect(row).toContain("label: { fontFamily: monoBold, fontSize: 14 },");
-    expect(src("../modules/rift-keys/ios/RiftPasteButton.swift")).toContain(".labelOnly");
   });
   it("black under the key block of a full-screen program (not the page ground)", () => {
     expect(pane).toContain("!bareScreen && styles.chromeGround");

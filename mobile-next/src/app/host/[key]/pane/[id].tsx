@@ -62,6 +62,8 @@ import { CONTROL_FONT_SCALE, mono, radius, ui, makeStyles, useColors, useStacked
 
 /** Within this many points of the end counts as "at the bottom" (stick to new output). */
 const LIST_BOTTOM_SLOP = 48;
+/** After "tab N of M" while the desktop's window is in use: why the screen shows zoomed out. */
+const DESK_WIDE_NOTE = "desktop in use, its width";
 /** The wall clock, for effects (reads of it in render are flagged as impure). */
 const wallClock = () => Date.now();
 
@@ -100,6 +102,8 @@ export default function PaneScreen() {
   // a finger moved the list since it last scrolled itself (onScrollEnd)
   const dragged = useRef(false);
   const [menu, setMenu] = useState(false);
+  // the pane shows at the desktop's width: its window is in use (StreamTerminal onWide)
+  const [deskWide, setDeskWide] = useState(false);
   // the computer menu (the header's name)
   const [computers, setComputers] = useState(false);
   // the pane picker's Panes sheet is up: its ⌄ points up until this screen has focus again
@@ -478,6 +482,7 @@ export default function PaneScreen() {
         title={tabTitle(rowLoc.tab)}
         kind={tabKind(rowLoc.tab)}
         dot={closed ? "textDim" : waitingForPane ? "textMuted" : undefined}
+        note={deskWide ? DESK_WIDE_NOTE : null}
         number={rowLoc.window.tabs.indexOf(rowLoc.tab) + 1}
         count={rowLoc.window.tabs.length}
         prev={prevTab ? tabTitle(prevTab) : null}
@@ -695,6 +700,7 @@ export default function PaneScreen() {
           style={fullScreen ? [styles.fill, { paddingBottom: bareScreen ? 0 : bottomInset }, !bareScreen && styles.chromeGround, load?.held && styles.held] : StyleSheet.absoluteFill}
         >
           <StreamTerminal
+            onWide={setDeskWide}
             hostKey={key}
             paneId={paneId}
             shown={fullScreen}

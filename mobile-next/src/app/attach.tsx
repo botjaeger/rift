@@ -2,10 +2,10 @@ import { useActionScope } from "@/ui/useActionScope";
 import * as Clipboard from "expo-clipboard";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Text, View } from "react-native";
-import { clipboardFiles, hasSystemPasteButton, SystemPasteButton } from "../../modules/rift-keys";
+import { AccessibilityInfo, View } from "react-native";
+import { clipboardFiles } from "../../modules/rift-keys";
 import { draftKey, hasFeature } from "@/fleet";
-import { attachedItem, nativeAttached, pending, PENDING_FULL, readClipboard, routeRefusal, type AttachRules, type Attached } from "@/pending";
+import { attachedItem, pending, PENDING_FULL, readClipboard, routeRefusal, type AttachRules, type Attached } from "@/pending";
 import { pickFile } from "@/pickFile";
 import { pickLibraryPhoto, takePhoto } from "@/pickPhoto";
 import { useApp, useLock } from "@/runtime";
@@ -13,8 +13,8 @@ import { findPane, tabTitle } from "@/topology";
 import { SheetFrame } from "@/ui/SheetFrame";
 import { ErrorText } from "@/ui/Notice";
 import { Icon, type IconName } from "@/ui/Icon";
-import { CardBox, CHEVRON, NavRow, ROW_HEIGHT } from "@/ui/Rows";
-import { radius, ui, makeStyles, useColors } from "@/ui/theme";
+import { CardBox, NavRow } from "@/ui/Rows";
+import { radius, makeStyles, useColors } from "@/ui/theme";
 
 const PASTE_LINE = "Text, an image or a file from the clipboard";
 
@@ -26,8 +26,6 @@ const PASTE_LINE = "Text, an image or a file from the clipboard";
  * as a Paste is: there is no program to take it.
  */
 export default function AttachSheet() {
-  const styles = useStyles();
-  const colors = useColors();
   const { key, pane: paneParam, program, running } = useLocalSearchParams<{ key: string; pane: string; program?: string; running?: string }>();
   const paneId = Number(paneParam);
   const router = useRouter();
@@ -107,32 +105,9 @@ export default function AttachSheet() {
   return (
     <SheetFrame board="attach" title="Attach" subtitle={`To ${inProgram && program ? program : loc ? tabTitle(loc.tab) : "this pane"} on ${name || "a computer not found"}`} onClose={close}>
       <CardBox>
-        {hasSystemPasteButton ? (
-          // An ordinary row whose word "Paste" is iOS's own paste control: tapping it is the
-          // consent, so no "Allow Paste" prompt. The control draws the system's word on the row's
-          // ground; nothing may cover it, so it is the row's title.
-          <View style={styles.pasteRow}>
-            <View style={[styles.tile, styles.pasteTile]}>
-              <Icon name="paste" size={16} color={colors.accent} />
-            </View>
-            <View style={styles.pasteText}>
-              <SystemPasteButton
-                ground={colors.surface}
-                ink={colors.text}
-                onText={(text) => deliver(nativeAttached({ text }, rules))}
-                onImage={(image) => deliver(nativeAttached({ image }, rules))}
-                onFile={(file) => deliver(nativeAttached({ file }, rules))}
-                style={styles.control}
-              />
-              <Text style={styles.pasteLine}>{PASTE_LINE}</Text>
-            </View>
-            <View style={styles.chevron} importantForAccessibility="no">
-              <Icon name="forward" size={CHEVRON} color={colors.textMuted} />
-            </View>
-          </View>
-        ) : (
-          <Row icon="paste" title="Paste" line={PASTE_LINE} disabled={busy} onPress={() => void paste()} />
-        )}
+        {/* The same clipboard read as the key row's Paste. iOS's own paste control (no "Allow Paste"
+            prompt) got no paste on a phone inside this sheet, which iOS draws scaled. */}
+        <Row icon="paste" title="Paste" line={PASTE_LINE} disabled={busy} onPress={() => void paste()} />
         <Row
           rule
           icon="photo"
@@ -184,15 +159,4 @@ function Row({ icon, title, line, rule, disabled, onPress }: { icon: IconName; t
 
 const useStyles = makeStyles((colors) => ({
   tile: { width: 28, height: 28, borderRadius: radius.small + 2, backgroundColor: colors.faint, alignItems: "center", justifyContent: "center" },
-  // NavRow's measures (Rows.tsx): 68 pt, 16 pt in, 12 between; the control in the label's place
-  pasteRow: { minHeight: ROW_HEIGHT.regular, flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 8 },
-  // the word sits 11 pt inside the control: 1 pt after the tile puts it where its siblings' titles start
-  pasteTile: { marginRight: 1 },
-  pasteText: { flex: 1, alignItems: "flex-start" },
-  // the system's word "Paste" with room around it (UIPasteControl hides a word it cannot fit).
-  // No negative margin: iOS ignores a tap on a paste control that anything covers or clips (the
-  // line under it, the card's edge), and the simulator does not check, so only a phone shows it.
-  control: { width: 64, height: 36 },
-  pasteLine: { paddingLeft: 11, fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
-  chevron: { width: 14, marginLeft: 12, alignItems: "center" },
 }));

@@ -293,6 +293,12 @@ impl View {
         self.pane().alt_screen()
     }
 
+    /// The pane's columns as the computer has them: more than the phone
+    /// asked for (its fit) while the computer's window is in use.
+    pub fn pane_cols(&self) -> usize {
+        self.pane().cols()
+    }
+
     /// Whether anything is selected (output can clear a selection).
     pub fn has_selection(&self) -> bool {
         self.pane().selection().is_some()

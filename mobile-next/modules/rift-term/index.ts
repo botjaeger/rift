@@ -29,7 +29,7 @@ export type TapCell = { row: number; col: number; x: number; y: number; fullScre
 /** What the terminal shows: `alt` a full-screen program (at its own size or
  *  held tall), `wheel` one at its own size (drags are its wheel), and the
  *  screen's text (not its history; its last 120 rows with text). */
-export type ScreenInfo = { alt: boolean; wheel: boolean; text: string };
+export type ScreenInfo = { alt: boolean; wheel: boolean; text: string; /** The pane's columns as the computer has them (iOS; 0 before any). */ cols?: number };
 
 export type RiftTermViewRef = {
   selectAll(): Promise<void>;

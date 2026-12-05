@@ -17,6 +17,8 @@ interface Props {
   kind: TabKind;
   /** The dot's colour instead of the status's: grey while the pane opens, dim once it closed. */
   dot?: ColorName;
+  /** Said after "tab N of M" in the warning colour (the desktop in use, its pane shown at its own width), or none. */
+  note?: string | null;
   /** 1-based place of the tab among the window's tabs, and how many there are. */
   number: number;
   count: number;
@@ -36,7 +38,7 @@ interface Props {
  * opens the Tabs page. A fling left or right does what › and ‹ do; a screen reader gets Next tab
  * / Previous tab as actions. The header around it draws the ground and the one hairline.
  */
-export function TabBar({ title, kind, dot, number, count, prev, next, onPrev, onNext, onOpen }: Props) {
+export function TabBar({ title, kind, dot, note, number, count, prev, next, onPrev, onNext, onOpen }: Props) {
   const colors = useColors();
   const styles = useStyles();
   // flings only: a tap still taps
@@ -76,7 +78,7 @@ export function TabBar({ title, kind, dot, number, count, prev, next, onPrev, on
         {arrow(prev, "Previous tab", "chevronLeft", onPrev)}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${title}, tab ${number} of ${count}. Open the tabs`}
+          accessibilityLabel={`${title}, tab ${number} of ${count}${note ? `, ${note}` : ""}. Open the tabs`}
           accessibilityActions={actions}
           onAccessibilityAction={(e) => {
             if (e.nativeEvent.actionName === "next" && next !== null) onNext();
@@ -95,6 +97,7 @@ export function TabBar({ title, kind, dot, number, count, prev, next, onPrev, on
           </View>
           <Text style={styles.metaText} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
             tab {number} of {count}
+            {note ? <Text style={styles.note}>{` · ${note}`}</Text> : null}
           </Text>
         </Pressable>
         {arrow(next, "Next tab", "chevronRight", onNext)}
@@ -111,5 +114,6 @@ const useStyles = makeStyles((colors) => ({
   dot: { width: 7, height: 7, borderRadius: 4 },
   title: { flexShrink: 1, fontFamily: ui(600), color: colors.textBright, fontSize: 14, lineHeight: 18 },
   metaText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 11, lineHeight: 14 },
+  note: { color: colors.warning },
   pressed: { opacity: 0.7 },
 }));

@@ -15,6 +15,7 @@ import {
 } from "react-native";
 import { clipboardFiles, KeyCaptureView, type KeyCaptureHandle, type KeyEvent } from "../../modules/rift-keys";
 import { RiftTermView, type RiftTermViewRef, type ScreenInfo, type TapCell } from "../../modules/rift-term";
+import { showsDeskWidth } from "@/deskWide";
 import { draftKey } from "@/fleet";
 import { applySticky, keyEventToAction, stickyKey, terminalInput, textToActions, type InputAction, type InputBatcher } from "@/keyboard";
 import { openLink as openTappedLink } from "@/links";
@@ -50,6 +51,9 @@ import { useOpenShell } from "./useOpenShell";
 /** The rows' inset the fit leaves (the core draws the cells inside a padding of about this). */
 const PADDING = 8;
 const PADDING_X = 10;
+/** How long the pane must show wider than its fit before the header says the computer is in use. */
+export const WIDE_AFTER_MS = 1500;
+
 /** How long the zoom controls stay after a pinch. */
 const ZOOM_SHOWN_MS = 2500;
 /** Attaching before the native view is mounted fails: tried again this often, this many times. */
@@ -86,6 +90,7 @@ export function StreamTerminal({
   covered,
   onPasted,
   onBar,
+  onWide,
 }: {
   hostKey: string;
   paneId: number;
@@ -116,6 +121,8 @@ export function StreamTerminal({
   onPasted?: () => void;
   /** With `bare`: the selection bar while text is selected, else null. */
   onBar?: (bar: ReactNode | null) => void;
+  /** The pane shows wider than the fit asked (the computer's window is in use, so it keeps its own width), or not. */
+  onWide?: (wide: boolean) => void;
 }) {
   const colors = useColors();
   const styles = useStyles();
@@ -164,9 +171,12 @@ export function StreamTerminal({
   useEffect(() => () => void fleet.detachTerminal(hostKey, paneId), [hostKey, paneId]);
 
   const [screen, setScreen] = useState<ScreenInfo | null>(null);
+  // the pane's columns as the computer has them (iOS tells them; 0 unknown)
+  const [paneCols, setPaneCols] = useState(0);
   const onScreen = useCallback(
     (e: { nativeEvent: ScreenInfo }) => {
       const info = { alt: e.nativeEvent.alt, wheel: e.nativeEvent.wheel, text: e.nativeEvent.text };
+      setPaneCols(e.nativeEvent.cols ?? 0);
       setScreen((cur) => (cur && cur.alt === info.alt && cur.wheel === info.wheel ? cur : info));
       fleet.setScreen(hostKey, paneId, info);
     },
@@ -428,6 +438,19 @@ export function StreamTerminal({
     };
   }, [cols, rows, hostKey, paneId]);
   const held = cols !== undefined;
+  // Wider than the fit asked: the computer's window is in use and keeps its own width, so the
+  // screen shows zoomed out. Said once it lasts WIDE_AFTER_MS (a fit takes a moment to apply).
+  const wide = showsDeskWidth(cols, paneCols);
+  useEffect(() => {
+    if (!onWide) return;
+    if (!wide) {
+      onWide(false);
+      return;
+    }
+    const t = setTimeout(() => onWide(true), WIDE_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [wide, onWide]);
+  useEffect(() => () => onWide?.(false), [onWide]);
   useEffect(() => {
     if (!held) return;
     return () => void fleet.sendFit(hostKey, paneId, null);

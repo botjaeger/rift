@@ -62,7 +62,7 @@ export default function ConnectionDebug() {
           relay: l.relay,
           identity: id.private,
           gatewayKey: l.key,
-          hello: { name: `Rift Next ${Platform.OS}`, platform: Platform.OS, pair: l.secret },
+          hello: { name: `Rift ${Platform.OS}`, platform: Platform.OS, pair: l.secret },
         },
         onEvent,
       );

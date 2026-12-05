@@ -88,6 +88,8 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   private var lastScreen: CFTimeInterval = 0
   private var screenAlt = false
   private var screenWheel = false
+  /// The pane's columns the last `onScreen` carried (the computer's, not the fit).
+  private var screenCols: UInt32 = 0
   /// At most 4 `onScreen` a second while the screen changes (a change of
   /// screen at once), the last change always told.
   private static let screenEvery: CFTimeInterval = 0.25
@@ -669,18 +671,20 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   /// program comes or goes, else at most every `screenEvery`.
   private func tellScreen(_ core: OpaquePointer, at now: CFTimeInterval) {
     guard generation != screenGen else { return }
-    let switched = altScreen != screenAlt || wheelMode != screenWheel || screenGen == .max
+    let cols = rift_view_pane_cols(core)
+    let switched = altScreen != screenAlt || wheelMode != screenWheel || cols != screenCols || screenGen == .max
     guard switched || now - lastScreen >= Self.screenEvery else { return }
     screenGen = generation
     lastScreen = now
     screenAlt = altScreen
     screenWheel = wheelMode
+    screenCols = cols
     var text = ""
     if let s = rift_view_screen_text(core, Self.screenRows) {
       text = String(cString: s)
       rift_string_free(s)
     }
-    onScreen(["alt": altScreen, "wheel": wheelMode, "text": text])
+    onScreen(["alt": altScreen, "wheel": wheelMode, "text": text, "cols": Int(cols)])
   }
 
   @objc private func tick(_ l: CADisplayLink) {
