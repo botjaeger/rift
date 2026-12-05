@@ -2801,11 +2801,15 @@ impl App {
         }
         match Config::try_load() {
             Ok(c) => {
+                let old = self.config.clone();
                 let before = std::mem::take(&mut self.config.profiles);
                 self.config = c.unwrap_or_default();
                 if let Some(file) = &shells_file {
                     rift_core::generated::mark_orphans_default(&mut self.config.profiles, file);
                 }
+                // a watcher event for a file whose settings did not change
+                // (the write before launch, an editor's touch) is no update
+                let changed = self.config != old;
                 // open Settings › Profiles forms follow their profile
                 self.follow_profiles(&before, true);
                 self.rebase_theme_preview();
@@ -2835,7 +2839,7 @@ impl App {
                         );
                     }
                 }
-                if !startup {
+                if !startup && changed {
                     self.win.settings.saved_at = Some(Instant::now());
                 }
             }
@@ -21036,6 +21040,22 @@ impl App {
             Request::RemoteClose { .. } => Response::error("remote-close needs the event loop"),
             Request::RemoteFit { pane, cols, rows } => self.remote_fit(pane, cols, rows),
             Request::RemoteTall { pane, rows } => self.remote_tall(pane, rows),
+            Request::RemoteStream { pane, after } => {
+                if !self.config.remote_access {
+                    return Response::error("remote access is off");
+                }
+                let Some(p) = self.find_tab_of_pane(pane).and_then(|(_, t)| t.pane(pane)) else {
+                    return Response::error("no such pane");
+                };
+                // followed on the control connection's own thread
+                let feed = crate::remote_stream::LocalFeed::new(p.session.stream_follow(), after);
+                Response {
+                    ok: true,
+                    scrollback: Some(u32::try_from(p.session.scrollback()).unwrap_or(u32::MAX)),
+                    stream: Some(crate::control::StreamHandle::new(Box::new(feed))),
+                    ..Default::default()
+                }
+            }
             Request::RemoteResetElapsed { pane, .. } => {
                 if !self.config.remote_access {
                     return Response::error("remote access is off");
@@ -23523,6 +23543,15 @@ impl App {
                         g.min_contrast,
                         g.bold_is_bright
                     ))
+                );
+                // what a phone following the pane's byte stream compares
+                let _ = writeln!(
+                    out,
+                    "    term_digest={}",
+                    rift_pty::stream::text_digest(
+                        &*p.session.term.lock(),
+                        rift_pty::stream::MAX_REPAINT_HISTORY
+                    )
                 );
                 let _ = writeln!(
                     out,

@@ -1,0 +1,36 @@
+[package]
+name = "rift-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The phone's terminal core: alacritty's Term fed by the desktop's byte stream, drawn by rift-renderer"
+
+[lib]
+# staticlib: linked into the iOS app; cdylib: loaded by the Android app;
+# rlib: host tests and the bench example
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+alacritty_terminal.workspace = true
+rift-color.workspace = true
+rift-renderer.workspace = true
+wgpu.workspace = true
+log.workspace = true
+# the connection (src/conn): the wire types, Noise transport and relay dial
+# of the desktop's gateway, sync WebSocket on the core's own thread
+rift-remote.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+snow.workspace = true
+tungstenite.workspace = true
+# poll(2) over the connection's sockets and its wake pipe
+libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk = "0.9"
+raw-window-handle = "0.6"
+
+[dev-dependencies]
+# the desktop's text digest, held equal to the phone's copy of it (host tests only)
+rift-pty.workspace = true

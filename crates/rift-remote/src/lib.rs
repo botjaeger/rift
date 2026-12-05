@@ -217,6 +217,77 @@ pub const MAX_HISTORY_LINES: u64 = 200;
 /// `fit` requests per second per connection (the app re-sends its fit every
 /// [`FIT_LEASE`] / 3).
 pub const FIT_RATE: usize = 4;
+/// `stream` requests per second per connection.
+pub const STREAM_RATE: usize = 4;
+/// Live stream bytes are gathered this long at most into one frame.
+pub const STREAM_COALESCE: Duration = Duration::from_millis(16);
+/// A frame goes out once the pane has been quiet this long: a keystroke's
+/// echo leaves at once, a redraw still gathers up to [`STREAM_COALESCE`].
+pub const STREAM_QUIET: Duration = Duration::from_millis(2);
+/// A connection holding more live stream bytes than this unsent drops them
+/// and gets a fresh `stream_start` (no resume).
+pub const STREAM_LAG_BYTES: usize = 1 << 20;
+/// History rows a repaint carries at most, and the rows a phone keeps:
+/// equal digests need both sides to count the same rows (the desktop's
+/// `rift_pty::stream::MAX_REPAINT_HISTORY` is held to it by a test).
+pub const STREAM_HISTORY: usize = 5000;
+/// The largest terminal a phone builds for a stream (columns, rows): a
+/// `stream_start` or `stream_resize` past it is clamped to it, so a broken
+/// or hostile gateway cannot make the phone allocate gigabytes. A desktop
+/// pane stays far below it (8 pt text across a 5K display at 1x is about
+/// 1100 columns; held tall is [`TALL_ROWS`]).
+pub const STREAM_MAX_COLS: u16 = 1500;
+pub const STREAM_MAX_ROWS: u16 = TALL_ROWS;
+
+/// The history rows a phone's terminal keeps for a desktop pane keeping
+/// `desktop` (`stream_start`'s `scrollback`): as many, so a resize at the
+/// cap drops the same rows on both, but no more than [`STREAM_HISTORY`] and
+/// a screen ([`STREAM_MAX_ROWS`]). Past that, rows a resize pushes into
+/// history and pulls back out never reach the compared rows. `None` (a
+/// desktop from before the field): that most.
+pub fn stream_history_cap(desktop: Option<u32>) -> usize {
+    let most = STREAM_HISTORY + STREAM_MAX_ROWS as usize;
+    desktop.map_or(most, |d| usize::try_from(d).unwrap_or(most).min(most))
+}
+/// `stream` requests the phone sends in any [`STREAM_RATE_WINDOW`] (one
+/// more waits): within the gateway's [`STREAM_RATE`] a second, with room
+/// for the network bunching requests sent a second apart.
+pub const STREAM_RATE_WINDOW: Duration = Duration::from_millis(1250);
+
+/// What a pane's byte stream gives ([`StreamFeed::next`]; feature `stream`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamEvent {
+    /// The stream starts: a fresh terminal of `cols` × `rows` fed
+    /// `repaint`, or (`resume`) the phone's own, with `repaint` empty; live
+    /// bytes go on at `seq`. `ambiguous_wide`: the pane measures East Asian
+    /// Ambiguous characters two cells wide. `scrollback`: the history rows
+    /// the pane keeps at most (its `scrollback` setting); `None` when the
+    /// source does not say.
+    Start {
+        seq: u64,
+        cols: u16,
+        rows: u16,
+        resume: bool,
+        ambiguous_wide: bool,
+        scrollback: Option<u32>,
+        repaint: Vec<u8>,
+    },
+    /// Bytes the pane's terminal was fed, from stream offset `seq`.
+    Bytes { seq: u64, data: Vec<u8> },
+    /// The pane was resized after the bytes up to `seq`.
+    Resize { seq: u64, cols: u16, rows: u16 },
+    /// The stream ended.
+    End(protocol::StreamEndReason),
+    /// Nothing within the wait.
+    Idle,
+}
+
+/// One pane's byte stream ([`Source::stream`]). Dropping it stops it.
+pub trait StreamFeed: Send {
+    /// The next event, waiting up to `wait` for one. The first is a
+    /// [`StreamEvent::Start`] (or an `End`).
+    fn next(&mut self, wait: Duration) -> StreamEvent;
+}
 /// How long the desktop keeps a `fit` that was not refreshed.
 pub const FIT_LEASE: Duration = Duration::from_secs(30);
 /// Bounds of a `fit` (columns, rows); a value outside is clamped.
@@ -1155,6 +1226,22 @@ pub trait Source: Send + Sync + 'static {
         let _ = (pane, device, kind, to);
         Err(InputError::Unavailable(
             "this computer cannot reorder tabs".into(),
+        ))
+    }
+    /// Whether [`stream`] may be used: the welcome then lists `stream`.
+    /// Defaults to false.
+    ///
+    /// [`stream`]: Source::stream
+    fn can_stream(&self) -> bool {
+        false
+    }
+    /// Follow `pane`'s output as a byte stream (feature `stream`),
+    /// resuming after stream offset `after` while the pane's ring still
+    /// holds what followed it. Defaults to `Unavailable`.
+    fn stream(&self, pane: u64, after: Option<u64>) -> Result<Box<dyn StreamFeed>, SourceError> {
+        let _ = (pane, after);
+        Err(SourceError::Unavailable(
+            "this computer does not stream panes".into(),
         ))
     }
     /// Whether [`start`] may be used: the welcome then lists `start`.

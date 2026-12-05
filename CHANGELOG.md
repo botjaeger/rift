@@ -8,6 +8,30 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.37.0 — 2026-12-05
+
+Panes stream live to the new Rift phone app, and wide characters, accents
+and flags stay whole through resizes and edits.
+
+### New
+
+- **Live panes on the new phone app** — Rift sends each pane's screen to the
+  new phone app as the program draws it, so full-screen programs (Claude
+  Code, Codex, vim) show there live and scroll through their history, which
+  goes back as far as the pane's own scrollback. The current phone app works
+  as before.
+
+### Fixed
+
+- **Wide characters after a resize or edit** — changing a pane's width, or
+  a program erasing or inserting across a line, no longer leaves half of a
+  CJK character or emoji behind.
+- **Accents and flags after an erase** — a combining accent or a flag typed
+  where something was just erased or inserted starts afresh instead of
+  joining the blank left there.
+- **A session's last message on macOS** — when a pane's shell ended at the
+  moment Rift was waiting on it, Rift no longer loses what it sent last.
+
 ## 0.36.0 — 2026-11-29
 
 Copy from the file viewer, side panels that stay with their tab, and a round

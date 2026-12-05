@@ -94,6 +94,20 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         Default::default()
     }
 
+    /// Bytes of a UTF-8 character begun but not finished (Rift: the byte
+    /// stream a phone follows cuts only where the parser holds nothing).
+    #[inline]
+    pub fn partial_utf8_len(&self) -> usize {
+        self.partial_utf8_len
+    }
+
+    /// In the ground state with no partial UTF-8 character: the next byte
+    /// starts something new (Rift).
+    #[inline]
+    pub fn is_ground(&self) -> bool {
+        self.state == State::Ground && self.partial_utf8_len == 0
+    }
+
     #[inline]
     fn params(&self) -> &Params {
         &self.params

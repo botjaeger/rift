@@ -2,8 +2,8 @@
 # shellcheck disable=SC2317,SC2329  # gate_* functions are called as "gate_$g" (SC2317 on shellcheck <0.10)
 # Rift quality gates: one runner for local checks and CI.
 #
-#   scripts/gates.sh                 # default set: fmt clippy test doc shell docs mobile site
-#   scripts/gates.sh all             # default set + release + ui + ssh + leak + linux
+#   scripts/gates.sh                 # default set: fmt clippy test doc shell docs mobile mobile-core site
+#   scripts/gates.sh all             # default set + release + ui + ssh + leak + windows + linux
 #   scripts/gates.sh fmt clippy      # only the named gates
 #   scripts/gates.sh ui --only NAME  # only these ui-smoke.py sections (scripts/ui-smoke.sh)
 #   scripts/gates.sh --list          # describe every gate
@@ -23,8 +23,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
-DEFAULT=(fmt clippy test doc shell docs mobile site)
-ALL=(fmt clippy test doc shell docs mobile site release ui ssh leak windows linux)
+DEFAULT=(fmt clippy test doc shell docs mobile mobile-core site)
+ALL=(fmt clippy test doc shell docs mobile mobile-core site release ui ssh leak windows linux)
 
 describe() {
     cat <<'EOF'
@@ -35,7 +35,10 @@ test     cargo test --workspace --locked, and each vendored crate (all features)
 doc      cargo doc --workspace --no-deps --locked, rustdoc warnings denied
 shell    shellcheck on packaging/*.sh, scripts/*.sh, .githooks/*, bash hooks; zsh -n and fish --no-execute on their hooks
 docs     CLAUDE.md and AGENTS.md identical; every relative link in *.md resolves (vendored crates' upstream docs excepted)
-mobile   the Expo companion in mobile/: pnpm install --frozen-lockfile, typecheck, eslint, vitest (incl. the shared protocol fixtures)
+mobile   the Expo companion in mobile/ and its rewrite in mobile-next/: pnpm install --frozen-lockfile, typecheck, eslint, vitest
+         (mobile/'s incl. the shared protocol fixtures)
+mobile-core  the phone's Rust core (crates/rift-mobile) for the phones: clippy for Android (arm64-v8a, x86_64) and a linked arm64-v8a
+         debug build through cargo-ndk (the NDK), clippy for iOS and its simulator (macOS: the SDK); its host tests are in test
 site     the website in site/: pnpm install --frozen-lockfile, its script tests, astro check and build (docs pages synced from docs/; the
          download data from the latest public release, so it needs the network), then every internal link checked under /rift/
 release  cargo build --release --locked
@@ -94,12 +97,12 @@ gate_test() {
 # speed). CI and Linux run them plainly.
 workspace_test() {
     if [[ -n "${CI:-}" || "$(uname)" != Darwin ]]; then
-        cargo test --workspace --locked
+        cargo test --workspace --locked --no-fail-fast
         return
     fi
     cargo test --workspace --locked --no-run -q || return 1
     echo "-- workspace tests, throttled (taskpolicy -c background, 32 threads)"
-    taskpolicy -c background cargo test --workspace --locked -q -- --test-threads=32
+    taskpolicy -c background cargo test --workspace --locked --no-fail-fast -q -- --test-threads=32
 }
 gate_doc() { RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked; }
 gate_release() { cargo build --release --locked; }
@@ -170,12 +173,41 @@ gate_docs() {
     # vendored crates keep their upstream docs, whose links point into
     # repositories not copied here
     done < <(git ls-files --cached --others --exclude-standard '*.md' ':!vendor/*/*')
+    # build output is never source: a native module's Gradle or Xcode build
+    # folder must be ignored, or `git add` picks up thousands of files
+    local built
+    built=$(git ls-files --cached --others --exclude-standard -- '*/build/*' '*/DerivedData/*' | head -5)
+    if [[ -n $built ]]; then
+        echo "build output not ignored (add it to .gitignore):"
+        echo "$built"
+        rc=1
+    fi
     return "$rc"
 }
 
 gate_mobile() {
     have pnpm || { echo "pnpm not installed (corepack enable)"; return 1; }
-    (cd mobile && pnpm install --frozen-lockfile && pnpm typecheck && pnpm lint && pnpm test)
+    local app rc=0
+    for app in mobile mobile-next; do
+        phase "$app" bash -c "cd $app && pnpm install --frozen-lockfile && pnpm typecheck && pnpm lint && pnpm test" || rc=1
+    done
+    return "$rc"
+}
+
+# The phone's core builds for the phones' targets, installed here rather
+# than in rust-toolchain.toml so the desktop's CI jobs and docker images do
+# not download them.
+gate_mobile-core() {
+    have cargo-ndk || { echo "cargo-ndk not installed (cargo install cargo-ndk)"; return 1; }
+    [[ $(uname) == Darwin ]] || { echo "mobile-core needs macOS (the iOS SDK)"; return 1; }
+    rustup target add aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim >/dev/null || return 1
+    phase "clippy (android)" \
+        cargo ndk -t arm64-v8a -t x86_64 -P 26 clippy -p rift-mobile --locked -- -D warnings || return 1
+    phase "build (android arm64-v8a, linked)" cargo ndk -t arm64-v8a -P 26 build -p rift-mobile --locked || return 1
+    local t
+    for t in aarch64-apple-ios aarch64-apple-ios-sim; do
+        phase "clippy ($t)" cargo clippy -p rift-mobile --target "$t" --locked -- -D warnings || return 1
+    done
 }
 
 gate_site() {
@@ -190,10 +222,13 @@ gate_linux() {
     [[ -n ${LINUX_CPUS:-} ]] && cpus=(--cpus "$LINUX_CPUS")
     phase "image (linux-verify)" \
         docker build -q -t rift-linux-verify -f packaging/linux-verify.Dockerfile packaging || return 1
+    # line tables only and at most 4 jobs: the test binaries' parallel links
+    # outgrew Docker Desktop's 8 GB VM (ld killed, signal 9)
     phase "clippy test doc + release builds" \
         docker run --rm --init ${cpus[@]+"${cpus[@]}"} -v "$PWD:/src" -w /src \
         -v rift-cargo-registry:/usr/local/cargo/registry \
         -e CARGO_TARGET_DIR=/src/target/linux-docker \
+        -e CARGO_PROFILE_DEV_DEBUG=line-tables-only -e CARGO_BUILD_JOBS=4 \
         rift-linux-verify bash -c '
             scripts/gates.sh clippy test doc &&
             cargo build --release --locked &&
@@ -218,7 +253,7 @@ WIN_TARGET=x86_64-pc-windows-gnu
 # target/<target>/win-tests.txt (scripts/wine-tests.sh runs them).
 windows_test_list() {
     local list="${CARGO_TARGET_DIR:-target}/$WIN_TARGET/win-tests.txt"
-    cargo test --workspace --locked --no-run --target "$WIN_TARGET" --message-format=json |
+    cargo test --workspace --exclude rift-mobile --locked --no-run --target "$WIN_TARGET" --message-format=json |
         grep -o '"executable":"[^"]*/deps/[^"]*"' | cut -d'"' -f4 | xargs -n1 basename >"$list" &&
         [[ -s $list ]]
 }
@@ -228,7 +263,7 @@ gate_windows() {
     rustup target list --installed | grep -qx "$WIN_TARGET" ||
         { echo "rust target missing: rustup target add $WIN_TARGET"; return 1; }
     phase "clippy ($WIN_TARGET)" \
-        cargo clippy --workspace --all-targets --locked --target "$WIN_TARGET" -- -D warnings || return 1
+        cargo clippy --workspace --exclude rift-mobile --all-targets --locked --target "$WIN_TARGET" -- -D warnings || return 1
     # the only vendored crate with Windows code (the ConPTY backend)
     phase "clippy vendored alacritty_terminal ($WIN_TARGET)" \
         env CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/vendor" \
@@ -261,7 +296,7 @@ limit_for() {
     local s
     case $1 in
         fmt | shell | docs) s=300 ;;
-        clippy | doc | mobile | site | leak) s=1200 ;;
+        clippy | doc | mobile | mobile-core | site | leak) s=1200 ;;
         linux) s=5400 ;;
         windows) s=3600 ;;
         *) s=1800 ;;

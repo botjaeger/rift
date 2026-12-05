@@ -1,0 +1,592 @@
+import * as Clipboard from "expo-clipboard";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  AccessibilityInfo,
+  AppState,
+  Keyboard,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  findNodeHandle,
+  type HostInstance,
+  type LayoutChangeEvent,
+} from "react-native";
+import { clipboardFiles, KeyCaptureView, type KeyCaptureHandle, type KeyEvent } from "../../modules/rift-keys";
+import { RiftTermView, type RiftTermViewRef, type ScreenInfo, type TapCell } from "../../modules/rift-term";
+import { draftKey } from "@/fleet";
+import { applySticky, keyEventToAction, stickyKey, terminalInput, textToActions, type InputAction, type InputBatcher } from "@/keyboard";
+import { openLink as openTappedLink } from "@/links";
+import { SubmitAuthHold } from "@/lock";
+import {
+  FIT_BASE_FONT,
+  FIT_DEBOUNCE_MS,
+  FIT_REFRESH_MS,
+  fitFontSize,
+  fitSize,
+  keptZoom,
+  onKeptZoom,
+  programSend,
+  setKeptZoom,
+  ZOOM_MAX,
+  ZOOM_MIN,
+  zoomPercent,
+  zoomStep,
+} from "@/paneView";
+import { pending, PENDING_FULL, readClipboard, type AttachRules, type Attached } from "@/pending";
+import { authenticate, fleet, useApp } from "@/runtime";
+import { promptText } from "@/selection";
+import { notTracking, showsKeyRow, tapAction } from "@/terminal";
+import { rowWithPaste } from "@/controlKeys";
+import { ControlRow, NO_STICKY, type Sticky } from "./ControlRow";
+import { ErrorText, WarningText } from "./Notice";
+import { SelectionBar } from "./SelectionBar";
+import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors } from "./theme";
+import { useActionScope } from "./useActionScope";
+import { useFlash } from "./useFlash";
+import { useOpenShell } from "./useOpenShell";
+
+/** The rows' inset the fit leaves (the core draws the cells inside a padding of about this). */
+const PADDING = 8;
+const PADDING_X = 10;
+/** How long the zoom controls stay after a pinch. */
+const ZOOM_SHOWN_MS = 2500;
+/** Attaching before the native view is mounted fails: tried again this often, this many times. */
+const ATTACH_RETRY_MS = 100;
+const ATTACH_TRIES = 50;
+
+/**
+ * The followed pane's terminal: the Rust core draws the pane's byte stream (feature `stream`) in
+ * a native view, scrolls its history at the display's rate, selects (a hold, the handles), opens
+ * links and zooms (pinch, double tap). Mounted while the pane is followed, `shown` or not: hidden
+ * under the blocks it still tells the pane what shows (`onScreen`: a full-screen program or not).
+ *
+ * Shown, on an operate device it takes typing (keyboard.ts, as `text` and `keys`), the key row,
+ * paste into the pane's message box, mouse taps for a program that tracks the mouse, the wheel for
+ * a program at its own size, and (feature `fit`) asks the computer to size the program to the
+ * view. A key that submits a line asks for authentication like Run (lock.ts).
+ */
+export function StreamTerminal({
+  hostKey,
+  paneId,
+  shown,
+  operate,
+  canType,
+  online,
+  running,
+  bare,
+  canFit,
+  canScroll,
+  canUpload,
+  canUploadFiles,
+  canPaste,
+  canMouse,
+  keepHeight,
+  covered,
+  onPasted,
+  onBar,
+}: {
+  hostKey: string;
+  paneId: number;
+  /** On screen (else under the blocks: no keys, no fit, no touches). */
+  shown: boolean;
+  operate: boolean;
+  /** The gateway takes `text` (feature `text`). */
+  canType: boolean;
+  online: boolean;
+  /** The pane runs a program (not at its prompt). */
+  running: boolean;
+  /** The pane's command line is drawn under the screen: no keys or keyboard here. */
+  bare?: boolean;
+  /** The gateway sizes programs to the view (feature `fit`). */
+  canFit?: boolean;
+  /** A program at its own size takes the drags as its wheel (feature `scroll`). */
+  canScroll?: boolean;
+  canUpload?: boolean;
+  canUploadFiles?: boolean;
+  canPaste?: boolean;
+  /** A tap goes to a program that tracks the mouse as a click (feature `mouse`). */
+  canMouse?: boolean;
+  /** Something docked over the view (a question card): the program keeps its height. */
+  keepHeight?: boolean;
+  /** A menu is open over the view: the keyboard goes away. */
+  covered?: boolean;
+  /** Something pasted waits in the pane's message box: show it. */
+  onPasted?: () => void;
+  /** With `bare`: the selection bar while text is selected, else null. */
+  onBar?: (bar: ReactNode | null) => void;
+}) {
+  const colors = useColors();
+  const styles = useStyles();
+  const s = useApp();
+  const scope = useActionScope(`${hostKey}:${paneId}`);
+  const term = useRef<RiftTermViewRef>(null);
+  const capture = useRef<KeyCaptureHandle>(null);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (covered || !shown) capture.current?.blur();
+  }, [covered, shown]);
+  const [sticky, setSticky] = useState<Sticky>(NO_STICKY);
+  const [error, setError] = useState<string | null>(null);
+  const [atPrompt, setAtPrompt] = useState(false);
+  const [hold] = useState(() => new SubmitAuthHold());
+  const live = useRef({ settings: s.settings, online, running, hostKey, paneId });
+  useEffect(() => {
+    live.current = { settings: s.settings, online, running, hostKey, paneId };
+  });
+
+  // The pane's bytes go into this view: again once connected (a no-op for the same view), and
+  // the view leaves with the page.
+  useEffect(() => {
+    if (!online) return;
+    // the native view's own tag: the connection looks the RiftTermView up by it. Right after the
+    // first render the native side may not have mounted the view yet (no view with that tag):
+    // try again a little later, until it is there.
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const attach = (tries: number) => {
+      const tag = findNodeHandle(term.current as unknown as HostInstance);
+      const retry = () => {
+        if (!gone && tries < ATTACH_TRIES) timer = setTimeout(() => attach(tries + 1), ATTACH_RETRY_MS);
+      };
+      if (tag == null) return retry();
+      void fleet.attachTerminal(hostKey, paneId, tag).then((ok) => {
+        if (!ok) retry();
+      });
+    };
+    attach(0);
+    return () => {
+      gone = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [online, hostKey, paneId]);
+  useEffect(() => () => void fleet.detachTerminal(hostKey, paneId), [hostKey, paneId]);
+
+  const [screen, setScreen] = useState<ScreenInfo | null>(null);
+  const onScreen = useCallback(
+    (e: { nativeEvent: ScreenInfo }) => {
+      const info = { alt: e.nativeEvent.alt, wheel: e.nativeEvent.wheel, text: e.nativeEvent.text };
+      setScreen((cur) => (cur && cur.alt === info.alt && cur.wheel === info.wheel ? cur : info));
+      fleet.setScreen(hostKey, paneId, info);
+    },
+    [hostKey, paneId],
+  );
+
+  // Input waits for the next frame, the gateway's rate and any authentication before a submit
+  // key (keyboard.ts), and goes out in order; what is queued goes out when the view closes.
+  const batcher = useRef<InputBatcher | null>(null);
+  useEffect(() => {
+    const b = terminalInput({
+      sendKeys: (keys) => fleet.sendKeys(live.current.hostKey, live.current.paneId, keys),
+      sendText: (text) => fleet.sendText(live.current.hostKey, live.current.paneId, text),
+      online: () => live.current.online,
+      delay: () => fleet.inputDelay(live.current.hostKey),
+      authorize: (keys) => {
+        const current = scope.capture();
+        const { settings, running: busy } = live.current;
+        if (!hold.needs(keys, settings, busy)) return null;
+        return authenticate(`Send ${keys.join(" ")}`).then((auth) => {
+          if (!current()) return false;
+          if (!auth.ok) {
+            if (auth.message !== "Cancelled.") setError(auth.message);
+            return false;
+          }
+          hold.grant(live.current.running);
+          return true;
+        });
+      },
+      report: (r) => {
+        if (r === "ok") {
+          setError(null);
+          setAtPrompt(false);
+        } else if (r === "busy") {
+          setAtPrompt(true);
+        } else {
+          setError(r.error);
+        }
+      },
+      schedule: (fn, delay) => {
+        if (delay > 0) setTimeout(fn, delay);
+        else requestAnimationFrame(fn);
+      },
+      now: () => Date.now(),
+    });
+    batcher.current = b;
+    return () => {
+      batcher.current = null;
+      b.flush(true);
+    };
+  }, [hold, scope]);
+  const push = (...actions: InputAction[]) => batcher.current?.push(...actions);
+
+  // The authentication holds until the view closes or the app leaves the foreground.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active") hold.end();
+    });
+    return () => {
+      sub.remove();
+      hold.end();
+    };
+  }, [hold]);
+
+  const takeSticky = (): Sticky => {
+    const cur = sticky;
+    if (cur.ctrl || cur.alt || cur.shift) setSticky(NO_STICKY);
+    return cur;
+  };
+  // One character typed with sticky ctrl / alt is that key (ctrl+r); other text goes as typed.
+  const typed = (text: string) => {
+    const mods = takeSticky();
+    const key = [...text].length === 1 ? stickyKey(text, mods) : null;
+    push(...(key ? [{ keys: [key] }] : textToActions(text)));
+  };
+  const onKey = (e: KeyEvent) => {
+    const action = keyEventToAction(e);
+    if (!action) return;
+    if ("text" in action) typed(action.text);
+    else {
+      const mods = takeSticky();
+      push({ keys: action.keys.map((k) => applySticky(k, mods)) });
+    }
+  };
+  const onRowKey = (id: string) => push({ keys: [applySticky(id, takeSticky())] });
+
+  // Paste: nothing reaches the program before Send. A program with its own keys (vim, htop) has
+  // no message box: what was pasted goes to the pane's, which shows under the screen.
+  const box = draftKey(hostKey, paneId);
+  const rules: AttachRules = { atPrompt: !running, image: !!canUpload, file: !!canUploadFiles };
+  const deliver = (a: Attached) => {
+    if (a.kind === "none") return;
+    if (a.kind === "error") return setError(a.message);
+    if (a.kind === "text") {
+      if (!canType && running) return;
+      const p = running ? programSend(a.text, canType, canPaste) : null;
+      if (p && !p.ok) {
+        if (p.message) setError(p.message);
+        return;
+      }
+      pending.giveText(box, a.text);
+    } else if (!pending.add(box, a.item)) return setError(PENDING_FULL);
+    setError(null);
+    onPasted?.();
+  };
+  const onPaste = async () => {
+    const current = scope.capture();
+    const a = await readClipboard(Clipboard, clipboardFiles, rules);
+    if (current()) deliver(a);
+  };
+  const onOpen = useOpenShell(hostKey, paneId, setError);
+  const typing = operate && canType && !bare;
+
+  // A tap: a click for a program that tracks the mouse (at its own size), else the keyboard.
+  const onTapCell = (e: { nativeEvent: TapCell }) => {
+    const t = e.nativeEvent;
+    const action = tapAction(t);
+    if (action !== "keyboard" && canMouse && operate) {
+      void fleet.sendMouse(hostKey, paneId, t.col, t.row).then((r) => {
+        if (r.ok) return;
+        // held tall, a program that does not track the mouse: the tap is for the keyboard
+        if (action === "click-or-keyboard" && notTracking(r.message)) {
+          if (typing) capture.current?.focus();
+          return;
+        }
+        setError(r.message);
+      });
+      return;
+    }
+    if (typing) capture.current?.focus();
+  };
+  // A program at its own size scrolls itself: the view's drags arrive as wheel steps.
+  const onWheel = (e: { nativeEvent: { lines: number } }) => {
+    if (!canScroll) return;
+    void fleet.sendScroll(hostKey, paneId, e.nativeEvent.lines).then((r) => {
+      if (!r.ok && r.code !== "rate") setError(r.message);
+    });
+  };
+  const onLink = (e: { nativeEvent: { url: string } }) => openTappedLink(e.nativeEvent.url);
+
+  // Pinch to zoom, double tap to reset (the core does both); kept for the app's run and set by
+  // the ⋯ menu's Text size. The − / + controls float over the screen after a pinch.
+  const [zoom, setZoomState] = useState(keptZoom.value);
+  useEffect(() => onKeptZoom(setZoomState), []);
+  const [zoomShown, setZoomShown] = useState(false);
+  const zoomTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(zoomTimer.current), []);
+  const showZoom = () => {
+    setZoomShown(true);
+    clearTimeout(zoomTimer.current);
+    zoomTimer.current = setTimeout(() => setZoomShown(false), ZOOM_SHOWN_MS);
+  };
+  const setZoom = (z: number) => {
+    setKeptZoom(z);
+    showZoom();
+  };
+  const onZoom = (e: { nativeEvent: { zoom: number } }) => setZoom(e.nativeEvent.zoom);
+  const [readerOn, setReaderOn] = useState(false);
+  useEffect(() => {
+    void AccessibilityInfo.isScreenReaderEnabled().then(setReaderOn);
+    const sub = AccessibilityInfo.addEventListener("screenReaderChanged", setReaderOn);
+    return () => sub.remove();
+  }, []);
+
+  // Selection: the core selects and copies (a hold, the handles); the bar says what was copied and
+  // grows it (Word, Line, All), puts it in the command line, or ends it.
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState("");
+  const [copied, flashCopied] = useFlash();
+  const onCopy = (e: { nativeEvent: { text: string } }) => {
+    setSelected(e.nativeEvent.text);
+    AccessibilityInfo.announceForAccessibility("Copied");
+    if (!selecting) {
+      // Copy the screen: no selection to show, only that it went
+      flashCopied();
+    }
+  };
+  const onSelection = (e: { nativeEvent: { on: boolean } }) => {
+    setSelecting(e.nativeEvent.on);
+    if (!e.nativeEvent.on) setSelected("");
+  };
+  const endSelection = useCallback(() => void term.current?.clearSelection(), []);
+  const latest = useRef({ selected, hostKey, paneId });
+  useEffect(() => {
+    latest.current = { selected, hostKey, paneId };
+  });
+  const toPrompt = useCallback(() => {
+    const { selected: sel, hostKey: h, paneId: p } = latest.current;
+    const text = promptText(sel);
+    if (text === "") return;
+    const draft = fleet.store.peek().drafts[draftKey(h, p)] ?? "";
+    fleet.setDraft(h, p, draft === "" || /\s$/.test(draft) ? draft + text : `${draft} ${text}`);
+    AccessibilityInfo.announceForAccessibility("Added to the command line");
+    endSelection();
+  }, [endSelection]);
+  const prompts = operate && !!bare;
+  const selectionBar = useMemo(
+    () =>
+      selecting && shown ? (
+        <SelectionBar
+          selected={selected}
+          copied={selected !== ""}
+          of="screen"
+          note="Screen held"
+          onWord={() => void term.current?.widen("word")}
+          onLine={() => void term.current?.widen("line")}
+          onAll={() => void term.current?.selectAll()}
+          onPrompt={prompts ? toPrompt : undefined}
+          promptOff={operate ? "To prompt needs the message box under the screen." : "This device cannot type here."}
+          onCancel={endSelection}
+        />
+      ) : null,
+    [selecting, shown, selected, prompts, toPrompt, operate, endSelection],
+  );
+  useEffect(() => {
+    if (bare) onBar?.(selectionBar);
+  }, [bare, selectionBar, onBar]);
+  useEffect(() => () => onBar?.(null), [onBar]);
+  const keysUnder = selecting && shown && !bare && operate;
+  const [barH, setBarH] = useState(0);
+
+  // Fit (feature `fit`, operate): the program sized to the view at the zoomed font, sent once the
+  // size settles and again while held, released when the screen closes. Under the keyboard, a
+  // docked card or the selection bar the program keeps its size.
+  const [area, setArea] = useState({ width: 0, height: 0 });
+  const keyboardUp = useRef(false);
+  useEffect(() => {
+    const ios = Platform.OS === "ios";
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => {
+      keyboardUp.current = true;
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => {
+      keyboardUp.current = false;
+    });
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  const onArea = (e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    setArea((a) => (a.width === width && (height >= a.height || !(keyboardUp.current || keepHeight || selecting)) ? { width, height } : a.width !== width ? { width, height } : a));
+  };
+  const fitting = !!canFit && operate && online && shown;
+  const size = fitting ? fitSize(area.width - PADDING_X * 2, area.height - PADDING * 2, fitFontSize(zoom)) : null;
+  const cols = size?.cols;
+  const rows = size?.rows;
+  useEffect(() => {
+    if (cols === undefined || rows === undefined) return;
+    const send = () => void fleet.sendFit(hostKey, paneId, { cols, rows });
+    let refresh: ReturnType<typeof setInterval> | undefined;
+    const settle = setTimeout(() => {
+      send();
+      refresh = setInterval(send, FIT_REFRESH_MS);
+    }, FIT_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(settle);
+      clearInterval(refresh);
+    };
+  }, [cols, rows, hostKey, paneId]);
+  const held = cols !== undefined;
+  useEffect(() => {
+    if (!held) return;
+    return () => void fleet.sendFit(hostKey, paneId, null);
+  }, [held, hostKey, paneId]);
+
+  const zoomRow = (
+    <View style={styles.zoomRow}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Smaller text"
+        disabled={zoom <= ZOOM_MIN}
+        accessibilityState={{ disabled: zoom <= ZOOM_MIN }}
+        onPress={() => setZoom(zoomStep(zoom, -1))}
+        hitSlop={6}
+        style={({ pressed }) => [styles.zoomButton, zoom <= ZOOM_MIN && styles.disabled, pressed && styles.pressed]}
+      >
+        <Text style={styles.zoomGlyph} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>−</Text>
+      </Pressable>
+      <Text style={styles.zoomValue} accessibilityLabel={`Zoom ${zoomPercent(zoom)}`} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        {zoomPercent(zoom)}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Larger text"
+        disabled={zoom >= ZOOM_MAX}
+        accessibilityState={{ disabled: zoom >= ZOOM_MAX }}
+        onPress={() => setZoom(zoomStep(zoom, 1))}
+        hitSlop={6}
+        style={({ pressed }) => [styles.zoomButton, zoom >= ZOOM_MAX && styles.disabled, pressed && styles.pressed]}
+      >
+        <Text style={styles.zoomGlyph} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>+</Text>
+      </Pressable>
+    </View>
+  );
+
+  const view = (
+    <RiftTermView
+      ref={term}
+      style={styles.fill}
+      palette={colors.term}
+      zoom={zoom}
+      fitCols={cols ?? 0}
+      fitFont={cols === undefined ? 0 : FIT_BASE_FONT}
+      accessibilityLabel={screen?.alt ? "Terminal screen, full-screen program" : "Terminal screen"}
+      onScreen={onScreen}
+      onTapCell={onTapCell}
+      onWheel={onWheel}
+      onLink={onLink}
+      onCopy={onCopy}
+      onZoom={onZoom}
+      onSelection={onSelection}
+    />
+  );
+
+  return (
+    // never flattened (nor the one under it): a change of these props at the switch would
+    // reparent the terminal, whose Android surface then starts over empty
+    <View collapsable={false} style={[styles.fill, { backgroundColor: colors.bg }]} pointerEvents={shown ? "auto" : "none"} accessibilityElementsHidden={!shown} importantForAccessibility={shown ? "auto" : "no-hide-descendants"}>
+      <View collapsable={false} style={styles.fill} onLayout={onArea}>
+        {/* Always wrapped, whether it takes keys or not: a different parent would mount a new
+            terminal view, which starts empty and detached (on the main screen, not the alternate),
+            and the pane would fall back to its blocks. Shortcuts mode with no field inside takes
+            nothing. */}
+        <KeyCaptureView
+          ref={capture}
+          mode={typing && shown ? "terminal" : "shortcuts"}
+          onText={typing && shown ? (e) => typed(e.text) : undefined}
+          onKey={typing && shown ? onKey : undefined}
+          onFocusChange={setFocused}
+          onPaste={typing && shown ? () => void onPaste() : undefined}
+          style={styles.fill}
+        >
+          {view}
+        </KeyCaptureView>
+        {shown && (zoomShown || readerOn) && !selecting ? zoomRow : null}
+        {shown && !selecting && copied ? (
+          <View style={styles.copiedBar} pointerEvents="none">
+            <Text style={styles.copiedText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>Copied</Text>
+          </View>
+        ) : null}
+      </View>
+      {!shown ? null : (
+        <>
+          {error && (bare || !operate) ? <ErrorText style={styles.bareError}>{error}</ErrorText> : null}
+          {bare ? null : operate ? (
+            <View style={keysUnder ? { minHeight: barH } : null}>
+              <View
+                style={[styles.bar, keysUnder && styles.underBar]}
+                accessibilityLabel="Keys"
+                pointerEvents={keysUnder ? "none" : "auto"}
+                accessibilityElementsHidden={keysUnder}
+                importantForAccessibility={keysUnder ? "no-hide-descendants" : "auto"}
+              >
+                {atPrompt ? <WarningText>This pane is at its prompt: typed text goes to programs only.</WarningText> : null}
+                {error ? <ErrorText>{error}</ErrorText> : null}
+                {!canType ? <Text style={styles.oldRift}>This computer's Rift takes keys from the row only; update it to type here.</Text> : null}
+                {showsKeyRow(s.settings.showKeys, true) ? (
+                  <ControlRow
+                    ids={rowWithPaste(s.settings.controlKeys, !!canUpload)}
+                    sticky={sticky}
+                    disabled={!online}
+                    onSticky={setSticky}
+                    onKey={onRowKey}
+                    onOpen={onOpen}
+                    onPaste={canType || canUpload ? () => void onPaste() : undefined}
+                    onHideKeyboard={typing && focused ? () => capture.current?.blur() : undefined}
+                    onShowKeyboard={typing && !focused ? () => capture.current?.focus() : undefined}
+                  />
+                ) : null}
+              </View>
+              {keysUnder ? (
+                <View style={styles.dock} onLayout={(e) => setBarH(e.nativeEvent.layout.height)}>
+                  {selectionBar}
+                </View>
+              ) : null}
+            </View>
+          ) : (
+            <>
+              {selectionBar}
+              <Text style={styles.viewOnly}>View only: this device cannot type here.</Text>
+            </>
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+
+const useStyles = makeStyles((colors) => ({
+  fill: { flex: 1 },
+  viewOnly: {
+    fontFamily: ui(400),
+    color: colors.textDim,
+    fontSize: 13,
+    textAlign: "center",
+    paddingVertical: 10,
+    backgroundColor: colors.chrome,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairline,
+  },
+  underBar: { opacity: 0 },
+  dock: { position: "absolute", left: 0, right: 0, bottom: 0, backgroundColor: colors.chrome },
+  bar: {
+    backgroundColor: colors.chrome,
+    borderTopWidth: 1,
+    borderTopColor: colors.hairline,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    paddingBottom: 8,
+    gap: 8,
+  },
+  zoomRow: { position: "absolute", top: 8, right: 8, flexDirection: "row", alignItems: "center", gap: 8, padding: 6, borderRadius: 22, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.glassRim, elevation: 8 },
+  zoomButton: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, borderColor: colors.borderStrong, alignItems: "center", justifyContent: "center" },
+  zoomGlyph: { fontFamily: ui(400), color: colors.text, fontSize: 16 },
+  zoomValue: { fontFamily: mono, color: colors.text, fontSize: 12, minWidth: 44, textAlign: "center" },
+  oldRift: { fontFamily: ui(400), color: colors.textDim, fontSize: 12 },
+  copiedText: { fontFamily: ui(500), color: colors.text, fontSize: 14 },
+  copiedBar: { position: "absolute", top: 8, alignSelf: "center", paddingHorizontal: 14, height: 36, justifyContent: "center", borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.glassRim, elevation: 8 },
+  bareError: { paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.chrome },
+  disabled: { opacity: 0.45 },
+  pressed: { opacity: 0.7 },
+}));

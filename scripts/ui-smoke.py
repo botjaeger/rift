@@ -9047,6 +9047,16 @@ assert (d / "c3.toml").read_text() == "# mine\n" + CE_CFG, "Keep mine + Save did
 c4 = ce_line(d, "c4")
 assert "conflict=false" in c4 and "dirty=false" in c4, c4
 assert ce_buf(d, "c4") == (d / "cfg/rift/config.toml").read_text() and "# again" not in ce_buf(d, "c4")
+# the file rewritten with the same settings is no update: Settings' "Open
+# config.toml" keeps its label (an "(updated)" one left the a11y click above
+# without a node); a real change shows the check
+d = ce_run(cl / "updated", [
+    "sh cp {d}/cfg/rift/config.toml {d}/same.toml", "sh cp {d}/same.toml {d}/cfg/rift/config.toml",
+    "wait 800", "dump {d}/u0.txt",
+    "sh printf 'font_size = 15\\n' >> {d}/cfg/rift/config.toml", "wait 800", "dump {d}/u1.txt"])
+u0 = re.search(r"^settings_controls=.*$", ce_text(d, "u0"), re.M)[0]
+assert '"Open config.toml"' in u0, u0
+assert '"Open config.toml (updated)"' in re.search(r"^settings_controls=.*$", ce_text(d, "u1"), re.M)[0]
 # closing with unsaved edits asks; Save is shut while they have errors;
 # Cancel keeps them, ⌘Q asks too, Discard closes the pane, the file as it was
 d = ce_run(cl / "close", [

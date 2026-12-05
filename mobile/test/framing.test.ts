@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { generateKeyPair, XXHandshake } from "../src/noise/noise";
 import { utf8Encode } from "../src/noise/bytes";
-import { CHUNK_MAX, FLAG_LAST, FLAG_MORE, FramingError, MAX_GATEWAY_MESSAGE_BYTES, Reassembler, frameMessage } from "../src/protocol/framing";
+import { CHUNK_MAX, FLAG_LAST, FLAG_MORE, FLAG_STREAM, FramingError, MAX_GATEWAY_MESSAGE_BYTES, Reassembler, frameMessage } from "../src/protocol/framing";
 import { rng, sameBytes } from "./helpers/gateway";
 
 const bytes = (n: number) => {
@@ -62,8 +62,18 @@ describe("Reassembler", () => {
     expect(got).toEqual([a, b]);
   });
 
+  it("skips a stream frame (flag 0x02), even between the chunks of a message", () => {
+    const r = new Reassembler();
+    const a = bytes(CHUNK_MAX + 5);
+    const [first, last] = frameMessage(a);
+    expect(r.push(Uint8Array.of(FLAG_STREAM, 1, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x41))).toBeNull();
+    expect(r.push(first!)).toBeNull();
+    expect(r.push(Uint8Array.of(FLAG_STREAM))).toBeNull();
+    expect(r.push(last!)).toEqual(a);
+  });
+
   it("rejects a bad flag, an empty chunk, an oversized chunk, and a message over 1 MiB", () => {
-    expect(() => new Reassembler().push(Uint8Array.of(2, 0x7b))).toThrow(FramingError);
+    expect(() => new Reassembler().push(Uint8Array.of(3, 0x7b))).toThrow(FramingError);
     expect(() => new Reassembler().push(new Uint8Array(0))).toThrow(FramingError);
     expect(() => new Reassembler().push(new Uint8Array(CHUNK_MAX + 2))).toThrow("chunk too large");
     const r = new Reassembler();

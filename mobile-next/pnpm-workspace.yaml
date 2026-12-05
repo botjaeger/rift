@@ -1,0 +1,4 @@
+# Patches applied on install (patches/): node-forge's RSA DigestInfo check, which 1.4.4 still
+# lacks (signatures with trailing DigestInfo bytes were accepted).
+patchedDependencies:
+  node-forge@1.4.4: patches/node-forge@1.4.4.patch

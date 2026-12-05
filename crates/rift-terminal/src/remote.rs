@@ -91,6 +91,25 @@ pub struct ControlSource {
     /// The theme the windows reported at the last topology (`None`: no
     /// window answered; the config's theme is used).
     theme: Mutex<Option<rift_remote::protocol::Theme>>,
+    /// Each window's last answer to `status`, by socket: a window that is
+    /// there but does not answer (busy, stopped) keeps the tabs it last
+    /// had; only a window that is gone (no socket, refused) leaves the list.
+    answered: Mutex<HashMap<PathBuf, Answered>>,
+}
+
+/// A window's last `status` answer ([`ControlSource::answered`]).
+#[derive(Clone)]
+struct Answered {
+    window: Window,
+    theme: Option<rift_remote::protocol::Theme>,
+}
+
+/// Whether a failed request means the window is gone rather than slow.
+fn window_gone(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+    )
 }
 
 /// A pane's last screen read ([`ControlSource::screens`]).
@@ -156,6 +175,7 @@ pub fn wire_theme(t: &rift_core::Theme) -> rift_remote::protocol::Theme {
         warning: hex(t.warning),
         selection: hex(t.selection),
         ansi: t.ansi.iter().map(|c| hex(*c)).collect(),
+        cursor: Some(hex(t.cursor)),
     }
 }
 
@@ -233,14 +253,7 @@ impl ControlSource {
                 Ok(r) if !r.ok && r.error.as_deref() == Some("no such pane") => continue,
                 Ok(r) => return Ok(Some(r)),
                 // the window is gone
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-                    ) =>
-                {
-                    continue;
-                }
+                Err(e) if window_gone(&e) => continue,
                 Err(e) => return Err(e),
             }
         }
@@ -289,19 +302,40 @@ impl ControlSource {
     }
 }
 
-impl Source for ControlSource {
-    fn topology(&self) -> Vec<Window> {
+impl ControlSource {
+    /// The windows behind `socks`, each asked `status` with `status`.
+    fn windows_from(
+        &self,
+        socks: Vec<PathBuf>,
+        status: impl Fn(&Path) -> std::io::Result<Response>,
+    ) -> Vec<Window> {
         let mut owner = HashMap::new();
         let mut windows = Vec::new();
         let mut theme = None;
-        for path in control::sockets() {
-            let Ok(r) = control::request(&path, &Request::Status) else {
-                continue;
+        let mut answered = self.answered.lock().unwrap().clone();
+        let mut seen = std::collections::HashSet::new();
+        for path in socks {
+            let r = match status(&path) {
+                Ok(r) => r,
+                Err(e) if !window_gone(&e) => {
+                    // there but not answering: the tabs it last had
+                    if let Some(a) = answered.get(&path) {
+                        seen.insert(path.clone());
+                        for p in a.window.tabs.iter().flat_map(|t| &t.panes) {
+                            owner.insert(p.id, path.clone());
+                        }
+                        theme = theme.or(a.theme.clone());
+                        windows.push(a.window.clone());
+                    }
+                    continue;
+                }
+                Err(_) => continue,
             };
             let Some(pid) = r.pid.filter(|_| r.ok) else {
                 continue;
             };
-            theme = theme.or(r.theme);
+            let window_theme = r.theme;
+            theme = theme.or(window_theme.clone());
             let tabs = r
                 .tabs
                 .into_iter()
@@ -333,12 +367,23 @@ impl Source for ControlSource {
                         .collect(),
                 })
                 .collect();
-            windows.push(Window {
+            let window = Window {
                 pid,
                 background: false,
                 tabs,
-            });
+            };
+            seen.insert(path.clone());
+            answered.insert(
+                path,
+                Answered {
+                    window: window.clone(),
+                    theme: window_theme,
+                },
+            );
+            windows.push(window);
         }
+        answered.retain(|path, _| seen.contains(path));
+        *self.answered.lock().unwrap() = answered;
         if windows.is_empty() {
             windows.extend(self.background.window());
         } else {
@@ -353,6 +398,14 @@ impl Source for ControlSource {
         *self.owner.lock().unwrap() = owner;
         *self.theme.lock().unwrap() = theme;
         windows
+    }
+}
+
+impl Source for ControlSource {
+    fn topology(&self) -> Vec<Window> {
+        self.windows_from(control::sockets(), |path| {
+            control::request(path, &Request::Status)
+        })
     }
 
     fn theme(&self) -> Option<rift_remote::protocol::Theme> {
@@ -540,6 +593,60 @@ impl Source for ControlSource {
             rows: size.map(|s| s.1),
         };
         self.act(pane, &req).map(|_| ())
+    }
+
+    fn can_stream(&self) -> bool {
+        true
+    }
+
+    fn stream(
+        &self,
+        pane: u64,
+        after: Option<u64>,
+    ) -> Result<Box<dyn rift_remote::StreamFeed>, SourceError> {
+        // a background shell is this process's own
+        if is_background(pane) {
+            return self
+                .background
+                .with(pane, |s| {
+                    Box::new(crate::remote_stream::LocalFeed::new(
+                        s.stream_follow(),
+                        after,
+                    )) as Box<dyn rift_remote::StreamFeed>
+                })
+                .ok_or(SourceError::NoPane);
+        }
+        let req = Request::RemoteStream {
+            pane: local_pane(pane),
+            after,
+        };
+        for attempt in 0..2 {
+            let path = match self.owner_of(pane) {
+                Some(p) if attempt == 0 => p,
+                _ => {
+                    self.topology();
+                    self.owner_of(pane).ok_or(SourceError::NoPane)?
+                }
+            };
+            match control::open_stream(&path, &req) {
+                Ok(feed) => return Ok(Box::new(feed)),
+                Err(control::StreamRefused::Refused(e)) if e == "no such pane" => continue,
+                Err(control::StreamRefused::Refused(e)) => return Err(SourceError::Unavailable(e)),
+                // the window is gone
+                Err(control::StreamRefused::Io(e))
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                    ) =>
+                {
+                    continue;
+                }
+                Err(control::StreamRefused::Io(e)) => {
+                    return Err(SourceError::Unavailable(e.to_string()));
+                }
+            }
+        }
+        Err(SourceError::NoPane)
     }
 
     fn tall(&self, pane: u64, rows: Option<u16>) -> Result<(), InputError> {
@@ -1907,6 +2014,43 @@ mod tests {
 
     use super::*;
 
+    /// A window that stops answering (stopped, or busy past the timeout)
+    /// keeps its tabs; only one whose socket is gone leaves the list.
+    #[test]
+    fn a_window_that_does_not_answer_keeps_its_tabs_until_it_is_gone() {
+        use std::io::{Error, ErrorKind};
+        let src = ControlSource::default();
+        let sock = PathBuf::from("/nonexistent/42.sock");
+        let status: Response = serde_json::from_value(serde_json::json!({
+            "ok": true, "pid": 42,
+            "tabs": [{"index": 0, "title": "build", "active": true,
+                      "panes": [{"id": 3, "active": true, "cwd": null, "job": null,
+                                 "last_command": null, "last_exit": null, "durable": false}]}]
+        }))
+        .unwrap();
+        let tabs = |w: &[Window]| -> Vec<(usize, Vec<u64>)> {
+            w.iter()
+                .flat_map(|w| &w.tabs)
+                .map(|t| (t.index, t.panes.iter().map(|p| p.id).collect()))
+                .collect()
+        };
+        let first = src.windows_from(vec![sock.clone()], |_| Ok(status.clone()));
+        let pane = remote_pane(42, 3);
+        assert_eq!(tabs(&first), vec![(0, vec![pane])]);
+        for kind in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
+            let hung = src.windows_from(vec![sock.clone()], |_| Err(Error::from(kind)));
+            assert_eq!(hung, first, "{kind:?}");
+            assert_eq!(src.owner_of(pane), Some(sock.clone()));
+        }
+        let gone = src.windows_from(vec![sock.clone()], |_| {
+            Err(Error::from(ErrorKind::ConnectionRefused))
+        });
+        assert!(tabs(&gone).is_empty());
+        // gone is forgotten: a later silence shows nothing of it
+        let after = src.windows_from(vec![sock], |_| Err(Error::from(ErrorKind::TimedOut)));
+        assert!(tabs(&after).is_empty());
+    }
+
     /// The phone's copy of the builtin themes (`mobile/src/themes.data.ts`),
     /// as [`wire_theme`] sends them.
     fn themes_data() -> String {
@@ -1926,16 +2070,20 @@ mod tests {
 
     #[test]
     fn themes_data_is_the_phones_copy_of_the_builtin_themes() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mobile/src/themes.data.ts");
+        // both phone apps carry the copy (the released one and its rewrite)
         let want = themes_data();
-        if std::env::var_os("RIFT_WRITE_THEMES").is_some() {
-            std::fs::write(&path, &want).unwrap();
+        for app in ["mobile", "mobile-next"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../{app}/src/themes.data.ts"));
+            if std::env::var_os("RIFT_WRITE_THEMES").is_some() {
+                std::fs::write(&path, &want).unwrap();
+            }
+            let have = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                have == want,
+                "{app}/src/themes.data.ts is out of date: RIFT_WRITE_THEMES=1 cargo test -p rift-terminal themes_data"
+            );
         }
-        let have = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            have == want,
-            "mobile/src/themes.data.ts is out of date: RIFT_WRITE_THEMES=1 cargo test -p rift-terminal themes_data"
-        );
     }
 
     #[test]

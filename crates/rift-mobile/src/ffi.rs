@@ -1,0 +1,461 @@
+//! The C ABI the iOS app calls (Swift through `rift_mobile.h`); Android's
+//! JNI entry points (`android.rs`) wrap the same calls.
+//!
+//! Every function takes the handle `rift_view_new_metal` (or the Android
+//! constructor) returned; a null handle does nothing. All calls come from
+//! the platform's main thread (the display link / Choreographer).
+
+use crate::view::View;
+
+/// Frame-time counters, as C sees them.
+#[repr(C)]
+pub struct RiftFrameStats {
+    pub frames: u64,
+    pub slow: u64,
+    pub last_ms: f32,
+    pub max_ms: f32,
+}
+
+/// A view drawing into `layer`, a `CAMetalLayer*` the caller keeps alive
+/// until [`rift_view_free`]. `width`/`height` in points, `scale` pixels per
+/// point. Null when the GPU cannot be set up.
+///
+/// # Safety
+/// `layer` must be a valid `CAMetalLayer*`.
+#[cfg(target_vendor = "apple")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_new_metal(
+    layer: *mut std::ffi::c_void,
+    width: f32,
+    height: f32,
+    scale: f32,
+    font_size: f32,
+) -> *mut View {
+    if layer.is_null() {
+        return std::ptr::null_mut();
+    }
+    let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer);
+    let (pw, ph) = ((width * scale) as u32, (height * scale) as u32);
+    // SAFETY: the caller keeps the layer alive until rift_view_free
+    match unsafe { rift_renderer::Gpu::try_new_unsafe(target, pw, ph) } {
+        Ok(gpu) => Box::into_raw(Box::new(View::new(gpu, width, height, scale, font_size))),
+        Err(e) => {
+            // no logger is installed on iOS: stderr reaches the device log
+            eprintln!("rift_view_new_metal: {e}");
+            std::ptr::null_mut()
+        }
+    }
+}
+
+fn with(view: *mut View, f: impl FnOnce(&mut View)) {
+    // SAFETY: the handle came from Box::into_raw and is used on one thread
+    if let Some(v) = unsafe { view.as_mut() } {
+        f(v)
+    }
+}
+
+/// # Safety
+/// `view` must come from a constructor and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_free(view: *mut View) {
+    if !view.is_null() {
+        // SAFETY: from Box::into_raw, freed once
+        drop(unsafe { Box::from_raw(view) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_resize(view: *mut View, width: f32, height: f32, scale: f32) {
+    with(view, |v| v.resize(width, height, scale));
+}
+
+/// Bytes of the pane's stream, in order.
+///
+/// # Safety
+/// `data` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_feed(view: *mut View, data: *const u8, len: usize) {
+    if data.is_null() {
+        return;
+    }
+    // SAFETY: the caller passes len readable bytes
+    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+    with(view, |v| v.pane().feed(bytes));
+}
+
+/// The desktop resized the pane.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_resize_pane(view: *mut View, cols: u32, rows: u32) {
+    with(view, |v| v.pane().resize(cols as usize, rows as usize));
+}
+
+/// Spike and benches: a 5000-row busy document.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_feed_demo(view: *mut View, rows: u32) {
+    with(view, |v| {
+        v.pane().feed(&crate::demo::document(rows as usize))
+    });
+}
+
+/// Spike only: show (or leave) a full-screen program's screen.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_feed_demo_full_screen(view: *mut View, on: bool) {
+    with(view, |v| {
+        let mut pane = v.pane();
+        let rows = pane.screen_rows();
+        pane.feed(&crate::demo::full_screen(on, rows));
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_set_scroll(view: *mut View, y: f32) {
+    with(view, |v| v.set_scroll(y));
+}
+
+/// The display's refresh rate, for the slow-frame count.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_set_fps(view: *mut View, fps: f32) {
+    with(view, |v| v.budget_ms = 1000.0 / fps.max(1.0));
+}
+
+/// Benches only: every frame sleeps `ms` (the counters' negative control).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_set_stall(view: *mut View, ms: u32) {
+    with(view, |v| v.stall_ms = ms);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_content_height(view: *mut View) -> f32 {
+    let mut h = 0.0;
+    with(view, |v| h = v.content_height());
+    h
+}
+
+/// Changes since the view started (the content height follows them).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_generation(view: *mut View) -> u64 {
+    let mut g = 0;
+    with(view, |v| g = v.pane().generation);
+    g
+}
+
+/// The view's text digest (16 hex), as the desktop dump's `term_digest`:
+/// tests compare the phone with the window. Free with rift_string_free.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_digest(view: *mut View) -> *mut std::ffi::c_char {
+    let mut d = None;
+    with(view, |v| d = Some(crate::view::digest(&v.pane())));
+    c_string(d)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_render(view: *mut View) {
+    with(view, |v| v.render());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_stats(view: *mut View) -> RiftFrameStats {
+    let mut s = RiftFrameStats {
+        frames: 0,
+        slow: 0,
+        last_ms: 0.0,
+        max_ms: 0.0,
+    };
+    with(view, |v| {
+        s = RiftFrameStats {
+            frames: v.stats.frames,
+            slow: v.stats.slow,
+            last_ms: v.stats.last_ms,
+            max_ms: v.stats.max_ms,
+        }
+    });
+    s
+}
+
+/// A string the core hands out (a NUL in it is left out); free it with
+/// [`rift_string_free`].
+pub(crate) fn c_string(s: Option<String>) -> *mut std::ffi::c_char {
+    s.and_then(|s| std::ffi::CString::new(s.replace('\0', "")).ok())
+        .map_or(std::ptr::null_mut(), std::ffi::CString::into_raw)
+}
+
+/// # Safety
+/// `s` must come from this library and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_string_free(s: *mut std::ffi::c_char) {
+    if !s.is_null() {
+        // SAFETY: from CString::into_raw, freed once
+        drop(unsafe { std::ffi::CString::from_raw(s) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_set_scroll_x(view: *mut View, x: f32) {
+    with(view, |v| v.set_scroll_x(x));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_content_width(view: *mut View) -> f32 {
+    let mut w = 0.0;
+    with(view, |v| w = v.content_width());
+    w
+}
+
+/// The text size that fits the pane's columns, times `zoom`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_fitted_font_size(view: *mut View, zoom: f32) -> f32 {
+    let mut s = 0.0;
+    with(view, |v| s = v.fitted_font_size(zoom));
+    s
+}
+
+/// The size to draw at for `zoom`: the fitted size, or, while the pane is
+/// within the `fit_cols` columns the computer was asked for (0: none), the
+/// `fit_font` size they were counted at times `zoom`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_font_size_for(
+    view: *mut View,
+    zoom: f32,
+    fit_font: f32,
+    fit_cols: u32,
+) -> f32 {
+    let mut s = 0.0;
+    with(view, |v| s = v.font_size_for(zoom, fit_font, fit_cols));
+    s
+}
+
+/// A pinch under way: draw the laid-out cells `k` times larger (1 ends it).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_set_preview(view: *mut View, k: f32) {
+    with(view, |v| v.set_preview(k));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_set_font_size(view: *mut View, size: f32) {
+    with(view, |v| v.set_font_size(size));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_font_size(view: *mut View) -> f32 {
+    let mut s = 0.0;
+    with(view, |v| s = v.font_size());
+    s
+}
+
+/// The desktop theme's tokens: `fg bg accent text_dim selection`, the 16
+/// ANSI colours, then `cursor` (optional: the accent without it), hex,
+/// separated by spaces. Returns whether they parsed.
+///
+/// # Safety
+/// `tokens` must be a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_set_palette(
+    view: *mut View,
+    tokens: *const std::ffi::c_char,
+) -> bool {
+    // NULL is no theme: the default
+    let s = if tokens.is_null() {
+        Default::default()
+    } else {
+        // SAFETY: the caller passes a NUL-terminated string
+        unsafe { std::ffi::CStr::from_ptr(tokens) }.to_string_lossy()
+    };
+    let Some(p) = crate::render::Palette::from_tokens(&s) else {
+        return false;
+    };
+    with(view, |v| v.palette = p);
+    true
+}
+
+fn end_code(e: Option<crate::select::End>) -> i32 {
+    match e {
+        Some(crate::select::End::Start) => 0,
+        Some(crate::select::End::End) => 1,
+        None => -1,
+    }
+}
+
+/// The selection handle within reach of a point: 0 start, 1 end, -1 none.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_handle_at(view: *mut View, x: f32, y: f32) -> i32 {
+    let mut e = None;
+    with(view, |v| e = v.handle_at(x, y));
+    end_code(e)
+}
+
+/// A hold: select the word at a point. The selected text (copy it), or
+/// NULL when the point holds no word.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_select_word_at(
+    view: *mut View,
+    x: f32,
+    y: f32,
+) -> *mut std::ffi::c_char {
+    let mut t = None;
+    with(view, |v| t = v.select_word_at(x, y));
+    c_string(t)
+}
+
+/// A handle (0 start, 1 end) dragged to a point; returns the end the
+/// finger holds now (they swap when one passes the other).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_drag_handle(view: *mut View, end: i32, x: f32, y: f32) -> i32 {
+    let end = if end == 0 {
+        crate::select::End::Start
+    } else {
+        crate::select::End::End
+    };
+    let mut held = Some(end);
+    with(view, |v| held = Some(v.drag_handle(end, x, y)));
+    end_code(held)
+}
+
+/// The handle was let go: the new selection's text (copy it).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_end_drag(view: *mut View) -> *mut std::ffi::c_char {
+    let mut t = None;
+    with(view, |v| t = v.end_drag());
+    c_string(t)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_select_all(view: *mut View) -> *mut std::ffi::c_char {
+    let mut t = None;
+    with(view, |v| t = v.select_all());
+    c_string(t)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_clear_selection(view: *mut View) {
+    with(view, |v| v.clear_selection());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_wheel_mode(view: *mut View) -> bool {
+    let mut on = false;
+    with(view, |v| on = v.wheel_mode());
+    on
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_alt_screen(view: *mut View) -> bool {
+    let mut on = false;
+    with(view, |v| on = v.alt_screen());
+    on
+}
+
+/// The document row the cursor is on (0 = the oldest history row).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_cursor_row(view: *mut View) -> u32 {
+    let mut row = 0;
+    with(view, |v| {
+        row = u32::try_from(v.cursor_row()).unwrap_or(u32::MAX)
+    });
+    row
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_has_selection(view: *mut View) -> bool {
+    let mut on = false;
+    with(view, |v| on = v.has_selection());
+    on
+}
+
+/// The link at a point, or NULL.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_link_at(view: *mut View, x: f32, y: f32) -> *mut std::ffi::c_char {
+    let mut t = None;
+    with(view, |v| t = v.link_at(x, y));
+    c_string(t)
+}
+
+/// The cell under a point, for a mouse click: `row` counts from the top of
+/// the screen (negative in history), `col` from the left.
+///
+/// # Safety
+/// The out pointers must be writable or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_screen_cell_at(
+    view: *mut View,
+    x: f32,
+    y: f32,
+    row: *mut i32,
+    col: *mut i32,
+) {
+    with(view, |v| {
+        let c = v.cell_at(x, y);
+        let history = v.pane().history_rows() as i64;
+        // SAFETY: the caller passes writable pointers (or NULL)
+        unsafe {
+            if let Some(r) = row.as_mut() {
+                *r = (c.row as i64 - history) as i32;
+            }
+            if let Some(k) = col.as_mut() {
+                *k = c.col as i32;
+            }
+        }
+    });
+}
+
+/// The rows the view shows now, `*first..*last`, for screen readers.
+///
+/// # Safety
+/// The out pointers must be writable or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_visible_rows(view: *mut View, first: *mut u32, last: *mut u32) {
+    with(view, |v| {
+        let r = v.visible_rows();
+        // SAFETY: the caller passes writable pointers (or NULL)
+        unsafe {
+            if let Some(f) = first.as_mut() {
+                *f = r.start as u32;
+            }
+            if let Some(l) = last.as_mut() {
+                *l = r.end as u32;
+            }
+        }
+    });
+}
+
+/// A document row's text (for its screen-reader element).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_row_text(view: *mut View, row: u32) -> *mut std::ffi::c_char {
+    let mut t = None;
+    with(view, |v| {
+        t = v.row_texts(row as usize, row as usize + 1).pop()
+    });
+    c_string(t)
+}
+
+/// The selection grown to whole words (`lines` false) or rows; its text,
+/// NULL without a selection. Free with rift_string_free.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_widen_selection(view: *mut View, lines: bool) -> *mut std::ffi::c_char {
+    let mut t = None;
+    with(view, |v| t = v.widen_selection(lines));
+    c_string(t)
+}
+
+/// The screen's last `max_rows` rows with text (view::screen_text), one a
+/// line; free with rift_string_free.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_screen_text(view: *mut View, max_rows: u32) -> *mut std::ffi::c_char {
+    let mut t = None;
+    with(view, |v| t = Some(v.screen_text(max_rows as usize)));
+    c_string(t)
+}
+
+/// A document row's top in view points, and the row height.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_row_top(view: *mut View, row: u32) -> f32 {
+    let mut t = 0.0;
+    with(view, |v| t = v.row_top(row as usize));
+    t
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_row_height(view: *mut View) -> f32 {
+    let mut h = 0.0;
+    with(view, |v| h = v.row_height());
+    h
+}

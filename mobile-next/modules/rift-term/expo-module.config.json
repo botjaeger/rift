@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["RiftTermModule", "RiftConnModule"]
+  },
+  "android": {
+    "modules": ["dev.botjaeger.rift.term.RiftTermModule", "dev.botjaeger.rift.term.RiftConnModule"]
+  }
+}

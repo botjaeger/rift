@@ -1,0 +1,4 @@
+module RiftMobileCore {
+  header "rift_mobile.h"
+  export *
+}

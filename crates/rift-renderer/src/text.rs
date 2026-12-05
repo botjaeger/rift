@@ -160,7 +160,10 @@ impl MeasureCache {
 
 impl TextEngine {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         let mut font_system = FontSystem::new();
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let mut font_system = crate::phone_fonts::font_system();
         {
             let db = font_system.db_mut();
             db.load_font_data(JBM_REGULAR.to_vec());

@@ -499,6 +499,12 @@ impl<T> Term<T> {
         self.vt.cluster.set_ambiguous_wide(wide);
     }
 
+    /// East Asian Ambiguous characters measure two cells (Rift: a stream
+    /// tells a phone's terminal).
+    pub fn ambiguous_wide(&self) -> bool {
+        self.config.ambiguous_wide
+    }
+
     /// A grid size the program requested (XTWINOPS 8, DECCOLM, DECSLPP),
     /// taken once: the host resizes the grid now and the window after.
     pub fn take_pending_resize(&mut self) -> Option<(usize, usize)> {
@@ -509,6 +515,39 @@ impl<T> Term<T> {
     #[inline]
     pub fn reverse_screen(&self) -> bool {
         self.vt.reverse_screen
+    }
+
+    /// The scroll region (DECSTBM): screen lines `start..end` (Rift: a
+    /// repaint of the terminal for a phone).
+    #[inline]
+    pub fn scroll_region(&self) -> std::ops::Range<Line> {
+        self.scroll_region.clone()
+    }
+
+    /// The character set SI/SO invoked into GL (Rift: a repaint).
+    #[inline]
+    pub fn active_charset(&self) -> CharsetIndex {
+        self.active_charset
+    }
+
+    /// Whether column `col` is a tab stop (Rift: a repaint).
+    #[inline]
+    pub fn tab_stop(&self, col: usize) -> bool {
+        col < self.tabs.tabs.len() && self.tabs.tabs[col]
+    }
+
+    /// The cursor style a program set (DECSCUSR), `None` for the default
+    /// (Rift: a repaint).
+    #[inline]
+    pub fn cursor_style_set(&self) -> Option<CursorStyle> {
+        self.cursor_style
+    }
+
+    /// Left and right margins (DECSLRM), inclusive, while DECLRMM is set
+    /// (Rift: a repaint).
+    #[inline]
+    pub fn lr_margins(&self) -> Option<(usize, usize)> {
+        self.vt.declrmm.then_some((self.vt.left, self.vt.right))
     }
 
     /// Blinking text (SGR 5/6) is on screen somewhere: the renderer needs
@@ -736,6 +775,12 @@ impl<T> Term<T> {
         if self.mode.contains(TermMode::ALT_SCREEN) { &self.inactive_grid } else { &self.grid }
     }
 
+    /// The alternate screen's grid, also while the primary shows (Rift:
+    /// `?47`/`?1047` show it again as it was left).
+    pub fn alt_grid(&self) -> &Grid<Cell> {
+        if self.mode.contains(TermMode::ALT_SCREEN) { &self.grid } else { &self.inactive_grid }
+    }
+
     /// Mutable access to the raw grid data structure.
     pub fn grid_mut(&mut self) -> &mut Grid<Cell> {
         &mut self.grid
@@ -802,6 +847,30 @@ impl<T> Term<T> {
     #[inline]
     pub fn mode(&self) -> &TermMode {
         &self.mode
+    }
+
+    /// Rift: resize as Rift resizes a pane. The primary screen reflows (as
+    /// [`Self::resize`]); a showing alternate screen keeps its content, cut
+    /// or padded, never reflowed or pulled from history. A desktop pane and
+    /// every phone copy of it resize this way, so a program that redraws only
+    /// what changed after the resize leaves the same cells on each.
+    pub fn resize_keeping_alt<S: Dimensions>(&mut self, size: S) {
+        let (cols, rows) = (size.columns(), size.screen_lines());
+        if self.columns() == cols && self.screen_lines() == rows {
+            return;
+        }
+        // leave the alt screen (no reset that way), resize, then return and
+        // put the alt contents back (entering the alt screen clears it)
+        let alt = self.mode.contains(TermMode::ALT_SCREEN).then(|| self.grid.clone());
+        if alt.is_some() {
+            self.swap_alt();
+        }
+        self.resize(size);
+        if let Some(mut grid) = alt {
+            grid.resize(false, rows, cols);
+            self.swap_alt();
+            self.grid = grid;
+        }
     }
 
     /// Swap primary and alternate screen buffer.
@@ -1156,6 +1225,25 @@ impl<T> Term<T> {
         Point::new(line, column)
     }
 
+    /// The character cluster before the cursor is still open: a combining
+    /// character or a joiner written next joins its cell (Rift: a repaint
+    /// writes that cell last).
+    pub fn cluster_open(&self) -> bool {
+        self.vt.cluster.first.is_some()
+            && self.vt.cluster.cursor_after == Some(self.cluster_cursor())
+            && self.cluster_cell_kept()
+    }
+
+    /// The cell before the cursor still holds the character the current
+    /// cluster began with (as the charset in use writes it).
+    fn cluster_cell_kept(&self) -> bool {
+        let Some(first) = self.vt.cluster.first else {
+            return true;
+        };
+        let written = self.grid.cursor.charsets[self.active_charset].map(first);
+        self.grid[self.previous_cell()].c == written
+    }
+
     /// Adds `c` to the cluster before the cursor.
     fn join_previous(&mut self, c: char) {
         let point = self.previous_cell();
@@ -1233,9 +1321,19 @@ impl<T> Term<T> {
         if self.vt.cluster.cursor_after != Some(here) {
             self.vt.cluster.reset();
         }
-        let Some(placement) = self.vt.cluster.place(c) else {
+        let Some(mut placement) = self.vt.cluster.place(c) else {
             return;
         };
+        if !matches!(placement, width::Placement::New(_)) && !self.cluster_cell_kept() {
+            // Rift: an edit that left the cursor where it was (an erase, an
+            // insertion, a scroll) replaced the cell the cluster began in:
+            // the character starts afresh rather than join what is there now.
+            self.vt.cluster.reset();
+            let Some(fresh) = self.vt.cluster.place(c) else {
+                return;
+            };
+            placement = fresh;
+        }
         match placement {
             width::Placement::New(width) => self.put_char(c, width),
             width::Placement::Join => self.join_previous(c),
@@ -1284,11 +1382,20 @@ impl<T> Term<T> {
         if self.mode.contains(TermMode::INSERT) && self.grid.cursor.point.column + width < columns {
             let line = self.grid.cursor.point.line;
             let col = self.grid.cursor.point.column;
+            let bg = self.grid.cursor.template.bg;
             let row = self.grid[line].cells_mut();
 
             for col in (col.0..(columns - width)).rev() {
                 row.swap(col + width, col);
             }
+
+            // Rift: the cells pushed out over the margin came round to the
+            // cursor; blank them (the text is written over them) and mend a
+            // wide character the insertion split.
+            for cell in &mut row[col.0..col.0 + width] {
+                *cell = bg.into();
+            }
+            self.mend_cells(line.0 as usize, line.0 as usize);
         }
 
         if width == 1 {
@@ -1485,6 +1592,7 @@ impl<T: EventListener> Handler for Term<T> {
         for cell in &mut row[source.0..destination] {
             *cell = bg.into();
         }
+        self.mend_cells(line.0 as usize, line.0 as usize);
     }
 
     #[inline]
@@ -1878,6 +1986,7 @@ impl<T: EventListener> Handler for Term<T> {
                 *cell = bg.into();
             }
         }
+        self.mend_cells(line.0 as usize, line.0 as usize);
     }
 
     #[inline]
@@ -1911,6 +2020,7 @@ impl<T: EventListener> Handler for Term<T> {
         for cell in &mut row[columns - count..columns] {
             *cell = bg.into();
         }
+        self.mend_cells(line.0 as usize, line.0 as usize);
     }
 
     #[inline]
@@ -2016,6 +2126,7 @@ impl<T: EventListener> Handler for Term<T> {
                 *cell = bg.into();
             }
         }
+        self.mend_cells(point.line.0 as usize, point.line.0 as usize);
 
         let range = self.grid.cursor.point.line..=self.grid.cursor.point.line;
         self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
@@ -2166,6 +2277,7 @@ impl<T: EventListener> Handler for Term<T> {
                 for cell in self.grid[cursor.line].cells_mut_range(Column(0), end) {
                     *cell = bg.into();
                 }
+                self.mend_cells(cursor.line.0 as usize, cursor.line.0 as usize);
 
                 let range = Line(0)..=cursor.line;
                 self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
@@ -2175,6 +2287,7 @@ impl<T: EventListener> Handler for Term<T> {
                 for cell in &mut self.grid[cursor.line].cells_mut()[cursor.column.0..] {
                     *cell = bg.into();
                 }
+                self.mend_cells(cursor.line.0 as usize, cursor.line.0 as usize);
 
                 if (cursor.line.0 as usize) < screen_lines - 1 {
                     self.grid.reset_region((cursor.line + 1)..);
@@ -3455,6 +3568,145 @@ mod tests {
         let mut term = Term::new(config, &size, VoidListener);
         type_str(&mut term, "①");
         assert!(term.grid[Line(0)][Column(0)].flags.contains(Flags::WIDE_CHAR));
+    }
+
+    fn feed(term: &mut Term<VoidListener>, bytes: &[u8]) {
+        let mut parser: ansi::Processor = ansi::Processor::new();
+        parser.advance(term, bytes);
+    }
+
+    /// A screen line's text, a wide character once.
+    fn line_text(term: &Term<VoidListener>, line: i32) -> String {
+        let row = &term.grid[Line(line)];
+        let text: String = (0..term.columns())
+            .filter(|&c| !row[Column(c)].flags.contains(Flags::WIDE_CHAR_SPACER))
+            .map(|c| row[Column(c)].c)
+            .collect();
+        text.trim_end().to_string()
+    }
+
+    /// No cell is half of a wide character, nor a wrap flag or leading
+    /// spacer inside its line.
+    fn assert_mended(term: &Term<VoidListener>, what: &str) {
+        let cols = term.columns();
+        for line in 0..term.screen_lines() as i32 {
+            let row = &term.grid[Line(line)];
+            for col in 0..cols {
+                let f = row[Column(col)].flags;
+                if f.contains(Flags::WIDE_CHAR) {
+                    assert!(
+                        col + 1 < cols
+                            && row[Column(col + 1)].flags.contains(Flags::WIDE_CHAR_SPACER),
+                        "{what}: line {line} col {col}: a wide character without its spacer"
+                    );
+                }
+                if f.contains(Flags::WIDE_CHAR_SPACER) {
+                    assert!(
+                        col > 0 && row[Column(col - 1)].flags.contains(Flags::WIDE_CHAR),
+                        "{what}: line {line} col {col}: a spacer without its character"
+                    );
+                }
+                if col + 1 < cols {
+                    assert!(
+                        !f.intersects(Flags::WRAPLINE | Flags::LEADING_WIDE_CHAR_SPACER),
+                        "{what}: line {line} col {col}: {f:?} inside the line"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Rift: an edit through half of a wide character blanks the whole of
+    /// it, and one that moves a leading spacer off the end of its line drops
+    /// the spacer (as xterm and kitty drop them).
+    #[test]
+    fn edits_through_half_a_wide_character_blank_it() {
+        let size = TermSize::new(10, 3);
+        let wide = "\u{65e5}\u{672c}\u{8a9e}".as_bytes();
+        for (what, setup, edit, text) in [
+            ("ICH on the spacer", wide, &b"\x1b[1;2H\x1b[@"[..], "   \u{672c}\u{8a9e}"),
+            ("IRM on the spacer", wide, &b"\x1b[4h\x1b[1;2Hx\x1b[4l"[..], " x \u{672c}\u{8a9e}"),
+            ("DCH of the spacer", wide, &b"\x1b[1;2H\x1b[P"[..], " \u{672c}\u{8a9e}"),
+            ("ECH of the spacer", wide, &b"\x1b[1;2H\x1b[X"[..], "  \u{672c}\u{8a9e}"),
+            ("EL from the spacer", wide, &b"\x1b[1;4H\x1b[K"[..], "\u{65e5}"),
+            ("EL to the character", wide, &b"\x1b[1;3H\x1b[1K"[..], "    \u{8a9e}"),
+            ("ED from the spacer", wide, &b"\x1b[1;4H\x1b[J"[..], "\u{65e5}"),
+            ("DECIC on the spacer", wide, &b"\x1b[1;2H\x1b['}"[..], "   \u{672c}\u{8a9e}"),
+            (
+                "ICH pushing the spacer out",
+                "abcdefgh\u{65e5}".as_bytes(),
+                &b"\x1b[1;1H\x1b[@"[..],
+                " abcdefgh",
+            ),
+            (
+                "DCH moving a leading spacer",
+                "abcdefghi\u{65e5}".as_bytes(),
+                &b"\x1b[1;1H\x1b[P"[..],
+                "bcdefghi",
+            ),
+        ] {
+            let mut term = Term::new(Config::default(), &size, VoidListener);
+            feed(&mut term, setup);
+            feed(&mut term, edit);
+            assert_mended(&term, what);
+            assert_eq!(line_text(&term, 0), text, "{what}");
+        }
+    }
+
+    /// Rift: a column change leaves no wide character cut in half, nor a
+    /// wrap flag or leading spacer inside a row that did not reflow.
+    #[test]
+    fn a_resize_leaves_no_half_characters_or_stale_wraps() {
+        // the alternate screen is cut, not reflowed: the wide character at
+        // the new last column loses its spacer
+        let mut term = Term::new(Config::default(), &TermSize::new(10, 2), VoidListener);
+        feed(&mut term, "\x1b[?1049h\x1b[1;9H\u{65e5}".as_bytes());
+        term.resize(TermSize::new(9, 2));
+        assert_mended(&term, "cut");
+        assert_eq!(term.grid[Line(0)][Column(8)].c, ' ');
+        // and grows without reflow: the old last column is inside the row
+        let mut term = Term::new(Config::default(), &TermSize::new(10, 2), VoidListener);
+        feed(&mut term, b"\x1b[?1049haaaaaaaaaab");
+        assert!(term.grid[Line(0)][Column(9)].flags.contains(Flags::WRAPLINE));
+        term.resize(TermSize::new(12, 2));
+        assert_mended(&term, "grown");
+        // a row wrapped at a wide character that did not fit, reflowed
+        let mut term = Term::new(Config::default(), &TermSize::new(10, 2), VoidListener);
+        feed(&mut term, "\x1b[2;1Habcdefghi\u{65e5}".as_bytes());
+        term.resize(TermSize::new(12, 2));
+        assert_mended(&term, "reflowed");
+    }
+
+    /// Rift: a reflow that pulls the cursor's row into the history line
+    /// above leaves it in the first column without a pending wrap (it has
+    /// no last column of a row above to go back to).
+    #[test]
+    fn a_reflow_keeps_no_pending_wrap_in_the_first_column() {
+        let mut term = Term::new(Config::default(), &TermSize::new(10, 2), VoidListener);
+        feed(&mut term, b"aaaaaaaaaab\x1b[S\x1b[1;2H");
+        term.resize(TermSize::new(20, 2));
+        let cursor = &term.grid.cursor;
+        assert!(
+            !(cursor.input_needs_wrap && cursor.point.column.0 == 0),
+            "{:?} with a pending wrap",
+            cursor.point
+        );
+    }
+
+    /// Rift: a regional indicator after an edit that erased the one before
+    /// it (the cursor where it was) starts a flag of its own rather than
+    /// join the blank left there.
+    #[test]
+    fn a_cluster_whose_cell_was_erased_does_not_join_it() {
+        let mut term = Term::new(Config::default(), &TermSize::new(10, 2), VoidListener);
+        feed(&mut term, "\u{1f1ef}\x1b[1K\u{1f1f5}".as_bytes());
+        assert_eq!(term.grid[Line(0)][Column(0)].zerowidth(), None);
+        assert_eq!(term.grid[Line(0)][Column(2)].c, '\u{1f1f5}');
+        // the cell kept: the second one joins the first (a flag)
+        let mut term = Term::new(Config::default(), &TermSize::new(10, 2), VoidListener);
+        feed(&mut term, "\u{1f1ef}\u{1f1f5}".as_bytes());
+        assert_eq!(term.grid[Line(0)][Column(0)].zerowidth(), Some(&['\u{1f1f5}'][..]));
+        assert!(term.cluster_open());
     }
 
     #[test]

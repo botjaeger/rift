@@ -30,7 +30,8 @@
 use crate::protocol::{
     Block, BlockState, ClientHello, ClientMsg, CloseKind, ClosingReason, ErrorCode, GatewayHello,
     MAX_WELCOME_ADDRESSES, MoveKind, OpenKind, PageDir, PageState, Permission, Role, Run,
-    ScreenMode, ServerMsg, Theme, VERSION,
+    STREAM_FRAME_BYTES, ScreenMode, ServerMsg, StreamEndReason, StreamKind, Theme, VERSION,
+    stream_frame,
 };
 use crate::registry::{self, Device, RelayState, RelayStatus, Via};
 use crate::transport::{self, Channel, KEY_LEN, Recv, Socket};
@@ -2141,6 +2142,8 @@ fn serve_device<S: Source, T: Socket>(
                 // only where the computer allows shells while Rift is closed
                 .chain(shared.source.can_start().then_some("start"))
                 .chain(theme.is_some().then_some("theme"))
+                .chain(shared.source.can_stream().then_some("stream"))
+                .chain(shared.source.can_stream().then_some("tall"))
                 .map(String::from)
                 .collect(),
             theme,
@@ -2250,6 +2253,7 @@ fn session<S: Source, T: Socket>(
     // `keys` and `text`
     let mut keys = Rate::new(KEYS_RATE);
     let mut fits = Rate::new(FIT_RATE);
+    let mut talls = Rate::new(FIT_RATE);
     let mut opens = Rate::new(OPEN_RATE);
     let mut moves = Rate::new(FIT_RATE);
     let mut outputs = Rate::new(OUTPUT_RATE);
@@ -2257,6 +2261,9 @@ fn session<S: Source, T: Socket>(
     let mut scrolls = Rate::new(crate::SCROLL_RATE);
     let mut page_rate = Rate::new(crate::PAGE_RATE);
     let mut uploads = Rate::new(UPLOAD_RATE);
+    let mut streams = Rate::new(crate::STREAM_RATE);
+    // the pane this connection follows as a byte stream (feature `stream`)
+    let mut streaming: Option<Streaming> = None;
     let mut upload = Uploads::default();
     // the read's wait, shortened while this client's pane is kicked (see `HOT_READ_SLICE`)
     let mut slice = READ_SLICE;
@@ -2308,6 +2315,9 @@ fn session<S: Source, T: Socket>(
         if !flush_screen(shared, id, &mut ch) {
             return "error";
         }
+        if !flush_stream(shared, &mut streaming, &mut ch) {
+            return "error";
+        }
         if heard.elapsed() >= cfg.idle_timeout {
             log::info!("remote: client {id} silent, dropped");
             ch.close();
@@ -2326,6 +2336,8 @@ fn session<S: Source, T: Socket>(
         }
         let want = if pane_kicked(shared, id) {
             HOT_READ_SLICE
+        } else if streaming.is_some() {
+            STREAM_READ_SLICE.min(cfg.read_slice)
         } else {
             cfg.read_slice
         };
@@ -2356,6 +2368,14 @@ fn session<S: Source, T: Socket>(
             }
             Recv::Violation(why) => {
                 refuse(ch, ServerMsg::error(ErrorCode::BadRequest, why));
+                return "bad_request";
+            }
+            // a gateway's channel never takes stream frames
+            Recv::Stream(_) => {
+                refuse(
+                    ch,
+                    ServerMsg::error(ErrorCode::BadRequest, "bad chunk flag"),
+                );
                 return "bad_request";
             }
             Recv::Msg(m) => m,
@@ -2407,6 +2427,40 @@ fn session<S: Source, T: Socket>(
                 reply
             }
             Ok(ClientMsg::Screen { pane, mode }) => set_screen(shared, id, pane, mode),
+            Ok(ClientMsg::Tall { id: rid, pane, on }) => {
+                Some(tall_request(shared, device, &mut talls, rid, pane, on))
+            }
+            Ok(ClientMsg::Stream { pane, after }) => {
+                if !streams.allow(Instant::now()) {
+                    Some(ServerMsg::error(
+                        ErrorCode::Rate,
+                        "too many requests; slow down",
+                    ))
+                } else {
+                    // a new stream replaces the old one, which ends
+                    if let Some(old) = streaming.take()
+                        && !send_msg(
+                            &mut ch,
+                            &ServerMsg::StreamEnd {
+                                pane: old.pane,
+                                reason: StreamEndReason::Stopped,
+                            },
+                        )
+                    {
+                        return "error";
+                    }
+                    match pane {
+                        None => None,
+                        Some(pane) => match open_stream(shared, pane, after) {
+                            Ok(s) => {
+                                streaming = Some(s);
+                                None
+                            }
+                            Err(reason) => Some(ServerMsg::StreamEnd { pane, reason }),
+                        },
+                    }
+                }
+            }
             Ok(ClientMsg::Output {
                 id: rid,
                 pane,
@@ -2648,6 +2702,271 @@ fn session<S: Source, T: Socket>(
             && !send(&mut ch, &fit_reply(&r))
         {
             return "error";
+        }
+    }
+}
+
+/// How long a connection that follows a byte stream waits on its socket at
+/// most: its frames go out within this of being gathered.
+const STREAM_READ_SLICE: Duration = Duration::from_millis(4);
+/// How long a stream's pump waits for the pane between checks that its
+/// connection still wants it.
+const STREAM_PUMP_WAIT: Duration = Duration::from_millis(100);
+
+/// What a stream's pump hands its connection, in order.
+enum StreamOut {
+    Json(Arc<str>),
+    /// A stream frame's plaintext and the live bytes in it (counted while
+    /// unsent: [`crate::STREAM_LAG_BYTES`]).
+    Frame(Vec<u8>, usize),
+}
+
+/// The byte stream one connection follows (feature `stream`): a pump
+/// thread reads the pane's [`crate::StreamFeed`], gathers live bytes for
+/// [`crate::STREAM_COALESCE`] and queues frames the connection's loop
+/// sends. Dropping it stops the pump.
+struct Streaming {
+    pane: u64,
+    rx: Receiver<StreamOut>,
+    /// Live bytes queued and not sent yet.
+    unsent: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    /// The pump gave up: more than [`crate::STREAM_LAG_BYTES`] unsent.
+    lagged: Arc<AtomicBool>,
+}
+
+impl Drop for Streaming {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+/// Start following `pane`'s bytes, resuming after `after` when the pane
+/// still holds what followed; why not (its `stream_end`) when it cannot.
+fn open_stream<S: Source>(
+    shared: &Shared<S>,
+    pane: u64,
+    after: Option<u64>,
+) -> Result<Streaming, StreamEndReason> {
+    if !shared.source.can_stream() {
+        return Err(StreamEndReason::Denied);
+    }
+    let feed = match shared.source.stream(pane, after) {
+        Ok(f) => f,
+        Err(SourceError::NoPane) => return Err(StreamEndReason::Gone),
+        Err(SourceError::Unavailable(why)) => {
+            log::info!("remote: stream of pane {pane} refused: {why}");
+            return Err(StreamEndReason::Denied);
+        }
+    };
+    // unbounded, but bounded in bytes: past STREAM_LAG_BYTES unsent the
+    // pump stops (a repaint and the JSON between are bounded by the
+    // pane's size)
+    let (tx, rx) = std::sync::mpsc::channel();
+    let unsent = Arc::new(AtomicUsize::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let lagged = Arc::new(AtomicBool::new(false));
+    let pump = StreamPump {
+        pane,
+        feed,
+        tx,
+        unsent: unsent.clone(),
+        stop: stop.clone(),
+        lagged: lagged.clone(),
+    };
+    if std::thread::Builder::new()
+        .name("remote-stream".into())
+        .spawn(move || pump.run())
+        .is_err()
+    {
+        return Err(StreamEndReason::Gone);
+    }
+    Ok(Streaming {
+        pane,
+        rx,
+        unsent,
+        stop,
+        lagged,
+    })
+}
+
+struct StreamPump {
+    pane: u64,
+    feed: Box<dyn crate::StreamFeed>,
+    tx: std::sync::mpsc::Sender<StreamOut>,
+    unsent: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    lagged: Arc<AtomicBool>,
+}
+
+impl StreamPump {
+    fn run(mut self) {
+        use crate::StreamEvent;
+        // live bytes gathered: their first offset, them, and when they go
+        // (the pane quiet for STREAM_QUIET, or STREAM_COALESCE at the latest)
+        let mut gathered: Option<(u64, Vec<u8>, Instant)> = None;
+        let due = |g: &(u64, Vec<u8>, Instant), last: Instant| g.2.min(last + crate::STREAM_QUIET);
+        let mut last = Instant::now();
+        loop {
+            if self.stop.load(Ordering::Acquire) {
+                return;
+            }
+            let wait = gathered.as_ref().map_or(STREAM_PUMP_WAIT, |g| {
+                due(g, last).saturating_duration_since(Instant::now())
+            });
+            let ok = match self.feed.next(wait) {
+                StreamEvent::Start {
+                    seq,
+                    cols,
+                    rows,
+                    resume,
+                    ambiguous_wide,
+                    scrollback,
+                    repaint,
+                } => {
+                    let mut ok = self.json(&ServerMsg::StreamStart {
+                        pane: self.pane,
+                        seq,
+                        cols,
+                        rows,
+                        resume,
+                        ambiguous_wide,
+                        scrollback,
+                    });
+                    for (i, chunk) in repaint.chunks(STREAM_FRAME_BYTES).enumerate() {
+                        let at = (i * STREAM_FRAME_BYTES) as u64;
+                        let f = stream_frame(StreamKind::Repaint, self.pane, at, chunk);
+                        ok &= self.tx.send(StreamOut::Frame(f, 0)).is_ok();
+                    }
+                    ok
+                }
+                StreamEvent::Bytes { seq, data } => {
+                    let joins = gathered
+                        .as_ref()
+                        .is_some_and(|g| g.0.checked_add(g.1.len() as u64) == Some(seq));
+                    if !joins && !self.flush(&mut gathered) {
+                        return;
+                    }
+                    last = Instant::now();
+                    match &mut gathered {
+                        Some(g) => g.1.extend_from_slice(&data),
+                        None => {
+                            gathered = Some((seq, data, last + crate::STREAM_COALESCE));
+                        }
+                    }
+                    true
+                }
+                StreamEvent::Resize { seq, cols, rows } => {
+                    self.flush(&mut gathered)
+                        && self.json(&ServerMsg::StreamResize {
+                            pane: self.pane,
+                            seq,
+                            cols,
+                            rows,
+                        })
+                }
+                StreamEvent::End(reason) => {
+                    if self.flush(&mut gathered) {
+                        self.json(&ServerMsg::StreamEnd {
+                            pane: self.pane,
+                            reason,
+                        });
+                    }
+                    return;
+                }
+                StreamEvent::Idle => true,
+            };
+            if !ok {
+                return;
+            }
+            if gathered
+                .as_ref()
+                .is_some_and(|g| Instant::now() >= due(g, last))
+                && !self.flush(&mut gathered)
+            {
+                return;
+            }
+        }
+    }
+
+    fn json(&self, msg: &ServerMsg) -> bool {
+        self.tx.send(StreamOut::Json(frame(msg))).is_ok()
+    }
+
+    /// Queue what was gathered; false when the connection is gone or too
+    /// far behind (then [`Streaming::lagged`] is set).
+    fn flush(&mut self, gathered: &mut Option<(u64, Vec<u8>, Instant)>) -> bool {
+        let Some((seq, data, _)) = gathered.take() else {
+            return true;
+        };
+        // too far behind already: what would be queued is dropped with the
+        // rest (the connection starts over fresh)
+        if self.unsent.load(Ordering::Acquire) + data.len() > crate::STREAM_LAG_BYTES {
+            self.lagged.store(true, Ordering::Release);
+            return false;
+        }
+        for (i, chunk) in data.chunks(STREAM_FRAME_BYTES).enumerate() {
+            let at = seq.saturating_add((i * STREAM_FRAME_BYTES) as u64);
+            let f = stream_frame(StreamKind::Live, self.pane, at, chunk);
+            self.unsent.fetch_add(chunk.len(), Ordering::AcqRel);
+            if self.tx.send(StreamOut::Frame(f, chunk.len())).is_err() {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Send what this connection's stream queued. A stream too far behind
+/// drops its queue and starts over fresh (no resume); one that ended is
+/// forgotten. False when a write failed.
+fn flush_stream<S: Source, T: Socket>(
+    shared: &Shared<S>,
+    streaming: &mut Option<Streaming>,
+    ch: &mut Conn<T>,
+) -> bool {
+    let Some(s) = streaming.as_ref() else {
+        return true;
+    };
+    if s.lagged.load(Ordering::Acquire) {
+        let pane = s.pane;
+        log::info!("remote: stream of pane {pane} fell behind; starting over");
+        *streaming = None;
+        match open_stream(shared, pane, None) {
+            Ok(s) => *streaming = Some(s),
+            Err(reason) => return send_msg(ch, &ServerMsg::StreamEnd { pane, reason }),
+        }
+    }
+    let Some(s) = streaming.as_ref() else {
+        return true;
+    };
+    loop {
+        if s.lagged.load(Ordering::Acquire) {
+            // what is still queued is stale: the next pass starts over
+            return true;
+        }
+        match s.rx.try_recv() {
+            Ok(StreamOut::Json(f)) => {
+                if !send(ch, &f) {
+                    return false;
+                }
+            }
+            Ok(StreamOut::Frame(f, live)) => {
+                let sent = ch.send_stream(&f);
+                s.unsent.fetch_sub(live, Ordering::AcqRel);
+                if !sent {
+                    return false;
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                // ended (its `stream_end` was the last), or lagged: the
+                // next pass starts it over
+                if !s.lagged.load(Ordering::Acquire) {
+                    *streaming = None;
+                }
+                return true;
+            }
         }
     }
 }
@@ -4232,6 +4551,35 @@ fn fit<S: Source>(
         }
     }
     match sync_fits(shared, Some(pane)) {
+        Ok(()) => ServerMsg::ack_ok(rid),
+        Err(e) => refused_ack(rid, e, "pane is busy".into(), format!("no pane {pane}")),
+    }
+}
+
+/// `tall` (feature `tall`): an operate device holds the pane's full-screen
+/// program [`crate::TALL_ROWS`] tall, a lease renewed by each `on`, or
+/// gives its size back; the source refuses while its window is in use.
+fn tall_request<S: Source>(
+    shared: &Shared<S>,
+    device: &Device,
+    rate: &mut Rate,
+    rid: String,
+    pane: u64,
+    on: bool,
+) -> ServerMsg {
+    if rid.chars().count() > MAX_REQUEST_ID {
+        return ServerMsg::error(
+            ErrorCode::BadRequest,
+            format!("id is longer than {MAX_REQUEST_ID} characters"),
+        );
+    }
+    if !operates(shared, device) {
+        return ServerMsg::ack_err(rid, ErrorCode::Forbidden, VIEW_ONLY);
+    }
+    if !rate.allow(Instant::now()) {
+        return ServerMsg::ack_err(rid, ErrorCode::Rate, "too many requests; slow down");
+    }
+    match shared.source.tall(pane, on.then_some(crate::TALL_ROWS)) {
         Ok(()) => ServerMsg::ack_ok(rid),
         Err(e) => refused_ack(rid, e, "pane is busy".into(), format!("no pane {pane}")),
     }

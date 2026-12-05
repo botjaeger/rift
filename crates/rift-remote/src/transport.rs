@@ -6,7 +6,10 @@
 //! one Noise transport message whose plaintext is a flag byte (`0x00` last
 //! chunk, `0x01` more follow) and at most [`MAX_CHUNK`] bytes of a JSON
 //! message. A text frame is a protocol violation: the reader reports it and
-//! the connection closes.
+//! the connection closes. Feature `stream` adds flag `0x02`: a whole stream
+//! frame in one message ([`crate::protocol::stream_frame`]), sent by the
+//! gateway only, accepted only by a channel that asked for them
+//! ([`Channel::accept_streams`]).
 //!
 //! Both roles are here: the gateway uses [`respond`], tests and tools acting
 //! as a phone use [`connect`] (which pins the gateway's static key).
@@ -151,6 +154,9 @@ pub enum Recv {
     Alive,
     /// A non-final chunk: the Noise peer is alive.
     Partial,
+    /// A stream frame (flag `0x02`; after the flag byte), on a channel that
+    /// accepts them.
+    Stream(Vec<u8>),
     /// Nothing within the socket's read timeout.
     Idle,
     /// The message passed the limit (or the frame the WebSocket limit).
@@ -259,6 +265,8 @@ pub struct Channel<S: Read + Write> {
     noise: snow::TransportState,
     rx: Reassembler,
     remote: [u8; KEY_LEN],
+    /// Stream frames (flag `0x02`) are taken, not a violation.
+    streams: bool,
 }
 
 impl<S: Read + Write> Channel<S> {
@@ -273,7 +281,26 @@ impl<S: Read + Write> Channel<S> {
             noise,
             rx: Reassembler::new(limit),
             remote,
+            streams: false,
         }
+    }
+
+    /// Take stream frames (flag `0x02`) from the peer: the phone's side.
+    /// The gateway never does: a phone sends none.
+    pub fn accept_streams(&mut self) {
+        self.streams = true;
+    }
+
+    /// Send one stream frame (its plaintext, flag `0x02` first) as one
+    /// transport message. False when the socket or the cipher failed.
+    pub fn send_stream(&mut self, frame: &[u8]) -> bool {
+        debug_assert_eq!(frame.first(), Some(&crate::protocol::STREAM_FLAG));
+        let mut buf = vec![0u8; NOISE_MAX];
+        let Ok(n) = self.noise.write_message(frame, &mut buf) else {
+            return false;
+        };
+        buf.truncate(n);
+        self.ws.write(Message::binary(buf)).is_ok() && self.ws.flush().is_ok()
     }
 
     /// The peer's static public key.
@@ -336,6 +363,11 @@ impl<S: Read + Write> Channel<S> {
         let Ok(n) = self.noise.read_message(&frame, &mut plain) else {
             return Recv::Violation("frame does not decrypt");
         };
+        if self.streams && plain[..n].first() == Some(&crate::protocol::STREAM_FLAG) {
+            plain.truncate(n);
+            plain.remove(0);
+            return Recv::Stream(plain);
+        }
         match self.rx.push(&plain[..n]) {
             Ok(Some(msg)) => Recv::Msg(msg),
             Ok(None) => Recv::Partial,

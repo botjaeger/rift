@@ -144,6 +144,43 @@ impl<T> Term<T> {
         }
     }
 
+    /// Mend the cells an edit moved or erased on screen lines
+    /// `top..=bottom`. A wide character it split goes, as xterm and kitty
+    /// drop it: the character whose spacer moved away or was erased becomes
+    /// a blank in its own attributes, a spacer without its character a
+    /// plain blank. A wrap flag or leading spacer moved off the end of the
+    /// line (they mean something in the last column only, or at the right
+    /// margin) is dropped. Each would otherwise stay on screen as a state
+    /// no text written can make.
+    pub(crate) fn mend_cells(&mut self, top: usize, bottom: usize) {
+        let cols = self.columns();
+        let margin = self.lr().1;
+        let bottom = cmp::min(bottom, self.screen_lines() - 1);
+        let end_only = Flags::WRAPLINE | Flags::LEADING_WIDE_CHAR_SPACER;
+        for line in top..=bottom {
+            let row = &mut self.grid[Line(line as i32)];
+            for col in 0..cols {
+                let flags = row[Column(col)].flags;
+                if !flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | end_only) {
+                    continue;
+                }
+                if flags.contains(Flags::WIDE_CHAR)
+                    && (col + 1 == cols
+                        || !row[Column(col + 1)].flags.contains(Flags::WIDE_CHAR_SPACER))
+                {
+                    row[Column(col)].clear_wide();
+                } else if flags.contains(Flags::WIDE_CHAR_SPACER)
+                    && (col == 0 || !row[Column(col - 1)].flags.contains(Flags::WIDE_CHAR))
+                {
+                    row[Column(col)].flags.remove(Flags::WIDE_CHAR_SPACER);
+                }
+                if flags.intersects(end_only) && col + 1 != cols && col != margin {
+                    row[Column(col)].flags.remove(end_only);
+                }
+            }
+        }
+    }
+
     /// Top and bottom margins, inclusive.
     #[inline]
     pub(crate) fn tb(&self) -> (usize, usize) {
@@ -220,6 +257,7 @@ impl<T> Term<T> {
                     self.grid[Line(line as i32)][Column(col)] = blank.clone();
                 }
             }
+            self.mend_cells(area.top, area.bottom);
             self.mark_fully_damaged();
             return;
         }
@@ -250,6 +288,7 @@ impl<T> Term<T> {
                 self.grid[Line(line as i32)][Column(col)] = cell;
             }
         }
+        self.mend_cells(area.top, area.bottom);
         self.mark_fully_damaged();
     }
 
@@ -282,6 +321,7 @@ impl<T> Term<T> {
                 }
             }
         }
+        self.mend_cells(area.top, area.bottom);
         self.mark_fully_damaged();
     }
 
@@ -711,6 +751,7 @@ impl<T: EventListener> Term<T> {
                 self.grid[Line((dst_top + r) as i32)][Column(dst_left + c)] = cell;
             }
         }
+        self.mend_cells(dst_top, dst_top + height - 1);
         self.mark_fully_damaged();
     }
 
@@ -732,6 +773,7 @@ impl<T: EventListener> Term<T> {
                 self.grid[Line(line as i32)][Column(col)] = cell.clone();
             }
         }
+        self.mend_cells(area.top, area.bottom);
         self.mark_fully_damaged();
     }
 

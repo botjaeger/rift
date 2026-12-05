@@ -1,12 +1,17 @@
+pub mod block_element;
+pub mod box_drawing;
 pub mod color;
 pub mod gpu;
 pub mod image;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+mod phone_fonts;
 pub mod quad;
 pub mod scene;
 pub mod sprite;
 pub mod text;
 
 pub use self::image::ImagePipeline;
+pub use block_element::block_element;
 pub use color::to_wgpu;
 pub use glyphon;
 pub use gpu::Gpu;

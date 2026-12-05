@@ -286,7 +286,7 @@ const opaque = (c: string, under: string) => over(c, under);
  */
 export function paletteFrom(theme: Theme): Palette {
   const base = DARK_DEFAULT;
-  const tok = (k: keyof Omit<Theme, "name" | "dark" | "ansi">) => cssColor(theme[k]) ?? cssColor(base[k])!;
+  const tok = (k: keyof Omit<Theme, "name" | "dark" | "ansi" | "cursor">) => cssColor(theme[k]) ?? cssColor(base[k])!;
   const ansi = Array.from({ length: 16 }, (_, i) => cssColor(theme.ansi[i] ?? "") ?? cssColor(base.ansi[i]!)!).map((c) =>
     c.slice(0, 7),
   );

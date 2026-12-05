@@ -1,0 +1,506 @@
+//! A pane's byte stream (protocol feature `stream`) between a window and
+//! the remote gateway.
+//!
+//! The window answers `remote-stream` on its control socket with the
+//! response line `{"ok":true,"scrollback":N}` (`N`: the history rows the
+//! pane keeps at most, which the gateway puts on every start it reads; the
+//! frames do not carry it), then keeps the connection as a one-way push
+//! channel of frames: `kind` u8, `seq` u64 LE, `len` u32 LE, then `len`
+//! bytes. Kinds:
+//!
+//! | kind | `seq` | payload |
+//! |---|---|---|
+//! | 0 start | where live bytes go on | `cols` u16 LE, `rows` u16 LE, `resume` u8, `ambiguous_wide` u8, the repaint |
+//! | 1 bytes | the first byte's stream offset | the bytes |
+//! | 2 resize | after the bytes up to it | `cols` u16 LE, `rows` u16 LE |
+//! | 3 end | 0 | `reason` u8: 0 gone, 1 stopped, 2 denied |
+//!
+//! Bounded both ways: the window writes with the control socket's write
+//! timeout (a gateway that stops reading ends the stream), and the
+//! gateway's reader hands frames on through a bounded queue
+//! ([`QUEUE_FRAMES`]). Either side closing the socket ends it. A start
+//! after the first is fresh: the follower fell out of the pane's ring, or
+//! the pane changed in a way its bytes do not carry.
+
+use rift_pty::stream::{Event, Follower, Next, Start};
+use rift_remote::protocol::StreamEndReason;
+use rift_remote::{StreamEvent, StreamFeed};
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::time::Duration;
+
+const START: u8 = 0;
+const BYTES: u8 = 1;
+const RESIZE: u8 = 2;
+const END: u8 = 3;
+
+/// Bytes one frame carries at most: a start's repaint is held to
+/// [`rift_pty::stream::MAX_REPAINT_BYTES`] (fewer history rows past it).
+pub const MAX_FRAME: usize = 32 << 20;
+const _: () = assert!(
+    MAX_FRAME >= rift_pty::stream::MAX_REPAINT_BYTES + 6 + rift_pty::stream::SYNC_BEGIN.len()
+);
+/// Live bytes the window reads from the pane's log per frame.
+const LIVE_READ: usize = 256 << 10;
+/// Frames the gateway's reader holds before it stops reading.
+pub const QUEUE_FRAMES: usize = 64;
+
+/// A pane's [`Follower`] as gateway stream events: a start (again after
+/// the follower was lost), then its bytes and resizes.
+pub struct LocalFeed<L> {
+    follower: Follower<L>,
+    /// The stream has not started: resume after this offset if the ring
+    /// still holds it.
+    first: Option<Option<u64>>,
+    queued: VecDeque<StreamEvent>,
+}
+
+impl<L> LocalFeed<L> {
+    pub fn new(follower: Follower<L>, after: Option<u64>) -> Self {
+        LocalFeed {
+            follower,
+            first: Some(after),
+            queued: VecDeque::new(),
+        }
+    }
+}
+
+impl<L: rift_pty::alacritty_terminal::event::EventListener> LocalFeed<L> {
+    fn start(&mut self, after: Option<u64>) -> StreamEvent {
+        match self.follower.start(after) {
+            None => StreamEvent::End(StreamEndReason::Gone),
+            Some(Start::Resume {
+                seq,
+                cols,
+                rows,
+                ambiguous_wide,
+            }) => StreamEvent::Start {
+                seq,
+                cols,
+                rows,
+                resume: true,
+                ambiguous_wide,
+                // the response line carries it
+                scrollback: None,
+                repaint: Vec::new(),
+            },
+            Some(Start::Fresh {
+                seq,
+                cols,
+                rows,
+                ambiguous_wide,
+                repaint,
+            }) => StreamEvent::Start {
+                seq,
+                cols,
+                rows,
+                resume: false,
+                ambiguous_wide,
+                scrollback: None,
+                repaint,
+            },
+        }
+    }
+}
+
+/// `RIFT_STREAM_TRACE=<file>` (debugging): every event a window sends the
+/// gateway for a phone, appended to that file: `--- start SEQ CxR` and the
+/// repaint, `--- bytes SEQ` and the bytes (each followed by `N` bytes and a
+/// newline, `N` in the header's last field), `--- resize SEQ CxR`,
+/// `--- end`. Replaying it shows what a phone's terminal holds. It holds
+/// everything the pane printed: never set it where that output is private.
+fn stream_trace(e: &StreamEvent) {
+    use std::io::Write as _;
+    static PATH: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+    let Some(path) = PATH.get_or_init(|| std::env::var_os("RIFT_STREAM_TRACE")) else {
+        return;
+    };
+    let (head, bytes): (String, &[u8]) = match e {
+        StreamEvent::Idle => return,
+        StreamEvent::Start {
+            seq,
+            cols,
+            rows,
+            resume,
+            repaint,
+            ..
+        } => (
+            format!(
+                "start {seq} {cols}x{rows} {} {}",
+                u8::from(*resume),
+                repaint.len()
+            ),
+            repaint,
+        ),
+        StreamEvent::Bytes { seq, data } => (format!("bytes {seq} {}", data.len()), data),
+        StreamEvent::Resize { seq, cols, rows } => (format!("resize {seq} {cols}x{rows}"), &[]),
+        StreamEvent::End(_) => ("end".into(), &[]),
+    };
+    let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    else {
+        return;
+    };
+    let _ = writeln!(f, "--- {head}");
+    if !bytes.is_empty() {
+        let _ = f.write_all(bytes);
+        let _ = writeln!(f);
+    }
+}
+
+impl<L: rift_pty::alacritty_terminal::event::EventListener + Send> StreamFeed for LocalFeed<L> {
+    fn next(&mut self, wait: Duration) -> StreamEvent {
+        let e = self.next_event(wait);
+        stream_trace(&e);
+        e
+    }
+}
+
+impl<L: rift_pty::alacritty_terminal::event::EventListener + Send> LocalFeed<L> {
+    fn next_event(&mut self, wait: Duration) -> StreamEvent {
+        if let Some(after) = self.first.take() {
+            return self.start(after);
+        }
+        if let Some(e) = self.queued.pop_front() {
+            return e;
+        }
+        match self.follower.next(wait, LIVE_READ) {
+            Next::Idle => StreamEvent::Idle,
+            Next::Closed => StreamEvent::End(StreamEndReason::Gone),
+            // out of the ring, or the pane changed under it: fresh
+            Next::Lost => self.start(None),
+            Next::Events(events) => {
+                self.queued.extend(events.into_iter().map(|e| match e {
+                    Event::Bytes { seq, data } => StreamEvent::Bytes { seq, data },
+                    Event::Resize { seq, cols, rows } => StreamEvent::Resize { seq, cols, rows },
+                }));
+                self.queued.pop_front().unwrap_or(StreamEvent::Idle)
+            }
+        }
+    }
+}
+
+fn reason_byte(r: StreamEndReason) -> u8 {
+    match r {
+        StreamEndReason::Gone => 0,
+        StreamEndReason::Stopped => 1,
+        StreamEndReason::Denied => 2,
+    }
+}
+
+/// Write one event as a frame (an `Idle` writes nothing).
+pub fn write_event(out: &mut impl Write, e: &StreamEvent) -> std::io::Result<()> {
+    let (kind, seq, payload): (u8, u64, Vec<u8>) = match e {
+        StreamEvent::Idle => return Ok(()),
+        StreamEvent::Start {
+            seq,
+            cols,
+            rows,
+            resume,
+            ambiguous_wide,
+            scrollback: _,
+            repaint,
+        } => {
+            let mut p = Vec::with_capacity(6 + repaint.len());
+            p.extend_from_slice(&cols.to_le_bytes());
+            p.extend_from_slice(&rows.to_le_bytes());
+            p.push(u8::from(*resume));
+            p.push(u8::from(*ambiguous_wide));
+            p.extend_from_slice(repaint);
+            (START, *seq, p)
+        }
+        StreamEvent::Bytes { seq, data } => (BYTES, *seq, data.clone()),
+        StreamEvent::Resize { seq, cols, rows } => {
+            let mut p = cols.to_le_bytes().to_vec();
+            p.extend_from_slice(&rows.to_le_bytes());
+            (RESIZE, *seq, p)
+        }
+        StreamEvent::End(r) => (END, 0, vec![reason_byte(*r)]),
+    };
+    if payload.len() > MAX_FRAME {
+        return Err(std::io::Error::other("stream frame too large"));
+    }
+    let mut head = [0u8; 13];
+    head[0] = kind;
+    head[1..9].copy_from_slice(&seq.to_le_bytes());
+    head[9..13].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.write_all(&head)?;
+    out.write_all(&payload)?;
+    out.flush()
+}
+
+/// Read one frame as an event; `None` at a clean end of the connection.
+/// A frame that breaks the format is an error.
+pub fn read_event(input: &mut impl Read) -> std::io::Result<Option<StreamEvent>> {
+    let mut head = [0u8; 13];
+    match input.read_exact(&mut head[..1]) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    input.read_exact(&mut head[1..])?;
+    let seq = u64::from_le_bytes(head[1..9].try_into().unwrap());
+    let len = u32::from_le_bytes(head[9..13].try_into().unwrap()) as usize;
+    let bad = |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_string());
+    if len > MAX_FRAME {
+        return Err(bad("stream frame too large"));
+    }
+    let mut p = vec![0u8; len];
+    input.read_exact(&mut p)?;
+    let size = |p: &[u8]| {
+        (
+            u16::from_le_bytes([p[0], p[1]]),
+            u16::from_le_bytes([p[2], p[3]]),
+        )
+    };
+    Ok(Some(match head[0] {
+        START if len >= 6 => {
+            let (cols, rows) = size(&p);
+            let resume = p[4] != 0;
+            let ambiguous_wide = p[5] != 0;
+            p.drain(..6);
+            StreamEvent::Start {
+                seq,
+                cols,
+                rows,
+                resume,
+                ambiguous_wide,
+                scrollback: None,
+                repaint: p,
+            }
+        }
+        BYTES => StreamEvent::Bytes { seq, data: p },
+        RESIZE if len == 4 => {
+            let (cols, rows) = size(&p);
+            StreamEvent::Resize { seq, cols, rows }
+        }
+        END if len == 1 => StreamEvent::End(match p[0] {
+            0 => StreamEndReason::Gone,
+            1 => StreamEndReason::Stopped,
+            2 => StreamEndReason::Denied,
+            _ => return Err(bad("unknown stream end")),
+        }),
+        _ => return Err(bad("unknown stream frame")),
+    }))
+}
+
+/// The window's side: push `feed` to the gateway on `out` until the pane
+/// goes, the gateway hangs up (`hung_up`, asked while idle), a write fails
+/// or `active` turns false.
+pub fn push(
+    feed: &mut dyn StreamFeed,
+    out: &mut impl Write,
+    active: &dyn Fn() -> bool,
+    hung_up: &dyn Fn() -> bool,
+) {
+    while active() {
+        let e = feed.next(Duration::from_millis(100));
+        if matches!(e, StreamEvent::Idle) {
+            if hung_up() {
+                return;
+            }
+            continue;
+        }
+        let end = matches!(e, StreamEvent::End(_));
+        if write_event(out, &e).is_err() || end {
+            return;
+        }
+    }
+}
+
+/// The gateway's side: frames read from a window's connection, handed on
+/// through a bounded queue by a reader thread. Dropping it shuts the
+/// connection down, which ends the window's push.
+pub struct RemoteFeed {
+    rx: std::sync::mpsc::Receiver<StreamEvent>,
+    stream: rift_pty::uds::UnixStream,
+}
+
+impl RemoteFeed {
+    /// Read frames from `input` (the connection after its response line;
+    /// `stream` is the same connection, shut down on drop). `scrollback`:
+    /// the response line's, put on every start.
+    pub fn new(
+        mut input: impl Read + Send + 'static,
+        stream: rift_pty::uds::UnixStream,
+        scrollback: Option<u32>,
+    ) -> std::io::Result<RemoteFeed> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(QUEUE_FRAMES);
+        std::thread::Builder::new()
+            .name("remote-stream-read".into())
+            .spawn(move || {
+                loop {
+                    let e = match read_event(&mut input) {
+                        Ok(Some(e)) => with_scrollback(e, scrollback),
+                        Ok(None) => StreamEvent::End(StreamEndReason::Gone),
+                        Err(e) => {
+                            log::info!("remote: stream from the window: {e}");
+                            StreamEvent::End(StreamEndReason::Gone)
+                        }
+                    };
+                    let end = matches!(e, StreamEvent::End(_));
+                    if tx.send(e).is_err() || end {
+                        return;
+                    }
+                }
+            })?;
+        Ok(RemoteFeed { rx, stream })
+    }
+}
+
+/// `e` with the pane's `scrollback` if it is a start.
+fn with_scrollback(mut e: StreamEvent, pane: Option<u32>) -> StreamEvent {
+    if let StreamEvent::Start { scrollback, .. } = &mut e {
+        *scrollback = pane;
+    }
+    e
+}
+
+impl StreamFeed for RemoteFeed {
+    fn next(&mut self, wait: Duration) -> StreamEvent {
+        match self.rx.recv_timeout(wait) {
+            Ok(e) => e,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => StreamEvent::Idle,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                StreamEvent::End(StreamEndReason::Gone)
+            }
+        }
+    }
+}
+
+impl Drop for RemoteFeed {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The phone keeps `STREAM_HISTORY` rows and compares as many: a repaint
+    /// of more or fewer leaves its digest unequal to the window's.
+    #[test]
+    fn the_repaint_carries_the_history_the_phone_keeps() {
+        assert_eq!(
+            rift_pty::stream::MAX_REPAINT_HISTORY,
+            rift_remote::STREAM_HISTORY
+        );
+    }
+
+    #[test]
+    fn every_event_round_trips_and_broken_frames_are_refused() {
+        let events = [
+            StreamEvent::Start {
+                seq: 4096,
+                cols: 80,
+                rows: 24,
+                resume: false,
+                ambiguous_wide: true,
+                scrollback: None,
+                repaint: b"\x1b[Hhi".to_vec(),
+            },
+            StreamEvent::Start {
+                seq: 9,
+                cols: 1,
+                rows: 2,
+                resume: true,
+                ambiguous_wide: false,
+                scrollback: None,
+                repaint: Vec::new(),
+            },
+            StreamEvent::Bytes {
+                seq: 4096,
+                data: b"abc".to_vec(),
+            },
+            StreamEvent::Resize {
+                seq: 4099,
+                cols: 100,
+                rows: 30,
+            },
+            StreamEvent::End(StreamEndReason::Gone),
+            StreamEvent::End(StreamEndReason::Denied),
+        ];
+        let mut wire = Vec::new();
+        for e in &events {
+            write_event(&mut wire, e).unwrap();
+        }
+        write_event(&mut wire, &StreamEvent::Idle).unwrap();
+        let mut r = &wire[..];
+        for e in &events {
+            assert_eq!(read_event(&mut r).unwrap().as_ref(), Some(e));
+        }
+        assert_eq!(read_event(&mut r).unwrap(), None, "a clean end");
+        // an unknown kind, a resize of the wrong size, a cut frame, a start
+        // without its ambiguous width
+        for bad in [
+            &[0u8, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 0, 24, 0, 0][..],
+            &[9u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..],
+            &[2u8, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7][..],
+            &[1u8, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, b'a'][..],
+        ] {
+            assert!(read_event(&mut &bad[..]).is_err(), "{bad:?}");
+        }
+        let mut huge = vec![1u8, 0, 0, 0, 0, 0, 0, 0, 0];
+        huge.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(read_event(&mut &huge[..]).is_err());
+    }
+
+    /// A pane's follower through the wire: a fresh start with the repaint,
+    /// then the bytes the pane is fed, then a fresh start again once the
+    /// pane changed in a way its bytes do not carry.
+    #[test]
+    fn a_local_feed_starts_streams_and_starts_over_when_lost() {
+        use rift_pty::alacritty_terminal::event::VoidListener;
+        use rift_pty::alacritty_terminal::sync::FairMutex;
+        use rift_pty::alacritty_terminal::term::{Config, Term};
+        use rift_pty::stream::StreamLog;
+        use std::sync::Arc;
+        let size = rift_pty::GridSize { cols: 20, rows: 5 };
+        let term = Arc::new(FairMutex::new(Term::new(
+            Config::default(),
+            &size,
+            VoidListener,
+        )));
+        let log = Arc::new(StreamLog::new());
+        let mut feed = LocalFeed::new(log.follow(term.clone()), None);
+        let StreamEvent::Start {
+            seq, resume: false, ..
+        } = feed.next(Duration::ZERO)
+        else {
+            panic!("a fresh start first")
+        };
+        {
+            let _t = term.lock();
+            log.record(b"hi");
+        }
+        assert_eq!(
+            feed.next(Duration::from_secs(1)),
+            StreamEvent::Bytes {
+                seq,
+                data: b"hi".to_vec()
+            }
+        );
+        {
+            // the ambiguous width changed: the next start says so
+            let mut t = term.lock();
+            t.set_ambiguous_wide(true);
+            log.invalidate();
+        }
+        assert!(matches!(
+            feed.next(Duration::from_secs(1)),
+            StreamEvent::Start {
+                resume: false,
+                ambiguous_wide: true,
+                ..
+            }
+        ));
+        log.close();
+        assert_eq!(
+            feed.next(Duration::from_secs(1)),
+            StreamEvent::End(StreamEndReason::Gone)
+        );
+    }
+}

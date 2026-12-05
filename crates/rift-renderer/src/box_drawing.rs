@@ -1,6 +1,6 @@
 //! Box drawing (U+2500–U+257F) and Powerline separators (U+E0B0–U+E0BF)
-//! drawn as geometry instead of font glyphs, like the block elements in
-//! `terminal.rs`: the font's glyphs stop short of the line box (the line
+//! drawn as geometry instead of font glyphs, like the block elements
+//! (`block_element.rs`): the font's glyphs stop short of the line box (the line
 //! height is 1.2× the font size), so frames and prompt segments showed gaps
 //! between rows. Lines sit on device pixels so neighbouring cells meet.
 

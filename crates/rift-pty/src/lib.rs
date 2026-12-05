@@ -21,6 +21,7 @@ pub mod launchd;
 pub mod privacy;
 pub mod service;
 pub mod session;
+pub mod stream;
 pub mod uds;
 
 pub use alacritty_terminal;

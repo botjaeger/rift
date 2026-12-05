@@ -51,12 +51,23 @@ history (`complete`); "Needs you" alerts with Yes / No / Open and a Live
 Activity per "Notify me" on the lock screen (`mobile/README.md` › Needs you
 alerts; without APNs both work only while the app runs).
 
+In development, not released: a rewrite in `mobile-next/` (plan:
+`docs/workstreams/mobile-rewrite-plan.md`) keeps the Expo screens and draws
+the terminal with Rift's own Rust core (`crates/rift-mobile`), so a
+full-screen program scrolls on the phone as fast as on the desktop. The phone
+follows a pane's output as bytes (feature `stream`) into its own terminal and
+holds a full-screen program 1000 rows tall while the window is not in use
+(feature `tall`); see [remote-protocol.md](remote-protocol.md) § Byte stream.
+The released app (`mobile/`) keeps the screen and stitched pages and ignores
+the byte stream.
+
 ## Why Expo
 
 Expo with React Native and TypeScript is the preferred starting point because
 the intended client is primarily a structured application UI: session lists,
-command blocks, command input, pairing, settings, and notifications. It does not
-need to reproduce Rift's native GPU terminal renderer.
+command blocks, command input, pairing, settings, and notifications. The
+terminal screen itself is the exception: the rewrite in `mobile-next/` draws it
+with Rift's Rust core in a native view (see [Status](#status)).
 
 Expo provides:
 

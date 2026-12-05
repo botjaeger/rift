@@ -1,0 +1,31 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { spokenLabel } from "../src/ui/format";
+
+describe("spokenLabel", () => {
+  it("drops the empty parts and a part already said", () => {
+    expect(spokenLabel("project1", null, "Idle", "Idle")).toBe("project1, Idle");
+    expect(spokenLabel("project1", "Idle", "Idle · last: less big.txt")).toBe("project1, Idle, last: less big.txt");
+    expect(spokenLabel("build", "", false, undefined, "Working 2:23", "make · running")).toBe("build, Working 2:23, make · running");
+  });
+});
+
+// The class: a label built from parts that can repeat ("project1, Idle, Idle"). Every label joins
+// its parts through spokenLabel, never a hand-rolled filter-and-join.
+describe("the class: a screen reader label says a part twice", () => {
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const f of readdirSync(dir)) {
+      const p = join(dir, f);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (/\.tsx?$/.test(f)) files.push(p);
+    }
+  };
+  walk(new URL("../src", import.meta.url).pathname);
+
+  it("no label joins its parts by hand", () => {
+    const hand = files.filter((f) => /\.filter\(Boolean\)\.join\(", "\)/.test(readFileSync(f, "utf8")));
+    expect(hand).toEqual([]);
+  });
+});

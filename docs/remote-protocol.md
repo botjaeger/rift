@@ -32,7 +32,8 @@ interoperability transcript in `fixtures/noise/` is produced by the Rust side
   object, encrypted in chunks: every Noise plaintext starts with one flag
   byte, `0x00` for the last chunk of a message and `0x01` when more follow,
   then at most 65 000 bytes of the JSON text. A message is decoded once its
-  last chunk arrives.
+  last chunk arrives. Flag `0x02` is a byte-stream frame (§ Byte stream),
+  sent only to a phone that asked for one.
 - Every JSON object carries `"t"`, its type. Unknown `"t"` from the client
   gets `error` `bad_request`; the client ignores unknown types (forward
   compatibility).
@@ -92,7 +93,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 
 ## Devices and permissions
 
-- `operate`: everything below. `view`: no `run`, `keys`, `text`, `paste`, `mouse`, `fit`, `open`, `close`, `move`, `start`,
+- `operate`: everything below. `view`: no `run`, `keys`, `text`, `paste`, `mouse`, `fit`, `tall`, `open`, `close`, `move`, `start`,
   `upload` or
   `complete` (its history can hold secrets typed on a command line, and
   path completion lists any folder), and no `diff` of an untracked file
@@ -130,6 +131,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 | `mouse` | a click per message; counts against the `keys` rate |
 | `open`, `close`, `start` | 2 per second per connection, together |
 | `fit` | 4 per second per connection; `cols` 20 to 300, `rows` 5 to 120 (clamped) |
+| `tall` | 4 per second per connection (apart from `fit`); a hold lasts 8 s after the last `on` |
 | `scroll` | at most 50 lines either way (clamped), 40 per second per connection (apart from `keys`); every line of a `scroll` reaches the program as a wheel report or an arrow key |
 | `history` | at most 200 lines and 1 MiB per answer (a longer range keeps its end; lines leave from its start until it fits), 10 requests per second per connection |
 | `upload` | an image of at most 10 MiB, PNG or JPEG by its first bytes, or with `ext` (1 to 8 of `a-z0-9`) a file of any bytes; chunks of 1 to 45 000 bytes (60 000 base64 characters); one upload in flight and 1 started per second per connection; at most 2 in flight across the gateway; 60 s from the first chunk to the last |
@@ -230,6 +232,15 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   releases it. `cols` and `rows` are both numbers or both `null`, else `ack`
   with `error` `bad_request`; so is a `fit` for a pane the client does not
   follow. Answered with `ack` like `keys`; `view` devices get `forbidden`.
+- `tall` (`{"t":"tall","id":"h1","pane":12,"on":true}`, feature `tall`, with
+  `stream`) holds the pane's full-screen program 1000 rows tall, its columns
+  kept, so a phone following its byte stream scrolls the program's document
+  on its own (§ Byte stream); `"on":false` gives its size back. A lease: the
+  desktop gives the size back 8 s after the last `on`, so the phone sends it
+  again every 3 s while it wants the hold. Refused with `busy` while the
+  desktop's window is in use or the pane shows no full-screen program;
+  `view` devices get `forbidden`. The new size reaches the phone as a
+  `stream_resize` in byte order.
 - `open` (feature `open`) opens a shell next to `pane`: `kind` `tab` is a
   new tab in the pane's window, `pane` a new pane split to its right; both
   start where a new pane from that pane would (its folder, or the
@@ -903,7 +914,9 @@ is dark), the tokens `bg`, `bg_chrome`, `surface`, `border`, `fg`,
 `text_bright`, `text_ui`, `text_dim`, `text_muted`, `accent`, `success`,
 `error`, `warning`, `selection` as `rrggbb` or `rrggbbaa` (no `#`), and the
 16 `ansi` colours, named as in the desktop's theme files
-(docs/configuration.md, Themes). The app drops a malformed theme from a
+(docs/configuration.md, Themes), then `cursor`, the colour the desktop draws
+its terminal cursor in (an older desktop leaves it out: a phone draws the
+cursor in `accent` then). The app drops a malformed theme from a
 welcome (the welcome still counts) and ignores a malformed `theme`
 message. It makes its colours from the tokens (Settings › Appearance, Same
 as the computer), holds each text colour to 4.5:1 on the grounds it draws it
@@ -1251,6 +1264,124 @@ the computer's loopback.
 - Only the computer's loopback: the phone names a port, never a host, so
   the tunnel reaches what a command run on the computer could, and no
   other machine on its network.
+
+### Byte stream (feature `stream`)
+
+The phone runs its own terminal and follows one pane's output as the bytes
+the desktop's terminal parsed, so its screen and history are the desktop's
+(not a picture of them). A `view` device may stream: the stream is
+read-only.
+
+- **Client → gateway.**
+
+  ```json
+  {"t":"stream","pane":12,"after":null}
+  {"t":"stream","pane":12,"after":4096}
+  {"t":"stream","pane":null}
+  ```
+
+  `after` is the last stream `seq` the phone applied (the end offset of the
+  bytes it holds); `null` or absent starts fresh. A new `stream` replaces the
+  old one (which ends `stopped`); `pane` `null` stops. At most 4 a second
+  (`error` `rate`, and the request is dropped): the phone core sends at most
+  4 in any 1.25 s and holds one more back until then, sending what it
+  follows by that time.
+- **Gateway → client, JSON**, in order with the binary frames:
+
+  ```json
+  {"t":"stream_start","pane":12,"seq":4096,"cols":80,"rows":24,"resume":false,"ambiguous_wide":false,"scrollback":10000}
+  {"t":"stream_resize","pane":12,"seq":6000,"cols":100,"rows":30}
+  {"t":"stream_end","pane":12,"reason":"gone"}
+  ```
+
+  - `stream_start` with `resume` false: reset the terminal to `cols` ×
+    `rows` and feed it the repaint (binary kind 0), then live bytes from
+    `seq`. The phone clamps a size (here and in `stream_resize`) to at most
+    1500 × 1000 (`STREAM_MAX_COLS` × `STREAM_MAX_ROWS`), far past any
+    desktop pane. It can come again mid-stream (the phone fell behind, or the pane
+    changed in a way its bytes do not carry: ⌘K, output parsed apart after
+    the session service reconnected, a change of East Asian Ambiguous
+    width): start over the same way.
+  - `resume` true: the gateway still held everything after `after`; keep
+    the terminal, live bytes go on at `seq` (= `after`).
+  - `ambiguous_wide` (every `stream_start`): the desktop measures East
+    Asian Ambiguous characters (`±`, `→`, `Ω`, …) two cells wide
+    (`ambiguous_width = "wide"`) when true, one when false. The terminal
+    measures them the same from then on, a resumed one included, or the
+    rows it lays out drift from the desktop's. When the setting changes the
+    live bytes end and a fresh `stream_start` follows with the new value.
+    A desktop from before the field sends none: read it as false.
+  - `scrollback` (a fresh `stream_start`): the history rows the desktop's
+    pane keeps at most (its `scrollback` setting). The phone's terminal
+    keeps as many, up to 6000 (`STREAM_HISTORY` 5000 plus
+    `STREAM_MAX_ROWS`): a resize that pushes rows into history and pulls
+    them back out then drops the same rows on both sides. A desktop from
+    before the field sends none: keep 6000.
+  - `stream_resize`: resize the terminal at that point of the stream (after
+    the bytes up to `seq`).
+  - `stream_end` `reason`: `gone` (the pane closed, or never was), `stopped`
+    (the phone stopped it or replaced it), `denied` (the computer does not
+    stream, or Remote access is off).
+- **Binary frames.** One Noise message each, never chunked: the plaintext
+  is flag byte `0x02`, then `kind` u8 (0 repaint, 1 live), `pane` u64 LE,
+  `seq` u64 LE, then at most 64 000 bytes. Repaint: `seq` is the offset
+  within the repaint. Live: `seq` is the stream offset of the first byte.
+  Only a connection that sent `stream` gets one; a gateway treats a `0x02`
+  message from the phone as a broken chunk flag (`error` `bad_request`,
+  closed). An app that never streams skips them.
+- **Repaint.** VT bytes that, fed to a fresh terminal of `cols` × `rows`
+  (alacritty's `Term` with 5000 history rows), rebuild the pane: every cell
+  (text, zero-width characters, wide characters, SGR, hyperlinks) of up to
+  5000 history rows and the screen with the wrapped-line flags; the
+  alternate screen over its saved primary (and a hidden alternate screen's
+  content, which `?47` shows again); the cursor (position, style,
+  visibility, pending wrap) and the DECSC cursor of both screens; the scroll
+  region; origin, autowrap, insert and LNM modes; charsets G0–G3 and the
+  active one; tab stops; the SGR template; palette overrides (OSC 4/10/11/12);
+  the mouse, focus and bracketed-paste modes; the character `CSI b` repeats;
+  the character cluster before the cursor, when the next combining character
+  or joiner would still join it.
+  It may end inside a synchronized update (`CSI ? 2026 h`) the desktop
+  holds: the live bytes after it finish it.
+- **Live bytes** are exactly what the desktop's parser was fed, gathered per
+  pane into frames: a frame goes once the pane has been quiet for 2 ms
+  (a keystroke's echo leaves at once), or 16 ms after its first byte
+  during a redraw. They include what Rift feeds its terminal
+  itself: the line break after output that ended mid-row when its command
+  finished, kitty keyboard flags popped then (`CSI < 65535 u`), leaving the
+  alternate screen of a program that died on it, an image's cursor move,
+  and `CSI ? 2026 l` where the desktop ended a synchronized update itself
+  (its timeout, a shell marker).
+- **The phone's terminal reads them as Rift does:** `CSI 3 J` keeps the
+  history (Rift's `clear` keeps scrollback), and a program's own resize
+  request (XTWINOPS 8, DECCOLM, DECSLPP) applies at once; the desktop's own
+  resizes come as `stream_resize`. An edit that splits a wide character
+  (an insertion, deletion or erase through half of it, a cut by a resize)
+  blanks both halves; a combining character or joiner after an edit that
+  replaced its cluster's cell starts afresh; a wrap flag or leading spacer
+  left inside a row by a column change or a deletion is dropped.
+- **Limits.** The desktop keeps each followed pane's last 2 MiB of bytes,
+  for 60 s after its last follower left: a phone that reconnects within it
+  resumes with `after`; a pane nobody follows keeps only the bytes its
+  parser has not finished. A repaint carries at most 5000 history rows and
+  16 MiB (`MAX_REPAINT_BYTES`: past it, fewer history rows). A
+  connection with more than 1 MiB of live bytes unsent drops them and gets a
+  fresh `stream_start` (no resume); the repaint is not counted.
+- **Desktop side.** The gateway asks the pane's window with
+  `{"cmd":"remote-stream","pane":12,"after":null}` on its control socket.
+  The answer `{"ok":true}` is followed, on the same connection, by frames
+  until either side closes it: `kind` u8 (0 start, 1 bytes, 2 resize,
+  3 end), `seq` u64 LE, `len` u32 LE, then `len` bytes (start: `cols` u16,
+  `rows` u16, `resume` u8, `ambiguous_wide` u8, the repaint; resize: `cols` u16, `rows` u16;
+  end: `reason` u8, 0 gone, 1 stopped, 2 denied). A gateway that stops
+  reading for 5 s ends it. Fixtures: `stream*.json` in `fixtures/client`
+  and `fixtures/server`.
+- **Held tall** (feature `tall`). While the followed pane shows a
+  full-screen program, the phone asks for it 1000 rows tall (`tall`, a
+  lease); the program then draws a thousand rows of its document at once,
+  which the phone scrolls locally at the display's rate. A program at its
+  own size gets the phone's drags as `scroll` and its taps as `mouse`. The
+  window in use gives the pane its own size back (`stream_resize`).
 
 ## Connection history and permissions (Phase 2)
 

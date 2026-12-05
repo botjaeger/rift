@@ -442,7 +442,6 @@ pub struct Session {
     backend: Backend,
     size: GridSize,
     window_size: Arc<Mutex<WindowSize>>,
-    scrollback: usize,
     /// Captures at another size than this pane's ([`Session::shadow_capture`]).
     shadow: Arc<Shadow>,
     /// What a capture's driver needs to give held output back to the Term.
@@ -457,6 +456,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         set_pane_colors(self.id, None);
         self.shadow.close();
+        self.feed_ctx.stream.close();
     }
 }
 
@@ -935,8 +935,14 @@ impl Reader {
     /// Before blocking on input: a synchronized update (DECSET 2026) holds
     /// output until its end marker; if the program stalls, show what it
     /// drew once vte's timeout expires. Returns true when it flushed.
+    ///
+    /// The update ends with [`SYNC_END`](crate::stream::SYNC_END) parsed
+    /// here exactly as a phone following the pane parses it, never beside
+    /// the bytes: held bytes that end inside an escape sequence (a read
+    /// split it) would otherwise be cut on the phone only. Such a split
+    /// waits up to [`SYNC_SPLIT_WAIT`] more for the sequence's rest.
     fn sync_timeout(&self, parser: &mut vte::ansi::Processor, fd: &impl WaitReadable) -> bool {
-        let Some(deadline) = parser.sync_timeout().sync_timeout() else {
+        let Some(deadline) = sync_flush_deadline(parser) else {
             return false;
         };
         let wait = deadline.saturating_duration_since(std::time::Instant::now());
@@ -952,7 +958,11 @@ impl Reader {
             saw_clear_saved: false,
             on_resize: None,
         };
-        parser.stop_sync(&mut abs);
+        parser.advance(&mut abs, crate::stream::SYNC_END);
+        self.ctx.stream.record(crate::stream::SYNC_END);
+        self.ctx
+            .stream
+            .parser(crate::stream::ParserState::of(parser));
         self.ctx.scrolled.store(scrolled_cur, Ordering::Release);
         self.ctx.generation.fetch_add(1, Ordering::AcqRel);
         drop(term);
@@ -996,6 +1006,9 @@ impl Reader {
             "\x1b[H".into()
         };
         feed(&mut parser, &mut scanner, home.as_bytes(), &self.ctx);
+        // parsed apart from the reader's parser
+        let _term = self.ctx.term.lock();
+        self.ctx.stream.invalidate();
     }
 
     /// One read's worth of output: to the shadow while a capture takes it,
@@ -1153,6 +1166,10 @@ impl Reader {
                     // the shell's screen first: the program covers it
                     feed(&mut parser, &mut scanner, &k.screen_before(from), &self.ctx);
                     feed(&mut parser, &mut scanner, modes, &self.ctx);
+                    {
+                        let _term = self.ctx.term.lock();
+                        self.ctx.stream.invalidate();
+                    }
                     // A program that repaints only what changes may coalesce
                     // the size signals below and draw nothing: without its
                     // picture the replay's changes would land on an empty screen.
@@ -1233,6 +1250,14 @@ impl Reader {
                                 // maybe inside an escape sequence
                                 parser = vte::ansi::Processor::new();
                                 scanner = OscScanner::new();
+                                let _term = self.ctx.term.lock();
+                                // the log cuts a phone's start where this
+                                // parser is, not where the dropped one was
+                                // (inside a synchronized update, say)
+                                self.ctx
+                                    .stream
+                                    .parser(crate::stream::ParserState::of(&parser));
+                                self.ctx.stream.invalidate();
                                 self.notice(
                                     "Reconnected to the session service; output produced \
                                      meanwhile was too long to keep and is missing.",
@@ -1416,32 +1441,26 @@ impl Default for ExitCell {
 /// ⌘K on the reader's side: a clear asked for while the service had not
 /// answered, applied once its replay is in.
 fn clear_all(ctx: &FeedCtx) {
-    clear_all_of(
-        &ctx.term,
-        &ctx.scrolled,
-        ctx.scrollback,
-        &ctx.generation,
-        &ctx.blocks,
-        &ctx.graphics,
-        |_| {},
-    );
+    clear_all_of(ctx, |_| {});
 }
 
 /// Wipe screen, scrollback and the block list in one atomic step (no-op on
 /// the alt screen; false then). `while_locked` runs with the blocks lock
 /// held, before the prompt is re-anchored.
-fn clear_all_of(
-    term: &FairMutex<Term<EventProxy>>,
-    scrolled_at: &AtomicU64,
-    scrollback: usize,
-    generation: &AtomicU64,
-    blocks: &Mutex<BlockStore>,
-    graphics: &Mutex<Graphics>,
-    while_locked: impl FnOnce(&mut BlockStore),
-) -> bool {
+fn clear_all_of(ctx: &FeedCtx, while_locked: impl FnOnce(&mut BlockStore)) -> bool {
     use alacritty_terminal::term::TermMode;
     use alacritty_terminal::vte::ansi::{ClearMode, Handler};
 
+    let FeedCtx {
+        term,
+        scrolled: scrolled_at,
+        scrollback,
+        generation,
+        blocks,
+        graphics,
+        stream,
+        ..
+    } = ctx;
     let mut term = term.lock();
     if term.mode().contains(TermMode::ALT_SCREEN) {
         return false;
@@ -1451,7 +1470,7 @@ fn clear_all_of(
         let mut abs = AbsTerm {
             term: &mut term,
             scrolled: &mut scrolled,
-            scrollback_cap: scrollback,
+            scrollback_cap: *scrollback,
             saw_clear_saved: false,
             on_resize: None,
         };
@@ -1461,6 +1480,7 @@ fn clear_all_of(
     // (the shell's `clear` is a soft one), ⌘K drops it. Dropping lines
     // pushes none, so `scrolled` stays as it is.
     term.clear_screen(ClearMode::Saved);
+    stream.invalidate();
     scrolled_at.store(scrolled, Ordering::Release);
     generation.fetch_add(1, Ordering::AcqRel);
     term.selection = None;
@@ -1672,6 +1692,7 @@ impl Session {
             reply: Some(replier),
             notify: Some((id, observer.clone())),
             marks: Mutex::default(),
+            stream: Arc::default(),
         };
 
         // replay a saved transcript before the reader thread starts, so the
@@ -1681,6 +1702,14 @@ impl Session {
             let mut scanner = OscScanner::new();
             feed(&mut parser, &mut scanner, &bytes, &ctx);
             blocks.lock().unwrap().mark_restored(&meta);
+            // the reader's parser starts afresh: nothing of the transcript
+            // is left for a phone's stream to parse after its repaint (one
+            // cut inside a synchronized update would hold its output)
+            let _term = ctx.term.lock();
+            ctx.stream
+                .parser(crate::stream::ParserState::of(&vte::ansi::Processor::<
+                    vte::ansi::StdSyncHandler,
+                >::new()));
         }
 
         let exit = ExitCell::default();
@@ -1729,7 +1758,6 @@ impl Session {
             backend,
             size,
             window_size: window_size_shared,
-            scrollback,
             shadow,
             feed_ctx: ctx,
             observer,
@@ -2029,20 +2057,26 @@ impl Session {
     /// monotone and `abs = scrolled + screen_row` remains valid.
     pub fn clear_screen_and_blocks(&self) {
         // a reattach must not bring the cleared output back
-        clear_all_of(
-            &self.term,
-            &self.scrolled,
-            self.scrollback,
-            &self.generation,
-            &self.blocks,
-            &self.graphics,
-            |_| {
-                if let Some(session) = self.service_id() {
-                    self.writer
-                        .request(crate::ipc::Request::ClearHistory { session });
-                }
-            },
-        );
+        // the reader's context holds this session's term, counters, blocks
+        // and images
+        clear_all_of(&self.feed_ctx, |_| {
+            if let Some(session) = self.service_id() {
+                self.writer
+                    .request(crate::ipc::Request::ClearHistory { session });
+            }
+        });
+    }
+
+    /// Follow this pane's output as a byte stream (protocol feature
+    /// `stream`): a repaint, then every byte its `Term` is fed and every
+    /// resize, in order.
+    pub fn stream_follow(&self) -> crate::stream::Follower<EventProxy> {
+        self.feed_ctx.stream.follow(self.term.clone())
+    }
+
+    /// The history rows this pane keeps at most (its `scrollback`).
+    pub fn scrollback(&self) -> usize {
+        self.feed_ctx.scrollback
     }
 
     /// Change the OSC 52 policy of the running shell.
@@ -2054,7 +2088,11 @@ impl Session {
     /// the shell's next output on.
     pub fn set_ambiguous_wide(&self, wide: bool) {
         self.ambiguous_wide.store(wide, Ordering::Relaxed);
-        self.term.lock().set_ambiguous_wide(wide);
+        let mut term = self.term.lock();
+        term.set_ambiguous_wide(wide);
+        // a phone's terminal measures as the next stream_start says,
+        // from a repaint on
+        self.feed_ctx.stream.invalidate();
     }
 
     pub fn resize(&mut self, size: GridSize, cell_size: (u16, u16)) {
@@ -2091,6 +2129,7 @@ impl Session {
             &self.graphics,
             &self.feed_ctx.marks,
         );
+        self.feed_ctx.stream.resize(size.cols, size.rows);
         match &mut self.backend {
             Backend::Local(pty) => pty.on_resize(ws),
             // not answered yet: the reader sends `window_size` then
@@ -2295,6 +2334,21 @@ pub const SHADOW_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 pub const SHADOW_BLOCKED: std::time::Duration = std::time::Duration::from_secs(60);
 /// A redraw is over once no byte came for this long.
 const SHADOW_SETTLED: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How much longer a synchronized update that timed out waits when its held
+/// bytes end inside an escape sequence ([`Reader::sync_timeout`]).
+const SYNC_SPLIT_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// When a synchronized update the program left open is ended: vte's
+/// timeout, later when the held bytes end inside an escape sequence.
+fn sync_flush_deadline(parser: &vte::ansi::Processor) -> Option<std::time::Instant> {
+    let deadline = parser.sync_timeout().sync_timeout()?;
+    Some(if parser.sync_ends_mid_sequence() {
+        deadline + SYNC_SPLIT_WAIT
+    } else {
+        deadline
+    })
+}
 /// No redraw in this long: the program ignores SIGWINCH. Also the longest a
 /// capture holds the program at the other size.
 const SHADOW_NO_ANSWER: std::time::Duration = std::time::Duration::from_secs(1);
@@ -2605,7 +2659,12 @@ impl Shadow {
                         drop(guard);
                         let mut parser = vte::ansi::Processor::new();
                         let mut scanner = OscScanner::new();
-                        feed(&mut parser, &mut scanner, &held, ctx);
+                        feed_aside(&mut parser, &mut scanner, &held, ctx);
+                        {
+                            // parsed apart from the reader's parser
+                            let _term = ctx.term.lock();
+                            ctx.stream.invalidate();
+                        }
                         dirty.store(true, Ordering::Release);
                         observer(id, SessionEvent::Wakeup);
                         return;
@@ -2884,6 +2943,8 @@ struct FeedCtx {
     /// Output positions and the history they had built, for an update
     /// restart ([`crate::kept`]; durable sessions only).
     marks: Mutex<crate::kept::Marks>,
+    /// What the Term was fed, for phones that follow it ([`crate::stream`]).
+    stream: Arc<crate::stream::StreamLog>,
 }
 
 /// `RIFT_PTY_TRACE=<file>` (debugging): every chunk a pane's shell sent, as
@@ -2920,6 +2981,29 @@ fn feed(
     scanner: &mut OscScanner,
     bytes: &[u8],
     ctx: &FeedCtx,
+) -> bool {
+    feed_with(parser, scanner, bytes, ctx, true)
+}
+
+/// [`feed`] by a parser that will not parse the pane's next bytes (a shadow
+/// capture's, handing back what it held): the stream log keeps the state of
+/// the reader's parser, which will. Its bytes are recorded; the caller
+/// invalidates the log, so no follower gets them past its repaint.
+fn feed_aside(
+    parser: &mut vte::ansi::Processor,
+    scanner: &mut OscScanner,
+    bytes: &[u8],
+    ctx: &FeedCtx,
+) -> bool {
+    feed_with(parser, scanner, bytes, ctx, false)
+}
+
+fn feed_with(
+    parser: &mut vte::ansi::Processor,
+    scanner: &mut OscScanner,
+    bytes: &[u8],
+    ctx: &FeedCtx,
+    tells_stream: bool,
 ) -> bool {
     use alacritty_terminal::term::TermMode;
     let segments = scanner.scan(bytes);
@@ -2959,10 +3043,12 @@ fn feed(
                 on_resize: Some(&resize),
             };
             parser.advance(&mut abs, &bytes[start..seg.end]);
+            ctx.stream.record(&bytes[start..seg.end]);
             // a shell marker anchors to the cursor: flush a pending
-            // synchronized update first
+            // synchronized update first (with the bytes a phone gets too)
             if seg.marker.is_some() && parser.sync_bytes_count() > 0 {
-                parser.stop_sync(&mut abs);
+                parser.advance(&mut abs, crate::stream::SYNC_END);
+                ctx.stream.record(crate::stream::SYNC_END);
             }
             abs.saw_clear_saved
         };
@@ -3033,12 +3119,14 @@ fn feed(
                         .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
                     {
                         vte::ansi::Handler::pop_keyboard_modes(&mut *term, u16::MAX);
+                        ctx.stream.record(POP_KEYBOARD_MODES);
                     }
                 }
                 if matches!(marker, Marker::Done { .. })
                     && ctx.blocks.lock().unwrap().any_running()
                     && end_partial_line(parser, &mut term, &mut scrolled_cur, ctx.scrollback)
                 {
+                    ctx.stream.record(b"\r\n");
                     ctx.blocks.lock().unwrap().mark_unterminated();
                 }
                 // the shell prompts again after its command finished, still on
@@ -3097,10 +3185,17 @@ fn feed(
         ctx.graphics.lock().unwrap().prune(oldest);
     }
     ctx.scrolled.store(scrolled_cur, Ordering::Release);
+    if tells_stream {
+        ctx.stream.parser(crate::stream::ParserState::of(parser));
+    }
     // under the term lock: a reader of the screen sees the new value with it
     ctx.generation.fetch_add(1, Ordering::AcqRel);
     marked
 }
+
+/// What `pop_keyboard_modes(u16::MAX)` is as bytes (kitty's `CSI < n u`),
+/// for the stream log.
+const POP_KEYBOARD_MODES: &[u8] = b"\x1b[<65535u";
 
 /// Output that ended without a newline leaves the cursor mid-row when the
 /// command finishes (133;D). Move to a fresh row locally (zsh PROMPT_SP
@@ -3142,6 +3237,7 @@ fn leave_stranded_alt(
     ctx: &FeedCtx,
 ) {
     vte::ansi::Handler::pop_keyboard_modes(&mut *term, u16::MAX);
+    ctx.stream.record(POP_KEYBOARD_MODES);
     let mut abs = AbsTerm {
         term,
         scrolled,
@@ -3149,11 +3245,10 @@ fn leave_stranded_alt(
         saw_clear_saved: false,
         on_resize: None,
     };
-    parser.advance(
-        &mut abs,
-        b"\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\
-          \x1b[?1015l\x1b[?1004l\x1b[?1l\x1b>\x1b[?25h",
-    );
+    let reset = b"\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\
+          \x1b[?1015l\x1b[?1004l\x1b[?1l\x1b>\x1b[?25h";
+    parser.advance(&mut abs, reset);
+    ctx.stream.record(reset);
     ctx.graphics.lock().unwrap().drop_alt();
     let mut progress = ctx.progress.lock().unwrap();
     if progress.is_some_and(|p| p.alt) {
@@ -3206,6 +3301,7 @@ fn place_image(
         on_resize: None,
     };
     parser.advance(&mut abs, seq.as_bytes());
+    ctx.stream.record(seq.as_bytes());
 }
 
 /// What the reader blocks on: a PTY or a service socket.
@@ -3543,6 +3639,7 @@ mod tests {
             reply: None,
             notify: None,
             marks: Mutex::default(),
+            stream: Arc::default(),
         }
     }
 
@@ -3585,6 +3682,124 @@ mod tests {
             &c,
         );
         assert!(flags(&c).contains(TermMode::REPORT_EVENT_TYPES));
+    }
+
+    #[test]
+    fn an_update_held_inside_a_sequence_waits_for_its_rest() {
+        let c = ctx(20, 5);
+        let mut p = vte::ansi::Processor::new();
+        let mut s = OscScanner::new();
+        assert_eq!(sync_flush_deadline(&p), None, "no update");
+        feed(&mut p, &mut s, b"\x1b[?2026hab", &c);
+        let whole = sync_flush_deadline(&p).unwrap();
+        let soon = std::time::Instant::now() + std::time::Duration::from_millis(150);
+        assert!(whole <= soon, "vte's timeout");
+        feed(&mut p, &mut s, b"\x1b[38;2;255;255;2", &c);
+        let split = sync_flush_deadline(&p).unwrap();
+        assert!(split >= whole + SYNC_SPLIT_WAIT, "waits for the rest");
+        feed(&mut p, &mut s, b"55m", &c);
+        assert_eq!(sync_flush_deadline(&p), Some(whole));
+    }
+
+    /// What `feed` gives the `Term` beyond the output (a partial line
+    /// ended at 133;D, kitty flags popped, a dead program's alternate
+    /// screen left, a synchronized update ended by a marker, a resize) is
+    /// in the stream log too: a phone that follows it, joining at any
+    /// chunk, ends with the pane's screen.
+    #[test]
+    fn a_stream_follower_sees_what_feed_does_itself() {
+        use crate::stream::{Event, Next, Replica, Start};
+        use alacritty_terminal::term::TermMode;
+        let script: &[&[u8]] = &[
+            b"\x1b]133;A\x07$ \x1b]133;B\x07",
+            b"printf partial\r\n\x1b]133;C\x07",
+            b"partial \xe4\xb8",
+            b"\xadline",
+            b"\x1b]133;D;0\x07",
+            b"\x1b]133;A\x07$ \x1b]133;B\x07tui\r\n\x1b]133;C\x07\x1b[>11u",
+            b"\x1b[?1049h\x1b[?1000h\x1b[2J\x1b[Hfull screen\x1b[5;3Hhere",
+            b"\x1b]133;D;137\x07",
+            b"\x1b]133;A\x07$ ",
+            b"\x1b[?2026hdrawn in an update",
+            b"\x1b]133;B\x07",
+            b"\r\nmore\r\n",
+        ];
+        for join in 0..=script.len() {
+            let c = ctx(20, 5);
+            let mut p = vte::ansi::Processor::new();
+            let mut s = OscScanner::new();
+            let mut follower = None;
+            let mut phone: Option<Replica> = None;
+            let mut pos = 0;
+            let drain = |b: &mut Replica, f: &mut crate::stream::Follower<_>, pos: &mut u64| loop {
+                match f.next(std::time::Duration::ZERO, 64_000) {
+                    Next::Events(events) => {
+                        for e in events {
+                            match e {
+                                Event::Bytes { seq, data } => {
+                                    assert_eq!(seq, *pos);
+                                    *pos += data.len() as u64;
+                                    b.feed(&data);
+                                }
+                                Event::Resize { cols, rows, .. } => {
+                                    b.resize(cols as usize, rows as usize)
+                                }
+                            }
+                        }
+                    }
+                    Next::Idle => break,
+                    other => panic!("join {join}: {other:?}"),
+                }
+            };
+            for (i, chunk) in script.iter().enumerate() {
+                if i == join {
+                    let mut f = c.stream.follow(c.term.clone());
+                    let Some(Start::Fresh {
+                        seq,
+                        cols,
+                        rows,
+                        repaint,
+                        ..
+                    }) = f.start(None)
+                    else {
+                        panic!("fresh start expected")
+                    };
+                    let mut b = Replica::new(cols as usize, rows as usize, 10_000);
+                    b.feed(&repaint);
+                    pos = seq;
+                    phone = Some(b);
+                    follower = Some(f);
+                }
+                if i == 7 {
+                    let mut term = c.term.lock();
+                    let size = GridSize { cols: 16, rows: 7 };
+                    resize_term(
+                        &mut term,
+                        size,
+                        &c.scrolled,
+                        &c.blocks,
+                        &c.graphics,
+                        &c.marks,
+                    );
+                    c.stream.resize(size.cols, size.rows);
+                }
+                feed(&mut p, &mut s, chunk, &c);
+                if let (Some(b), Some(f)) = (phone.as_mut(), follower.as_mut()) {
+                    drain(b, f, &mut pos);
+                }
+            }
+            let Some(mut b) = phone else {
+                continue;
+            };
+            drain(&mut b, follower.as_mut().unwrap(), &mut pos);
+            let term = c.term.lock();
+            assert!(
+                !term.mode().contains(TermMode::ALT_SCREEN),
+                "the dead program's screen was left"
+            );
+            let d = crate::stream::differences(&*term, b.term(), 10_000);
+            assert!(d.is_empty(), "joined at chunk {join}: {d:#?}");
+        }
     }
 
     /// A chunk with a shell marker (a widget's line, a prompt) reports it, so
@@ -4779,6 +4994,105 @@ mod tests {
         assert!(notices[0].contains("missing"));
     }
 
+    /// A restored transcript is parsed apart, and the reader's parser
+    /// starts afresh: a phone's stream started before the shell printed
+    /// anything gets no unparsed transcript tail after its repaint (one cut
+    /// inside a synchronized update would hold everything after it).
+    #[test]
+    fn a_restored_transcript_leaves_nothing_unparsed_for_a_stream() {
+        let session = Session::spawn(SpawnOptions {
+            id: 910_000 + u64::from(std::process::id()) % 1000,
+            size: GridSize { cols: 40, rows: 10 },
+            cell_size: (8, 16),
+            shell: Some("/bin/sh".into()),
+            args: vec!["-c".into(), "exec sleep 5".into()],
+            working_directory: None,
+            env: Default::default(),
+            scrollback: 1000,
+            observer: Arc::new(|_, _| {}),
+            replay: Some((b"restored\r\n\x1b[?2026hhalf a frame".to_vec(), Vec::new())),
+            service: None,
+            kept: None,
+            clipboard: ClipboardAccess::Off,
+            ambiguous_wide: false,
+        })
+        .unwrap();
+        let mut f = session.stream_follow();
+        let Some(crate::stream::Start::Fresh { repaint, .. }) = f.start(None) else {
+            panic!("a fresh start")
+        };
+        assert!(
+            !repaint.ends_with(crate::stream::SYNC_BEGIN),
+            "{:?}",
+            String::from_utf8_lossy(&repaint)
+        );
+    }
+
+    /// A truncated resume replaces the parser: a phone's stream starting
+    /// right after is cut where the new parser is (in the ground state),
+    /// not inside the sequence the old one was in.
+    #[test]
+    fn truncated_resume_tells_the_stream_log_the_new_parser() {
+        use crate::ipc::{Event as Ev, send_json, send_output};
+        use std::os::unix::net::UnixStream;
+        let c = ctx(20, 5);
+        let log = c.stream.clone();
+        let (first, mut first_peer) = UnixStream::pair().unwrap();
+        let (second, mut second_peer) = UnixStream::pair().unwrap();
+        // the drop leaves the parser inside a synchronized update and a sequence
+        send_output(&mut first_peer, 9, 0, 1, b"\x1b[?2026hab\x1b[3").unwrap();
+        drop(first_peer);
+        send_json(&mut second_peer, &Ev::ReplayDone { session: 9 }).unwrap();
+        send_json(
+            &mut second_peer,
+            &Ev::Exited {
+                session: 9,
+                code: None,
+            },
+        )
+        .unwrap();
+        let (conn, _conn_peer) = UnixStream::pair().unwrap();
+        let (done_tx, done) = std::sync::mpsc::channel();
+        let done_tx = Mutex::new(done_tx);
+        let reader = Reader {
+            id: 1,
+            exit: Default::default(),
+            ctx: Arc::new(c),
+            shadow: test_shadow(),
+            dirty: Arc::new(AtomicBool::new(false)),
+            saw_output: Arc::new(AtomicBool::new(false)),
+            observer: Arc::new(move |_, ev| {
+                if matches!(ev, SessionEvent::Exit) {
+                    let _ = done_tx.lock().unwrap().send(());
+                }
+            }),
+        };
+        let mut second = Some(second);
+        let source = fake_service(
+            Box::new(move || {
+                Ok(Opened {
+                    stream: first,
+                    session: 9,
+                    from: 0,
+                    known_cwd: None,
+                    resume: Box::new(move |_| {
+                        let s = second.take().ok_or(std::io::ErrorKind::NotFound)?;
+                        Ok((s, true))
+                    }),
+                })
+            }),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(ServiceConn::new(conn))),
+        );
+        let handle = std::thread::spawn(move || reader.run(source));
+        done.recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        handle.join().unwrap();
+        let state = log.parser_state();
+        assert!(state.ground, "{state:?}");
+        assert_eq!(state.sync_pending, 0, "{state:?}");
+    }
+
     /// Output replayed after a resume was never parsed by this pane: a query
     /// in it is answered and a notification in it fires (only the first
     /// attach's replay was seen, and answered, by an earlier window).
@@ -5415,7 +5729,6 @@ mod tests {
             backend: Backend::Local(pty),
             size: GridSize { cols: 80, rows: 24 },
             window_size: c.window_size.clone(),
-            scrollback: 100,
             shadow: test_shadow(),
             feed_ctx: Arc::new(ctx(80, 24)),
             observer: Arc::new(|_, _| {}),
@@ -5734,6 +6047,36 @@ mod tests {
                 let t = real_text(&s);
                 t.contains("LINE1") && t.contains("LINE2") && t.contains("LINE3")
             });
+            s.terminate();
+        }
+
+        /// Held output handed back without an answer is parsed apart from the
+        /// reader's parser: the stream log keeps the reader's state (the
+        /// parser of the pane's next bytes), never the hand-back's, which
+        /// here ends inside a sequence.
+        #[test]
+        fn shadow_hand_back_leaves_the_stream_the_readers_parser() {
+            let go = test_dir("aside").join("go");
+            let (s, _dir) = spawn(
+                "aside",
+                &format!(
+                    "trap '' WINCH; printf '\\033[?1049hSIZE 43 136'; \
+                     while [ ! -e {go} ]; do sleep 0.01; done; \
+                     printf '\\r\\nLINE1\\033[3'; sleep 60",
+                    go = go.display()
+                ),
+            );
+            until("up", 10, || real_text(&s).contains("SIZE 43 136"));
+            std::thread::sleep(Duration::from_millis(300));
+            let before = s.feed_ctx.stream.parser_state();
+            assert!(before.ground, "{before:?}");
+            assert!(s.shadow_capture(PHONE));
+            std::fs::write(&go, "").unwrap();
+            stats_after(&s, "gave up", |st| st.no_answer == 1);
+            until("held line on the term", 3, || {
+                real_text(&s).contains("LINE1")
+            });
+            assert_eq!(s.feed_ctx.stream.parser_state(), before);
             s.terminate();
         }
 

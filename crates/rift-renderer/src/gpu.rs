@@ -71,7 +71,34 @@ impl Gpu {
         let surface = instance
             .create_surface(target)
             .map_err(|e| format!("cannot create a GPU surface: {e}"))?;
+        Gpu::on_surface(instance, surface, width, height)
+    }
 
+    /// A surface on a layer or window the caller holds by pointer: the
+    /// phone's `CAMetalLayer` (iOS) or `ANativeWindow` (Android).
+    ///
+    /// # Safety
+    /// `target` must stay valid until this `Gpu` is dropped.
+    pub unsafe fn try_new_unsafe(
+        target: wgpu::SurfaceTargetUnsafe,
+        width: u32,
+        height: u32,
+    ) -> Result<Gpu, String> {
+        let desc = wgpu::InstanceDescriptor::new_without_display_handle().with_env();
+        let instance = wgpu::Instance::new(desc);
+        // SAFETY: the caller keeps the target alive for the Gpu's lifetime
+        let surface = unsafe { instance.create_surface_unsafe(target) }
+            .map_err(|e| format!("cannot create a GPU surface: {e}"))?;
+        Gpu::on_surface(instance, surface, width, height)
+    }
+
+    /// Adapter and device for `surface`.
+    fn on_surface(
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'static>,
+        width: u32,
+        height: u32,
+    ) -> Result<Gpu, String> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::LowPower,
             compatible_surface: Some(&surface),
@@ -84,6 +111,9 @@ impl Gpu {
 
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rift device"),
+            // the defaults, lowered where the adapter offers less (the iOS
+            // simulator has 15 inter-stage variables, the defaults ask 16)
+            required_limits: wgpu::Limits::default().or_worse_values_from(&adapter.limits()),
             ..Default::default()
         }))
         .map_err(|e| format!("cannot open the GPU device: {e}"))?;
@@ -149,7 +179,7 @@ impl Gpu {
             .find(|m| caps.alpha_modes.contains(m))
             .unwrap_or(wgpu::CompositeAlphaMode::Auto);
         let premultiplied =
-            cfg!(target_os = "macos") || alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
+            cfg!(target_vendor = "apple") || alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
         let max_dim = device.limits().max_texture_dimension_2d;
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -178,7 +208,7 @@ impl Gpu {
     /// Theme color -> clear color for the window surface. A translucent
     /// ground must be premultiplied when the compositor reads the surface as
     /// premultiplied alpha, else it renders brighter than `window_opacity`.
-    pub fn clear_color(&self, c: rift_core::Color) -> wgpu::Color {
+    pub fn clear_color(&self, c: rift_color::Color) -> wgpu::Color {
         let mut w = crate::color::to_wgpu(c);
         if self.premultiplied {
             w.r *= w.a;

@@ -45,7 +45,7 @@ blocks, ⌘P = palette).
 ## Commands
 
 ```sh
-scripts/gates.sh               # quality gates: fmt clippy test doc shell docs mobile site
+scripts/gates.sh               # quality gates: fmt clippy test doc shell docs mobile mobile-core site
 scripts/gates.sh ui            # scripted UI regressions (scripts/ui-smoke.py), 2 shards in parallel
 scripts/gates.sh ui --only NAME  # one section's group (python3 scripts/ui-smoke.py BIN --list)
 scripts/gates.sh ssh           # palette/profile/install/completion against a disposable Docker SSH server
@@ -140,12 +140,16 @@ the shell gate and the scripted UI regressions (under Xvfb) in
 
 ## Architecture
 
-Five crates; dependencies flow strictly downward. The Expo companion app
-lives outside the workspace in `mobile/` (pnpm; the `mobile` gate), and the
-website in `site/` (Astro, pnpm; the `site` gate). The site's docs pages are
+Seven crates; dependencies flow strictly downward. The Expo companion app
+lives outside the workspace in `mobile/` (pnpm; the `mobile` gate); its
+native rewrite, which draws with the Rust core in `rift-mobile`, is in
+`mobile-next/`. The website is in `site/` (Astro, pnpm; the `site` gate). The site's docs pages are
 built from `docs/`, `README.md` and the keymap at build time
 (`site/scripts/sync-docs.mjs`), so a docs change is a site change.
 
+- **rift-color** — the `Color` type alone (hex parse, serde), shared by
+  rift-core and rift-renderer so the renderer builds for phones without
+  rift-core's desktop dependencies.
 - **rift-core** — no graphics deps, unit-tested: theme tokens and TOML/Warp
   themes (`theme/`), config + hot-reload watcher, keymap (`[keybindings]`
   overrides win and unbind the default), OSC/APC byte scanner (`osc.rs`),
@@ -194,6 +198,13 @@ built from `docs/`, `README.md` and the keymap at build time
   `Source` trait, its relay client (`uplink.rs`) and the relay itself
   (`relay.rs`, also the standalone `rift-relay` binary). Spec:
   `docs/remote-protocol.md`; a protocol change edits the fixtures first.
+- **rift-mobile** — the phone's terminal core, built as a static library for
+  iOS (`build-ios.sh`: an xcframework) and a shared library for Android
+  (`build-android.sh`, cargo-ndk): an alacritty `Term` fed the pane's bytes
+  (`term.rs`), drawn with rift-renderer (`render.rs`, `view.rs`) into a
+  CAMetalLayer or an Android Surface. Its C ABI is `ffi.rs` (header in
+  `include/`), its JNI entry points `android.rs`. The native views that host
+  it are the `rift-term` module in `mobile-next/modules/`.
 
 ### Load-bearing invariants
 

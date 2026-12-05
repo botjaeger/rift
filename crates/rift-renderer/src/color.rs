@@ -1,4 +1,4 @@
-use rift_core::Color;
+use rift_color::Color;
 
 /// Theme color → wgpu clear color.
 ///

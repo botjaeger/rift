@@ -51,12 +51,15 @@ describe("server fixtures", () => {
       "screen",
       "screen_end",
       "snapshot",
+      "stream_end",
+      "stream_resize",
+      "stream_start",
       "theme",
       "topology",
       "update",
       "welcome",
     ]);
-    expect(server).toHaveLength(39);
+    expect(server).toHaveLength(44);
   });
 
   it.each(server.map((f) => [f.name, f.json] as const))("decodes %s", (_name, json) => {
@@ -97,13 +100,15 @@ describe("client fixtures", () => {
       "screen",
       "scroll",
       "start",
+      "stream",
       "subscribe",
+      "tall",
       "text",
       "unsubscribe",
       "upload",
       "visible",
     ]);
-    expect(client).toHaveLength(44);
+    expect(client).toHaveLength(49);
   });
 
   it.each(client.map((f) => [f.name, f.json] as const))("%s is a ClientMsg", (_name, json) => {
@@ -410,6 +415,26 @@ describe("decodeServer Phase 3", () => {
     ]) {
       expect(decodeServer({ ...p, ...bad }), JSON.stringify(bad).slice(0, 40)).toBeNull();
     }
+  });
+
+  it("a stream start says how ambiguous characters measure", () => {
+    const wide = server.find((f) => f.name === "stream-start-resume.json")!.json as Record<string, unknown>;
+    expect(decodeServer(wide)).toMatchObject({ resume: true, ambiguous_wide: true });
+    const narrow = server.find((f) => f.name === "stream-start.json")!.json as Record<string, unknown>;
+    expect(decodeServer(narrow)).toMatchObject({ resume: false, ambiguous_wide: false });
+    const { ambiguous_wide: _, ...without } = narrow;
+    // a desktop from before the field: narrow
+    expect(decodeServer(without)).toMatchObject({ ambiguous_wide: false });
+    expect(decodeServer({ ...narrow, ambiguous_wide: 1 })).toBeNull();
+  });
+
+  it("a stream start says how much history the desktop's pane keeps", () => {
+    const fresh = server.find((f) => f.name === "stream-start.json")!.json as Record<string, unknown>;
+    expect(decodeServer(fresh)).toMatchObject({ scrollback: 10000 });
+    const { scrollback: _, ...without } = fresh;
+    // a desktop from before the field
+    expect(decodeServer(without)).not.toBeNull();
+    for (const bad of [-1, 1.5, "10000"]) expect(decodeServer({ ...fresh, scrollback: bad })).toBeNull();
   });
 
   it("page requests stay inside their bounds", () => {

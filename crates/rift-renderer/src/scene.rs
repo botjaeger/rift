@@ -1,7 +1,7 @@
 use crate::color::to_vec4;
 use crate::quad::Quad;
 use glyphon::{Buffer, TextBounds};
-use rift_core::Color;
+use rift_color::Color;
 use std::sync::Arc;
 
 /// One positioned text run (shaped buffer shared with the engine's cache).

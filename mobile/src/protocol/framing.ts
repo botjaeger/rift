@@ -1,10 +1,14 @@
 // Message framing inside the Noise channel (docs/remote-protocol.md, Transport): each protocol
 // message is UTF-8 JSON split into chunks; every Noise plaintext is one flag byte (0x00 last
-// chunk, 0x01 more follow) and at most 65 000 bytes of the JSON text.
+// chunk, 0x01 more follow) and at most 65 000 bytes of the JSON text. Flag 0x02 is a byte-stream
+// frame (feature `stream`), sent only to a connection that asked for one: this app never does,
+// so it skips them.
 
 export const CHUNK_MAX = 65_000;
 export const FLAG_LAST = 0x00;
 export const FLAG_MORE = 0x01;
+/** A whole byte-stream frame (feature `stream`): not a JSON chunk. */
+export const FLAG_STREAM = 0x02;
 /** Gateway messages are at most 1 MiB of JSON. */
 export const MAX_GATEWAY_MESSAGE_BYTES = 1024 * 1024;
 
@@ -41,6 +45,8 @@ export class Reassembler {
   push(plaintext: Uint8Array): Uint8Array | null {
     if (plaintext.length === 0) throw new FramingError("empty chunk");
     const flag = plaintext[0];
+    // a stream frame stands alone and carries no JSON: skipped, any message being joined goes on
+    if (flag === FLAG_STREAM) return null;
     if (flag !== FLAG_LAST && flag !== FLAG_MORE) throw new FramingError(`bad chunk flag ${flag}`);
     const body = plaintext.subarray(1);
     if (body.length > CHUNK_MAX) throw new FramingError("chunk too large");

@@ -152,6 +152,7 @@ export type Feature =
   | "screen"
   | "text"
   | "fit"
+  | "tall"
   | "output"
   | "push_failures"
   | "push_ntfy"
@@ -178,7 +179,9 @@ export type Feature =
   // `dirs` with a `path`: the Change folder sheet browses before one cd
   | "dirs_path"
   // a second connection carries the browser's requests to the computer's local ports (src/tunnel)
-  | "tunnel";
+  | "tunnel"
+  // a pane's output as a byte stream for a terminal on the phone (docs/remote-protocol.md, Byte stream)
+  | "stream";
 
 /** `complete` bounds: line bytes, entries per list, bytes per entry. */
 export const MAX_COMPLETE_LINE = 1024;
@@ -384,6 +387,16 @@ export interface MouseMsg {
   row: number;
 }
 /**
+ * Follows `pane`'s output as a byte stream (feature `stream`; view devices too): `after` is the last
+ * stream `seq` the phone applied (the end offset of the bytes it holds), to resume. A new `stream`
+ * replaces the old one; `pane` null stops.
+ */
+export interface StreamMsg {
+  t: "stream";
+  pane: number | null;
+  after?: number | null;
+}
+/**
  * Sizes the pane's program to the phone's view (feature `fit`, operate only): `cols` x `rows`
  * (the desktop clamps to 20..300 x 5..120), or both null to release. The desktop drops a fit that
  * is not sent again within 30 s.
@@ -394,6 +407,17 @@ export interface FitMsg {
   pane: number;
   cols: number | null;
   rows: number | null;
+}
+/**
+ * Holds the pane's full-screen program 1000 rows tall (feature `tall`, operate only), its columns
+ * kept, so a phone following its byte stream scrolls the document locally; `on` false gives its
+ * size back. A lease the desktop drops 8 s after the last `on`; `busy` while its window is in use.
+ */
+export interface TallMsg {
+  t: "tall";
+  id: string;
+  pane: number;
+  on: boolean;
 }
 /**
  * Scrolls the pane as the desktop's wheel over it would (feature `scroll`): `lines` up (negative:
@@ -531,7 +555,9 @@ export type ClientMsg =
   | TextMsg
   | PasteMsg
   | MouseMsg
+  | StreamMsg
   | FitMsg
+  | TallMsg
   | ScrollMsg
   | UploadMsg
   | ScreenModeMsg
@@ -583,6 +609,8 @@ export interface Theme {
   selection: string;
   /** The 16 ANSI colours. */
   ansi: string[];
+  /** The terminal cursor's colour; absent from a desktop before it was sent (the cursor is `accent` then). */
+  cursor?: string;
 }
 /** The desktop's theme changed (feature `theme`). */
 export interface ThemeMsg {
@@ -647,6 +675,39 @@ export interface ClosingMsg {
   t: "closing";
   reason: "quit" | "update";
   back_in_s?: number;
+}
+/**
+ * A byte stream of `pane` starts (feature `stream`). `resume` false: reset the terminal to
+ * `cols` x `rows`; the repaint follows as binary frames of kind 0, then live bytes from `seq`.
+ * `resume` true: keep the terminal; live bytes go on at `seq`. `ambiguous_wide`: the desktop
+ * measures East Asian Ambiguous characters two cells wide; the terminal must measure as it says.
+ * A change of the setting ends the live bytes: a fresh `stream_start` follows. A desktop from
+ * before the field sends none: decoded as false. `scrollback`: the history rows the desktop's
+ * pane keeps at most (the native terminal keeps as many); absent from an older desktop.
+ */
+export interface StreamStartMsg {
+  t: "stream_start";
+  pane: number;
+  seq: number;
+  cols: number;
+  rows: number;
+  resume: boolean;
+  ambiguous_wide: boolean;
+  scrollback?: number;
+}
+/** The pane was resized after the stream's bytes up to `seq` (in order between binary frames). */
+export interface StreamResizeMsg {
+  t: "stream_resize";
+  pane: number;
+  seq: number;
+  cols: number;
+  rows: number;
+}
+/** The stream of `pane` ended: the pane closed, the phone stopped it, or it is not allowed. */
+export interface StreamEndMsg {
+  t: "stream_end";
+  pane: number;
+  reason: "gone" | "stopped" | "denied";
 }
 export interface ErrorMsg {
   t: "error";
@@ -864,6 +925,9 @@ export type ServerMsg =
   | ScreenMsg
   | ScreenEndMsg
   | OutputMsg
+  | StreamStartMsg
+  | StreamResizeMsg
+  | StreamEndMsg
   | PageMsg;
 
 type Obj = Record<string, unknown>;
@@ -917,7 +981,8 @@ export function isTheme(v: unknown): v is Theme {
     THEME_TOKENS.every((k) => isWireColor(v[k])) &&
     Array.isArray(v.ansi) &&
     v.ansi.length === 16 &&
-    v.ansi.every(isWireColor)
+    v.ansi.every(isWireColor) &&
+    (v.cursor === undefined || isWireColor(v.cursor))
   );
 }
 
@@ -1191,6 +1256,22 @@ export function decodeServer(json: unknown): ServerMsg | null {
       return isScreen(m) ? (m as unknown as ScreenMsg) : null;
     case "screen_end":
       return isUint(m.pane) ? (m as unknown as ScreenEndMsg) : null;
+    case "stream_start":
+      return isUint(m.pane) &&
+        isUint(m.seq) &&
+        isUint(m.cols) &&
+        isUint(m.rows) &&
+        isBool(m.resume) &&
+        (m.ambiguous_wide === undefined || isBool(m.ambiguous_wide)) &&
+        (m.scrollback === undefined || isUint(m.scrollback))
+        ? ({ ...m, ambiguous_wide: m.ambiguous_wide === true } as unknown as StreamStartMsg)
+        : null;
+    case "stream_resize":
+      return isUint(m.pane) && isUint(m.seq) && isUint(m.cols) && isUint(m.rows) ? (m as unknown as StreamResizeMsg) : null;
+    case "stream_end":
+      return isUint(m.pane) && (m.reason === "gone" || m.reason === "stopped" || m.reason === "denied")
+        ? (m as unknown as StreamEndMsg)
+        : null;
     case "output":
       return isStr(m.id) && isUint(m.pane) && isUint(m.block) && isUint(m.from) && isStr(m.text) && isUint(m.total)
         ? (m as unknown as OutputMsg)
@@ -1387,6 +1468,10 @@ export function isClientMsg(v: unknown): v is ClientMsg {
       return isId(v.id) && isUint(v.pane) && isStr(v.text) && pasteProblem(v.text) === null;
     case "mouse":
       return isId(v.id) && isUint(v.pane) && isUint(v.col) && isUint(v.row);
+    case "stream":
+      return (v.pane === null || isUint(v.pane)) && (v.after === undefined || v.after === null || isUint(v.after));
+    case "tall":
+      return isId(v.id) && isUint(v.pane) && typeof v.on === "boolean";
     case "fit":
       return (
         isId(v.id) &&

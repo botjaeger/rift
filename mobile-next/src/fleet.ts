@@ -1,0 +1,2105 @@
+// Every paired desktop and its live connection: the protocol clients feed one app state, which
+// the batched store publishes to React at most once per 100 ms. Free of React Native imports;
+// the platform pieces (storage, randomness, notifications) come in as dependencies
+// (src/runtime.ts in the app, fakes in the tests).
+
+import { alertAnswers, answerPlan, questionKey, sameQuestion, type Pick as AnswerPick } from "./answer";
+import { askText, doneText } from "./notifyText";
+import { programName } from "./now";
+import { fromBase64Url, toBase64Url } from "./noise/bytes";
+import type { KeyPair, RandomBytes } from "./noise/noise";
+import { emptyEarlier, fetchRange, mergeRange, nextRequest, type EarlierOutput } from "./earlier";
+import {
+  ASK_CATEGORY,
+  ASK_OPEN_CATEGORY,
+  newNtfyTopic,
+  normalizeNtfyServer,
+  ntfyUrl,
+  pushCovers,
+  pushRegistration,
+  shouldNotify,
+  type PushRegistration,
+} from "./notify";
+import type { PairLink } from "./pairing";
+import { BatchedStore, FRAME_MS } from "./protocol/batch";
+import { MAX_OUTPUT_LINES, MAX_TEXT_BYTES, MAX_UPLOAD_BYTES, textProblem } from "./protocol/types";
+import { UPLOAD_TIMEOUT_MS, uploadChunks, uploadRefusal } from "./upload";
+import { RiftClient, type ConnState, type CoreFactory, type Failure, type SocketFactory, type TunnelTarget } from "./protocol/client";
+import type { SpeedSnapshot } from "./protocol/speed";
+import { canLoadOlder, reducePane, type PaneState } from "./protocol/store";
+import { findPane, tabTitle } from "./topology";
+import {
+  isPushToken,
+  type AckMsg,
+  type ChipAnswerMsg,
+  type ChipDetailKind,
+  type ChipMsg,
+  type CompleteMsg,
+  type DiffMsg,
+  type DoneMsg,
+  type Feature,
+  type GatewayHello,
+  type CloseKind,
+  type MoveKind,
+  type OpenKind,
+  type Theme,
+  type Waiting,
+  type WelcomeMsg,
+  type Window,
+} from "./protocol/types";
+import {
+  DEFAULT_SETTINGS,
+  HostsStore,
+  MAX_DEVICE_NAME,
+  loadHostTheme,
+  loadLastTheme,
+  loadLastView,
+  loadOrCreateIdentity,
+  loadPaneTitles,
+  loadSettings,
+  saveHostTheme,
+  saveLastTheme,
+  saveLastView,
+  savePaneTitles,
+  saveSettings,
+  replacedPairing,
+  type HostRecord,
+  type KeyValueStore,
+  type LastView,
+  type PaneTitles,
+  type Settings,
+} from "./stores";
+
+export const MAX_ACTIVITY = 100;
+
+/** Whether two themes are the same (name and every token). */
+export function sameTheme(a: Theme, b: Theme): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+/** An `ack` that has not arrived by then is reported as unanswered. */
+export const ACK_TIMEOUT_MS = 10_000;
+/**
+ * A `stream` refused past the gateway's rate (four a second, `error` `rate`: quick pane switches)
+ * is asked again this long after: the second is over by then.
+ */
+export const STREAM_RETRY_MS = 1_100;
+/** "Notify me" requests waiting for their `done`. */
+const MAX_ASKED = 50;
+/**
+ * A "Notify me" whose `done` has not come by then is dropped: `done` is not replayed, so one
+ * that finished while this device was disconnected never arrives. 24 h covers long builds.
+ */
+export const ASKED_TTL_MS = 24 * 60 * 60_000;
+
+interface Asked {
+  host: string;
+  pane: number;
+  command: string;
+  /** The process of the pane's window when asked (null: no topology yet). */
+  pid: number | null;
+  /** Epoch milliseconds. */
+  at: number;
+  /** The `notify` reached the computer (a push host): it alerts by itself. */
+  sent: boolean;
+  /** A topology showed the pane running a command since it was asked. */
+  seen?: boolean;
+}
+
+export interface Notifier {
+  /** Asks the OS for permission (once); true when granted. */
+  requestPermission(): Promise<boolean>;
+  /** `category`: the alert's buttons (notify.ts `ASK_CATEGORY`); `data.ask`: the question it is about (answer.ts `questionKey`). */
+  notify(n: {
+    title: string;
+    subtitle?: string;
+    body: string;
+    data: { host: string; pane: number; ask?: string };
+    category?: string;
+  }): Promise<void>;
+  /** Removes the delivered "Needs you" alerts about `ask` (its `data.ask`) in `host`'s `pane`: the question went. */
+  dismissAsk?(host: string, pane: number, ask: string): Promise<void>;
+}
+
+export interface FleetDeps {
+  kv: KeyValueStore;
+  randomBytes: RandomBytes;
+  platform: string;
+  /** The system device name, used until the user sets one. */
+  systemDeviceName: string;
+  notifier: Notifier;
+  /** Puts what a program on the computer copied on the phone's clipboard. */
+  clipboard?: (text: string) => Promise<unknown>;
+  /** The connections to the computers: the Rust core's (runtime.ts), a fake in the tests. */
+  core: CoreFactory;
+  /** The tunnel's own connections (src/tunnel): its WebSocket (tests inject a fake). */
+  socket?: SocketFactory;
+  now?: () => number;
+}
+
+export interface HostView {
+  record: HostRecord;
+  conn: ConnState;
+  gateway: GatewayHello | null;
+  welcome: WelcomeMsg | null;
+  windows: Window[];
+  /** A topology came on this connection: `windows` is the computer's, even when empty (else not yet known). */
+  topology: boolean;
+  /** Last gateway error other than auth (busy, no_pane, …). */
+  notice: string | null;
+  /** When a program on the computer last copied to this phone (`clipboard`). */
+  copiedAt?: number;
+  /** Epoch milliseconds the connection was last open, this app run (null: not yet). */
+  lastSeen: number | null;
+  /** The theme the computer last sent (this run, or stored from an earlier one); absent: none yet. */
+  theme?: Theme;
+}
+
+/** A "Notify me" waiting for its command (the bell on a running block). */
+export interface AskedView {
+  host: string;
+  pane: number;
+  command: string;
+  /** Epoch milliseconds it was asked (about when the command started, when run from here). */
+  at: number;
+}
+
+export interface PaneView {
+  host: string;
+  paneId: number;
+  /** Blocks once the snapshot arrives. */
+  state: PaneState | null;
+  loadingOlder: boolean;
+  /**
+   * What the pane's terminal shows (its byte stream, feature `stream`), as the terminal view
+   * last reported it; null until it has.
+   */
+  screen: PaneScreen | null;
+  /** The pane's byte stream ended (`gone`: the pane closed; `denied`: the computer does not stream). */
+  streamEnd: "gone" | "denied" | null;
+  /** Earlier output lines loaded per block id (`output` feature); dropped with the block. */
+  earlier: Record<number, EarlierOutput>;
+}
+
+/** What the followed pane's terminal shows (the terminal view's `onScreen`). */
+export interface PaneScreen {
+  /** A full-screen program (vim, less, an agent's TUI), at its own size or held tall. */
+  alt: boolean;
+  /** One at its own size: drags are its wheel, taps its clicks. */
+  wheel: boolean;
+  /** The screen's text (not its history): its last rows with text, one a line. */
+  text: string;
+}
+
+export interface ActivityItem {
+  /** Unique within the session. */
+  id: string;
+  host: string;
+  hostName: string;
+  pane: number;
+  block: number;
+  /** The pane's tab title when it finished (null: not in the topology). */
+  tab: string | null;
+  command: string;
+  exit: number | null;
+  durationMs: number;
+  /** Epoch milliseconds. */
+  at: number;
+}
+
+export interface AppState {
+  ready: boolean;
+  /** The device key or the hosts could not be read. */
+  loadError: string | null;
+  settings: Settings;
+  /** settings.deviceName or the system name. */
+  deviceName: string;
+  hosts: HostView[];
+  pane: PaneView | null;
+  /** Newest first, at most MAX_ACTIVITY. */
+  activity: ActivityItem[];
+  /** Unsent command text per `host:pane`. */
+  drafts: Record<string, string>;
+  /** Alerts while the app is closed (push): on, or why not. */
+  push: PushStatus;
+  /** "Notify me" requests waiting for their command to finish. */
+  asked: readonly AskedView[];
+  /** "Wrap long lines" switched for one pane from its header, per `host:pane` (else the setting). */
+  wrap: Record<string, boolean>;
+  /** The host (and pane) open when the app last showed one (stored; a cold start reopens it). */
+  lastView: LastView | null;
+  /** The tab title last seen for each pane (`host:pane`), shown in a pane's header before the topology arrives. */
+  paneTitles: PaneTitles;
+  /** The last settings change could not be saved (it was put back); shown in Settings until one saves. */
+  settingsError: string | null;
+  /** The computer's theme the app last showed (stored): what a computer that sends none keeps. */
+  lastTheme: Theme | null;
+}
+
+/** Whether the computers must hear of a settings change (what they alert about, and where). */
+function pushChanged(a: Settings, b: Settings): boolean {
+  return (
+    a.notifyPolicy !== b.notifyPolicy ||
+    a.notifyAfterMs !== b.notifyAfterMs ||
+    a.showCommandInNotification !== b.showCommandInNotification ||
+    a.ntfyServer !== b.ntfyServer ||
+    a.ntfyEnabled !== b.ntfyEnabled ||
+    a.ntfyTopic !== b.ntfyTopic
+  );
+}
+
+/** Whether a "Notify me" waits for `command` in the pane (the bell is on). */
+export function isAsked(s: Pick<AppState, "asked">, host: string, pane: number, command: string): boolean {
+  return s.asked.some((a) => a.host === host && a.pane === pane && a.command === command);
+}
+
+/** Whether block output in the pane wraps: the pane's own switch, else Settings › Wrap long lines. */
+export function wrapsLines(s: Pick<AppState, "wrap" | "settings">, host: string, pane: number): boolean {
+  return s.wrap[draftKey(host, pane)] ?? s.settings.wrapLines;
+}
+
+/**
+ * Push alerts: `on` (a token, sent to every computer), `off` (notifications not allowed, or
+ * nothing to alert about), or `unavailable` with the reason (this build has no push set up, or
+ * the OS gave no token). Without push, notifications come only while the app runs.
+ */
+export type PushStatus = { state: "on" } | { state: "off" } | { state: "unavailable"; reason: string };
+
+/** `pane`: the new pane of an `open`. */
+export type ActionResult = { ok: true; pane?: number } | { ok: false; code: string; message: string };
+
+/** `storage`: paired, but this device could not save the host (keychain / keystore refused). */
+export type PairFailure = Failure | "invalid" | "storage";
+
+export type PairResult = { ok: true; host: HostRecord } | { ok: false; failure: PairFailure; message: string };
+
+export const draftKey = (host: string, pane: number) => `${host}:${pane}`;
+
+/** One question of one pane (the same wording asked again about other lines is another). */
+const askKey = (pane: number, w: Waiting) => `${pane}\n${questionKey(w)}`;
+
+const initialConn: ConnState = {
+  status: "idle",
+  attempt: 0,
+  retryInMs: null,
+  error: null,
+  failure: null,
+  address: null,
+  path: null,
+  paths: [],
+  since: null,
+  retryAt: null,
+  closing: null,
+};
+
+/** Short, human error text for an `ack` or `error` code. */
+/** describeCode for a request that fetches something to show: too_large is the answer, not a command. */
+function describeShowCode(code: string, hostName: string, fallback: string): string {
+  return code === "too_large" ? "Too large to show on the phone." : describeCode(code, hostName, fallback);
+}
+
+/** Said after a request that was on its way when the connection dropped or the wait ran out. */
+const CHECK_BEFORE_RESENDING = "It may have gone through: check the pane before sending it again.";
+
+export function describeCode(code: string, hostName: string, fallback: string): string {
+  switch (code) {
+    case "busy":
+      // "busy" also carries a refusal with its own reason (a program taking one line at a time, a tap
+      // on a capture): only "pane N is running a command", or none, is this sentence
+      if (fallback === "" || /^pane \d+ is running/.test(fallback))
+        return "This pane is running a command. Commands only run at a prompt; the command line sends text to the program.";
+      return `${fallback.replace(/^pane \d+/, "This pane").replace(/^./, (c) => c.toUpperCase())}.`;
+    case "forbidden":
+      // the gateway's words when the desktop turned remote access off (server.rs)
+      return fallback === "remote access is off on the desktop"
+        ? `Remote access is off on ${hostName}.`
+        : "This device may only view this computer.";
+    case "rate":
+      return "Too many at once. Wait a moment and try again.";
+    case "no_pane":
+      return "This pane has closed.";
+    case "too_large":
+      return "The command is too long.";
+    case "timeout":
+      return `No answer from ${hostName}.`;
+    case "disconnected":
+      return `Not connected to ${hostName}.`;
+    default:
+      return fallback || `${hostName} refused it (${code}).`;
+  }
+}
+
+/**
+ * Whether this device may run commands and send keys on `host`: the permission of the current
+ * welcome when there is one (a desktop that changes it reconnects with the new one), else the
+ * stored record's.
+ */
+export function canOperate(host: HostView): boolean {
+  return (host.welcome?.permission ?? host.record.permission) === "operate";
+}
+
+/** Whether the phone offers dragging tabs and panes into another order: it may operate and its Rift serves `move`. */
+export function canMove(host: HostView | undefined): boolean {
+  return !!host && canOperate(host) && hasFeature(host, "move");
+}
+
+/**
+ * Whether the phone opens this computer's `localhost` pages through the tunnel: it may operate
+ * and its Rift serves `tunnel` (a view-only device's tunnel is refused).
+ */
+export function canTunnel(host: HostView | undefined): boolean {
+  return !!host && canOperate(host) && hasFeature(host, "tunnel");
+}
+
+/** Whether the phone offers Close pane / Close tab for this computer: it may operate and its Rift serves `close`. */
+export function canClose(host: HostView | undefined): boolean {
+  return !!host && canOperate(host) && hasFeature(host, "close");
+}
+
+/**
+ * The paired computers whose last welcome (this app run) lacks `push_ntfy`: their Rift is too old
+ * to send ntfy alerts. Computers not reached yet are left out (their version is unknown).
+ */
+export function ntfyUnsupported(hosts: HostView[]): HostView[] {
+  return hosts.filter((h) => h.welcome !== null && !hasFeature(h, "push_ntfy"));
+}
+
+/** Whether the gateway's last welcome lists `feature` (an older gateway, or no welcome yet: no). */
+export function hasFeature(host: HostView | undefined, feature: Feature): boolean {
+  return host?.welcome?.features.includes(feature) ?? false;
+}
+
+/** The earlier lines held for each block still in `state`; the others are dropped. */
+function keepEarlier(
+  earlier: Record<number, EarlierOutput>,
+  state: PaneState | null,
+): Record<number, EarlierOutput> {
+  const ids = Object.keys(earlier);
+  if (ids.length === 0) return earlier;
+  const live = new Set(state?.blocks.map((b) => b.id));
+  return ids.every((id) => live.has(Number(id)))
+    ? earlier
+    : Object.fromEntries(Object.entries(earlier).filter(([id]) => live.has(Number(id))));
+}
+
+export function describePairFailure(failure: PairFailure, name: string, viaRelay = false): string {
+  switch (failure) {
+    case "auth":
+      return "This pairing code has expired or was already used. Create a new one on the computer.";
+    case "unreachable":
+      return viaRelay
+        ? `Could not reach ${name} directly or through its relay. Check that remote access is on.`
+        : `Could not reach ${name}. Check that this device is on the same network and that remote access is on.`;
+    case "key_mismatch":
+      return `The computer that answered is not ${name}: its key differs from the pairing code. Nothing was sent.`;
+    case "version":
+      return `${name} runs a Rift version this app cannot talk to. Update both.`;
+    case "gave_up":
+      return `Could not reach ${name}.`;
+    case "host_quit":
+      return `Rift quit on ${name}. Open Rift there and try again.`;
+    case "invalid":
+      return "This is not a Rift pairing link.";
+    case "storage":
+      return `${name} accepted this device, but it could not be saved here. Unlock the device, create a new pairing code on the computer and try again.`;
+  }
+}
+
+interface Pending {
+  host: string;
+  resolve: (r: ActionResult) => void;
+  timer: ReturnType<typeof setTimeout>;
+  /** A refusal resolves with the gateway's own message (the caller words it by its reason). */
+  raw?: boolean;
+}
+
+export class Fleet {
+  readonly store: BatchedStore<AppState>;
+  private readonly deps: FleetDeps;
+  private readonly hostsStore: HostsStore;
+  private readonly now: () => number;
+  private identity: KeyPair | null = null;
+  private readonly clients = new Map<string, RiftClient>();
+  private readonly pending = new Map<string, Pending>();
+  private asked: Asked[] = [];
+  /** When each host's last welcome came, until the topology that follows it. */
+  private readonly welcomedAt = new Map<string, number>();
+  private appActive = true;
+  /** The app is not in the background (`setVisible`); the computers know it (`visible`). */
+  private visible = true;
+  private viewing: { host: string; pane: number } | null = null;
+  private activityN = 0;
+  private initStarted = false;
+  /** Connections are held closed: no network (`offline`), or the app is in the background. */
+  private paused: "offline" | "closed" | null = null;
+  private askedListener: (() => void) | null = null;
+  /** Hosts unpaired in this app run (until paired again): a record save in flight must not bring one back. */
+  private readonly unpaired = new Set<string>();
+  /** This device's Expo push token (null: none). */
+  private pushToken: string | null = null;
+  /**
+   * Hosts that hold this device's push token or ntfy topic, with what they were told to alert about: they alert
+   * through push even while the app runs, so for a `done` they cover the app posts no
+   * notification of its own (one alert per command).
+   */
+  private readonly pushHosts = new Map<string, PushRegistration>();
+  /** The questions each host's panes asked in its last topology (pane id, then the question), with when each was first seen: new ones alert. */
+  private readonly asks = new Map<string, Map<string, number>>();
+  /** Hosts told "no token" in this app run (once, in case one still holds a token of an earlier run). */
+  private readonly pushCleared = new Set<string>();
+  /** The settings write in flight (each waits for the one before it). */
+  private settingsWrite: Promise<boolean> = Promise.resolve(true);
+  /** The settings as last saved (loaded at launch): what a failed write puts back. */
+  private settingsSaved: Settings | null = null;
+  /** Which settings change last set each setting (a failed write puts back only its own). */
+  private readonly settingsBy = new Map<keyof Settings, number>();
+  private settingsChanges = 0;
+  /** Newer choices win even while an earlier change waits for the OS permission prompt. */
+  private readonly settingsIntents = new Map<keyof Settings, number>();
+  private settingsIntent = 0;
+  /** Navigation snapshots share keys: keep their saves in arrival order, including removals. */
+  private navigationWrite: Promise<void> = Promise.resolve();
+
+  private saveNavigation(save: () => Promise<void>): Promise<void> {
+    const writing = this.navigationWrite.then(save);
+    this.navigationWrite = writing.catch(() => undefined);
+    return writing;
+  }
+
+  constructor(deps: FleetDeps) {
+    this.deps = deps;
+    this.hostsStore = new HostsStore(deps.kv);
+    this.now = deps.now ?? Date.now;
+    this.store = new BatchedStore<AppState>({
+      ready: false,
+      loadError: null,
+      settings: DEFAULT_SETTINGS,
+      deviceName: deps.systemDeviceName,
+      hosts: [],
+      pane: null,
+      activity: [],
+      drafts: {},
+      push: { state: "off" },
+      asked: [],
+      wrap: {},
+      lastView: null,
+      paneTitles: {},
+      settingsError: null,
+      lastTheme: null,
+    });
+  }
+
+  /** Loads identity, settings and hosts, then connects every host. Runs once. */
+  async init(): Promise<void> {
+    if (this.initStarted) return;
+    this.initStarted = true;
+    try {
+      const settings = await loadSettings(this.deps.kv);
+      this.settingsSaved = settings;
+      this.identity = await loadOrCreateIdentity(this.deps.kv, this.deps.randomBytes);
+      const records = await this.hostsStore.load();
+      const lastView = await loadLastView(this.deps.kv);
+      const paneTitles = await loadPaneTitles(this.deps.kv);
+      const lastTheme = await loadLastTheme(this.deps.kv);
+      const themes = new Map<string, Theme>();
+      for (const r of records) {
+        const t = await loadHostTheme(this.deps.kv, r.key);
+        if (t) themes.set(r.key, t);
+      }
+      this.store.update((s) => ({
+        ...s,
+        lastView,
+        paneTitles,
+        lastTheme,
+        settings,
+        deviceName: settings.deviceName ?? this.deps.systemDeviceName,
+        hosts: records.map((record) => ({
+          record,
+          conn: initialConn,
+          gateway: null,
+          welcome: null,
+          windows: [],
+          topology: false,
+          notice: null,
+          lastSeen: null,
+          ...(themes.has(record.key) ? { theme: themes.get(record.key)! } : {}),
+        })),
+      }));
+      // an old pairing of a computer paired again waits for the user (replacedPairing)
+      for (const r of records) if (!replacedPairing(r, records)) this.connect(r);
+      this.store.update((s) => ({ ...s, ready: true }));
+    } catch (e) {
+      this.store.update((s) => ({
+        ...s,
+        ready: true,
+        loadError: e instanceof Error ? e.message : String(e),
+      }));
+    }
+    this.store.flush();
+  }
+
+  /** Loads again after a `loadError` (the keychain was locked, say). */
+  retryInit(): Promise<void> {
+    if (!this.store.peek().loadError) return Promise.resolve();
+    this.initStarted = false;
+    this.store.update((s) => ({ ...s, ready: false, loadError: null }));
+    return this.init();
+  }
+
+  get state(): AppState {
+    return this.store.peek();
+  }
+
+  host(key: string): HostView | undefined {
+    return this.store.peek().hosts.find((h) => h.record.key === key);
+  }
+
+  // --- connections -----------------------------------------------------------------------------
+
+  private hello = () => ({
+    name: this.store.peek().deviceName,
+    platform: this.deps.platform,
+  });
+
+  private connect(record: HostRecord): void {
+    const gatewayKey = fromBase64Url(record.key);
+    if (!this.identity || gatewayKey?.length !== 32) return;
+    this.clients.get(record.key)?.close();
+    this.clients.delete(record.key);
+    const key = record.key;
+    // the name the computer is told is fixed for the connection: a new one connects anew
+    const helloName = this.store.peek().deviceName;
+    let client: RiftClient;
+    let streamRetry: ReturnType<typeof setTimeout> | null = null;
+    try {
+      client = new RiftClient({
+      addresses: record.addresses,
+      relay: record.relay ?? null,
+      preferRelay: record.via === "relay",
+      identity: this.identity,
+      gatewayKey,
+      hello: this.hello,
+      core: this.deps.core,
+      randomBytes: this.deps.randomBytes,
+      socket: this.deps.socket,
+      events: {
+        onState: (conn) => {
+          const was = this.host(key)?.conn.status;
+          this.patchHost(key, conn.status === "open" || was === "open" ? { conn, lastSeen: this.now() } : { conn });
+          if (conn.status !== "open") this.failPending(key, "disconnected");
+          // a round that ended without a welcome (the relay may still have reached it)
+          const ended = conn.status === "closed" || conn.status === "failed";
+          if (ended && client.answeredByKey && this.clients.get(key) === client) void this.markReplaced(key, client.answeredByKey);
+          // the device was renamed while this connection was open: the next one says the new name
+          else if (conn.status === "closed" && conn.retryInMs !== null && this.clients.get(key) === client && helloName !== this.store.peek().deviceName)
+            this.reconnectRenamed(key);
+        },
+        onGatewayHello: (gateway) => this.patchHost(key, { gateway }),
+        onWelcome: (welcome) => {
+          // a new connection: its topology is still to come
+          this.patchHost(key, { welcome, notice: null, topology: false });
+          this.welcomedAt.set(key, this.now());
+          this.sendVisible(key, client, true);
+          this.sendPush(key, client);
+          void this.refreshRecord(key, welcome, client);
+          // a computer without a theme keeps the one it last sent (none: the app's last)
+          if (welcome.theme) this.setHostTheme(key, welcome.theme);
+          // the core resumes the stream it follows; one that ended (gone, denied) it dropped
+          if (client.streamedPane === null) this.restream(key);
+        },
+        onTheme: (theme) => this.setHostTheme(key, theme),
+        onTopology: (msg) => {
+          this.patchHost(key, { windows: msg.windows, topology: true });
+          this.rememberTitles(key, msg.windows);
+          const since = this.welcomedAt.get(key);
+          // the questions already waiting when it connected are on Now, not news
+          this.alertAsks(key, msg.windows, since !== undefined);
+          this.markSeenAsks(key, msg.windows);
+          if (since === undefined) return;
+          this.welcomedAt.delete(key);
+          this.dropUnreachableAsks(key, msg.windows, since);
+          this.finishMissedAsks(key, msg.windows, since);
+        },
+        // within a frame while the program answers this device's typing or scrolling (the
+        // gateway then reads the pane every 16 ms); else at the store's pace
+        onPane: (msg) =>
+          this.store.update(
+            (s) => {
+              if (s.pane?.host !== key || s.pane.paneId !== msg.pane) return s;
+              const state = reducePane(s.pane.state, msg);
+              return {
+                ...s,
+                pane: {
+                  ...s.pane,
+                  state,
+                  loadingOlder: msg.t === "older" ? false : s.pane.loadingOlder,
+                  earlier: keepEarlier(s.pane.earlier, state),
+                },
+              };
+            },
+            client.meter.answering(Date.now()) ? FRAME_MS : undefined,
+          ),
+        // the pane closed, or the computer does not stream: the page says so
+        onStreamEnd: (msg) => {
+          if (msg.reason === "stopped") return;
+          const reason = msg.reason;
+          this.store.update((s) =>
+            s.pane?.host === key && s.pane.paneId === msg.pane ? { ...s, pane: { ...s.pane, streamEnd: reason } } : s,
+          );
+        },
+        onAck: (msg) => this.onAck(key, msg),
+        onDone: (msg) => this.onDone(key, msg),
+        onClipboard: (text) => {
+          // only what reached the clipboard is said to have
+          void Promise.resolve(this.deps.clipboard?.(text)).then(
+            () => this.patchHost(key, { copiedAt: this.now() }),
+            () => undefined,
+          );
+        },
+        onError: (msg) => {
+          if (msg.code === "auth" || msg.code === "version") return;
+          // Only a `stream` is refused with a top-level `rate` (quick pane switches): the screen
+          // would stay empty, so it is asked again once the second is over, once, unannounced.
+          if (msg.code === "rate") {
+            streamRetry ??= setTimeout(() => {
+              streamRetry = null;
+              if (this.clients.get(key) === client) this.restream(key);
+            }, STREAM_RETRY_MS);
+            return;
+          }
+          // An older gateway refuses a view device's run/keys with a top-level error instead of
+          // an ack: fail what waits rather than letting it time out.
+          if (msg.code === "forbidden") this.failPending(key, "forbidden");
+          // a pane that closed: its page says so in words ("This pane has closed.")
+          if (msg.code !== "no_pane") this.patchHost(key, { notice: msg.message });
+          this.store.update((s) => (s.pane?.host === key ? { ...s, pane: { ...s.pane, loadingOlder: false } } : s));
+        },
+      },
+      });
+    } catch (e) {
+      // the core refused the record (a key it cannot read): the host shows why
+      this.patchHost(key, { notice: e instanceof Error ? e.message : String(e) });
+      return;
+    }
+    this.clients.set(key, client);
+    // the followed pane's bytes, on this host
+    const p = this.store.peek().pane;
+    if (p?.host === key) client.stream(p.paneId);
+    if (this.paused) client.suspend(this.paused);
+    else client.start();
+  }
+
+  /**
+   * Keeps the tab title of every pane of `host` (replacing that host's earlier ones), so a pane
+   * opened before the topology arrives (a cold start, a reconnect) still has its name. Saved
+   * only when something changed.
+   */
+  private rememberTitles(host: string, windows: Window[]): void {
+    const prefix = `${host}:`;
+    const mine: PaneTitles = {};
+    for (const w of windows) for (const t of w.tabs) for (const p of t.panes) mine[draftKey(host, p.id)] = tabTitle(t);
+    const cur = this.store.peek().paneTitles;
+    const old = Object.keys(cur).filter((k) => k.startsWith(prefix));
+    if (old.length === Object.keys(mine).length && old.every((k) => cur[k] === mine[k])) return;
+    const next: PaneTitles = { ...Object.fromEntries(Object.entries(cur).filter(([k]) => !k.startsWith(prefix))), ...mine };
+    this.store.update((s) => ({ ...s, paneTitles: next }));
+    void this.saveNavigation(() => savePaneTitles(this.deps.kv, next)).catch(() => undefined);
+  }
+
+  /**
+   * Keeps the stored record in step with what the gateway says: name, permission (a desktop
+   * that changes it closes the connection, and the next welcome carries the new one), and the
+   * path that worked (address order, LAN or relay).
+   */
+  /**
+   * Another paired computer answered in this one's place, proving it holds its key (`answeredBy`):
+   * this is an old pairing of a computer paired again. It stops trying at once (each try is a
+   * failed handshake that computer counts against this phone's address, which it then refuses
+   * for a minute, the new pairing too) and is remembered, so the next launch does not try it.
+   */
+  private async markReplaced(key: string, answeredBy: Uint8Array | null): Promise<void> {
+    const view = this.host(key);
+    if (!view || !answeredBy) return;
+    const by = toBase64Url(answeredBy);
+    // only another paired computer's key: an unknown one may be anything on this network
+    const records = this.store.peek().hosts.map((h) => h.record);
+    const record: HostRecord = { ...view.record, replacedBy: by };
+    if (!replacedPairing(record, records)) return;
+    const client = this.clients.get(key);
+    this.clients.delete(key);
+    client?.close();
+    if (view.record.replacedBy === by) return;
+    this.patchHost(key, { record });
+    try {
+      await this.hostsStore.refresh(record);
+      if (this.unpaired.has(key)) await this.hostsStore.remove(key);
+    } catch {
+      // kept for this run; the next launch learns it again on its first try
+    }
+  }
+
+  private async refreshRecord(key: string, welcome: WelcomeMsg, client: RiftClient): Promise<void> {
+    const view = this.host(key);
+    if (!view) return;
+    // it answered as itself: not an old pairing after all
+    const { replacedBy, ...r } = view.record;
+    const address = client.preferredAddress;
+    // what the client tries now: the pairing link's and the addresses a welcome named since
+    const lan = client.lanAddresses;
+    const addresses = address ? [address, ...lan.filter((a) => a !== address)] : lan;
+    const via = client.preferredPath.kind;
+    const os = welcome.os.slice(0, 64);
+    const version = welcome.version.slice(0, 64);
+    // "last seen" while offline: saved at most once an hour, not on every reconnect
+    const seenAt = this.now();
+    const seenStale = r.seenAt === undefined || seenAt - r.seenAt >= 60 * 60_000;
+    if (
+      r.name === welcome.host &&
+      r.permission === welcome.permission &&
+      addresses.join(",") === r.addresses.join(",") &&
+      (r.via ?? "lan") === via &&
+      r.os === os &&
+      r.version === version &&
+      !seenStale &&
+      replacedBy === undefined
+    ) {
+      return;
+    }
+    const record: HostRecord = {
+      ...r,
+      name: welcome.host || r.name,
+      permission: welcome.permission,
+      addresses,
+      via,
+      os,
+      version,
+      seenAt: seenStale ? seenAt : r.seenAt!,
+    };
+    this.patchHost(key, { record });
+    try {
+      await this.hostsStore.refresh(record);
+      // Finish an unpair that started while the metadata refresh was in flight.
+      if (this.unpaired.has(key)) await this.hostsStore.remove(key);
+    } catch {
+      // Kept in memory; the next welcome tries again.
+    }
+  }
+
+  private patchHost(key: string, patch: Partial<HostView>): void {
+    this.store.update((s) => {
+      const i = s.hosts.findIndex((h) => h.record.key === key);
+      if (i === -1) return s;
+      const hosts = [...s.hosts];
+      hosts[i] = { ...hosts[i]!, ...patch };
+      return { ...s, hosts };
+    });
+  }
+
+  /** The app came to the foreground (true) or left it (false); notifications depend on it. */
+  setAppActive(active: boolean): void {
+    this.appActive = active;
+  }
+
+  /**
+   * The app went to the background (false) or came back (true). Only `background` counts: an
+   * `inactive` app (Face ID prompt, Control Center) is still on screen. A backgrounded app keeps
+   * its sockets for a while but cannot notify (iOS suspends it): the computers then post ntfy
+   * alerts about the pane it follows again (`visible`).
+   */
+  setVisible(visible: boolean): void {
+    if (this.visible === visible) return;
+    this.visible = visible;
+    for (const [key, c] of this.clients) this.sendVisible(key, c, false);
+  }
+
+  /**
+   * Tells `host` whether the app is on screen, when it understands it (`push_ntfy`). `onWelcome`:
+   * a new connection starts visible, so only "not on screen" needs saying then.
+   */
+  private sendVisible(host: string, client: RiftClient, onWelcome: boolean): void {
+    if (!hasFeature(this.host(host), "push_ntfy") || (onWelcome && this.visible)) return;
+    client.setVisible(this.visible);
+  }
+
+  /**
+   * Closes every connection and holds them closed: `offline` (no network; hosts show Offline)
+   * or `closed` (the app is in the background). Hosts that failed keep their failure.
+   */
+  suspendConnections(status: "offline" | "closed"): void {
+    this.paused = status;
+    for (const c of this.clients.values()) c.suspend(status);
+  }
+
+  /**
+   * Connects again at once with the backoff reset. `force` also drops connections that are
+   * open (the network changed under them); `lanFirst` tries the LAN addresses before the
+   * last path that worked. Hosts that failed wait for the user, except a key mismatch on a
+   * network change: on the new network the addresses may reach the right computer.
+   */
+  resumeConnections(opts: { lanFirst: boolean; force: boolean }): void {
+    this.paused = null;
+    for (const c of this.clients.values()) {
+      const st = c.connState.status;
+      // a host that gave up, or where Rift quit, tries again whenever the phone is back online or the app opens
+      const f = c.connState.failure;
+      const again = f === "gave_up" || f === "host_quit" || (opts.force && f === "key_mismatch");
+      if (st === "failed" && !again) continue;
+      if (!opts.force && (st === "open" || st === "connecting")) continue;
+      if (!opts.force && st === "closed" && c.connState.retryInMs !== null) c.reconnectNow();
+      else c.restart({ lanFirst: opts.lanFirst });
+    }
+  }
+
+  /** One quiet round for each computer that stopped answering: called now and then while the app is open. */
+  probeStopped(): void {
+    if (this.paused) return;
+    for (const c of this.clients.values()) c.probe();
+  }
+
+  /** A "Notify me" is waiting for its command to finish (keeps the socket up in the background). */
+  get hasPendingNotify(): boolean {
+    return this.asked.some(this.askLive);
+  }
+
+  private askLive = (a: Asked) => this.now() - a.at < ASKED_TTL_MS;
+
+  /**
+   * The first topology after a welcome: asks made before it whose pane is gone, or now lives in
+   * another process (the gateway restarted), can never see their `done`, so they are dropped.
+   */
+  private dropUnreachableAsks(host: string, windows: Window[], since: number): void {
+    const keep = (a: Asked) => {
+      if (a.host !== host || a.at > since) return true;
+      const loc = findPane(windows, a.pane);
+      return loc !== null && (a.pid === null || loc.window.pid === a.pid);
+    };
+    if (!this.asked.every(keep)) this.setAsked(this.asked.filter(keep));
+  }
+
+  /** Marks the asks whose pane the topology shows running a command (`seen`). */
+  private markSeenAsks(host: string, windows: Window[]): void {
+    let changed = false;
+    const list = this.asked.map((a) => {
+      if (a.host !== host || a.seen || !findPane(windows, a.pane)?.pane.running) return a;
+      changed = true;
+      return { ...a, seen: true };
+    });
+    if (changed) this.setAsked(list);
+  }
+
+  /**
+   * The first topology after a welcome: an ask made before it whose pane was seen running and now
+   * sits at its prompt finished while this device was away. Its `done` went to nobody (it is not
+   * replayed), so it ends here: told as finished (the exit status from the pane's last command
+   * when that is the one asked), unless the computer alerted through push by itself.
+   */
+  private finishMissedAsks(host: string, windows: Window[], since: number): void {
+    const done = (a: Asked) => {
+      if (a.host !== host || a.at > since || !a.seen) return false;
+      const loc = findPane(windows, a.pane);
+      return loc !== null && !loc.pane.running;
+    };
+    const gone = this.asked.filter(done);
+    if (gone.length === 0) return;
+    this.setAsked(this.asked.filter((a) => !done(a)));
+    const name = this.host(host)?.record.name ?? "your computer";
+    const settings = this.store.peek().settings;
+    const reg = this.pushHosts.get(host);
+    for (const a of gone) {
+      const loc = findPane(windows, a.pane)!;
+      const watching = this.appActive && this.viewing?.host === host && this.viewing.pane === a.pane;
+      if (watching || (reg && a.sent)) continue;
+      const text = doneText({
+        host: name,
+        tab: tabTitle(loc.tab),
+        command: a.command,
+        exit: loc.pane.last_command === a.command ? loc.pane.last_exit : null,
+        durationMs: null,
+        showCommand: settings.showCommandInNotification,
+      });
+      void this.deps.notifier.notify({ ...text, body: text.body ?? "", data: { host, pane: a.pane } }).catch(() => undefined);
+    }
+  }
+
+  /** Called whenever hasPendingNotify may have changed. */
+  onPendingNotifyChange(listener: (() => void) | null): void {
+    this.askedListener = listener;
+  }
+
+  private setAsked(list: Asked[]): void {
+    this.asked = list.filter(this.askLive);
+    const asked = this.asked.map(({ host, pane, command, at }) => ({ host, pane, command, at }));
+    this.store.update((s) => ({ ...s, asked }));
+    this.store.flush();
+    this.askedListener?.();
+  }
+
+  /** Stops retrying a computer that cannot be reached (Cancel on its pane): it waits for Try again. */
+  cancelRetry(key: string): void {
+    this.clients.get(key)?.giveUp();
+  }
+
+  /**
+   * Retries a host that stopped (auth or key failure shown to the user), or waits less. While
+   * connections are paused (offline, background), a stopped host is set up again but held
+   * until they resume, and a waiting one is left alone. `lanFirst`: a connected one (Connection's
+   * Test again) starts over at this network's addresses, not the last path that worked.
+   */
+  retry(key: string, opts: { lanFirst?: boolean } = {}): void {
+    const view = this.host(key);
+    if (!view) return;
+    const c = this.clients.get(key);
+    if (c && c.connState.status !== "failed") {
+      if (!this.paused) c.restart(opts);
+    } else {
+      this.connect(view.record);
+    }
+  }
+
+  /** What the connection to `key` measured so far (the Connection speed page); null without one. */
+  speed(key: string, now: number = Date.now()): SpeedSnapshot | null {
+    const c = this.clients.get(key);
+    return c && c.connState.status === "open" ? c.meter.snapshot(now) : null;
+  }
+
+  /** How a tunnel connection (src/tunnel) reaches `key`: null while its session is down or it serves no tunnel to this phone. */
+  tunnelTarget(key: string): TunnelTarget | null {
+    if (!canTunnel(this.host(key))) return null;
+    return this.clients.get(key)?.tunnelTarget() ?? null;
+  }
+
+  /** The computer whose pane is open, if any. */
+  get paneHost(): string | null {
+    return this.store.peek().pane?.host ?? null;
+  }
+
+  /** Pings `key` every second while the Connection speed page is open (`on`). */
+  probe(key: string, on: boolean): void {
+    this.clients.get(key)?.setProbing(on);
+  }
+
+  // --- pairing ---------------------------------------------------------------------------------
+
+  /** Pairing secrets this app run has spent. Android re-delivers the launching deep link when it
+   * recreates the activity (rotation, font size); a spent link then leads to its host, not to a
+   * second pairing attempt that could only fail. */
+  private readonly spentSecrets = new Set<string>();
+
+  /** Whether `link`'s secret was spent by a pairing in this app run. */
+  pairedWith(link: PairLink): boolean {
+    return this.spentSecrets.has(link.secret);
+  }
+
+  /**
+   * Pairs with the desktop in `link`: tries its addresses in order once, with the secret in the
+   * client hello. On `welcome` the host is stored and connected like any other.
+   */
+  pair(link: PairLink): { result: Promise<PairResult>; cancel: () => void } {
+    const gatewayKey = fromBase64Url(link.key);
+    if (!this.identity || gatewayKey?.length !== 32) {
+      const message = this.identity ? describePairFailure("invalid", link.name) : "This device's key is not loaded.";
+      return {
+        result: Promise.resolve({ ok: false, failure: "invalid", message }),
+        cancel: () => undefined,
+      };
+    }
+    const identity = this.identity;
+    let cancel = () => undefined as void;
+    const result = new Promise<PairResult>((resolve) => {
+      let settled = false;
+      const finish = (r: PairResult) => {
+        if (settled) return;
+        settled = true;
+        client.close();
+        resolve(r);
+      };
+      cancel = () => finish({ ok: false, failure: "unreachable", message: "Cancelled." });
+      let client: RiftClient;
+      try {
+        client = new RiftClient({
+        addresses: link.addresses,
+        relay: link.relay,
+        identity,
+        gatewayKey,
+        hello: () => ({ ...this.hello(), pair: link.secret }),
+        core: this.deps.core,
+        randomBytes: this.deps.randomBytes,
+        socket: this.deps.socket,
+        retry: false,
+        events: {
+          onState: (conn) => {
+            if (conn.status === "failed" && conn.failure) {
+              finish({
+                ok: false,
+                failure: conn.failure,
+                message: describePairFailure(conn.failure, link.name, link.relay !== null),
+              });
+            }
+          },
+          onWelcome: (welcome) => {
+            if (settled) return;
+            settled = true;
+            const address = client.preferredAddress;
+            const via = client.preferredPath.kind;
+            client.close();
+            const record: HostRecord = {
+              key: link.key,
+              name: welcome.host || link.name,
+              addresses: [address, ...link.addresses.filter((a) => a !== address)],
+              permission: welcome.permission,
+              pairedAt: new Date(this.now()).toISOString(),
+              ...(link.relay ? { relay: link.relay } : {}),
+              via,
+            };
+            // Paired on the computer; it counts here only once the keychain holds it.
+            this.adopt(record).then(
+              () => {
+                this.spentSecrets.add(link.secret);
+                resolve({ ok: true, host: record });
+              },
+              () =>
+                resolve({
+                  ok: false,
+                  failure: "storage",
+                  message: describePairFailure("storage", record.name),
+                }),
+            );
+          },
+        },
+        });
+      } catch {
+        settled = true;
+        resolve({ ok: false, failure: "invalid", message: describePairFailure("invalid", link.name) });
+        return;
+      }
+      client.start();
+    });
+    return { result, cancel: () => cancel() };
+  }
+
+  /** Stores a newly paired host (replacing one with the same key) and connects it. */
+  private async adopt(record: HostRecord): Promise<void> {
+    this.unpaired.delete(record.key);
+    await this.hostsStore.save(record);
+    this.store.update((s) => {
+      const view: HostView = {
+        record,
+        conn: initialConn,
+        gateway: null,
+        welcome: null,
+        windows: [],
+        topology: false,
+        notice: null,
+        lastSeen: null,
+      };
+      const i = s.hosts.findIndex((h) => h.record.key === record.key);
+      const hosts = i === -1 ? [...s.hosts, view] : s.hosts.map((h, j) => (j === i ? view : h));
+      return { ...s, hosts };
+    });
+    this.connect(record);
+    this.store.flush();
+  }
+
+  /** Removes a desktop: tells it to forget this device when connected, then deletes it here. */
+  async unpair(key: string): Promise<void> {
+    this.unpaired.add(key);
+    const client = this.clients.get(key);
+    if (client) {
+      // WebSocket close() sends queued data first, so the forget goes out before the close.
+      client.forget();
+      client.close();
+      this.clients.delete(key);
+    }
+    this.failPending(key, "disconnected");
+    await this.hostsStore.remove(key);
+    this.setAsked(this.asked.filter((a) => a.host !== key));
+    this.store.update((s) => ({
+      ...s,
+      hosts: s.hosts.filter((h) => h.record.key !== key),
+      pane: s.pane?.host === key ? null : s.pane,
+      activity: s.activity.filter((a) => a.host !== key),
+      drafts: Object.fromEntries(Object.entries(s.drafts).filter(([k]) => !k.startsWith(`${key}:`))),
+      paneTitles: Object.fromEntries(Object.entries(s.paneTitles).filter(([k]) => !k.startsWith(`${key}:`))),
+    }));
+    const titles = this.store.peek().paneTitles;
+    void this.saveNavigation(() => savePaneTitles(this.deps.kv, titles)).catch(() => undefined);
+    if (this.viewing?.host === key) this.viewing = null;
+    if (this.store.peek().lastView?.host === key) await this.setLastView(null);
+    this.store.flush();
+  }
+
+  /** Computer `key`'s theme, kept for the next cold start (saved only when it changed). */
+  private setHostTheme(key: string, theme: Theme): void {
+    const was = this.host(key)?.theme;
+    if (!this.host(key) || (was && sameTheme(was, theme))) return;
+    this.patchHost(key, { theme });
+    void this.saveNavigation(() => saveHostTheme(this.deps.kv, key, theme)).catch(() => undefined);
+    this.noteShownTheme();
+  }
+
+  /** The theme of the computer in view becomes the app's last (what a computer without one keeps). */
+  private noteShownTheme(): void {
+    const s = this.store.peek();
+    const theme = s.lastView ? this.host(s.lastView.host)?.theme : undefined;
+    if (!theme || (s.lastTheme && sameTheme(s.lastTheme, theme))) return;
+    this.store.update((st) => ({ ...st, lastTheme: theme }));
+    void this.saveNavigation(() => saveLastTheme(this.deps.kv, theme)).catch(() => undefined);
+  }
+
+  /**
+   * The host (and pane) on screen, kept for the next cold start; null when Hosts (or another
+   * tab) shows. Saved only when it changes.
+   */
+  async setLastView(view: LastView | null): Promise<void> {
+    const cur = this.store.peek().lastView;
+    if (cur?.host === view?.host && cur?.pane === view?.pane) return;
+    this.store.update((s) => ({ ...s, lastView: view }));
+    this.noteShownTheme();
+    try {
+      await this.saveNavigation(() => saveLastView(this.deps.kv, view));
+    } catch {
+      // kept in memory; the app opens Hosts next time
+    }
+  }
+
+  /** The pane header's "Wrap long lines" switch: for this pane only, until the app closes. */
+  setPaneWrap(host: string, pane: number, on: boolean): void {
+    const k = draftKey(host, pane);
+    this.store.update((s) => ({ ...s, wrap: { ...s.wrap, [k]: on } }));
+    this.store.flush();
+  }
+
+  // --- panes -----------------------------------------------------------------------------------
+
+  /** The screens holding the followed pane open ([openPane]). */
+  private readonly paneHolders = new Set<object>();
+
+  /**
+   * Follows pane `paneId` on `host` (one pane at a time across hosts) for `holder` (the screen
+   * showing it): the pane is left only when every screen holding it has closed it, so the same
+   * pane pushed twice and popped once keeps following.
+   */
+  openPane(host: string, paneId: number, holder: object = this): void {
+    const cur = this.store.peek().pane;
+    const client = this.clients.get(host);
+    const same = cur?.host === host && cur.paneId === paneId;
+    if (!same) this.paneHolders.clear();
+    this.paneHolders.add(holder);
+    if (same && client?.subscribedPane === paneId) return;
+    if (cur && cur.host !== host) {
+      this.clients.get(cur.host)?.unsubscribe();
+      this.clients.get(cur.host)?.stream(null);
+    }
+    this.store.update((s) => ({
+      ...s,
+      pane: {
+        host,
+        paneId,
+        state: s.pane?.host === host && s.pane.paneId === paneId ? s.pane.state : null,
+        loadingOlder: false,
+        screen: s.pane?.host === host && s.pane.paneId === paneId ? s.pane.screen : null,
+        streamEnd: null,
+        earlier: s.pane?.host === host && s.pane.paneId === paneId ? s.pane.earlier : {},
+      },
+    }));
+    this.patchHost(host, { notice: null });
+    client?.subscribe(paneId);
+    // its bytes too (the core asks again after every reconnect, and says when the computer cannot)
+    client?.stream(paneId);
+  }
+
+  /** Asks the followed pane again (a page still waiting for it: Try again), from the start. */
+  refreshPane(host: string, paneId: number): void {
+    const cur = this.store.peek().pane;
+    if (cur?.host !== host || cur.paneId !== paneId) return;
+    this.clients.get(host)?.subscribe(paneId);
+    // its bytes too: a stream that ended (`denied` by a window that could not answer) or never
+    // started is what the screen still waits for
+    this.restream(host);
+  }
+
+  /** Asks the followed pane's byte stream of `host` again, its last end forgotten. */
+  private restream(host: string): void {
+    const p = this.store.peek().pane;
+    if (p?.host !== host) return;
+    this.clients.get(host)?.stream(p.paneId);
+    if (p.streamEnd !== null)
+      this.store.update((s) =>
+        s.pane?.host === host && s.pane.paneId === p.paneId ? { ...s, pane: { ...s.pane, streamEnd: null } } : s,
+      );
+  }
+
+  closePane(host: string, paneId: number, holder: object = this): void {
+    const cur = this.store.peek().pane;
+    if (cur?.host !== host || cur.paneId !== paneId) return;
+    this.paneHolders.delete(holder);
+    if (this.paneHolders.size > 0) return;
+    this.clients.get(host)?.unsubscribe();
+    this.clients.get(host)?.stream(null);
+    this.store.update((s) => ({ ...s, pane: null }));
+  }
+
+  /**
+   * The followed pane's bytes go into the terminal view with tag `viewTag` (findNodeHandle);
+   * false when the host is not connected here or the view is not a terminal.
+   */
+  attachTerminal(host: string, pane: number, viewTag: number): Promise<boolean> {
+    return this.clients.get(host)?.attach(pane, viewTag) ?? Promise.resolve(false);
+  }
+
+  /** The terminal view of `pane` went. */
+  detachTerminal(host: string, pane: number): Promise<void> {
+    return this.clients.get(host)?.detach(pane) ?? Promise.resolve();
+  }
+
+  /**
+   * What the followed pane's terminal shows (its view's `onScreen`). A change of program (alt, wheel)
+   * goes to everyone; new text alone is taken quietly (the composer and the local pages read it
+   * when they need it).
+   */
+  setScreen(host: string, pane: number, screen: PaneScreen): void {
+    const p = this.store.peek().pane;
+    if (p?.host !== host || p.paneId !== pane) return;
+    const apply = (s: AppState): AppState =>
+      s.pane?.host === host && s.pane.paneId === pane ? { ...s, pane: { ...s.pane, screen } } : s;
+    if (p.screen && p.screen.alt === screen.alt && p.screen.wheel === screen.wheel) this.store.quiet(apply);
+    else this.store.update(apply);
+  }
+
+  /** The device was renamed: every connection not open now connects anew with the new name. */
+  private reconnectRenamed(key: string): void {
+    const record = this.host(key)?.record;
+    if (record && !replacedPairing(record, this.store.peek().hosts.map((h) => h.record))) this.connect(record);
+  }
+
+  /** The pane on screen, for notifications (null when none is). */
+  setViewing(view: { host: string; pane: number } | null): void {
+    this.viewing = view;
+  }
+
+  /** The screen of `host`'s `pane` went: no pane is on screen, unless another screen took over meanwhile. */
+  leaveViewing(host: string, pane: number): void {
+    if (this.viewing?.host === host && this.viewing.pane === pane) this.viewing = null;
+  }
+
+  loadOlder(): void {
+    const p = this.store.peek().pane;
+    const first = p?.state?.blocks[0];
+    const client = p ? this.clients.get(p.host) : undefined;
+    if (!p || !first || !client || p.loadingOlder || !canLoadOlder(p.state)) return;
+    this.store.update((s) => (s.pane ? { ...s, pane: { ...s.pane, loadingOlder: true } } : s));
+    client.requestOlder(first.id);
+  }
+
+  /**
+   * "Load earlier output" for block `blockId` of the followed pane (only a gateway with
+   * `output`): fetches the next up to 500 lines before the held ones (earlier.ts) and keeps
+   * them with the block. The answer is dropped when the pane or the block went meanwhile.
+   */
+  async loadEarlier(blockId: number): Promise<void> {
+    const p = this.store.peek().pane;
+    const block = p?.state?.blocks.find((b) => b.id === blockId);
+    const client = p ? this.clients.get(p.host) : undefined;
+    if (!p || !block || !client || !hasFeature(this.host(p.host), "output")) return;
+    const cur = p.earlier[blockId];
+    const req = cur?.loading ? null : nextRequest(block, cur);
+    if (!req) return;
+    const { host, paneId } = p;
+    const patch = (f: (e: EarlierOutput) => EarlierOutput) =>
+      this.store.update((s) => {
+        const b = s.pane?.state?.blocks.find((x) => x.id === blockId);
+        if (s.pane?.host !== host || s.pane.paneId !== paneId || !b) return s;
+        return {
+          ...s,
+          pane: { ...s.pane, earlier: { ...s.pane.earlier, [blockId]: f(s.pane.earlier[blockId] ?? emptyEarlier(b)) } },
+        };
+      });
+    patch((e) => ({ ...e, loading: true, error: null }));
+    const name = this.host(host)?.record.name ?? "the computer";
+    const r = await fetchRange(
+      async (from, limit) => {
+        const a = await client.output(paneId, blockId, from, Math.min(limit, MAX_OUTPUT_LINES));
+        return a.ok ? { ok: true, from: a.msg.from, text: a.msg.text } : a;
+      },
+      req.from,
+      req.from + req.limit,
+    );
+    patch((e) =>
+      r.ok
+        ? mergeRange(block, e, req, r)
+        : {
+            ...e,
+            loading: false,
+            error:
+              r.code === "no_block"
+                ? "This block is gone from the computer."
+                : r.code === "incomplete"
+                  ? "The computer sent fewer lines than asked. Try again."
+                  : describeCode(r.code, name, r.message),
+          },
+    );
+    this.store.flush();
+  }
+
+  setDraft(host: string, pane: number, text: string): void {
+    const k = draftKey(host, pane);
+    this.store.update((s) => (s.drafts[k] === text ? s : { ...s, drafts: { ...s.drafts, [k]: text } }));
+    // The command field is controlled by this value: publish at once, or keystrokes typed
+    // within one batching interval would be overwritten by the stale value.
+    this.store.flush();
+  }
+
+  /**
+   * Clears the pane's draft once `sent` went out, only while the draft still holds it: text typed
+   * while the request was on its way is the next command, not the spent one.
+   */
+  clearDraft(host: string, pane: number, sent: string): void {
+    if (this.store.peek().drafts[draftKey(host, pane)] === sent) this.setDraft(host, pane, "");
+  }
+
+  // --- operate ---------------------------------------------------------------------------------
+
+  /**
+   * Runs `command` at the pane's prompt; resolves with the gateway's `ack` after any notification
+   * permission dialog closes, so the caller can safely dismiss its native sheet. On success the
+   * pane's draft is cleared if it still holds `command`, unless `fromDraft` is false (Run again
+   * of a block's command).
+   */
+  run(
+    host: string,
+    pane: number,
+    command: string,
+    opts: { notify?: boolean; fromDraft?: boolean } = {},
+  ): Promise<ActionResult> {
+    const refused = this.operating(host);
+    if (refused) return refused;
+    // "Notify me when my commands finish": every command run from this phone asks by default
+    const notify = opts.notify ?? this.store.peek().settings.notifyMyCommands;
+    const result = this.request(host, (c) => c.run(pane, command));
+    const permission = notify ? this.notifyWhenDone(host, pane, command) : Promise.resolve();
+    return result.then(async (r) => {
+      if (r.ok && opts.fromDraft !== false) this.clearDraft(host, pane, command);
+      else if (!r.ok && notify)
+        this.setAsked(this.asked.filter((a) => !(a.host === host && a.pane === pane && a.command === command)));
+      await permission;
+      return r;
+    });
+  }
+
+  /**
+   * The bell on a running block: on asks to be told when `command` finishes ("Notify me"), off
+   * drops that request, here and on a computer that already has it (`notify` `off`, feature
+   * `notify_off`; an older one keeps its wait and still alerts through push).
+   */
+  setNotify(host: string, pane: number, command: string, on: boolean): void {
+    const same = (a: Asked) => a.host === host && a.pane === pane && a.command === command;
+    if (on) {
+      if (!this.asked.some((a) => same(a) && this.askLive(a))) this.notifyWhenDone(host, pane, command);
+      return;
+    }
+    const gone = this.asked.filter(same);
+    if (gone.length === 0) return;
+    this.setAsked(this.asked.filter((a) => !same(a)));
+    // the computer waits per pane: release it only when no other ask on the pane is left
+    const otherOnPane = this.asked.some((a) => a.host === host && a.pane === pane);
+    if (gone.some((a) => a.sent) && !otherOnPane && hasFeature(this.host(host), "notify_off"))
+      this.clients.get(host)?.notify(pane, true);
+  }
+
+  /**
+   * "Notify me when it finishes": one notification when `command` in `pane` finishes, whatever
+   * the settings say (also from the computer through push when the app is closed by then).
+   */
+  notifyWhenDone(host: string, pane: number, command: string): Promise<void> {
+    const loc = findPane(this.host(host)?.windows ?? [], pane);
+    const pid = loc?.window.pid ?? null;
+    const sent = this.pushHosts.has(host) && (this.clients.get(host)?.notify(pane) ?? false);
+    // asked on a command the topology already shows running (the card's bell): that is `seen` now;
+    // no later topology need arrive (a quiet `sleep` sends none) for it to end as finished-while-away
+    const seen = loc?.pane.running ? { seen: true } : {};
+    this.setAsked([...this.asked, { host, pane, command, pid, at: this.now(), sent, ...seen }].slice(-MAX_ASKED));
+    return this.deps.notifier.requestPermission().then(() => undefined, () => undefined);
+  }
+
+  /** Sends the "Notify me" requests a push host has not received yet (asked while disconnected). */
+  private sendAsked(host: string, client: RiftClient): void {
+    if (!this.pushHosts.has(host)) return;
+    let changed = false;
+    const list = this.asked.map((a) => {
+      if (a.host !== host || a.sent || !this.askLive(a) || !client.notify(a.pane)) return a;
+      changed = true;
+      return { ...a, sent: true };
+    });
+    if (changed) this.setAsked(list);
+  }
+
+  /** Milliseconds until keys or text to `host` would go out (the gateway's input rate; 0: now). */
+  inputDelay(host: string): number {
+    return this.clients.get(host)?.inputDelayMs ?? 0;
+  }
+
+  sendKeys(host: string, pane: number, keys: string[]): Promise<ActionResult> {
+    return this.operating(host) ?? this.request(host, (c) => c.keys(pane, keys));
+  }
+
+  /**
+   * A prompt chip's menu for the pane (feature `chips`), or a sentence saying why there is none.
+   */
+  async chipMenu<T extends "dirs" | "branches" | "changes">(
+    host: string,
+    pane: number,
+    t: T,
+    /** `dirs` only (feature `dirs_path`): another folder to list, browsing before a cd. */
+    path?: string,
+  ): Promise<{ ok: true; msg: Extract<ChipAnswerMsg, { t: T }> } | { ok: false; message: string }> {
+    const name = this.host(host)?.record.name ?? "the computer";
+    const client = this.clients.get(host);
+    if (!client) return { ok: false, message: describeCode("disconnected", name, "") };
+    const r = await client.chipMenu(pane, t, path);
+    return r.ok ? r : { ok: false, message: describeShowCode(r.code, name, r.message) };
+  }
+
+  /**
+   * What a pull request, interpreter, Docker or Time on tab chip opens (feature `prompt_chips`),
+   * or a sentence saying why there is nothing.
+   */
+  async chipDetail<K extends ChipDetailKind>(
+    host: string,
+    pane: number,
+    kind: K,
+  ): Promise<{ ok: true; msg: Extract<ChipMsg, { kind: K }> } | { ok: false; message: string }> {
+    const name = this.host(host)?.record.name ?? "the computer";
+    const client = this.clients.get(host);
+    if (!client) return { ok: false, message: describeCode("disconnected", name, "") };
+    const r = await client.chipDetail(pane, kind);
+    if (r.ok) return r;
+    // the window had nothing behind the chip any more (the pull request closed, Docker went down): not a closed pane
+    if (r.code === "no_pane" && r.message.includes("unavailable:")) return { ok: false, message: "This chip has nothing to show now." };
+    return { ok: false, message: describeShowCode(r.code, name, r.message) };
+  }
+
+  /** Restarts the tab clock behind the Time on tab chip (feature `prompt_chips`, operate only). */
+  async resetElapsed(host: string, pane: number): Promise<ActionResult> {
+    const h = this.host(host);
+    const name = h?.record.name ?? "the computer";
+    if (!hasFeature(h, "prompt_chips"))
+      return { ok: false, code: "unsupported", message: `Rift on ${name} cannot reset the time from the phone. Update it.` };
+    const r = await (this.operating(host) ?? this.request(host, (c) => c.resetElapsed(pane)));
+    if (!r.ok && r.code === "busy") return { ...r, message: `${name} could not reset it. Try again.` };
+    return r;
+  }
+
+  /** One changed file's diff, or a sentence saying why there is none. */
+  async fileDiff(
+    host: string,
+    pane: number,
+    path: string,
+    staged: boolean,
+  ): Promise<{ ok: true; msg: DiffMsg } | { ok: false; message: string }> {
+    const name = this.host(host)?.record.name ?? "the computer";
+    const client = this.clients.get(host);
+    if (!client) return { ok: false, message: describeCode("disconnected", name, "") };
+    const r = await client.diff(pane, path, staged);
+    if (r.ok) return r;
+    if (r.code === "no_block") return { ok: false, message: "This file is no longer changed." };
+    // the gateway shows a new (untracked) file's content only to a device that may operate
+    if (r.code === "forbidden") return { ok: false, message: "A new file's content needs a device that may operate this computer." };
+    return { ok: false, message: describeShowCode(r.code, name, r.message) };
+  }
+
+  /**
+   * Completions and history for a command line in the pane (feature `complete`), or a sentence
+   * saying why there are none. `cursor` is a JS index into `line` (default: its end).
+   */
+  async complete(
+    host: string,
+    pane: number,
+    line: string,
+    cursor?: number,
+  ): Promise<{ ok: true; msg: CompleteMsg } | { ok: false; message: string }> {
+    const name = this.host(host)?.record.name ?? "the computer";
+    const client = this.clients.get(host);
+    const h = this.host(host);
+    if (!client || !hasFeature(h, "complete")) return { ok: false, message: describeCode("disconnected", name, "") };
+    // completion reads history and the file system: the gateway answers it for operating devices only
+    if (h && !canOperate(h)) return { ok: false, message: describeCode("forbidden", name, "") };
+    const r = await client.complete(pane, line, cursor);
+    return r.ok ? r : { ok: false, message: describeShowCode(r.code, name, r.message) };
+  }
+
+  /**
+   * Answers the pane's `waiting` question `asked` with `pick` (answer.ts `answerPlan`): only
+   * while the pane still asks the same question, step by step, each step's `ack` before the
+   * next. Planned from the question as the pane asks it now (an unnumbered menu's selected entry
+   * may have moved), and every text checked before the first step goes out. One answer per pane
+   * at a time. A password goes out as `text` and is kept nowhere.
+   */
+  async answer(host: string, pane: number, asked: Waiting, pick: AnswerPick): Promise<ActionResult> {
+    const h = this.host(host);
+    const name = h?.record.name ?? "the computer";
+    if (!h || h.conn.status !== "open") return { ok: false, code: "disconnected", message: describeCode("disconnected", name, "") };
+    if (!canOperate(h)) return { ok: false, code: "forbidden", message: describeCode("forbidden", name, "") };
+    const now = findPane(h.windows, pane)?.pane.waiting;
+    if (!now || !sameQuestion(now, asked))
+      return { ok: false, code: "answered", message: "This question was already answered, or the program moved on." };
+    const plan = answerPlan(now, pick);
+    if (!plan) return { ok: false, code: "bad_request", message: "That answer does not fit the question." };
+    if (plan.some((s) => "text" in s) && !hasFeature(h, "text"))
+      return { ok: false, code: "unsupported", message: `Update Rift on ${name} to type answers from this phone.` };
+    for (const step of plan) {
+      const problem = "text" in step ? textProblem(step.text) : null;
+      if (problem === "too_long")
+        return { ok: false, code: "too_large", message: `The answer is too long (${MAX_TEXT_BYTES} bytes at most).` };
+      if (problem) return { ok: false, code: "bad_request", message: "The answer must be one line of text." };
+    }
+    const k = draftKey(host, pane);
+    if (this.answering.has(k)) return { ok: false, code: "busy", message: "An answer to this pane is still on its way." };
+    this.answering.add(k);
+    try {
+      for (const step of plan) {
+        const r =
+          "pauseMs" in step
+            ? await new Promise<ActionResult>((resolve) => setTimeout(() => resolve({ ok: true }), step.pauseMs))
+            : "text" in step
+              ? await this.sendText(host, pane, step.text)
+              : await this.sendKeys(host, pane, step.keys);
+        if (!r.ok) return r;
+      }
+      return { ok: true };
+    } finally {
+      this.answering.delete(k);
+    }
+  }
+
+  /** The panes an answer is going out to (`draftKey`): a second tap must not send it twice. */
+  private readonly answering = new Set<string>();
+
+  /** Types text into the program running in the pane (only a gateway with `text`). */
+  sendText(host: string, pane: number, text: string): Promise<ActionResult> {
+    return this.operating(host) ?? this.request(host, (c) => c.text(pane, text));
+  }
+
+  /** Pastes text into the program running in the pane as one paste (only a gateway with `paste`). */
+  sendPaste(host: string, pane: number, text: string): Promise<ActionResult> {
+    return this.operating(host) ?? this.request(host, (c) => c.paste(pane, text));
+  }
+
+  /** A tap on the pane's screen as a click, for a program that tracks the mouse (only a gateway with `mouse`). */
+  sendMouse(host: string, pane: number, col: number, row: number): Promise<ActionResult> {
+    return this.operating(host) ?? this.request(host, (c) => c.mouse(pane, col, row));
+  }
+
+  /** Sizes the pane's program to the phone's view, or releases it with null (only a gateway with `fit`). */
+  sendFit(host: string, pane: number, size: { cols: number; rows: number } | null): Promise<ActionResult> {
+    return this.operating(host) ?? this.request(host, (c) => c.fit(pane, size));
+  }
+
+  /**
+   * Scrolls the pane on the computer `lines` up (negative: down), as its wheel would (feature
+   * `scroll`). Any device: a view-only one moves the pane's view, and is refused (`forbidden`)
+   * where the wheel would go to the program.
+   */
+  async sendScroll(host: string, pane: number, lines: number): Promise<ActionResult> {
+    const h = this.host(host);
+    const name = h?.record.name ?? "the computer";
+    if (!hasFeature(h, "scroll"))
+      return { ok: false, code: "unsupported", message: `Rift on ${name} cannot scroll from the phone. Update it.` };
+    const r = await this.request(host, (c) => c.scroll(pane, lines));
+    if (!r.ok && r.code === "forbidden" && h && !canOperate(h))
+      return { ...r, message: "View only: scrolling this program sends it input." };
+    return r;
+  }
+
+  /**
+   * Pastes the image `b64` (PNG or JPEG, base64), or with `ext` a file of any bytes (feature
+   * `upload_files`), into the program running in the pane (feature `upload`, operate only): the
+   * computer saves it and pastes its path, as a dropped file's.
+   */
+  async uploadImage(host: string, pane: number, b64: string, ext?: string): Promise<ActionResult> {
+    const h = this.host(host);
+    const name = h?.record.name ?? "the computer";
+    const what = ext ? "file" : "image";
+    if (!hasFeature(h, ext ? "upload_files" : "upload"))
+      return { ok: false, code: "unsupported", message: `Rift on ${name} cannot take ${what}s from the phone. Update it.` };
+    const refused = this.operating(host);
+    if (refused) return refused;
+    // built once: the client gives the id, which only replaces the placeholder
+    const built = uploadChunks("", pane, b64, ext);
+    if (!built.ok)
+      return built.code === "too_large"
+        ? { ok: false, code: "too_large", message: `The ${what} is larger than ${MAX_UPLOAD_BYTES >> 20} MB.` }
+        : { ok: false, code: "bad_request", message: ext ? "The file is empty." : "The clipboard's image is empty." };
+    const r = await this.request(
+      host,
+      (c) => c.upload((id) => built.msgs.map((m) => ({ ...m, id }))),
+      UPLOAD_TIMEOUT_MS,
+      true,
+    );
+    if (r.ok) return r;
+    // worded by the gateway's reason, not only its code (a pane at its prompt, a slow link, …)
+    return { ...r, message: uploadRefusal(r.code, r.message, undefined, what) ?? describeCode(r.code, name, r.message) };
+  }
+
+  /**
+   * Opens a new tab in the pane's window, or a split of the pane (feature `open`); the result's
+   * `pane` is the new pane, already in the host's topology (the gateway sends it before the ack).
+   */
+  async openShell(host: string, pane: number, kind: OpenKind): Promise<ActionResult> {
+    const h = this.host(host);
+    const name = h?.record.name ?? "the computer";
+    if (h?.welcome && !hasFeature(h, "open"))
+      return { ok: false, code: "unsupported", message: `Rift on ${name} cannot open tabs from the phone. Update it.` };
+    const r = await (this.operating(host) ?? this.request(host, (c) => c.openShell(pane, kind)));
+    // busy is the desktop's own reason here, not a running command
+    if (!r.ok && r.code === "busy") return { ...r, message: `${name} could not open it. Try again.` };
+    return r;
+  }
+
+  /** Closes a pane or its whole tab on the computer (feature `close`); the topology update follows the ack. */
+  async closeShell(host: string, pane: number, kind: CloseKind): Promise<ActionResult> {
+    const h = this.host(host);
+    const name = h?.record.name ?? "the computer";
+    if (!hasFeature(h, "close"))
+      return { ok: false, code: "unsupported", message: `Rift on ${name} cannot close panes from the phone. Update it.` };
+    const r = await (this.operating(host) ?? this.request(host, (c) => c.closeShell(pane, kind)));
+    if (!r.ok && r.code === "busy") return { ...r, message: `${name} could not close it. Try again.` };
+    return r;
+  }
+
+  /**
+   * Moves the pane's tab (`kind` tab; `to` is the tab's place in the topology) or the pane (`to` is
+   * its place in its tab) on the computer (feature `move`); the topology update follows before the ack.
+   */
+  async moveShell(host: string, pane: number, kind: MoveKind, to: number): Promise<ActionResult> {
+    const h = this.host(host);
+    const name = h?.record.name ?? "the computer";
+    if (!hasFeature(h, "move"))
+      return { ok: false, code: "unsupported", message: `Rift on ${name} cannot reorder tabs from the phone. Update it.` };
+    const r = await (this.operating(host) ?? this.request(host, (c) => c.moveShell(pane, kind, to)));
+    if (!r.ok && r.code === "busy") return { ...r, message: `${name} could not move it. Try again.` };
+    return r;
+  }
+
+  /**
+   * Starts a shell on a computer where Rift is closed (feature `start`, which the computer offers
+   * only when its owner allows it); the result's `pane` is in the background window.
+   */
+  async startShell(host: string): Promise<ActionResult> {
+    const h = this.host(host);
+    const name = h?.record.name ?? "the computer";
+    if (h?.welcome && !hasFeature(h, "start"))
+      return {
+        ok: false,
+        code: "unsupported",
+        message: `${name} does not open tabs while Rift is closed. Turn it on in Rift's Settings › Remote access.`,
+      };
+    const r = await (this.operating(host) ?? this.request(host, (c) => c.startShell()));
+    if (!r.ok && r.code === "forbidden" && h && canOperate(h))
+      return { ...r, message: `${name} no longer opens tabs while Rift is closed.` };
+    if (!r.ok && r.code === "busy") return { ...r, message: `${name} could not open it. Try again.` };
+    return r;
+  }
+
+  /** A view-only device's refusal, before anything goes out (the gateway refuses it too); null when it may operate. */
+  private operating(host: string): Promise<ActionResult> | null {
+    const h = this.host(host);
+    if (!h || canOperate(h)) return null;
+    return Promise.resolve({ ok: false, code: "forbidden", message: describeCode("forbidden", h.record.name, "") });
+  }
+
+  private request(
+    host: string,
+    send: (c: RiftClient) => string | null,
+    timeoutMs = ACK_TIMEOUT_MS,
+    raw = false,
+  ): Promise<ActionResult> {
+    const name = this.host(host)?.record.name ?? "the computer";
+    const client = this.clients.get(host);
+    const id = client ? send(client) : null;
+    if (id === null) {
+      return Promise.resolve({
+        ok: false,
+        code: "disconnected",
+        message: describeCode("disconnected", name, ""),
+      });
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(this.pendingKey(host, id));
+        resolve({
+          ok: false,
+          code: "timeout",
+          message: `${describeCode("timeout", name, "")} ${CHECK_BEFORE_RESENDING}`,
+        });
+      }, timeoutMs);
+      this.pending.set(this.pendingKey(host, id), { host, resolve, timer, raw });
+    });
+  }
+
+  private pendingKey = (host: string, id: string) => `${host}\n${id}`;
+
+  private onAck(host: string, msg: AckMsg): void {
+    // Ids are unique per client; the host part keeps two hosts' "r1" apart.
+    const k = this.pendingKey(host, msg.id);
+    const p = this.pending.get(k);
+    if (!p) return;
+    this.pending.delete(k);
+    clearTimeout(p.timer);
+    const name = this.host(host)?.record.name ?? "the computer";
+    const code = msg.error ?? "error";
+    p.resolve(
+      msg.ok
+        ? msg.pane !== undefined
+          ? { ok: true, pane: msg.pane }
+          : { ok: true }
+        : {
+            ok: false,
+            code,
+            message: p.raw ? (msg.message ?? "") : describeCode(code, name, msg.message ?? ""),
+          },
+    );
+  }
+
+  private failPending(host: string, code: string): void {
+    const name = this.host(host)?.record.name ?? "the computer";
+    for (const [k, p] of this.pending) {
+      if (p.host !== host) continue;
+      this.pending.delete(k);
+      clearTimeout(p.timer);
+      // a request already sent may have been carried out: nothing resends it, and the user
+      // is told to look before sending it again
+      const lost = code === "disconnected" ? `Lost the connection to ${name} before it answered. ${CHECK_BEFORE_RESENDING}` : describeCode(code, name, "");
+      p.resolve({ ok: false, code, message: lost });
+    }
+  }
+
+  // --- done → activity and notifications --------------------------------------------------------
+
+  private onDone(host: string, msg: DoneMsg): void {
+    const view = this.host(host);
+    const hostName = view?.record.name ?? "your computer";
+    const item: ActivityItem = {
+      id: `a${++this.activityN}`,
+      host,
+      hostName,
+      pane: msg.pane,
+      block: msg.block,
+      tab: (() => {
+        const loc = findPane(view?.windows ?? [], msg.pane);
+        return loc ? tabTitle(loc.tab) : null;
+      })(),
+      command: msg.command,
+      exit: msg.exit,
+      durationMs: msg.duration_ms,
+      at: this.now(),
+    };
+    this.store.update((s) => ({
+      ...s,
+      activity: [item, ...s.activity].slice(0, MAX_ACTIVITY),
+    }));
+
+    const i = this.asked.findIndex(
+      (a) => a.host === host && a.pane === msg.pane && a.command === msg.command && this.askLive(a),
+    );
+    const asked = i !== -1;
+    const askSent = asked && this.asked[i]!.sent;
+    if (asked) this.setAsked(this.asked.filter((_, j) => j !== i));
+    const settings = this.store.peek().settings;
+    const notify = shouldNotify({
+      appActive: this.appActive,
+      viewing: this.viewing,
+      host,
+      pane: msg.pane,
+      durationMs: msg.duration_ms,
+      exit: msg.exit,
+      asked,
+      policy: settings.notifyPolicy,
+      afterMs: settings.notifyAfterMs,
+      muted: view?.record.notifications === false,
+    });
+    // A computer with this device's push token alerts by itself (also while the app runs) for
+    // what it was told: a "Notify me" it received, or a long command its registration covers.
+    const reg = this.pushHosts.get(host);
+    // the gateway skips ntfy only for the pane followed by an app on screen (`visible`)
+    const followed = this.visible && this.clients.get(host)?.subscribedPane === msg.pane;
+    if (!notify || (reg && pushCovers(reg, { askSent, durationMs: msg.duration_ms, exit: msg.exit, followed }))) return;
+    const at = view ? findPane(view.windows, msg.pane) : null;
+    const text = doneText({
+      host: hostName,
+      tab: at ? tabTitle(at.tab) : null,
+      command: msg.command,
+      exit: msg.exit,
+      durationMs: msg.duration_ms,
+      // the topology's last line of the command, while it still holds it
+      lastLine: at?.pane.running?.line ?? null,
+      showCommand: settings.showCommandInNotification,
+    });
+    void this.deps.notifier.notify({ ...text, body: text.body ?? "", data: { host, pane: msg.pane } }).catch(() => undefined);
+  }
+
+  // --- settings --------------------------------------------------------------------------------
+
+  /**
+   * Applies `patch` at once and saves the settings; resolves false when the save failed and its
+   * values were put back to the saved ones (not those a newer change set, nor those an earlier
+   * write already saved), with `settingsError` saying so: the screen never shows a setting, such
+   * as the app lock, that a restart would lose.
+   */
+  async updateSettings(patch: Partial<Settings>): Promise<boolean> {
+    const intent = ++this.settingsIntent;
+    const keys = Object.keys(patch) as (keyof Settings)[];
+    for (const k of keys) this.settingsIntents.set(k, intent);
+    if (patch.notifyPolicy && patch.notifyPolicy !== "off" && this.store.peek().settings.notifyPolicy === "off") {
+      // Asked lazily, on first enable; the setting stays off when the OS refuses.
+      const granted = await this.deps.notifier.requestPermission();
+      if (!granted) patch = { ...patch, notifyPolicy: "off" };
+    }
+    // Read after the await, and apply only choices that have not since been replaced.
+    const currentPatch = Object.fromEntries(keys.filter((k) => this.settingsIntents.get(k) === intent).map((k) => [k, patch[k]]));
+    const cur = this.store.peek().settings;
+    const next: Settings = { ...cur, ...currentPatch };
+    if (next.deviceName !== null) {
+      const name = next.deviceName.trim().slice(0, MAX_DEVICE_NAME);
+      next.deviceName = name === "" ? null : name;
+    }
+    this.store.update((s) => ({
+      ...s,
+      settings: next,
+      deviceName: next.deviceName ?? this.deps.systemDeviceName,
+    }));
+    this.store.flush();
+    if (pushChanged(cur, next)) for (const [key, c] of this.clients) this.sendPush(key, c);
+    // a connection says the device's name once, at its start: one on its way says the new one
+    const sys = this.deps.systemDeviceName;
+    if ((next.deviceName ?? sys) !== (cur.deviceName ?? sys))
+      for (const [key, c] of [...this.clients])
+        if (c.connState.status === "closed" || c.connState.status === "connecting") this.reconnectRenamed(key);
+    const change = ++this.settingsChanges;
+    for (const k of Object.keys(currentPatch) as (keyof Settings)[]) this.settingsBy.set(k, change);
+    // One write at a time, each of the settings as they are then: a write finishing late cannot
+    // replace a newer one, and a failed one is put back before the next write reads them.
+    const write = this.settingsWrite.then(async () => {
+      const saving = this.store.peek().settings;
+      try {
+        await saveSettings(this.deps.kv, saving);
+      } catch {
+        return !this.revertSettings(change, cur);
+      }
+      this.settingsSaved = saving;
+      this.store.update((s) => (s.settingsError === null ? s : { ...s, settingsError: null }));
+      this.store.flush();
+      return true;
+    });
+    this.settingsWrite = write;
+    return write;
+  }
+
+  /**
+   * A failed save of settings change `change`: puts back the settings it was the last to set, to
+   * their saved values (else `before`, the ones it replaced). True when one was put back; none is
+   * when every one was set again since, or an earlier write already saved it.
+   */
+  private revertSettings(change: number, before: Settings): boolean {
+    const shown = this.store.peek().settings;
+    const saved = this.settingsSaved ?? before;
+    const back: Settings = { ...shown };
+    let reverted = false;
+    for (const k of Object.keys(shown) as (keyof Settings)[]) {
+      if (this.settingsBy.get(k) !== change) continue;
+      this.settingsBy.delete(k);
+      if (shown[k] === saved[k]) continue;
+      (back as Record<keyof Settings, unknown>)[k] = saved[k];
+      reverted = true;
+    }
+    if (!reverted) return false;
+    this.store.update((s) => ({
+      ...s,
+      settings: back,
+      deviceName: back.deviceName ?? this.deps.systemDeviceName,
+      settingsError: "This phone could not save that setting, so it was put back. Try again.",
+    }));
+    this.store.flush();
+    if (pushChanged(shown, back)) for (const [key, c] of this.clients) this.sendPush(key, c);
+    return true;
+  }
+
+  /**
+   * A paired computer's Notifications switch: off, it alerts only for "Notify me" (here and
+   * through push). Saved with the host.
+   */
+  async setHostNotifications(key: string, on: boolean): Promise<void> {
+    const view = this.host(key);
+    if (!view || (view.record.notifications !== false) === on) return;
+    const { notifications: _, ...rest } = view.record;
+    const record: HostRecord = on ? rest : { ...rest, notifications: false };
+    await this.hostsStore.save(record);
+    if (this.unpaired.has(key)) {
+      await this.hostsStore.remove(key);
+      return;
+    }
+    const current = this.host(key);
+    if (!current) return;
+    const { notifications: _current, ...latest } = current.record;
+    this.patchHost(key, { record: on ? latest : { ...latest, notifications: false } });
+    this.store.flush();
+    const c = this.clients.get(key);
+    if (c) this.sendPush(key, c);
+  }
+
+  // --- push --------------------------------------------------------------------------------------
+
+  /**
+   * Settings › "Alerts through ntfy": on uses the stored topic (the secret that lets the ntfy app
+   * read the alerts), making a random one the first time; off tells the computers to stop posting
+   * there and keeps the topic, so on again needs no new subscription in the ntfy app.
+   */
+  async setNtfy(on: boolean): Promise<void> {
+    const cur = this.store.peek().settings;
+    if (cur.ntfyEnabled === on && (!on || cur.ntfyTopic !== null)) return;
+    await this.updateSettings(
+      on ? { ntfyEnabled: true, ntfyTopic: cur.ntfyTopic ?? newNtfyTopic(this.deps.randomBytes) } : { ntfyEnabled: false },
+    );
+  }
+
+  /**
+   * "New topic": a new random topic, sent to every computer at once. Computers that get it stop
+   * posting to the old one; one that is offline may post there until it reconnects, one unpaired
+   * while offline may keep posting there. The ntfy app needs a new subscription.
+   */
+  rotateNtfyTopic(): Promise<boolean> {
+    return this.updateSettings({ ntfyTopic: newNtfyTopic(this.deps.randomBytes) });
+  }
+
+  /** The ntfy server (self-hosted, or ntfy.sh); false when invalid or not saved. */
+  async setNtfyServer(input: string): Promise<boolean> {
+    const server = normalizeNtfyServer(input);
+    if (server === null) return false;
+    return this.updateSettings({ ntfyServer: server });
+  }
+
+  /** This device's push token (null: none) and, without one, why (shown in Settings). */
+  setPushToken(token: string | null, reason: string | null = null): void {
+    const valid = token !== null && isPushToken(token) ? token : null;
+    this.pushToken = valid;
+    const push: PushStatus = valid ? { state: "on" } : reason ? { state: "unavailable", reason } : { state: "off" };
+    this.store.update((s) => ({ ...s, push }));
+    for (const [key, c] of this.clients) this.sendPush(key, c);
+  }
+
+  /**
+   * "Needs you" alerts (the P6 Lock board): one for each question a pane starts asking, unless
+   * it is on screen or the computer's notifications are off; `quiet` only records them. A menu
+   * with a Yes and a No gets those buttons (Yes / No / Open), anything else Open only.
+   */
+  private alertAsks(host: string, windows: Window[], quiet: boolean): void {
+    const prev = this.asks.get(host) ?? new Map<string, number>();
+    const seen = new Map<string, number>();
+    const view = this.host(host);
+    for (const w of windows)
+      for (const t of w.tabs)
+        for (const p of t.panes) {
+          const ask = p.waiting;
+          if (!ask) continue;
+          const k = askKey(p.id, ask);
+          seen.set(k, prev.get(k) ?? this.now());
+          if (quiet || prev.has(k) || this.isViewing(host, p.id) || view?.record.notifications === false) continue;
+          const text = askText({
+            program: programName(p),
+            kind: ask.kind,
+            host: view?.record.name ?? "your computer",
+            tab: tabTitle(t),
+            pane: t.panes.indexOf(p) + 1,
+            prompt: ask.prompt,
+          });
+          void this.deps.notifier
+            .notify({
+              ...text,
+              body: text.body ?? "",
+              data: { host, pane: p.id, ask: questionKey(ask) },
+              // a view-only device cannot answer: Open only
+              category: alertAnswers(ask) && view && canOperate(view) ? ASK_CATEGORY : ASK_OPEN_CATEGORY,
+            })
+            .catch(() => undefined);
+        }
+    // answered, or the program moved on: its alert no longer offers anything
+    for (const k of prev.keys()) {
+      if (seen.has(k)) continue;
+      const nl = k.indexOf("\n");
+      void this.deps.notifier.dismissAsk?.(host, Number(k.slice(0, nl)), k.slice(nl + 1)).catch(() => undefined);
+    }
+    this.asks.set(host, seen);
+  }
+
+  /** Epoch milliseconds the pane's question `ask` was first seen (Now's "1 min"), or null. */
+  waitingSince(host: string, pane: number, ask: Waiting): number | null {
+    return this.asks.get(host)?.get(askKey(pane, ask)) ?? null;
+  }
+
+  /**
+   * An alert's Yes or No: once `host` is connected again (the app was just opened by it) and the
+   * pane still asks `ask` (answer.ts `questionKey`: the same wording, choices and lines),
+   * answers with the menu's first "Yes…" or "No…" (answer.ts `alertAnswers`). Waits at most
+   * `waitMs`.
+   */
+  async answerFromAlert(host: string, pane: number, ask: string, action: "yes" | "no", waitMs = 15_000): Promise<ActionResult> {
+    const asking = () => {
+      const h = this.host(host);
+      const w = h?.conn.status === "open" ? findPane(h.windows, pane)?.pane.waiting : undefined;
+      return w && questionKey(w) === ask ? w : undefined;
+    };
+    let w = asking();
+    for (let waited = 0; !w && waited < waitMs; waited += 250) {
+      await new Promise((r) => setTimeout(r, 250));
+      w = asking();
+    }
+    const name = this.host(host)?.record.name ?? "the computer";
+    if (!w) return { ok: false, code: "answered", message: `${name} no longer asks that.` };
+    const pick = alertAnswers(w);
+    if (!pick) return { ok: false, code: "bad_request", message: "That question has no Yes and No." };
+    return this.answer(host, pane, w, { choice: pick[action] });
+  }
+
+  /** Whether an alert about `host`'s `pane` would show what is already on screen. */
+  isViewing(host: string, pane: number): boolean {
+    return this.appActive && this.viewing?.host === host && this.viewing.pane === pane;
+  }
+
+  /**
+   * Tells `host` where to alert while the app is closed (or to stop: no token and no ntfy topic).
+   * The ntfy topic goes only to a computer with `push_ntfy`; an older one gets the message as before.
+   * With ntfy on, ntfy replaces Expo push there (no token): one alert per command, not two.
+   */
+  private sendPush(host: string, client: RiftClient): void {
+    const settings = this.store.peek().settings;
+    const ntfySupported = hasFeature(this.host(host), "push_ntfy");
+    const ntfy = ntfySupported ? ntfyUrl(settings) : null;
+    const token = ntfy ? null : this.pushToken;
+    if (!token && !ntfy && !this.pushHosts.has(host) && this.pushCleared.has(host)) return;
+    const muted = this.host(host)?.record.notifications === false;
+    const reg = pushRegistration(
+      settings.notifyPolicy,
+      settings.notifyAfterMs,
+      muted,
+      hasFeature(this.host(host), "push_failures"),
+    );
+    const sent = client.setPush({
+      token,
+      ...(ntfySupported ? { ntfy } : {}),
+      ...reg,
+      showCommand: settings.showCommandInNotification,
+    });
+    if (!sent) return;
+    if (token || ntfy) {
+      this.pushHosts.set(host, token ? reg : { ...reg, ntfyOnly: true });
+      this.sendAsked(host, client);
+    } else {
+      this.pushHosts.delete(host);
+      this.pushCleared.add(host);
+    }
+  }
+
+  /** Stops every connection (tests). */
+  shutdown(): void {
+    for (const c of this.clients.values()) c.close();
+    this.clients.clear();
+  }
+}

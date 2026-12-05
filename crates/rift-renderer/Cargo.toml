@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-rift-core.workspace = true
+rift-color.workspace = true
 wgpu.workspace = true
 glyphon.workspace = true
 bytemuck.workspace = true
@@ -14,3 +14,8 @@ log.workspace = true
 pollster.workspace = true
 # font checks for the terminal font picker (already built for glyphon)
 ttf-parser = "0.25"
+
+# phones: the OS's own font fallback lists (`phone_fonts.rs`), whose
+# signature takes cosmic-text's script type (already built for glyphon)
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+unicode-script = "0.5"

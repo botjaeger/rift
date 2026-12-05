@@ -85,6 +85,18 @@ fn is_skin_tone(c: char) -> bool {
     ('\u{1f3fb}'..='\u{1f3ff}').contains(&c)
 }
 
+/// Whether `c`, written right after a cell whose last character is
+/// `before`, may join that cell's cluster rather than start its own (a ZWJ
+/// or virama before it, or a character that never starts a cluster by
+/// itself). Rift: a repaint writes such a cell apart, after a cursor
+/// motion, so it stays in its own cell.
+pub fn may_join(before: Option<char>, c: char) -> bool {
+    if before.is_some_and(|b| b == ZWJ || contains(VIRAMA, b)) {
+        return true;
+    }
+    Cluster::default().starts_cluster(c).is_none()
+}
+
 /// What `Term::input` does with a character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
@@ -113,6 +125,9 @@ pub struct Cluster {
     join_next: bool,
     /// Regional indicators written in a row.
     regional: usize,
+    /// The character the cluster's cell was written with (Rift): an edit
+    /// that replaced that cell since ends the cluster.
+    pub(crate) first: Option<char>,
     /// Where the cursor was after the cluster's last character: a motion
     /// since then ends the cluster.
     pub(crate) cursor_after: Option<(i32, usize, bool)>,
@@ -169,6 +184,7 @@ impl Cluster {
     /// cursor after it.
     #[inline]
     pub(crate) fn started(&mut self, c: char, width: usize, cursor_after: (i32, usize, bool)) {
+        self.first = Some(c);
         self.regional = 0;
         self.base = Some(c);
         self.last = Some(c);
@@ -186,6 +202,7 @@ impl Cluster {
             self.base = Some(c);
             self.last = Some(c);
             self.width = 1;
+            self.first = Some(c);
             return Some(Placement::New(1));
         }
         self.place_other(c)
@@ -202,6 +219,7 @@ impl Cluster {
             && c < '\u{1f1e6}'
             && !matches!(c, ZWJ | VS15 | VS16)
         {
+            self.first = Some(c);
             self.regional = 0;
             self.base = Some(c);
             self.last = Some(c);
@@ -214,6 +232,7 @@ impl Cluster {
         if self.cursor_after.is_none() {
             // nothing to join: a lone modifier stands for itself
             self.base = None;
+            self.first = None;
             self.width = 0;
             self.virama = false;
             self.join_next = false;
@@ -263,11 +282,15 @@ impl Cluster {
                 let before = std::mem::replace(&mut self.width, 2);
                 return Some(match before {
                     // the virama had no base: the conjunct starts here
-                    0 => Placement::New(2),
+                    0 => {
+                        self.first = Some(c);
+                        Placement::New(2)
+                    },
                     1 => Placement::JoinWiden,
                     _ => Placement::Join,
                 });
             }
+            self.first = Some(c);
             self.virama = false;
             self.base = Some(c);
             self.width = width;

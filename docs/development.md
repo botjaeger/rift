@@ -11,7 +11,7 @@ How to build, test, verify and release Rift. Agent-specific rules are in
 | Rust | 1.98.0, pinned in `rust-toolchain.toml` (rustup installs it and rustfmt + clippy on first use) |
 | macOS | 11 or newer, Xcode Command Line Tools (`xcode-select --install`) |
 | Linux build packages | `libxkbcommon-dev libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev pkg-config` |
-| Gate tools | `python3` (test gate: `release-manifest.py --self-test`; ui gate); `shellcheck`, `zsh`, `fish` (shell gate); Node 22 + pnpm via `corepack enable` (mobile and site gates; the site's pnpm fetches the Node 24 it pins); `docker` (linux and windows gates); `mingw-w64` and `rustup target add x86_64-pc-windows-gnu` (windows gate) |
+| Gate tools | `python3` (test gate: `release-manifest.py --self-test`; ui gate); `shellcheck`, `zsh`, `fish` (shell gate); Node 22 + pnpm via `corepack enable` (mobile and site gates; the site's pnpm fetches the Node 24 it pins); `docker` (linux and windows gates); `mingw-w64` and `rustup target add x86_64-pc-windows-gnu` (windows gate); `cargo-ndk` (`cargo install cargo-ndk`), the Android NDK (`ANDROID_NDK_HOME`) and Xcode (mobile-core gate, macOS only) |
 | Packaging (optional) | `python3` + Pillow (`gen-icon.py`), `dpkg-dev`, `file`, `libfuse2` (AppImage) |
 
 ```sh
@@ -110,6 +110,23 @@ clipping in the renderer, and app logic that does not draw (panes, keyboard
 encoding, accessibility tree, control API, editor, vim, palette ranking,
 display-line building). Rendering is verified with the script driver below.
 
+A phone that ends up with different cells from the window can be traced
+offline. Run the window with `RIFT_PTY_TRACE=<file>` (every chunk the
+pane's program sent, and every resize) and `RIFT_STREAM_TRACE=<file>`
+(every start, byte and resize event it sent the gateway for a phone). Then
+replay them with the ignored tests:
+
+```sh
+RIFT_REPLAY_TRACE=pty.trace RIFT_REPLAY_STREAM=stream.trace \
+  cargo test -p rift-pty followed_pane -- --ignored --nocapture   # pane vs stream at every resize
+RIFT_REPLAY_TRACE=pty.trace cargo test -p rift-pty recorded -- --ignored  # a phone joining anywhere
+RIFT_REPLAY_STREAM=stream.trace \
+  cargo test -p rift-mobile --test replay_stream -- --ignored --nocapture  # the phone's digests
+```
+
+Both traces hold everything the pane printed: never set them where that
+output is private.
+
 ## Gates
 
 `scripts/gates.sh` is the one gate runner, used locally and by CI:
@@ -122,7 +139,8 @@ display-line building). Rendering is verified with the script driver below.
 | `doc` | `cargo doc --workspace --no-deps --locked` with rustdoc warnings denied |
 | `shell` | `shellcheck` on packaging, scripts, git hooks and the bash hooks; `zsh -n` and `fish --no-execute` on the zsh and fish hooks |
 | `docs` | `CLAUDE.md` and `AGENTS.md` are identical; relative Markdown link targets exist (heading anchors are not checked; the vendored crates' upstream docs excepted) |
-| `mobile` | In `mobile/`: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (vitest; decodes `crates/rift-remote/fixtures/`, the files the Rust protocol tests decode too) |
+| `mobile` | In `mobile/` and then `mobile-next/`: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (vitest; `mobile/`'s decode `crates/rift-remote/fixtures/`, the files the Rust protocol tests decode too) |
+| `mobile-core` | The phone's Rust core (`crates/rift-mobile`) for the phones' targets, which it installs with `rustup target add`: `clippy` for Android (`arm64-v8a`, `x86_64`) and a linked `arm64-v8a` build through `cargo ndk`, `clippy` for `aarch64-apple-ios` and `aarch64-apple-ios-sim`. macOS only (the iOS SDK); its host tests run in `test` |
 | `site` | In `site/`: `pnpm install --frozen-lockfile`, `pnpm test` (the docs transforms and key tables), `pnpm check`, `pnpm build` (syncs the docs pages from `docs/`, reads the latest public release: needs the network) |
 | `release` | `cargo build --release --locked` |
 | `ui` | `scripts/ui-smoke.sh`, which runs `scripts/ui-smoke.py`: isolated scripted input, state assertions and PNG capture, in `RIFT_UI_SHARDS` (default 2) parallel shards (`RIFT_UI_SHARDS=1`: the file serially); `--only NAME[,NAME]` (or `RIFT_UI_ONLY`) runs only the groups holding those sections, in one process; requires Python 3 and a display (or `xvfb-run`) |
@@ -132,7 +150,7 @@ display-line building). Rendering is verified with the script driver below.
 | `linux` | `clippy`, `test`, `doc` and a release build (with `examples/phone` and `rift-relay`) inside the Linux docker image (which also carries PowerShell, for the `rift.ps1` test), then `shell`, the scripted UI regressions and the memory soak (Xvfb, software Vulkan) in `packaging/ci-ubuntu.Dockerfile`, which installs the CI runner's packages from `packaging/ci-apt.txt` |
 
 ```sh
-scripts/gates.sh                 # fmt clippy test doc shell docs mobile site
+scripts/gates.sh                 # fmt clippy test doc shell docs mobile mobile-core site
 scripts/gates.sh all             # + release + ui + ssh + leak + windows + linux
 scripts/gates.sh clippy test     # a subset
 scripts/gates.sh ui --only NAME  # only these ui-smoke.py sections
@@ -145,7 +163,7 @@ gate prints one line (`-- test pass 212s`); its output goes to
 `target/gates/<gate>.log`, and the summary ends with the last 25 lines of
 every failed gate's log. `RIFT_GATES_VERBOSE=1` (and CI) streams every
 gate's output too. Every gate has a wall-clock limit (`limit_for` in the
-script: 5 min for fmt/shell/docs, 15 for test, 20 for clippy/doc/mobile/site/leak,
+script: 5 min for fmt/shell/docs, 15 for test, 20 for clippy/doc/mobile/mobile-core/site/leak,
 30 for release/ui/ssh, 60 for windows, 90 for linux; `RIFT_GATE_TIMEOUT=<seconds>` overrides
 them): past it, the processes still running are listed in the log (naming
 the hung test binary), stopped, and the gate fails. Interrupting the run
@@ -333,8 +351,13 @@ rift-terminal     winit app, views, input routing, a11y, control socket, script 
   ├── rift-pty        PTY sessions, reader threads, vte, images, session service
   ├── rift-core       config, themes, keymap, OSC scanner, blocks, completions, git, update check/install
   └── rift-remote     mobile wire protocol, Noise XX transport, device registry, WebSocket gateway (over a Source trait), relay client and relay (`rift-relay`)
+rift-mobile       the phone's core: alacritty Term + rift-renderer into a CAMetalLayer / Android Surface, the connection (Noise, byte stream), C ABI + JNI
+  ├── rift-renderer
+  ├── rift-remote
+  └── rift-color      the Color type alone, shared by rift-core and rift-renderer
 
 mobile/           Expo companion (iOS, Android): pnpm, outside the Cargo workspace
+mobile-next/      its native rewrite: Expo app hosting rift-mobile in the rift-term module (modules/rift-term)
 site/             the website (Astro, pnpm): docs pages built from docs/, deployed by .github/workflows/site.yml
 ```
 

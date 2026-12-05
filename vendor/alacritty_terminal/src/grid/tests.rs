@@ -321,7 +321,8 @@ fn grow_reflow_disabled() {
 
     assert_eq!(grid[Line(0)].len(), 3);
     assert_eq!(grid[Line(0)][Column(0)], cell('1'));
-    assert_eq!(grid[Line(0)][Column(1)], wrap_cell('2'));
+    // Rift: the wrap flag is no longer in the last column; it goes
+    assert_eq!(grid[Line(0)][Column(1)], cell('2'));
     assert_eq!(grid[Line(0)][Column(2)], Cell::default());
 
     assert_eq!(grid[Line(1)].len(), 3);

@@ -1,6 +1,6 @@
 pub mod arranger;
 pub mod block_filter;
-pub mod box_drawing;
+pub use rift_renderer::box_drawing;
 pub mod chip_menu;
 pub mod compare;
 pub mod completion;

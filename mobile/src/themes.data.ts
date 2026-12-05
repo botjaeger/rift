@@ -38,7 +38,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "ffb1fe",
       "e5e6fe",
       "feffff"
-    ]
+    ],
+    "cursor": "19aad8"
   },
   {
     "name": "Light Default",
@@ -74,7 +75,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "6855de",
       "4fb8cc",
       "f1f1f1"
-    ]
+    ],
+    "cursor": "00c2ff"
   },
   {
     "name": "Catppuccin Mocha",
@@ -110,7 +112,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "f5c2e7",
       "94e2d5",
       "a6adc8"
-    ]
+    ],
+    "cursor": "f5e0dc"
   },
   {
     "name": "Tokyo Night",
@@ -146,7 +149,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "bb9af7",
       "7dcfff",
       "c0caf5"
-    ]
+    ],
+    "cursor": "c0caf5"
   },
   {
     "name": "Catppuccin Latte",
@@ -182,7 +186,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "ea76cb",
       "179299",
       "bcc0cc"
-    ]
+    ],
+    "cursor": "dc8a78"
   },
   {
     "name": "Dracula",
@@ -218,7 +223,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "ff92df",
       "a4ffff",
       "ffffff"
-    ]
+    ],
+    "cursor": "f8f8f2"
   },
   {
     "name": "Gruvbox Dark",
@@ -254,7 +260,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "d3869b",
       "8ec07c",
       "ebdbb2"
-    ]
+    ],
+    "cursor": "ebdbb2"
   },
   {
     "name": "Gruvbox Light",
@@ -290,7 +297,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "8f3f71",
       "427b58",
       "3c3836"
-    ]
+    ],
+    "cursor": "3c3836"
   },
   {
     "name": "Monokai",
@@ -326,7 +334,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "ae81ff",
       "a1efe4",
       "f9f8f5"
-    ]
+    ],
+    "cursor": "f8f8f0"
   },
   {
     "name": "Nord",
@@ -362,7 +371,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "b48ead",
       "8fbcbb",
       "eceff4"
-    ]
+    ],
+    "cursor": "d8dee9"
   },
   {
     "name": "One Dark",
@@ -398,7 +408,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "c678dd",
       "56b6c2",
       "ffffff"
-    ]
+    ],
+    "cursor": "528bff"
   },
   {
     "name": "Solarized Dark",
@@ -434,7 +445,8 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "6c71c4",
       "2aa198",
       "fdf6e3"
-    ]
+    ],
+    "cursor": "93a1a1"
   },
   {
     "name": "Solarized Light",
@@ -470,6 +482,7 @@ export const BUILTIN_THEMES: readonly Theme[] = [
       "6c71c4",
       "2aa198",
       "fdf6e3"
-    ]
+    ],
+    "cursor": "586e75"
   }
 ];

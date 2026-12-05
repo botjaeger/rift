@@ -418,6 +418,37 @@ impl<T: Timeout> Processor<T> {
         self.state.sync_state.buffer.len()
     }
 
+    /// The bytes a synchronized update holds end inside an escape sequence,
+    /// a string or a UTF-8 character (Rift): an end marker written after
+    /// them would cut that short. The update began on a whole sequence (its
+    /// `CSI ? 2026 h`), so the held bytes are parsed from the ground.
+    pub fn sync_ends_mid_sequence(&self) -> bool {
+        struct Nothing;
+        impl crate::Perform for Nothing {}
+        let mut p = crate::Parser::new();
+        p.advance(&mut Nothing, &self.state.sync_state.buffer);
+        !p.is_ground()
+    }
+
+    /// The parser holds nothing: no escape sequence or string under way and
+    /// no partial UTF-8 character (Rift: where a byte stream may be cut).
+    #[inline]
+    pub fn is_ground(&self) -> bool {
+        self.parser.is_ground()
+    }
+
+    /// Bytes of a UTF-8 character begun but not finished (Rift).
+    #[inline]
+    pub fn partial_utf8_len(&self) -> usize {
+        self.parser.partial_utf8_len()
+    }
+
+    /// The last character printed, which `CSI b` (REP) repeats (Rift).
+    #[inline]
+    pub fn preceding_char(&self) -> Option<char> {
+        self.state.preceding_char
+    }
+
     /// Process a new byte during a synchronized update.
     ///
     /// Returns the number of bytes processed.
@@ -2911,6 +2942,24 @@ mod tests {
             assert_eq!(parser.state.sync_state.timeout.is_sync, 0);
             assert!(handler.attr.take().is_some());
         }
+    }
+
+    #[test]
+    fn held_bytes_ending_inside_a_sequence_are_told() {
+        let mut parser = Processor::<TestSyncHandler>::new();
+        let mut handler = MockHandler::default();
+        parser.advance(&mut handler, b"\x1b[?2026h");
+        assert!(!parser.sync_ends_mid_sequence(), "nothing held");
+        parser.advance(&mut handler, b"ab\x1b[38;2;255;255;2");
+        assert!(parser.sync_ends_mid_sequence(), "a colour under way");
+        parser.advance(&mut handler, b"55mcd");
+        assert!(!parser.sync_ends_mid_sequence());
+        parser.advance(&mut handler, b"\x1b]0;tit");
+        assert!(parser.sync_ends_mid_sequence(), "a title under way");
+        parser.advance(&mut handler, b"le\x07\xe2\x94");
+        assert!(parser.sync_ends_mid_sequence(), "a character under way");
+        parser.advance(&mut handler, b"\x80");
+        assert!(!parser.sync_ends_mid_sequence());
     }
 
     #[test]

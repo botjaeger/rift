@@ -27,6 +27,7 @@ mod permissions;
 mod progress;
 mod quit;
 mod remote;
+mod remote_stream;
 mod results;
 mod script;
 mod secret_mask;

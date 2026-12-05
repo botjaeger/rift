@@ -47,9 +47,23 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         // Rift: a column change rebuilds every row at full width; store the
         // history compactly again (the reflow already walked all of it).
+        // A wrap flag and a leading spacer mean something in the last column
+        // only: one a row kept in a cell that is no longer its last (a row
+        // that did not reflow, cells cut off into a row of their own) would
+        // stay as a state no text written can make, and count again once
+        // the columns change back to it.
         if reflowed {
-            for i in 1..=self.history_size() as i32 {
-                self.raw[Line(-i)].compact();
+            let stale = Flags::WRAPLINE | Flags::LEADING_WIDE_CHAR_SPACER;
+            for i in -(self.history_size() as i32)..self.lines as i32 {
+                let row = &mut self.raw[Line(i)];
+                for col in 0..columns - 1 {
+                    if row[Column(col)].flags().intersects(stale) {
+                        row[Column(col)].flags_mut().remove(stale);
+                    }
+                }
+                if i < 0 {
+                    row.compact();
+                }
             }
         }
 
@@ -194,8 +208,14 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
                 // Clamp to the last column, if no content was reflown with the cursor.
                 if target.column.0 == 0 && row.is_clear() {
-                    self.cursor.input_needs_wrap = true;
-                    target = target.sub(self, Boundary::Cursor, 1);
+                    // Rift: not on the top line, where there is no last
+                    // column to go back to (a wrap pending in the first
+                    // column is a state no text written can make).
+                    let back = target.sub(self, Boundary::Cursor, 1);
+                    if back != target {
+                        self.cursor.input_needs_wrap = true;
+                        target = back;
+                    }
                 }
                 self.cursor.point.column = target.column;
 
@@ -301,6 +321,17 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                             // whitespace and need to wrap it like normal content.
                             Vec::new()
                         } else {
+                            // Rift: a cut through a wide character (no reflow)
+                            // leaves it without its spacer: a blank in its
+                            // background instead, as the cut erased it.
+                            if !reflow
+                                && let Some(last) = row.last_mut()
+                                && last.flags().contains(Flags::WIDE_CHAR)
+                            {
+                                let template = last.clone();
+                                last.reset(&template);
+                            }
+
                             // Since it fits, just push the existing line without any reflow.
                             new_raw.push(row);
                             break;

@@ -185,7 +185,8 @@ fn next_event_within(s: &mut UnixStream, limit: Duration) -> std::io::Result<Eve
             Err(e) => break Err(e),
         }
     };
-    s.set_read_timeout(None)?;
+    // an event that came stays the answer when the service closed after it
+    crate::uds::wait_without_timeout(s)?;
     event
 }
 

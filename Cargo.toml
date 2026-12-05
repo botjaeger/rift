@@ -1,7 +1,9 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/rift-color",
     "crates/rift-core",
+    "crates/rift-mobile",
     "crates/rift-pty",
     "crates/rift-remote",
     "crates/rift-renderer",
@@ -12,11 +14,12 @@ exclude = ["vendor"]
 default-members = ["crates/rift-terminal"]
 
 [workspace.package]
-version = "0.36.0"
+version = "0.37.0"
 edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
+rift-color = { path = "crates/rift-color" }
 rift-core = { path = "crates/rift-core" }
 rift-pty = { path = "crates/rift-pty" }
 rift-renderer = { path = "crates/rift-renderer" }

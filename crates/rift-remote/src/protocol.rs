@@ -326,6 +326,27 @@ pub enum ClientMsg {
         col: u16,
         row: u16,
     },
+    /// Follow `pane`'s output as a byte stream (feature `stream`): the
+    /// gateway answers [`ServerMsg::StreamStart`], then binary frames. A new
+    /// `stream` replaces the old one; `pane` null stops. `after`: the last
+    /// stream `seq` the phone applied (the end offset of the bytes it
+    /// holds), to resume.
+    Stream {
+        pane: Option<u64>,
+        #[serde(default)]
+        after: Option<u64>,
+    },
+    /// Hold `pane`'s full-screen program [`crate::TALL_ROWS`] rows tall
+    /// (feature `tall`, operate only), its columns kept, so the phone
+    /// following its byte stream scrolls the program's document locally;
+    /// `on` false gives its size back. A lease: the desktop gives it back
+    /// [`crate::TALL_LEASE`] after the last `on`, and refuses (`busy`)
+    /// while its window is in use or the pane shows no full-screen program.
+    Tall {
+        id: String,
+        pane: u64,
+        on: bool,
+    },
 }
 
 /// What `open` makes.
@@ -719,6 +740,103 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         back_in_s: Option<u32>,
     },
+    /// A byte stream of `pane` starts (feature `stream`). `resume` false:
+    /// reset the terminal to `cols` × `rows`; the repaint follows as binary
+    /// kind 0, then live bytes from `seq`. `resume` true: keep the terminal,
+    /// live bytes go on at `seq`. `ambiguous_wide`: the desktop measures
+    /// East Asian Ambiguous characters two cells wide (`ambiguous_width =
+    /// "wide"`), and the terminal must measure them as it does. A change of
+    /// the setting ends the live bytes: a fresh `stream_start` follows.
+    /// `scrollback`: the history rows the pane keeps at most; the phone's
+    /// terminal keeps as many (up to [`crate::STREAM_HISTORY`] plus
+    /// [`crate::STREAM_MAX_ROWS`]), so a resize at the cap drops the same
+    /// rows on both.
+    StreamStart {
+        pane: u64,
+        seq: u64,
+        cols: u16,
+        rows: u16,
+        resume: bool,
+        /// Absent from a desktop older than the field: narrow.
+        #[serde(default)]
+        ambiguous_wide: bool,
+        /// Absent from a desktop older than the field: more than the phone
+        /// keeps.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scrollback: Option<u32>,
+    },
+    /// The pane was resized after the stream's bytes up to `seq`: in order
+    /// between the binary frames.
+    StreamResize {
+        pane: u64,
+        seq: u64,
+        cols: u16,
+        rows: u16,
+    },
+    /// The stream of `pane` ended.
+    StreamEnd {
+        pane: u64,
+        reason: StreamEndReason,
+    },
+}
+
+/// Why a stream ended ([`ServerMsg::StreamEnd`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamEndReason {
+    /// The pane closed (or never was).
+    Gone,
+    /// The phone stopped it, or a new `stream` replaced it.
+    Stopped,
+    /// Not allowed (remote access off, the pane not shared).
+    Denied,
+}
+
+/// Noise plaintext flag of a stream frame (feature `stream`): a whole
+/// message in one chunk, `kind` u8, `pane` u64 LE, `seq` u64 LE, then at
+/// most [`STREAM_FRAME_BYTES`] bytes.
+pub const STREAM_FLAG: u8 = 0x02;
+/// Stream bytes one binary frame carries at most.
+pub const STREAM_FRAME_BYTES: usize = 64_000;
+/// The header after the flag byte: kind, pane, seq.
+pub const STREAM_HEADER_BYTES: usize = 17;
+
+/// What a stream frame carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum StreamKind {
+    /// The repaint after a fresh `stream_start`; `seq` is the offset
+    /// within the repaint.
+    Repaint = 0,
+    /// Live bytes; `seq` is the stream offset of the first.
+    Live = 1,
+}
+
+/// A stream frame's plaintext (flag byte first).
+pub fn stream_frame(kind: StreamKind, pane: u64, seq: u64, bytes: &[u8]) -> Vec<u8> {
+    debug_assert!(bytes.len() <= STREAM_FRAME_BYTES);
+    let mut out = Vec::with_capacity(1 + STREAM_HEADER_BYTES + bytes.len());
+    out.push(STREAM_FLAG);
+    out.push(kind as u8);
+    out.extend_from_slice(&pane.to_le_bytes());
+    out.extend_from_slice(&seq.to_le_bytes());
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// A stream frame's parts (after the flag byte): kind, pane, seq, bytes.
+pub fn parse_stream_frame(body: &[u8]) -> Option<(StreamKind, u64, u64, &[u8])> {
+    if body.len() < STREAM_HEADER_BYTES || body.len() > STREAM_HEADER_BYTES + STREAM_FRAME_BYTES {
+        return None;
+    }
+    let kind = match body[0] {
+        0 => StreamKind::Repaint,
+        1 => StreamKind::Live,
+        _ => return None,
+    };
+    let pane = u64::from_le_bytes(body[1..9].try_into().ok()?);
+    let seq = u64::from_le_bytes(body[9..17].try_into().ok()?);
+    Some((kind, pane, seq, &body[17..]))
 }
 
 /// The desktop's resolved theme ([`ServerMsg::Welcome`], [`ServerMsg::Theme`]):
@@ -745,6 +863,10 @@ pub struct Theme {
     pub selection: String,
     /// The 16 ANSI colours.
     pub ansi: Vec<String>,
+    /// The terminal cursor's colour (the theme's `cursor`). Absent from a
+    /// desktop before it was sent: a phone draws the cursor in `accent` then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
 }
 
 /// Why the gateway stops ([`ServerMsg::Closing`]).
@@ -1149,7 +1271,7 @@ mod tests {
     #[test]
     fn every_client_fixture_round_trips() {
         let all = fixtures("client");
-        assert_eq!(all.len(), 44, "client fixtures");
+        assert_eq!(all.len(), 49, "client fixtures");
         for (name, value) in all {
             let msg: ClientMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -1157,10 +1279,57 @@ mod tests {
         }
     }
 
+    /// `{"t":"stream","pane":null}` (no `after`) stops too.
+    #[test]
+    fn a_stream_stop_needs_no_after() {
+        let msg: ClientMsg = serde_json::from_str(r#"{"t":"stream","pane":null}"#).unwrap();
+        assert_eq!(
+            msg,
+            ClientMsg::Stream {
+                pane: None,
+                after: None
+            }
+        );
+    }
+
+    /// A desktop from before `ambiguous_wide` measures them narrow.
+    #[test]
+    fn a_stream_start_without_ambiguous_width_is_narrow() {
+        let msg: ServerMsg = serde_json::from_str(
+            r#"{"t":"stream_start","pane":1,"seq":0,"cols":80,"rows":24,"resume":false}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            msg,
+            ServerMsg::StreamStart {
+                ambiguous_wide: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn stream_frames_round_trip_and_bad_ones_are_refused() {
+        let f = stream_frame(StreamKind::Live, 12, 4096, b"hi");
+        assert_eq!(f[0], STREAM_FLAG);
+        assert_eq!(
+            parse_stream_frame(&f[1..]),
+            Some((StreamKind::Live, 12, 4096, &b"hi"[..]))
+        );
+        assert_eq!(parse_stream_frame(&f[1..10]), None, "short");
+        let mut bad = f.clone();
+        bad[1] = 2;
+        assert_eq!(parse_stream_frame(&bad[1..]), None, "unknown kind");
+        let big = vec![0u8; STREAM_FRAME_BYTES + 1];
+        let mut f = stream_frame(StreamKind::Repaint, 1, 0, &[]);
+        f.extend_from_slice(&big);
+        assert_eq!(parse_stream_frame(&f[1..]), None, "too long");
+    }
+
     #[test]
     fn every_server_fixture_round_trips() {
         let all = fixtures("server");
-        assert_eq!(all.len(), 39, "server fixtures");
+        assert_eq!(all.len(), 44, "server fixtures");
         for (name, value) in all {
             let msg: ServerMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));

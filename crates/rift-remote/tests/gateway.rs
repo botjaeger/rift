@@ -11,11 +11,13 @@ use rift_remote::protocol::{
 use rift_remote::protocol::{
     ChipDetail, ChipKind, ClosingReason, ComposeContainer, PaneChip, Part, Scrollback, Theme, Tone,
 };
+use rift_remote::protocol::{StreamEndReason, StreamKind, parse_stream_frame};
 use rift_remote::registry::{self, PairingLink};
 use rift_remote::transport::{self, Channel, HandshakeError, Recv};
 use rift_remote::{
     CompletePage, Config, DiffPage, Gateway, HistoryPage, ImageKind, Input, InputError, Key,
-    KeyBase, Menu, MenuKind, OutputError, OutputPage, Page, Screen, Source, SourceError, serve,
+    KeyBase, Menu, MenuKind, OutputError, OutputPage, Page, Screen, Source, SourceError,
+    StreamEvent, StreamFeed, serve,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -117,6 +119,25 @@ struct State {
     late: bool,
     /// Rows of the screen the viewer last drew in full (see `late`).
     drawn_rows: BTreeMap<u64, usize>,
+    /// `stream` served (feature `stream`).
+    can_stream: bool,
+    /// Every stream asked for: (pane, after, where the test sends its events).
+    streams: Vec<(u64, Option<u64>, std::sync::mpsc::Sender<StreamEvent>)>,
+}
+
+/// A stream the test feeds ([`State::streams`]).
+struct FakeFeed(std::sync::mpsc::Receiver<StreamEvent>);
+
+impl StreamFeed for FakeFeed {
+    fn next(&mut self, wait: Duration) -> StreamEvent {
+        match self.0.recv_timeout(wait) {
+            Ok(e) => e,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => StreamEvent::Idle,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                StreamEvent::End(StreamEndReason::Gone)
+            }
+        }
+    }
 }
 
 impl State {
@@ -288,6 +309,20 @@ impl Source for Fake {
 
     fn theme(&self) -> Option<Theme> {
         self.0.lock().unwrap().theme.clone()
+    }
+
+    fn can_stream(&self) -> bool {
+        self.0.lock().unwrap().can_stream
+    }
+
+    fn stream(&self, pane: u64, after: Option<u64>) -> Result<Box<dyn StreamFeed>, SourceError> {
+        let mut st = self.0.lock().unwrap();
+        if !st.panes.contains_key(&pane) {
+            return Err(SourceError::NoPane);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        st.streams.push((pane, after, tx));
+        Ok(Box::new(FakeFeed(rx)))
     }
 
     fn input(&self, pane: u64, device: &str, input: Input) -> Result<(), InputError> {
@@ -3333,6 +3368,7 @@ fn theme(name: &str, bg: &str) -> Theme {
         warning: c("e5a01a"),
         selection: c("76a7fa66"),
         ansi: vec![c("616161"); 16],
+        cursor: Some(c("e5e5e5")),
     }
 }
 
@@ -6377,4 +6413,329 @@ fn a_tunnel_stream_takes_a_burst_of_small_frames() {
         }
     }
     panic!("the server never got the burst");
+}
+
+/// The `n`-th stream asked of the fake: its pane, `after` and event sender.
+fn stream_n(env: &Env, n: usize) -> (u64, Option<u64>, std::sync::mpsc::Sender<StreamEvent>) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some((p, a, tx)) = env.fake.0.lock().unwrap().streams.get(n) {
+            return (*p, *a, tx.clone());
+        }
+        assert!(Instant::now() < deadline, "no stream {n} asked for");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// What a streaming phone reads: JSON, or a stream frame's parts.
+#[derive(Debug, PartialEq)]
+enum Got {
+    Json(Value),
+    Frame(StreamKind, u64, u64, Vec<u8>),
+}
+
+/// The next message or stream frame (topology refreshes and `done` skipped).
+fn got(ch: &mut Ch) -> Got {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(Instant::now() < deadline, "nothing within 10 s");
+        match ch.recv() {
+            Recv::Msg(m) => {
+                let v: Value = serde_json::from_slice(&m).unwrap();
+                if v["t"] != "topology" && v["t"] != "done" {
+                    return Got::Json(v);
+                }
+            }
+            Recv::Stream(f) => {
+                let (k, pane, seq, bytes) = parse_stream_frame(&f).expect("a valid frame");
+                return Got::Frame(k, pane, seq, bytes.to_vec());
+            }
+            Recv::Idle | Recv::Alive | Recv::Partial => {}
+            other => panic!("expected a message, got {other:?}"),
+        }
+    }
+}
+
+/// A stream: `stream_start`, the repaint in frames of at most 64 000
+/// bytes, live bytes gathered into one frame, a resize in order between
+/// them, and `stream_end`; a phone that never asked gets none of it. A
+/// view device may stream.
+#[test]
+fn a_stream_sends_its_start_repaint_bytes_resizes_and_end_in_order() {
+    let env = start(|c| c.topology_poll = Duration::from_secs(60));
+    env.fake.0.lock().unwrap().can_stream = true;
+    let (_k, mut ch, welcome) = env.pair(Permission::View);
+    ch.accept_streams();
+    assert!(
+        welcome["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("stream")),
+        "{welcome}"
+    );
+    // another phone that never streams (its channel would call a stream
+    // frame a violation)
+    let (_k2, mut other, _) = env.pair(Permission::Operate);
+    put(&mut ch, json!({"t":"stream","pane":12,"after":null}));
+    let (pane, after, tx) = stream_n(&env, 0);
+    assert_eq!((pane, after), (12, None));
+    let repaint: Vec<u8> = (0..70_000u32).map(|i| b'a' + (i % 26) as u8).collect();
+    tx.send(StreamEvent::Start {
+        seq: 100,
+        cols: 80,
+        rows: 24,
+        resume: false,
+        ambiguous_wide: false,
+        scrollback: Some(10_000),
+        repaint: repaint.clone(),
+    })
+    .unwrap();
+    tx.send(StreamEvent::Bytes {
+        seq: 100,
+        data: b"abc".to_vec(),
+    })
+    .unwrap();
+    tx.send(StreamEvent::Bytes {
+        seq: 103,
+        data: b"def".to_vec(),
+    })
+    .unwrap();
+    tx.send(StreamEvent::Resize {
+        seq: 106,
+        cols: 100,
+        rows: 30,
+    })
+    .unwrap();
+    tx.send(StreamEvent::Bytes {
+        seq: 106,
+        data: b"g".to_vec(),
+    })
+    .unwrap();
+    tx.send(StreamEvent::End(StreamEndReason::Gone)).unwrap();
+    assert_eq!(
+        got(&mut ch),
+        Got::Json(
+            json!({"t":"stream_start","pane":12,"seq":100,"cols":80,"rows":24,"resume":false,"ambiguous_wide":false,"scrollback":10_000})
+        )
+    );
+    assert_eq!(
+        got(&mut ch),
+        Got::Frame(StreamKind::Repaint, 12, 0, repaint[..64_000].to_vec())
+    );
+    assert_eq!(
+        got(&mut ch),
+        Got::Frame(StreamKind::Repaint, 12, 64_000, repaint[64_000..].to_vec())
+    );
+    assert_eq!(
+        got(&mut ch),
+        Got::Frame(StreamKind::Live, 12, 100, b"abcdef".to_vec())
+    );
+    assert_eq!(
+        got(&mut ch),
+        Got::Json(json!({"t":"stream_resize","pane":12,"seq":106,"cols":100,"rows":30}))
+    );
+    assert_eq!(
+        got(&mut ch),
+        Got::Frame(StreamKind::Live, 12, 106, b"g".to_vec())
+    );
+    assert_eq!(
+        got(&mut ch),
+        Got::Json(json!({"t":"stream_end","pane":12,"reason":"gone"}))
+    );
+    // the other phone saw none of it, and is served as before
+    put(&mut other, json!({"t":"ping","n":7}));
+    assert_eq!(recv_t(&mut other, "pong"), json!({"t":"pong","n":7}));
+}
+
+/// A new `stream` replaces the old one, which ends `stopped`; `pane` null
+/// stops; `after` reaches the source (a resume); a pane that does not
+/// exist ends `gone`.
+#[test]
+fn a_new_stream_replaces_the_old_one_and_null_stops() {
+    let env = start(|c| c.topology_poll = Duration::from_secs(60));
+    env.fake.0.lock().unwrap().can_stream = true;
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    ch.accept_streams();
+    put(&mut ch, json!({"t":"stream","pane":12,"after":4096}));
+    let (_, after, tx) = stream_n(&env, 0);
+    assert_eq!(after, Some(4096));
+    tx.send(StreamEvent::Start {
+        seq: 4096,
+        cols: 80,
+        rows: 24,
+        resume: true,
+        ambiguous_wide: true,
+        scrollback: None,
+        repaint: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(
+        got(&mut ch),
+        Got::Json(
+            json!({"t":"stream_start","pane":12,"seq":4096,"cols":80,"rows":24,"resume":true,"ambiguous_wide":true})
+        )
+    );
+    put(&mut ch, json!({"t":"stream","pane":99,"after":null}));
+    assert_eq!(
+        got(&mut ch),
+        Got::Json(json!({"t":"stream_end","pane":12,"reason":"stopped"}))
+    );
+    assert_eq!(
+        got(&mut ch),
+        Got::Json(json!({"t":"stream_end","pane":99,"reason":"gone"}))
+    );
+    put(&mut ch, json!({"t":"stream","pane":12}));
+    let (_, _, tx) = stream_n(&env, 1);
+    put(&mut ch, json!({"t":"stream","pane":null}));
+    assert_eq!(
+        got(&mut ch),
+        Got::Json(json!({"t":"stream_end","pane":12,"reason":"stopped"}))
+    );
+    // nothing more from the stopped one
+    let _ = tx.send(StreamEvent::Bytes {
+        seq: 0,
+        data: b"late".to_vec(),
+    });
+    put(&mut ch, json!({"t":"ping","n":1}));
+    assert_eq!(got(&mut ch), Got::Json(json!({"t":"pong","n":1})));
+}
+
+/// Without the feature (an older desktop) `stream` is not in the welcome
+/// and is denied.
+#[test]
+fn a_computer_that_does_not_stream_denies_it() {
+    let env = start(|c| c.topology_poll = Duration::from_secs(60));
+    let (_k, mut ch, welcome) = env.pair(Permission::Operate);
+    assert!(
+        !welcome["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("stream")),
+        "{welcome}"
+    );
+    put(&mut ch, json!({"t":"stream","pane":12,"after":null}));
+    assert_eq!(
+        recv_t(&mut ch, "stream_end"),
+        json!({"t":"stream_end","pane":12,"reason":"denied"})
+    );
+}
+
+/// A phone that stops reading while the pane writes falls more than 1 MiB
+/// behind: its queue is dropped and it gets a fresh `stream_start` (no
+/// resume), the source asked again without `after`.
+#[test]
+fn a_stream_too_far_behind_starts_over_fresh() {
+    let env = start(|c| c.topology_poll = Duration::from_secs(60));
+    env.fake.0.lock().unwrap().can_stream = true;
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    ch.accept_streams();
+    put(&mut ch, json!({"t":"stream","pane":12,"after":7}));
+    let (_, _, tx) = stream_n(&env, 0);
+    tx.send(StreamEvent::Start {
+        seq: 0,
+        cols: 80,
+        rows: 24,
+        resume: false,
+        ambiguous_wide: false,
+        scrollback: None,
+        repaint: b"x".to_vec(),
+    })
+    .unwrap();
+    // far more than the lag bound at once (in pieces the connection could
+    // send some before the bound is reached, as many as the socket takes)
+    tx.send(StreamEvent::Bytes {
+        seq: 0,
+        data: vec![b'y'; 2 * rift_remote::STREAM_LAG_BYTES],
+    })
+    .unwrap();
+    let (_, after, tx2) = stream_n(&env, 1);
+    assert_eq!(after, None, "a fresh start, no resume");
+    tx2.send(StreamEvent::Start {
+        seq: 50_000_000,
+        cols: 80,
+        rows: 24,
+        resume: false,
+        ambiguous_wide: false,
+        scrollback: None,
+        repaint: b"fresh".to_vec(),
+    })
+    .unwrap();
+    // the phone reads again: what was sent before the drop, then the fresh
+    // start and its repaint
+    let mut starts = 0;
+    loop {
+        match got(&mut ch) {
+            Got::Json(v) if v["t"] == "stream_start" => {
+                starts += 1;
+                if v["seq"] == 50_000_000 {
+                    assert_eq!(v["resume"], false);
+                    break;
+                }
+            }
+            Got::Json(v) => panic!("unexpected {v}"),
+            Got::Frame(..) => {}
+        }
+    }
+    // the first start went out before the drop, or (a slow runner: the
+    // connection had written nothing yet) was dropped with the queue — the
+    // fresh one replaces it either way
+    assert!((1..=2).contains(&starts), "{starts} stream starts");
+    assert_eq!(
+        got(&mut ch),
+        Got::Frame(StreamKind::Repaint, 12, 0, b"fresh".to_vec())
+    );
+}
+
+/// `tall` (feature `tall`, with `stream`): an operate device holds the
+/// pane's program TALL_ROWS tall and gives it back; the source's refusal
+/// (the window in use) is `busy`; a view device is forbidden.
+#[test]
+fn tall_holds_the_pane_and_gives_it_back_for_operate_devices_only() {
+    let env = start(|c| c.topology_poll = Duration::from_secs(60));
+    {
+        let mut st = env.fake.0.lock().unwrap();
+        st.can_stream = true;
+        st.can_hold = true;
+    }
+    let (_k, mut ch, welcome) = env.pair(Permission::Operate);
+    assert!(
+        welcome["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("tall")),
+        "{welcome}"
+    );
+    put(&mut ch, json!({"t":"tall","id":"h1","pane":12,"on":true}));
+    assert_eq!(
+        recv_t(&mut ch, "ack"),
+        json!({"t":"ack","id":"h1","ok":true})
+    );
+    put(&mut ch, json!({"t":"tall","id":"h2","pane":12,"on":false}));
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    assert_eq!(
+        env.fake.0.lock().unwrap().talls,
+        [(12, Some(rift_remote::TALL_ROWS)), (12, None)]
+    );
+    // the window in use: refused, said so
+    env.fake.0.lock().unwrap().can_hold = false;
+    put(&mut ch, json!({"t":"tall","id":"h3","pane":12,"on":true}));
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (false, "busy"));
+
+    let (_k, mut view, _) = env.pair(Permission::View);
+    put(&mut view, json!({"t":"tall","id":"h4","pane":12,"on":true}));
+    assert_eq!(ack(&recv_t(&mut view, "ack")), (false, "forbidden"));
+    assert_eq!(env.fake.0.lock().unwrap().talls.len(), 3);
+}
+
+/// Without `stream` there is no `tall` either.
+#[test]
+fn a_gateway_without_stream_offers_no_tall() {
+    let env = start(|_| {});
+    let (_k, _ch, welcome) = env.pair(Permission::Operate);
+    assert!(
+        !welcome["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("tall"))
+    );
 }

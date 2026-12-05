@@ -623,6 +623,8 @@ where
             }
             Recv::Closed => return "closed",
             Recv::TooLarge => return "too_large",
+            // the gateway's channel takes no stream frames
+            Recv::Stream(_) => return "bad_request",
             Recv::Violation(why) => {
                 log::info!("remote: tunnel: {why}");
                 return "bad_request";

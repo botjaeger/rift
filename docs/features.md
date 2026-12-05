@@ -1878,6 +1878,16 @@ on the desktop (also for shells a phone started while no window is open).
   Rift window shows these shells as tabs (with a toast) and the gateway lets
   go of them. At most 8 at a time.
 - **Copy to phones** (`remote_clipboard`, *Copy to phones too*, off by default): what a program copies with OSC 52 also reaches the phones that may operate. A phone's tap is a click for a program that tracks the mouse, its several lines reach the program as one paste, and a window in use keeps its size, focused and touched within the last minute (`fit`): a full-screen program is captured at the phone's size for the phone alone, about every 2 s at most once it pauses, and the live frame shows otherwise. A window left alone fits the phone live until it is touched again, in whichever pane the phone views: the active tab's, a tab behind it (one never shown included) and one in a window that draws no frame (another Space, minimized, display asleep).
+- **Byte stream** (feature `stream`, for a phone app that runs its own
+  terminal; the released phone app does not use it): the gateway sends a
+  followed pane's output as the bytes the window's terminal parsed, after a
+  repaint of the pane, so the phone's screen and history are the window's
+  (docs/remote-protocol.md, Byte stream). A view-only phone may follow one.
+  While the window is not in use, a phone that may run commands can hold the
+  pane's full-screen program 1000 rows tall, its columns kept (`tall`, a
+  lease that lapses 8 s after the phone's last renewal), so the phone scrolls
+  the program's document itself; the window in use gives the program its own
+  size back.
 - **Cloudflare tunnel** (`remote_tunnel`, *Use a Cloudflare tunnel instead*; no server needed): the gateway
   runs a relay on a loopback port of this computer and gives it a public
   address with a Cloudflare quick tunnel (`cloudflared tunnel --url`,

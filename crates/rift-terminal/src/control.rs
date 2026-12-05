@@ -10,14 +10,18 @@
 //!
 //! | level | commands |
 //! |---|---|
-//! | `"off"` | no socket, unless `remote_access` is on: then only the remote gateway's requests: `status`, `blocks`, `screen`, `output`, `menu`, `diff`, `complete`, `remote-status`, `remote-input`, `remote-paste`, `remote-mouse`, `remote-clipboard`, `remote-scroll`, `remote-upload`, `remote-open` and `remote-close` |
+//! | `"off"` | no socket, unless `remote_access` is on: then only the remote gateway's requests: `status`, `blocks`, `screen`, `output`, `menu`, `diff`, `complete`, `remote-status`, `remote-input`, `remote-paste`, `remote-mouse`, `remote-clipboard`, `remote-scroll`, `remote-upload`, `remote-open`, `remote-close` and `remote-stream` |
 //! | `"navigate"` (default) | the gateway's requests, `list`, `focus`, `prepare-restart` |
 //! | `"full"` | also `split`, `open`, `send-text` (types into a shell) |
 //!
 //! `remote-input`, `remote-paste`, `remote-mouse`, `remote-clipboard`,
-//! `remote-scroll`, `remote-upload`, `remote-open` and
-//! `remote-close` are accepted only while `remote_access` is on, whatever
+//! `remote-scroll`, `remote-upload`, `remote-open`, `remote-close` and
+//! `remote-stream` are accepted only while `remote_access` is on, whatever
 //! the level.
+//!
+//! `remote-stream` is the one request that keeps its connection: after its
+//! response line the window pushes the pane's byte stream as binary frames
+//! until either side hangs up (`remote_stream.rs`).
 //!
 //! `prepare-restart` is sent by a process that installs an update: the
 //! receiver saves every window's layout to `<data dir>/restart/<pid>.toml`,
@@ -330,6 +334,17 @@ pub enum Request {
         pane: u64,
         device: String,
     },
+    /// A paired phone follows `pane`'s output as a byte stream (feature
+    /// `stream`), sent by the remote gateway: after the response line the
+    /// connection carries the stream's frames (`remote_stream.rs`),
+    /// resuming after stream offset `after` while the pane's ring holds
+    /// what followed. Accepted only while `remote_access` is on, like
+    /// `remote-input`.
+    RemoteStream {
+        pane: u64,
+        #[serde(default)]
+        after: Option<u64>,
+    },
     /// Sent by the remote gateway whenever its `status.json` changed (it
     /// started, a phone connected or left): the window re-reads it at once
     /// (the tab-bar chip), even when idle. Read-only.
@@ -373,6 +388,7 @@ impl Request {
             | Request::RemoteUpload { .. }
             | Request::RemoteFit { .. }
             | Request::RemoteTall { .. }
+            | Request::RemoteStream { .. }
             | Request::RemoteResetElapsed { .. }
             | Request::RemoteOpen { .. }
             | Request::RemoteMove { .. }
@@ -509,6 +525,37 @@ pub struct Response {
     /// `complete`: completions and history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complete: Option<rift_remote::CompletePage>,
+    /// `remote-stream`: the history rows the pane keeps at most (its
+    /// `scrollback`), for the phone's terminal to keep as many.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrollback: Option<u32>,
+    /// `remote-stream`: the pane's follower, which the connection pushes
+    /// after the response line (never on the wire).
+    #[serde(skip)]
+    pub stream: Option<StreamHandle>,
+}
+
+/// A pane's byte-stream follower handed from the window to its control
+/// connection ([`Response::stream`]).
+#[derive(Clone)]
+pub struct StreamHandle(pub Arc<Mutex<Option<Box<dyn rift_remote::StreamFeed>>>>);
+
+impl StreamHandle {
+    pub fn new(feed: Box<dyn rift_remote::StreamFeed>) -> Self {
+        StreamHandle(Arc::new(Mutex::new(Some(feed))))
+    }
+}
+
+impl std::fmt::Debug for StreamHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StreamHandle")
+    }
+}
+
+impl PartialEq for StreamHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl Response {
@@ -782,7 +829,37 @@ fn handle_conn(
         if out.write_all(body.as_bytes()).is_err() {
             break;
         }
+        // `remote-stream`: the connection is the stream's from here on
+        let feed = response
+            .stream
+            .and_then(|h| h.0.lock().ok().and_then(|mut f| f.take()));
+        if let Some(mut feed) = feed {
+            let hung_up = || gateway_hung_up(&stream);
+            let active = || active.load(Ordering::Acquire);
+            crate::remote_stream::push(&mut *feed, &mut out, &active, &hung_up);
+            return;
+        }
     }
+}
+
+/// Whether the gateway closed a stream's connection (it sends nothing
+/// after its request: readable means closed).
+#[cfg(unix)]
+fn gateway_hung_up(stream: &UnixStream) -> bool {
+    let mut pfd = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let r = unsafe { libc::poll(&mut pfd, 1, 0) };
+    r != 0
+}
+
+/// Windows has no control socket yet ([`start`] serves none, and
+/// `rift_pty::uds::UnixStream` has no values there): never called.
+#[cfg(windows)]
+fn gateway_hung_up(stream: &UnixStream) -> bool {
+    match *stream {}
 }
 
 /// Every window's socket, newest first.
@@ -831,6 +908,48 @@ pub fn request_within(
     let line = read_line_bounded(&mut BufReader::new(s), 16 << 20)?
         .ok_or_else(|| std::io::Error::other("window disconnected"))?;
     serde_json::from_str(&line).map_err(std::io::Error::other)
+}
+
+/// Why [`open_stream`] has no stream.
+#[derive(Debug)]
+pub enum StreamRefused {
+    /// The window answered no (its error).
+    Refused(String),
+    Io(std::io::Error),
+}
+
+/// Send `remote-stream` to one window's socket: its frames from then on
+/// ([`crate::remote_stream::RemoteFeed`]).
+pub fn open_stream(
+    path: &std::path::Path,
+    req: &Request,
+) -> Result<crate::remote_stream::RemoteFeed, StreamRefused> {
+    let io = StreamRefused::Io;
+    let mut s = UnixStream::connect(path).map_err(io)?;
+    s.set_read_timeout(Some(Duration::from_secs(6)))
+        .map_err(io)?;
+    s.set_write_timeout(Some(Duration::from_secs(6)))
+        .map_err(io)?;
+    let mut body = serde_json::to_string(req)
+        .map_err(std::io::Error::other)
+        .map_err(io)?;
+    body.push('\n');
+    s.write_all(body.as_bytes()).map_err(io)?;
+    let mut reader = BufReader::new(s.try_clone().map_err(io)?);
+    let line = read_line_bounded(&mut reader, 1 << 20)
+        .map_err(io)?
+        .ok_or_else(|| std::io::Error::other("window disconnected"))
+        .map_err(io)?;
+    let r: Response = serde_json::from_str(&line)
+        .map_err(std::io::Error::other)
+        .map_err(io)?;
+    if !r.ok {
+        return Err(StreamRefused::Refused(r.error.unwrap_or_default()));
+    }
+    // frames come whenever the pane writes: the reader waits (a window that
+    // already closed, a stream that ended as it started, still gives its frames)
+    rift_pty::uds::wait_without_timeout(&s).map_err(io)?;
+    crate::remote_stream::RemoteFeed::new(reader, s, r.scrollback).map_err(io)
 }
 
 /// Other windows' tabs (for the session switcher): (pid, socket, tabs).
@@ -1213,6 +1332,8 @@ mod tests {
             r#"{"cmd":"remote-fit","pane":12,"cols":null,"rows":null}"#,
             r#"{"cmd":"remote-tall","pane":12,"rows":1000}"#,
             r#"{"cmd":"remote-tall","pane":12,"rows":null}"#,
+            r#"{"cmd":"remote-stream","pane":12,"after":4096}"#,
+            r#"{"cmd":"remote-stream","pane":12,"after":null}"#,
             r#"{"cmd":"screen","pane":12,"force":false}"#,
             r#"{"cmd":"screen","pane":12,"force":true,"since":41}"#,
             r#"{"cmd":"output","pane":12,"block":86,"from":0,"limit":500}"#,
@@ -1352,6 +1473,7 @@ mod tests {
             r#"{"cmd":"remote-close","pane":1,"device":"d","kind":"pane"}"#,
             r#"{"cmd":"remote-close","pane":1,"device":"d","kind":"tab"}"#,
             r#"{"cmd":"remote-scroll","pane":1,"lines":-3,"operate":false}"#,
+            r#"{"cmd":"remote-stream","pane":1,"after":null}"#,
             r#"{"cmd":"remote-upload","pane":1,"device":"d","name":"rift-paste-1-00.png"}"#,
         ] {
             assert!(parse(ok).level() <= Level::Remote, "{ok}");
@@ -1440,6 +1562,66 @@ mod tests {
         assert!(!denied.ok && denied.error.unwrap().contains("not allowed"));
         let bad: Response = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
         assert!(bad.error.unwrap().starts_with("bad request"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `remote-stream`: the pane's `scrollback` rides the response line and
+    /// reaches the gateway on every start the window's frames carry.
+    #[test]
+    fn a_stream_start_carries_the_panes_scrollback() {
+        use rift_remote::{StreamEvent, StreamFeed};
+        struct Once(Option<StreamEvent>);
+        impl StreamFeed for Once {
+            fn next(&mut self, _: Duration) -> StreamEvent {
+                self.0.take().unwrap_or(StreamEvent::End(
+                    rift_remote::protocol::StreamEndReason::Gone,
+                ))
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("rift-ctl-sb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            handle_conn(
+                Arc::new(s),
+                Level::Remote,
+                Arc::new(AtomicBool::new(true)),
+                &|p: Pending| {
+                    let start = StreamEvent::Start {
+                        seq: 7,
+                        cols: 80,
+                        rows: 24,
+                        resume: false,
+                        ambiguous_wide: false,
+                        scrollback: None,
+                        repaint: b"hi".to_vec(),
+                    };
+                    let _ = p.reply.send(Response {
+                        ok: true,
+                        scrollback: Some(1234),
+                        stream: Some(StreamHandle::new(Box::new(Once(Some(start))))),
+                        ..Default::default()
+                    });
+                },
+            );
+        });
+        let req = Request::RemoteStream {
+            pane: 1,
+            after: None,
+        };
+        let mut feed = open_stream(&path, &req)
+            .map_err(|e| format!("{e:?}"))
+            .unwrap();
+        assert!(matches!(
+            feed.next(Duration::from_secs(5)),
+            StreamEvent::Start {
+                seq: 7,
+                scrollback: Some(1234),
+                ..
+            }
+        ));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

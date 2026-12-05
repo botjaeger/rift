@@ -1,0 +1,49 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# generated native projects (expo prebuild)
+/ios
+/android
+
+# the local modules' Gradle output
+/modules/*/android/build/
+
+# the Rust core, built by crates/rift-mobile/build-*.sh
+/modules/rift-term/ios/RiftMobile.xcframework/
+/modules/rift-term/android/src/main/jniLibs/
+/modules/rift-term/ios/RiftMobileCore/rift_mobile.h

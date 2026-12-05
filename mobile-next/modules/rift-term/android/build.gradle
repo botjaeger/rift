@@ -1,0 +1,27 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.botjaeger.rift'
+version = '0.1.0'
+
+android {
+  namespace "dev.botjaeger.rift.term"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+  // librift_mobile.so per ABI, built by crates/rift-mobile/build-android.sh
+  sourceSets {
+    main {
+      jniLibs.srcDirs = ['src/main/jniLibs']
+    }
+  }
+}
+
+dependencies {
+  // Back clears a selection; screen readers read rows as virtual nodes
+  implementation "androidx.activity:activity:1.8.2"
+  implementation "androidx.customview:customview:1.1.0"
+}
