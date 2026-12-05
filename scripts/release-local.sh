@@ -6,6 +6,10 @@
 #
 # Usage: scripts/release-local.sh vX.Y.Z
 #
+# CARGO_BUILD_JOBS, when set, limits the Linux build in docker too: every
+# core compiling under emulation can run Docker's VM out of memory (the
+# build then dies with exit 137).
+#
 # Builds a clean checkout of the tag (a temporary git worktree, so the
 # working tree may hold anything): macOS for Apple silicon natively (Intel
 # Macs are not supported after v0.35.0, their last release), Linux x86_64 in
@@ -60,6 +64,7 @@ rm -f "$LINUX_TARGET"/*.deb "$LINUX_TARGET"/*.AppImage "$LINUX_TARGET"/*.tar.gz
 docker run --rm --init --platform linux/amd64 -v "$PWD:/src" -w /src \
     -v rift-cargo-registry-amd64:/usr/local/cargo/registry \
     -e CARGO_TARGET_DIR="/src/$LINUX_TARGET" \
+    -e CARGO_BUILD_JOBS \
     rift-linux-verify-amd64 bash -c "
         cargo build --release --locked &&
         packaging/make-deb.sh --no-build --target-dir /src/$LINUX_TARGET &&
