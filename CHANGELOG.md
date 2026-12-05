@@ -8,6 +8,21 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.39.0 — 2026-12-05
+
+### Improved
+
+- **Tabs on top by default** — tabs are rounded pills in the top bar, as
+  wide as their name, with the pane count, the status dot and a close
+  button on the active tab. Tab position › Side moves them to the side list.
+
+### New
+
+- **Fold the side list** — the button at the top of the side tab list
+  folds it to a narrow column of tab icons; hover one to see its tab, and
+  » opens the list again. Showing a row per pane is now in the command
+  palette (Toggle rail rows per pane).
+
 ## 0.38.0 — 2026-12-05
 
 A new look: panes are rounded cards with a little space between them, tabs
