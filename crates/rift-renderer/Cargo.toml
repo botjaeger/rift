@@ -19,3 +19,7 @@ ttf-parser = "0.25"
 # signature takes cosmic-text's script type (already built for glyphon)
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 unicode-script = "0.5"
+
+[dev-dependencies]
+# the iOS fallback lists, checked in a Mac's tests (`phone_fonts.rs`)
+unicode-script = "0.5"

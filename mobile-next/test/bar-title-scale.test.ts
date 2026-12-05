@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 // A bar's title shares its row with fixed-size round buttons: it grows with the system's text size
 // only up to CONTROL_FONT_SCALE, or at the accessibility sizes the computer's name was cut to
-// "Jar…" and "Portals" broke mid-word.
+// "Ale…" and "Portals" broke mid-word.
 describe("the class: a bar's title grows past its row with the system's text size", () => {
   const files: string[] = [];
   const walk = (dir: string) => {

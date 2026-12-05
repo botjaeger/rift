@@ -6,6 +6,15 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.10.0 · update 3 — 2026-12-05
+
+Paste in the Attach sheet works again.
+
+### Fixed
+
+- **Paste in the Attach sheet** — tapping Paste under + put nothing in the
+  message box on an iPhone; it now pastes text, an image or a file again.
+
 ## 0.10.0 · update 2 — 2026-11-23
 
 Local pages stay open on iPhone.

@@ -3,7 +3,12 @@ pub mod box_drawing;
 pub mod color;
 pub mod gpu;
 pub mod image;
-#[cfg(any(target_os = "ios", target_os = "android"))]
+// also in a Mac's tests: the iOS lists are checked against the simulator's iOS fonts
+#[cfg(any(
+    target_os = "ios",
+    target_os = "android",
+    all(test, target_os = "macos")
+))]
 mod phone_fonts;
 pub mod quad;
 pub mod scene;

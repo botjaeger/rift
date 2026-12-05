@@ -112,7 +112,7 @@ export default function AttachSheet() {
           // consent, so no "Allow Paste" prompt. The control draws the system's word on the row's
           // ground; nothing may cover it, so it is the row's title.
           <View style={styles.pasteRow}>
-            <View style={styles.tile}>
+            <View style={[styles.tile, styles.pasteTile]}>
               <Icon name="paste" size={16} color={colors.accent} />
             </View>
             <View style={styles.pasteText}>
@@ -185,10 +185,14 @@ function Row({ icon, title, line, rule, disabled, onPress }: { icon: IconName; t
 const useStyles = makeStyles((colors) => ({
   tile: { width: 28, height: 28, borderRadius: radius.small + 2, backgroundColor: colors.faint, alignItems: "center", justifyContent: "center" },
   // NavRow's measures (Rows.tsx): 68 pt, 16 pt in, 12 between; the control in the label's place
-  pasteRow: { minHeight: ROW_HEIGHT.regular, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 8 },
-  pasteText: { flex: 1, gap: 2, alignItems: "flex-start" },
-  // the system's word "Paste" with room around it (UIPasteControl hides a word it cannot fit)
-  control: { width: 64, height: 40, marginLeft: -11, marginTop: -10, marginBottom: -8 },
-  pasteLine: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
-  chevron: { width: 14, alignItems: "center" },
+  pasteRow: { minHeight: ROW_HEIGHT.regular, flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 8 },
+  // the word sits 11 pt inside the control: 1 pt after the tile puts it where its siblings' titles start
+  pasteTile: { marginRight: 1 },
+  pasteText: { flex: 1, alignItems: "flex-start" },
+  // the system's word "Paste" with room around it (UIPasteControl hides a word it cannot fit).
+  // No negative margin: iOS ignores a tap on a paste control that anything covers or clips (the
+  // line under it, the card's edge), and the simulator does not check, so only a phone shows it.
+  control: { width: 64, height: 36 },
+  pasteLine: { paddingLeft: 11, fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
+  chevron: { width: 14, marginLeft: 12, alignItems: "center" },
 }));

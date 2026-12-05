@@ -7,12 +7,12 @@ use glyphon::cosmic_text::Fallback;
 use glyphon::{FontSystem, fontdb};
 use unicode_script::Script;
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 const DIRS: &[&str] = &["/System/Library/Fonts"];
 #[cfg(target_os = "android")]
 const DIRS: &[&str] = &["/system/fonts", "/product/fonts"];
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 const COMMON: &[&str] = &[
     "Apple Color Emoji",
     "Apple Symbols",
@@ -21,7 +21,16 @@ const COMMON: &[&str] = &[
     "Hiragino Sans",
     "Apple SD Gothic Neo",
     "Helvetica Neue",
+    // the only face with ⏵ (Claude Code's "⏵⏵ auto mode on") and ⏻; without it
+    // the search over every font met `.LastResort` first, which draws boxes
+    "STIX Two Math",
 ];
+
+/// Faces that claim characters they only draw as a box with a "?" in it.
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+const FORBIDDEN: &[&str] = &[".LastResort"];
+#[cfg(target_os = "android")]
+const FORBIDDEN: &[&str] = &[];
 #[cfg(target_os = "android")]
 const COMMON: &[&str] = &[
     "Noto Color Emoji",
@@ -32,7 +41,7 @@ const COMMON: &[&str] = &[
     "Roboto",
 ];
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 fn by_script(script: Script, locale: &str) -> &'static [&'static str] {
     match script {
         Script::Han if locale.starts_with("ja") => &["Hiragino Sans", "PingFang SC"],
@@ -72,7 +81,7 @@ impl Fallback for PhoneFallback {
     }
 
     fn forbidden_fallback(&self) -> &[&'static str] {
-        &[]
+        FORBIDDEN
     }
 
     fn script_fallback(&self, script: Script, locale: &str) -> &[&'static str] {
@@ -81,10 +90,73 @@ impl Fallback for PhoneFallback {
 }
 
 /// A font system over the OS's fonts with the phone's fallback order.
+#[cfg_attr(all(test, target_os = "macos"), allow(dead_code))]
 pub fn font_system() -> FontSystem {
     let mut db = fontdb::Database::new();
     for dir in DIRS {
         db.load_fonts_dir(dir);
     }
     FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, PhoneFallback)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use glyphon::{Attrs, Buffer, Family, Metrics, Shaping};
+
+    /// The marks coding agents draw (Claude Code's ⏵⏵ auto mode, ⏺ ✻ ⎿,
+    /// spinners, boxes, arrows, keys): each from a real face on iOS.
+    const MARKS: &str =
+        "⏵⏸⏺✻⎿✢✳✶✽⧉◐⌥↯❯▐▛▜▝▘⏻⇢⇄●○◯⎯─│╭╮╰╯✓✗✔✘⚠⚡↑↓←→•·…※▸▹►◆◇■□▪▫★☆⏱⏳⌘⇧⌃⎋⏎↵⇥⏴⏶⏷⏹⏯⧖⌛⟳↻⤷⤶⇡⇣";
+
+    /// An installed iOS simulator runtime's fonts (the phone's own set).
+    fn ios_fonts() -> Option<std::path::PathBuf> {
+        let vols = std::fs::read_dir("/Library/Developer/CoreSimulator/Volumes").ok()?;
+        vols.flatten().find_map(|v| {
+            let rt = v
+                .path()
+                .join("Library/Developer/CoreSimulator/Profiles/Runtimes");
+            std::fs::read_dir(rt).ok()?.flatten().find_map(|r| {
+                let f = r
+                    .path()
+                    .join("Contents/Resources/RuntimeRoot/System/Library/Fonts");
+                f.is_dir().then_some(f)
+            })
+        })
+    }
+
+    #[test]
+    fn no_agent_mark_falls_to_a_box() {
+        let Some(dir) = ios_fonts() else {
+            eprintln!("no iOS simulator runtime: skipped");
+            return;
+        };
+        let mut db = fontdb::Database::new();
+        db.load_fonts_dir(&dir);
+        let mut fs =
+            FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, PhoneFallback);
+        let mut b = Buffer::new(&mut fs, Metrics::new(14.0, 17.0));
+        b.set_text(
+            &mut fs,
+            MARKS,
+            &Attrs::new().family(Family::Name("Menlo")),
+            Shaping::Advanced,
+            None,
+        );
+        b.shape_until_scroll(&mut fs, false);
+        let mut bad = Vec::new();
+        for run in b.layout_runs() {
+            for g in run.glyphs {
+                let face = fs
+                    .db()
+                    .face(g.font_id)
+                    .map(|f| f.post_script_name.clone())
+                    .unwrap_or_default();
+                if g.glyph_id == 0 || face.contains("LastResort") {
+                    bad.push(format!("{}={face}", &MARKS[g.start..g.end]));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:?}");
+    }
 }
