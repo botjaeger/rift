@@ -6,6 +6,21 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.10.0 · update 4 — 2026-12-05
+
+Paste in the Attach sheet pastes on every tap; Graphite and Paper themes.
+
+### Fixed
+
+- **Paste in the Attach sheet** — Paste under + now reads the clipboard
+  the same way as Paste above the keyboard, so it pastes text, an image or
+  a file on an iPhone every time.
+
+### New
+
+- **Graphite and Paper themes** — the computer's new default themes can be
+  chosen on the phone too.
+
 ## 0.10.0 · update 3 — 2026-12-05
 
 Paste in the Attach sheet works again.

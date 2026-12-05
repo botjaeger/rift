@@ -8,6 +8,36 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.38.0 — 2026-12-05
+
+A new look: panes are rounded cards with a little space between them, tabs
+sit in a side list, and two new themes, Graphite and Paper, are the
+defaults. Settings › Appearance › Layout › Classic brings the previous look
+back.
+
+### New
+
+- **Cards layout** — every pane is a card with its own title bar, 6 px
+  apart; the focused pane of a split is outlined. Files and Changes open
+  as cards on the right.
+- **Side tab list by default** — each tab shows its folder and branch,
+  its status at the end, its pull request and pane count, and the active
+  tab its added and removed lines. Tab position › Top puts tabs back on top.
+- **Files and Changes buttons** — named buttons in the top bar open the
+  file explorer and code review; Changes shows how many lines were added
+  and removed.
+- **Graphite and Paper themes** — the new default dark and light themes. A
+  theme file can now be just a background, foreground, selection and
+  cursor colour plus the sixteen terminal colours; Rift works out the rest,
+  and a `[colors]` table changes any single colour.
+
+### Improved
+
+- **Blocks** — the command line of each block sits on a light band; a
+  successful command shows a ✓ after its time instead of a green line, and
+  a selected block is outlined.
+- **Interface font** — menus, tabs, settings and the palette use Geist.
+
 ## 0.37.0 — 2026-12-05
 
 Panes stream live to the new Rift phone app, and wide characters, accents
