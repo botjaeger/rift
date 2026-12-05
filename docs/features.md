@@ -1240,9 +1240,11 @@ Each becomes a `rift://action/new_tab` link (`new_window` with
   filters the rows by title, directory, branch, the command a pane runs or
   last ran, and coding agent (Esc clears it, Enter opens the first match,
   in an empty field only lets go; "No tabs match" when nothing does; with
-  `mask_secrets` on, rows and the search see secrets masked). The toggle beside it
-  (`toggle_rail_panes`) adds a row per pane under each split tab; a click
-  focuses that pane. Rows show their repository's uncommitted `+added
+  `mask_secrets` on, rows and the search see secrets masked). The panes view
+  (`toggle_rail_panes`, in the palette) adds a row per pane under each split
+  tab; a click focuses that pane. The fold button at the rail's top
+  (`toggle_rail_fold`) folds it to a column of tab tiles (colour, status,
+  the title as a tooltip) and » opens it again. Rows show their repository's uncommitted `+added
   −removed` lines (the git chip's numbers, untracked files counted as added)
   and the branch's pull request number from the PR chip; the rail starts no
   git work of its own.

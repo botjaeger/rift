@@ -626,6 +626,7 @@ pub fn all_actions() -> Vec<&'static str> {
         "restart_pane",
         "pin_tab",
         "toggle_rail_panes",
+        "toggle_rail_fold",
         "pipe_block_output",
         "new_worktree_tab",
         "toggle_tab_layout",

@@ -14,6 +14,8 @@ pub struct RailUi {
     pub focused: bool,
     /// One row per pane of a split tab under its tab row.
     pub panes: bool,
+    /// Folded to a column of tab tiles (`toggle_rail_fold`).
+    pub folded: bool,
     /// The rows drawn last frame (the accessibility tree reads them).
     pub rows: Vec<RailRow>,
 }
@@ -219,8 +221,21 @@ impl App {
 
     /// Give the rail's search field the keyboard (⇧⌘F, a click). Without
     /// the rail, the session switcher searches the tabs instead.
+    /// Fold the rail to its tiles, or open it again. Folding lets go of
+    /// the search and clears it: the tiles show every tab, and a filter
+    /// nobody sees must not leave tabs out of ⌘1–9.
+    pub(super) fn toggle_rail_fold(&mut self) {
+        self.win.rail.folded = !self.win.rail.folded;
+        if self.win.rail.folded {
+            self.win.rail.focused = false;
+            self.win.rail.query.clear();
+        }
+    }
+
     pub(super) fn focus_rail_search(&mut self, event_loop: &ActiveEventLoop) {
         if self.rail_w() > 0.0 {
+            // the field lives in the open rail
+            self.win.rail.folded = false;
             self.win.rail.focused = true;
         } else {
             self.handle_action(AppAction::SessionSwitcher, event_loop);
@@ -280,8 +295,8 @@ impl App {
                 .any(|r| matches!(r, RailRow::Tab(j) if *j == i))
     }
 
-    /// The rail for screen readers: its search field, the panes-view
-    /// toggle and the pane rows (title, state, diff stats, PR).
+    /// The rail for screen readers: its fold button and the pane rows
+    /// (title, state, diff stats, PR).
     pub(super) fn rail_a11y(&self) -> Option<crate::a11y::RailNode> {
         use accesskit::Role;
         if self.rail_w() <= 0.0 {
@@ -295,11 +310,16 @@ impl App {
                 .map(|h| h.rect)
         };
         let mut controls = vec![crate::a11y::Control {
-            label: "Show panes under their tabs".into(),
+            label: if self.win.rail.folded {
+                "Unfold sidebar"
+            } else {
+                "Fold sidebar"
+            }
+            .into(),
             role: Role::Button,
-            toggled: Some(self.win.rail.panes),
+            toggled: None,
             selected: false,
-            rect: hit(&ClickTarget::RailPanesToggle),
+            rect: hit(&ClickTarget::RailFold),
             disabled: false,
         }];
         for row in &self.win.rail.rows {

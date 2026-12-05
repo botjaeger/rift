@@ -15,7 +15,8 @@ use crate::tab_status::{Status, TabStatus};
 use crate::views::glyphs;
 use crate::views::icons::{self, Icon};
 use crate::views::tabbar::{
-    GroupHeader, RAIL_W, TabInfo, bar_h, draw_progress, elide, elide_start, make_text, status_mark,
+    GroupHeader, RAIL_FOLDED_W, RAIL_W, TabInfo, bar_h, draw_progress, elide, elide_start,
+    make_text, status_mark,
 };
 
 /// One row of the rail.
@@ -51,8 +52,8 @@ pub struct PaneRow {
 pub struct Search<'a> {
     pub query: &'a str,
     pub focused: bool,
-    /// The panes view is on (its toggle lights).
-    pub panes: bool,
+    /// The rail is folded to its tiles (`toggle_rail_fold`).
+    pub folded: bool,
     /// The shortcut that focuses the field (`focus_rail_search`), shown
     /// at its right end while it is empty.
     pub shortcut: Option<&'a str>,
@@ -188,6 +189,10 @@ pub fn render(
     mouse: Option<(f32, f32)>,
     hits: &mut Vec<Hit>,
 ) {
+    if search.folded {
+        render_folded(layer, engine, theme, tabs, active, h, mouse, hits);
+        return;
+    }
     layer.rect(
         [0.0, bar_h()],
         [RAIL_W, h - bar_h()],
@@ -201,9 +206,22 @@ pub fn render(
         0.0,
     );
 
-    // the search field, and the panes-view toggle beside it
-    let toggle = [RAIL_W - 8.0 - SEARCH_H, bar_h() + 8.0, SEARCH_H, SEARCH_H];
-    let field = [8.0, bar_h() + 8.0, toggle[0] - 4.0 - 8.0, SEARCH_H];
+    // the fold button at the rail's end of the top strip (herdr's place),
+    // then the search field across the rail
+    fold_button(
+        layer,
+        theme,
+        [
+            RAIL_W - 8.0 - FOLD_BTN,
+            (bar_h() - FOLD_BTN) / 2.0,
+            FOLD_BTN,
+            FOLD_BTN,
+        ],
+        Icon::Sidebar,
+        mouse,
+        hits,
+    );
+    let field = [8.0, bar_h() + 8.0, RAIL_W - 16.0, SEARCH_H];
     layer.bordered(
         [field[0], field[1]],
         [field[2], field[3]],
@@ -259,36 +277,6 @@ pub fn render(
     hits.push(Hit {
         rect: field,
         target: ClickTarget::RailSearch,
-    });
-    let toggle_fill = if search.panes {
-        theme.accent.with_alpha(0.14)
-    } else if inside(toggle, mouse) {
-        theme.text_ui.with_alpha(0.08)
-    } else {
-        Color::TRANSPARENT
-    };
-    layer.bordered(
-        [toggle[0], toggle[1]],
-        [toggle[2], toggle[3]],
-        toggle_fill,
-        theme.border,
-        ROW_RADIUS,
-        1.0,
-    );
-    icons::draw(
-        layer,
-        Icon::SplitDown,
-        [toggle[0] + SEARCH_H / 2.0, toggle[1] + SEARCH_H / 2.0],
-        14.0,
-        if search.panes {
-            theme.accent
-        } else {
-            theme.text_dim
-        },
-    );
-    hits.push(Hit {
-        rect: toggle,
-        target: ClickTarget::RailPanesToggle,
     });
 
     let top = bar_h() + 8.0 + SEARCH_H + 6.0;
@@ -373,6 +361,140 @@ pub fn render(
             hits,
         );
     }
+}
+
+/// The fold button's side, and the folded rail's tile and its step.
+const FOLD_BTN: f32 = 26.0;
+const TILE: f32 = 32.0;
+const TILE_STEP: f32 = 38.0;
+
+/// The rail's fold (or unfold) button in `r`: a hover lift, its icon.
+fn fold_button(
+    layer: &mut Layer,
+    theme: &Theme,
+    r: [f32; 4],
+    icon: Icon,
+    mouse: Option<(f32, f32)>,
+    hits: &mut Vec<Hit>,
+) {
+    let hover = inside(r, mouse);
+    if hover {
+        layer.rect(
+            [r[0], r[1]],
+            [r[2], r[3]],
+            theme.text_ui.with_alpha(0.08),
+            6.0,
+        );
+    }
+    icons::draw(
+        layer,
+        icon,
+        [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0],
+        15.0,
+        if hover { theme.text_ui } else { theme.text_dim },
+    );
+    hits.push(Hit {
+        rect: r,
+        target: ClickTarget::RailFold,
+    });
+}
+
+/// The folded rail (herdr's): a tile per tab (its colour, its status, the
+/// active one raised; its tooltip names it), and » at the bottom unfolds
+/// it (new tabs come from the strip's + as with the rail open). Tabs past the room are left out around
+/// the active one; the palette and ⌘1–9 still reach them.
+#[allow(clippy::too_many_arguments)]
+fn render_folded(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    tabs: &[TabInfo],
+    active: usize,
+    h: f32,
+    mouse: Option<(f32, f32)>,
+    hits: &mut Vec<Hit>,
+) {
+    let w = RAIL_FOLDED_W;
+    layer.rect(
+        [0.0, bar_h()],
+        [w, h - bar_h()],
+        theme.ground(theme.bg_chrome),
+        0.0,
+    );
+    layer.rect([w - 1.0, bar_h()], [1.0, h - bar_h()], theme.border, 0.0);
+    let cx = ((w - 1.0) / 2.0).round();
+    // » unfolds, at the bottom
+    let unfold = [cx - FOLD_BTN / 2.0, h - 8.0 - FOLD_BTN, FOLD_BTN, FOLD_BTN];
+    fold_button(layer, theme, unfold, Icon::ChevronsRight, mouse, hits);
+
+    let top = bar_h() + 8.0;
+    let room = ((unfold[1] - 8.0 - top) / TILE_STEP).floor().max(0.0) as usize;
+    let shown: Vec<usize> = (0..tabs.len()).filter(|&i| !tabs[i].marks.hidden).collect();
+    let pos = shown.iter().position(|&i| i == active).unwrap_or(0);
+    let start = if shown.len() <= room {
+        0
+    } else {
+        pos.saturating_sub(room / 2).min(shown.len() - room)
+    };
+    let mut y = top;
+    for &i in shown.iter().skip(start).take(room) {
+        let tab = &tabs[i];
+        let r = [cx - TILE / 2.0, y, TILE, TILE];
+        let on = i == active;
+        if on {
+            layer.bordered(
+                [r[0], r[1]],
+                [r[2], r[3]],
+                theme.selected(),
+                theme.border,
+                7.0,
+                1.0,
+            );
+        } else if inside(r, mouse) {
+            layer.rect(
+                [r[0], r[1]],
+                [r[2], r[3]],
+                theme.text_ui.with_alpha(0.06),
+                7.0,
+            );
+        }
+        // the tab's colour (else its group's) as a square, as herdr marks
+        // a space; a plain tab shows what it is
+        let c = [r[0] + TILE / 2.0, r[1] + TILE / 2.0];
+        match tab.color.or(tab.marks.group_color) {
+            Some(color) => layer.rect([c[0] - 7.0, c[1] - 7.0], [14.0, 14.0], color, 4.0),
+            None => {
+                let icon = if tab.settings {
+                    Icon::Settings
+                } else if tab.marks.read_only {
+                    Icon::Lock
+                } else {
+                    Icon::Terminal
+                };
+                let ink = if on {
+                    theme.text_bright
+                } else {
+                    theme.text_dim
+                };
+                icons::draw(layer, icon, c, 14.0, ink);
+            }
+        }
+        if let Some(st) = tab.status {
+            // the dot at the tile's top-right corner, ringed by the rail
+            let d = [r[0] + TILE - 6.0, r[1] + 6.0];
+            layer.circle(d, 10.0, theme.ground(theme.bg_chrome));
+            status_mark(layer, theme, st, tab.pulse, d);
+        }
+        if let Some(p) = tab.progress {
+            draw_progress(layer, theme, r[0] + 4.0, r[1] + TILE, TILE - 8.0, p);
+        }
+        hits.push(Hit {
+            rect: r,
+            target: ClickTarget::TabSelect(i),
+        });
+        y += TILE_STEP;
+    }
+    let _ = engine;
 }
 
 /// A group's header row: a colour bar, its name and tab count, and a

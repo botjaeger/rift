@@ -608,6 +608,11 @@ pub fn base_items(
             PaletteAction::App(AppAction::ToggleRailPanes),
         ),
         item(
+            "Fold or unfold the tab rail",
+            "toggle_rail_fold",
+            PaletteAction::App(AppAction::ToggleRailFold),
+        ),
+        item(
             "Save current layout as launch configuration",
             "save_launch_config",
             PaletteAction::App(AppAction::SaveLaunchConfig),

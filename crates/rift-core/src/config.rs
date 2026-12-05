@@ -1143,11 +1143,9 @@ impl Default for Config {
             } else {
                 Layout::Cards
             },
-            tab_layout: if classic {
-                TabLayout::Horizontal
-            } else {
-                TabLayout::Vertical
-            },
+            // tabs on top in both layouts (user decision 2026-12-05: the
+            // cards layout's tabs are pills in the top strip)
+            tab_layout: TabLayout::Horizontal,
             tab_style: TabStyle::Dot,
             tab_close_button: TabCloseButton::Hover,
             tab_close_side: TabCloseSide::Right,

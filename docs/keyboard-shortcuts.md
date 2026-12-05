@@ -65,6 +65,7 @@ Ctrl, Alt, Shift, Win (Super on Linux), Enter, Backspace.
 | — | `set_tab_color` | Ask for the current tab's colour: a name or any `#rrggbb` |
 | ⇧⌘F | `focus_rail_search` | Search the vertical rail's tabs (without the rail: the session switcher) |
 | — | `toggle_rail_panes` | Vertical rail: a row per pane of split tabs, or per tab |
+| — | `toggle_rail_fold` | Vertical rail: fold it to a column of tab tiles, or open it |
 | — | `close_other_tabs` | Close every tab except the current one |
 | — | `reset_tab_timer` | Zero the tab's "Time on this tab" chip (the card's Reset button) |
 | — | `save_launch_config` | Save the current tabs and panes as a launch configuration |

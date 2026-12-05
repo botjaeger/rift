@@ -10301,7 +10301,7 @@ def cd_look(name):
     return re.search(r"^look layout=(\w+) tab_layout=(\w+) files=\[([^\]]*)\] changes=\[([^\]]*)\]$",
                      cdr(name), re.M).groups()
 look = cd_look("split")
-assert look[:2] == ("Cards", "Vertical"), look
+assert look[:2] == ("Cards", "Horizontal"), look
 a, b = cd_panes("split")
 # 6 px between the two cards, 6 px from the window's right edge
 assert abs(b[0] - (a[0] + a[2]) - 6.0) <= 1.0 and abs(1440 - (b[0] + b[2]) - 6.0) <= 1.0, (a, b)

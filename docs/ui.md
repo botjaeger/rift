@@ -22,8 +22,11 @@ differ.
   edges, a 1 px border (the focused pane of a split in the focus colour).
   Every pane has a 32 px head: its icon, the title left-aligned, the split,
   menu and close buttons; a single pane's head does not drag.
-- **Tabs** sit in the side rail by default (`tab_layout = "vertical"`; Top
-  keeps the strip). A row: shell tile, title, status at the right end (× on
+- **Tabs** sit on top by default: pills in a 44 px strip on the window
+  ground, as wide as what they show (a 16 px icon tile, the title, "N
+  panes", the status dot, × on the active one), the active pill raised
+  like an open Files pill. Side (`tab_layout = "vertical"`) puts them in
+  the rail: a row is a shell tile, title, status at the right end (× on
   hover), the folder and branch below, PR and pane count on the right, and
   `+added −removed` under the active tab.
 - **Top bar**: + and the profile menu over the panes; on the right the
@@ -328,10 +331,15 @@ reorder. When the tabs do not fit, the rail keeps the active tab visible: a
 bottom stand in for the hidden tabs, each marked with the most urgent
 status among them. Clicking one selects the nearest hidden tab.
 
-Above the rows a 26 px search field (*Search tabs*, search icon; accent
-border and caret while it has the keyboard) filters them, with "No tabs
-match" when nothing does, and a 26 px toggle beside it (accent tint while
-on) switches to the panes view: 28 px rows indented under a split tab, one
+Above the rows a 26 px search field across the rail (*Search tabs*,
+search icon; accent border and caret while it has the keyboard) filters
+them, with "No tabs match" when nothing does. A 26 px fold button (sidebar
+icon, tooltip *Fold sidebar*) sits at the rail's end of the top strip:
+it folds the rail to 76 px, a column of 32 px tiles, one per tab (its
+color as a square, else what it is; its status dot at the corner; the
+active one raised; hovering shows the tab's card; click selects), with »
+(*Unfold sidebar*) at the bottom. Folding clears the search; ⇧⌘F opens
+the rail again. The panes view (`toggle_rail_panes`, in the palette) adds 28 px rows indented under a split tab, one
 per pane (its program's title without a coding agent's status mark — `✳`,
 `◑`, a braille frame — or its directory, a spinner or lock, a 2 px accent mark on
 the focused one). Pinned tabs come first under a *PINNED* label as 32 px

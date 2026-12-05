@@ -23,10 +23,11 @@ pub fn bar_h() -> f32 {
     f32::from_bits(BAR_H.load(Ordering::Relaxed))
 }
 
-/// Follow `tab_style`; true when the strip's height changed. The vertical
-/// rail's top strip holds no tabs and keeps 34 px.
-pub fn set_style(style: TabStyle, horizontal: bool) -> bool {
-    let h = if style == TabStyle::Detailed && horizontal {
+/// Follow `tab_style` and the layout; true when the strip's height
+/// changed. The cards layout's top strip is 44 px (its 28 px tab pills);
+/// the vertical rail's top strip holds no tabs and keeps 34 px.
+pub fn set_style(style: TabStyle, horizontal: bool, cards: bool) -> bool {
+    let h = if horizontal && (cards || style == TabStyle::Detailed) {
         DETAILED_BAR_H
     } else {
         TAB_BAR_H
@@ -900,6 +901,10 @@ pub fn render(
         layer.rect([0.0, 0.0], [rw, bar], theme.ground(theme.bg_chrome), 0.0);
         layer.rect([rw - 1.0, 0.0], [1.0, bar], theme.border, 0.0);
         layer.rect([rw, 0.0], [w - rw, bar], theme.ground(theme.bg), 0.0);
+    } else if panels.cards {
+        // cards, tabs on top: the strip is the window ground the cards sit
+        // on, its tabs pills on it (no hairline: the cards have edges)
+        layer.rect([0.0, 0.0], [w, bar], theme.ground(theme.bg), 0.0);
     } else {
         layer.rect([0.0, 0.0], [w, bar], theme.ground(theme.bg_chrome), 0.0);
         layer.hline(0.0, bar - 1.0, w, 1.0, theme.border);
@@ -1037,19 +1042,34 @@ pub fn render(
         .iter()
         .map(|t| t.marks.header.as_ref().map_or(0.0, |h| pill_w(engine, h)))
         .collect();
+    // the cards layout's tabs are pills as wide as what they show
+    let pill_close = |i: usize, t: &TabInfo| card_tab_close(close_button, t, i == active);
     let natural: Vec<f32> = tabs
         .iter()
-        .map(|t| match (t.marks.hidden, t.marks.pinned) {
+        .enumerate()
+        .map(|(i, t)| match (t.marks.hidden, t.marks.pinned) {
             (true, _) => 0.0,
+            (false, true) if panels.cards => card_tab_w(engine, t, false) + CARD_TAB_GAP,
             (false, true) => PIN_W,
+            (false, false) if panels.cards => {
+                card_tab_w(engine, t, pill_close(i, t)) + CARD_TAB_GAP
+            }
             (false, false) => TAB_W,
         })
         .collect();
-    let fixed: f32 =
-        pills.iter().sum::<f32>() + natural.iter().filter(|w| **w == PIN_W).sum::<f32>();
+    // the tabs that share the room (pinned ones keep their size)
+    let regular_tab = |i: usize| !tabs[i].marks.hidden && !tabs[i].marks.pinned;
+    let fixed: f32 = pills.iter().sum::<f32>()
+        + (0..tabs.len())
+            .filter(|&i| !regular_tab(i))
+            .map(|i| natural[i])
+            .sum::<f32>();
     let avail = (w - tabs_x - 40.0 - CHEVRON_W - fixed).max(MIN_TAB_W);
-    let total: f32 = natural.iter().filter(|w| **w == TAB_W).sum();
-    let regular = natural.iter().filter(|w| **w == TAB_W).count();
+    let total: f32 = (0..tabs.len())
+        .filter(|&i| regular_tab(i))
+        .map(|i| natural[i])
+        .sum();
+    let regular = (0..tabs.len()).filter(|&i| regular_tab(i)).count();
     let n = tabs.len();
     // visible window `start..end`; everything outside it collapses into the
     // `‹N` / `N›` chips so the active tab always stays on screen
@@ -1060,7 +1080,8 @@ pub fn render(
         let each = avail / regular.max(1) as f32;
         natural
             .iter()
-            .map(|x| if *x == TAB_W { x.min(each) } else { *x })
+            .enumerate()
+            .map(|(i, x)| if regular_tab(i) { x.min(each) } else { *x })
             .collect()
     } else {
         let k = (((avail - 2.0 * OVERFLOW_CHIP_W) / MIN_TAB_W) as usize).clamp(1, n);
@@ -1070,7 +1091,8 @@ pub fn render(
         let each = (avail - chips * OVERFLOW_CHIP_W) / k as f32;
         natural
             .iter()
-            .map(|x| if *x == TAB_W { x.min(each) } else { *x })
+            .enumerate()
+            .map(|(i, x)| if regular_tab(i) { x.min(each) } else { *x })
             .collect()
     };
 
@@ -1111,6 +1133,64 @@ pub fn render(
             continue;
         }
         let tab_w = widths[i];
+        if panels.cards {
+            let pill = [
+                x,
+                ((bar - CARD_TAB_H) / 2.0).round(),
+                (tab_w - CARD_TAB_GAP).max(0.0),
+                CARD_TAB_H,
+            ];
+            let close = !tab.marks.pinned && pill_close(i, tab);
+            let look = Look {
+                active: i == active,
+                hovered: lifted.is_none() && inside(pill, mouse),
+                floating: false,
+                shows_close: close,
+                close_left,
+                blink_on,
+                style,
+            };
+            match lifted
+                .filter(|l| l.index == i)
+                .map(|l| l.x.clamp(tabs_x, (w - tab_w).max(tabs_x)))
+            {
+                Some(lx) => {
+                    // the slot it will land in: a caret
+                    layer.rect(
+                        [x, pill[1] + 4.0],
+                        [2.0, CARD_TAB_H - 8.0],
+                        theme.accent,
+                        1.0,
+                    );
+                    let floating = Look {
+                        hovered: true,
+                        floating: true,
+                        ..look
+                    };
+                    draw_card_tab(
+                        over,
+                        engine,
+                        theme,
+                        tab,
+                        [lx, pill[1], pill[2], pill[3]],
+                        floating,
+                    );
+                }
+                None => draw_card_tab(layer, engine, theme, tab, pill, look),
+            }
+            if close {
+                hits.push(Hit {
+                    rect: card_close_rect(pill, close_left),
+                    target: close_target(tab, i),
+                });
+            }
+            hits.push(Hit {
+                rect: pill,
+                target: ClickTarget::TabSelect(i),
+            });
+            x += tab_w;
+            continue;
+        }
         let slot = [x, 0.0, tab_w, bar];
         let lift_x = lifted
             .filter(|l| l.index == i)
@@ -1215,6 +1295,221 @@ pub fn render(
         rect: [end_x, 0.0, (w - end_x).max(0.0), bar],
         target: ClickTarget::WindowDrag,
     });
+}
+
+/// The cards layout's tab pill (tabs on top): its height (the Files and
+/// Changes pills'), the gap after it, its padding, its 16 px icon tile and
+/// the gap between its parts, its × box, and the widest its title grows.
+const CARD_TAB_H: f32 = TOOL_PILL_H;
+const CARD_TAB_GAP: f32 = 4.0;
+const CARD_PAD: f32 = 10.0;
+const CARD_TILE: f32 = 16.0;
+const CARD_PART_GAP: f32 = 7.0;
+const CARD_CLOSE: f32 = 14.0;
+const CARD_TITLE_MAX: f32 = 180.0;
+/// The status dot's room in a pill.
+const CARD_MARK: f32 = 8.0;
+
+/// A pill shows its × (`tab_close_button`): `always` on every tab, `hover`
+/// (the default) on the active one, as the design draws it (an inactive
+/// pill does not grow under the pointer), `never` on none. A held ⌘'s
+/// number shows instead.
+fn card_tab_close(mode: TabCloseButton, tab: &TabInfo, active: bool) -> bool {
+    tab.hint.is_none()
+        && !tab.marks.pinned
+        && match mode {
+            TabCloseButton::Never => false,
+            TabCloseButton::Hover => active || tab.editing.is_some(),
+            TabCloseButton::Always => true,
+        }
+}
+
+/// "3 panes" on a pill whose tab has more than one.
+fn card_panes(tab: &TabInfo) -> Option<String> {
+    (tab.panes > 1).then(|| format!("{} panes", tab.panes))
+}
+
+/// Width of everything in a pill but its title.
+fn card_parts_w(engine: &mut TextEngine, tab: &TabInfo, close: bool) -> f32 {
+    if tab.marks.pinned {
+        return CARD_PAD + CARD_TILE + CARD_PAD;
+    }
+    let mut w = CARD_PAD + CARD_TILE + CARD_PART_GAP + CARD_PAD;
+    if let Some(p) = card_panes(tab) {
+        w += CARD_PART_GAP + engine.measure(&p, 11.5, FONT_SANS, Weight::NORMAL);
+    }
+    if tab.status.is_some() {
+        w += CARD_PART_GAP + CARD_MARK;
+    }
+    if close {
+        w += CARD_PART_GAP + CARD_CLOSE;
+    }
+    w
+}
+
+/// A pill's natural width: its parts and its whole title (up to
+/// `CARD_TITLE_MAX`; a renamed one keeps room to type).
+fn card_tab_w(engine: &mut TextEngine, tab: &TabInfo, close: bool) -> f32 {
+    let parts = card_parts_w(engine, tab, close);
+    if tab.marks.pinned {
+        return parts;
+    }
+    let title = match &tab.editing {
+        Some(e) => engine
+            .measure(e, 12.5, FONT_SANS, Weight::NORMAL)
+            .max(100.0),
+        None => engine.measure(&tab.title, 12.5, FONT_SANS, Weight::NORMAL),
+    };
+    (parts + title.min(CARD_TITLE_MAX)).ceil()
+}
+
+/// The × of a pill: its last part, or its first (`tab_close_side = "left"`).
+fn card_close_rect(pill: [f32; 4], left: bool) -> [f32; 4] {
+    let x = if left {
+        pill[0] + CARD_PAD
+    } else {
+        pill[0] + pill[2] - CARD_PAD - CARD_CLOSE
+    };
+    [
+        x,
+        pill[1] + (pill[3] - CARD_CLOSE) / 2.0,
+        CARD_CLOSE,
+        CARD_CLOSE,
+    ]
+}
+
+/// One tab as the cards design draws it on top: a pill holding an icon
+/// tile, the title, "N panes", the status dot and (active) the ×; the
+/// active pill is raised like an open Files pill.
+fn draw_card_tab(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    tab: &TabInfo,
+    r: [f32; 4],
+    look: Look,
+) {
+    let [x, y, tw, th] = r;
+    let mid = y + th / 2.0;
+    if look.floating {
+        layer.shadow([x, y], [tw, th], Color::BLACK.with_alpha(0.55), 7.0, 10.0);
+        layer.bordered([x, y], [tw, th], theme.selected(), theme.border, 7.0, 1.0);
+    } else if look.active {
+        layer.bordered([x, y], [tw, th], theme.selected(), theme.border, 7.0, 1.0);
+    } else if look.hovered {
+        layer.rect([x, y], [tw, th], lift(theme, 0.06), 7.0);
+    }
+    if tab.marks.picked {
+        layer.rect([x, y], [tw, th], theme.accent.with_alpha(0.14), 7.0);
+    }
+    let ink = if look.active || look.floating {
+        theme.text_bright
+    } else if look.hovered {
+        theme.text_ui
+    } else {
+        theme.text_dim
+    };
+
+    let mut lx = x + CARD_PAD;
+    if look.shows_close && look.close_left {
+        lx += CARD_CLOSE + CARD_PART_GAP;
+    }
+    // the icon tile: the tab's colour (else its group's) tints it; a held
+    // ⌘'s number takes its place
+    let tile_c = [lx + CARD_TILE / 2.0, mid];
+    if let Some(h) = &tab.hint {
+        draw_hint(layer, engine, theme, h, tile_c, look.active);
+    } else {
+        let fill = tab
+            .color
+            .or(tab.marks.group_color)
+            .map_or(lift(theme, 0.08), |c| c.with_alpha(0.45));
+        layer.rect(
+            [lx, mid - CARD_TILE / 2.0],
+            [CARD_TILE, CARD_TILE],
+            fill,
+            4.0,
+        );
+        let (icon, size, tint) = if tab.settings {
+            (Icon::Settings, 11.0, ink)
+        } else if tab.sync {
+            (Icon::Sync, 11.0, theme.accent)
+        } else if tab.marks.read_only {
+            (Icon::Lock, 11.0, ink)
+        } else {
+            (Icon::ChevronRight, 9.0, ink)
+        };
+        icons::draw(layer, icon, tile_c, size, tint);
+    }
+    if let Some(p) = tab.progress {
+        draw_progress(layer, theme, x + 6.0, y + th - 1.0, tw - 12.0, p);
+    }
+    if tab.marks.pinned {
+        return;
+    }
+    lx += CARD_TILE + CARD_PART_GAP;
+
+    // the title takes what the other parts leave
+    let room = (tw - card_parts_w(engine, tab, look.shows_close)).max(0.0);
+    if let Some(edit) = &tab.editing {
+        layer.bordered(
+            [lx - 4.0, mid - 11.0],
+            [room + 8.0, 22.0],
+            theme.bg,
+            theme.accent,
+            3.0,
+            1.0,
+        );
+        let edit = &elide_start(engine, edit, 12.5, room - 4.0);
+        let ew = engine.measure(edit, 12.5, FONT_SANS, Weight::NORMAL);
+        if tab.editing_selected && !edit.is_empty() {
+            layer.rect(
+                [lx - 1.0, mid - 9.0],
+                [ew + 2.0, 18.0],
+                theme.selection,
+                2.0,
+            );
+        }
+        if !edit.is_empty() {
+            let b = make_text(engine, edit, 12.5, FONT_SANS, Weight::NORMAL);
+            layer.text(b, lx, mid - 8.5, theme.text_bright);
+        }
+        if look.blink_on {
+            layer.rect([lx + ew + 1.0, mid - 8.0], [1.5, 16.0], theme.accent, 0.0);
+        }
+        lx += room;
+    } else {
+        let title = elide(engine, &tab.title, 12.5, room);
+        if !title.is_empty() {
+            let b = make_text(engine, &title, 12.5, FONT_SANS, Weight::NORMAL);
+            layer.text(b, lx, mid - 8.5, ink);
+        }
+        lx += engine.measure(&title, 12.5, FONT_SANS, Weight::NORMAL);
+    }
+    if let Some(p) = card_panes(tab) {
+        lx += CARD_PART_GAP;
+        let b = make_text(engine, &p, 11.5, FONT_SANS, Weight::NORMAL);
+        layer.text(b, lx, mid - 7.8, theme.text_muted);
+        lx += engine.measure(&p, 11.5, FONT_SANS, Weight::NORMAL);
+    }
+    if let Some(st) = tab.status {
+        lx += CARD_PART_GAP;
+        status_mark(layer, theme, st, tab.pulse, [lx + CARD_MARK / 2.0, mid]);
+    }
+    if look.shows_close {
+        let c = card_close_rect(r, look.close_left);
+        icons::draw(
+            layer,
+            Icon::Close,
+            [c[0] + c[2] / 2.0, c[1] + c[3] / 2.0],
+            10.0,
+            if look.hovered && !look.floating {
+                theme.text_ui
+            } else {
+                theme.text_dim
+            },
+        );
+    }
 }
 
 /// Width of the ⌄ half of the + button (the profile menu).
@@ -1595,6 +1890,9 @@ fn close_target(tab: &TabInfo, i: usize) -> ClickTarget {
 /// Width of the vertical tab rail (`tab_layout = "vertical"`; drawn by
 /// `views::rail`).
 pub const RAIL_W: f32 = 220.0;
+/// The folded rail's width (`toggle_rail_fold`): its tiles, and room for
+/// the traffic lights above them.
+pub const RAIL_FOLDED_W: f32 = 76.0;
 
 #[cfg(test)]
 mod tests {
@@ -1620,12 +1918,17 @@ mod tests {
     fn the_detailed_style_makes_the_strip_taller() {
         // the one global the layout reads: restore it for other tests
         let was = bar_h();
-        set_style(TabStyle::Detailed, true);
+        set_style(TabStyle::Detailed, true, false);
         assert_eq!(bar_h(), DETAILED_BAR_H);
         // the rail's top strip holds no tabs
-        assert!(set_style(TabStyle::Detailed, false));
+        assert!(set_style(TabStyle::Detailed, false, false));
         assert_eq!(bar_h(), TAB_BAR_H);
-        assert!(!set_style(TabStyle::Underline, true));
+        assert!(!set_style(TabStyle::Underline, true, false));
+        assert_eq!(bar_h(), TAB_BAR_H);
+        // cards, tabs on top: room for the pills whatever the style
+        assert!(set_style(TabStyle::Underline, true, true));
+        assert_eq!(bar_h(), DETAILED_BAR_H);
+        assert!(set_style(TabStyle::Detailed, false, true));
         assert_eq!(bar_h(), TAB_BAR_H);
         BAR_H.store(was.to_bits(), Ordering::Relaxed);
     }

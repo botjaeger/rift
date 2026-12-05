@@ -2455,27 +2455,18 @@ impl Form<'_> {
         self.layer
             .rect([r[0], r[1]], [r[2], r[3]], theme.ground(theme.bg), 5.0);
         if layout == 0 {
-            // side rail with two tab rows, two cards
-            let rail = 30.0;
+            // tab pills on top (the active one raised), two cards
+            let strip = 12.0;
+            self.layer
+                .rect([r[0] + 4.0, r[1] + 3.0], [22.0, 7.0], theme.selected(), 2.0);
             self.layer.rect(
-                [r[0], r[1]],
-                [rail, r[3]],
-                theme.ground(theme.bg_chrome),
-                5.0,
+                [r[0] + 29.0, r[1] + 3.0],
+                [18.0, 7.0],
+                theme.text_dim.with_alpha(0.25),
+                2.0,
             );
-            for (k, fill) in [theme.selected(), Color::TRANSPARENT]
-                .into_iter()
-                .enumerate()
-            {
-                self.layer.rect(
-                    [r[0] + 4.0, r[1] + 6.0 + k as f32 * 10.0],
-                    [rail - 8.0, 7.0],
-                    fill,
-                    2.0,
-                );
-            }
-            let (x0, y0) = (r[0] + rail + 4.0, r[1] + 4.0);
-            let (w, h) = (r[0] + r[2] - 4.0 - x0, r[3] - 8.0);
+            let (x0, y0) = (r[0] + 4.0, r[1] + strip + 2.0);
+            let (w, h) = (r[2] - 8.0, r[3] - strip - 6.0);
             let half = ((w - 4.0) / 2.0).floor();
             self.layer
                 .bordered([x0, y0], [half, h], theme.card(), theme.focus(), 4.0, 1.0);

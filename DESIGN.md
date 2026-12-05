@@ -142,7 +142,7 @@ the derivation to the canvas.
 | Pane card radius / border / gap (between cards and to the window edge) | 8 px / 1 px `border` (`focus` on the focused pane of a split) / 6 px | `pane::CARD_RADIUS`, `CARD_GAP` |
 | Card head (every pane) | 32 px, icon at 17 px, title `text_bright` at 32 px, `selected` hairline below | `CARD_HEADER_H` |
 | Card fill | `card`, at the window's opacity while translucent | `Theme::card_fill` |
-| Tabs | side rail by default (`tab_layout = "vertical"`): rows inset 6 px, radius 7, `selected` fill when active, shell tile, status at the right end; line 2 folder and branch, PR, panes; line 3 `+a −d` on the active tab | `rail::ROW_INSET`, `ROW_RADIUS` |
+| Tabs | on top by default: pills 28 px, radius 7, padding 10, a 16 px icon tile, gap 7, the active one `selected` fill and border, in a 44 px strip on the window ground (`tabbar::CARD_TAB_H`). Side (`tab_layout = "vertical"`): rows inset 6 px, radius 7, `selected` fill when active, shell tile, status at the right end; line 2 folder and branch, PR, panes; line 3 `+a −d` on the active tab | `rail::ROW_INSET`, `ROW_RADIUS` |
 | Rail search | 28 px, radius 7, shortcut on the right | `rail::SEARCH_H` |
 | Top bar Files / Changes pills | 28 px, radius 7; Changes shows `+a −d`; active pill `selected` with a `border` edge | `tabbar::TOOL_PILL_H` |
 | Files and Changes panels | right side (Changes outermost), each a card with the gap on its right and below | `App::panel_rects` |

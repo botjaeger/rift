@@ -227,7 +227,7 @@ layout        = "cards"           # cards (rounded panes with a 6 px gap, Files 
                                   # Changes as cards on the right) | classic (flush
                                   # panes, the explorer on the left); Settings ›
                                   # Appearance › Layout
-tab_layout    = "vertical"        # vertical (side rail) | horizontal (tabs on top)
+tab_layout    = "horizontal"      # horizontal (tabs on top) | vertical (side rail)
 tab_style     = "dot"             # dot | underline | detailed: how a tab on top shows
                                   # its status — a dot before the title, the title
                                   # underlined in the status colour, or a second line

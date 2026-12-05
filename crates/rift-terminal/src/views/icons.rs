@@ -30,6 +30,8 @@ pub enum Icon {
     Revert,
     Open,
     ChevronRight,
+    /// » (the folded rail's unfold button).
+    ChevronsRight,
     ChevronDown,
     ChevronUp,
     Sync,
@@ -224,6 +226,10 @@ pub fn draw(layer: &mut Layer, icon: Icon, c: [f32; 2], size: f32, color: Color)
             poly(layer, &[(6.0, 5.0), (11.0, 5.0), (11.0, 10.0)]);
         }
         Icon::ChevronRight => poly(layer, &[(6.0, 4.0), (10.0, 8.0), (6.0, 12.0)]),
+        Icon::ChevronsRight => {
+            poly(layer, &[(4.0, 4.0), (8.0, 8.0), (4.0, 12.0)]);
+            poly(layer, &[(8.5, 4.0), (12.5, 8.0), (8.5, 12.0)]);
+        }
         Icon::ChevronDown => poly(layer, &[(4.0, 6.0), (8.0, 10.0), (12.0, 6.0)]),
         Icon::ChevronUp => poly(layer, &[(4.0, 10.0), (8.0, 6.0), (12.0, 10.0)]),
         Icon::Sync => {

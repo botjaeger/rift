@@ -227,6 +227,8 @@ pub enum AppAction {
     FocusRailSearch,
     /// The vertical rail: one row per pane ↔ one row per tab.
     ToggleRailPanes,
+    /// The vertical rail: folded to its tiles ↔ open.
+    ToggleRailFold,
     SelectAll,
     NewWindow,
     CloseWindow,
@@ -477,6 +479,7 @@ pub fn action_from_name(name: &str) -> Option<AppAction> {
         "pin_tab" => AppAction::PinTab,
         "focus_rail_search" => AppAction::FocusRailSearch,
         "toggle_rail_panes" => AppAction::ToggleRailPanes,
+        "toggle_rail_fold" => AppAction::ToggleRailFold,
         "select_all" => AppAction::SelectAll,
         "new_window" => AppAction::NewWindow,
         "close_window" => AppAction::CloseWindow,

@@ -2493,7 +2493,7 @@ impl App {
         // the detailed tab style's strip is taller: the traffic lights stay
         // centred on it and every window lays out again
         let horizontal = self.config.tab_layout == rift_core::TabLayout::Horizontal;
-        if tabbar::set_style(self.config.tab_style, horizontal) {
+        if tabbar::set_style(self.config.tab_style, horizontal, self.cards()) {
             self.each_window(|app| {
                 if let Some(w) = &app.win.window {
                     #[cfg(target_os = "macos")]
@@ -9590,6 +9590,9 @@ impl App {
 
     fn rail_w(&self) -> f32 {
         match self.config.tab_layout {
+            rift_core::TabLayout::Vertical if self.tabs_shown() && self.win.rail.folded => {
+                tabbar::RAIL_FOLDED_W
+            }
             rift_core::TabLayout::Vertical if self.tabs_shown() => tabbar::RAIL_W,
             _ => 0.0,
         }
@@ -10645,10 +10648,10 @@ impl App {
         };
         self.win.rail_dump = rail_rows.iter().map(rail::describe).collect();
         self.win.rail.rows = rail_rows.clone();
-        let (rail_query, rail_focused, rail_panes) = (
+        let (rail_query, rail_focused, rail_folded) = (
             self.win.rail.query.clone(),
             self.win.rail.focused,
-            self.win.rail.panes,
+            self.win.rail.folded,
         );
         let rail_shortcut = self
             .keymap
@@ -10816,7 +10819,7 @@ impl App {
                 crate::views::rail::Search {
                     query: &rail_query,
                     focused: rail_focused,
-                    panes: rail_panes,
+                    folded: rail_folded,
                     shortcut: rail_shortcut.as_deref(),
                 },
                 h,
@@ -12815,6 +12818,15 @@ impl App {
             ClickTarget::SettingsEditToolbar => ("Edit toolbar".into(), None),
             ClickTarget::SettingsPlaySound(_) => ("Play this sound".into(), None),
             // cards: named as the pills read (Files, Changes)
+            ClickTarget::RailFold => (
+                if self.win.rail.folded {
+                    "Unfold sidebar"
+                } else {
+                    "Fold sidebar"
+                }
+                .into(),
+                self.tip_keys("toggle_rail_fold"),
+            ),
             ClickTarget::ToggleExplorer => (
                 if self.cards() {
                     "Files"
@@ -13568,6 +13580,7 @@ impl App {
             AppAction::PinTab => self.toggle_pin(self.win.active),
             AppAction::FocusRailSearch => self.focus_rail_search(event_loop),
             AppAction::ToggleRailPanes => self.win.rail.panes = !self.win.rail.panes,
+            AppAction::ToggleRailFold => self.toggle_rail_fold(),
             AppAction::ToggleReadOnly => {
                 if let Some(id) = self.active_pane_id() {
                     self.toggle_read_only(id);
@@ -18107,7 +18120,7 @@ impl App {
                 self.pick_tab(*i, self.win.modifiers.shift_key());
             }
             Some(ClickTarget::RailSearch) => self.win.rail.focused = true,
-            Some(ClickTarget::RailPanesToggle) => self.win.rail.panes = !self.win.rail.panes,
+            Some(ClickTarget::RailFold) => self.toggle_rail_fold(),
             Some(ClickTarget::RailPane(id)) => self.focus_rail_pane(*id),
             Some(ClickTarget::GroupHeader(id)) => {
                 if self.click_count() == 2 {
@@ -23561,8 +23574,12 @@ impl App {
         );
         let _ = writeln!(
             out,
-            "rail query={:?} focused={} panes={} rows={:?}",
-            self.win.rail.query, self.win.rail.focused, self.win.rail.panes, self.win.rail_dump
+            "rail query={:?} focused={} panes={} folded={} rows={:?}",
+            self.win.rail.query,
+            self.win.rail.focused,
+            self.win.rail.panes,
+            self.win.rail.folded,
+            self.win.rail_dump
         );
         // what the strip drew last frame: each tab's shown title, status
         // (whose), ⌘ number and the detailed style's lines

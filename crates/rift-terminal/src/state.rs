@@ -41,7 +41,8 @@ pub enum ClickTarget {
     /// The vertical rail's search field, its panes-view toggle, and a pane
     /// row of that view.
     RailSearch,
-    RailPanesToggle,
+    /// The rail's fold button (folded: its » unfold button).
+    RailFold,
     RailPane(PaneId),
     TabNew,
     /// The ⌄ beside +: the profile menu.
