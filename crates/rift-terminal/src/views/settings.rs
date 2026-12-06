@@ -2457,8 +2457,14 @@ impl Form<'_> {
         if layout == 0 {
             // tab pills on top (the active one raised), two cards
             let strip = 12.0;
-            self.layer
-                .rect([r[0] + 4.0, r[1] + 3.0], [22.0, 7.0], theme.selected(), 2.0);
+            self.layer.bordered(
+                [r[0] + 4.0, r[1] + 3.0],
+                [22.0, 7.0],
+                theme.selected(),
+                theme.focus(),
+                2.0,
+                1.0,
+            );
             self.layer.rect(
                 [r[0] + 29.0, r[1] + 3.0],
                 [18.0, 7.0],

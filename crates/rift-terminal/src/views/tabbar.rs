@@ -1395,7 +1395,8 @@ fn draw_card_tab(
         layer.shadow([x, y], [tw, th], Color::BLACK.with_alpha(0.55), 7.0, 10.0);
         layer.bordered([x, y], [tw, th], theme.selected(), theme.border, 7.0, 1.0);
     } else if look.active {
-        layer.bordered([x, y], [tw, th], theme.selected(), theme.border, 7.0, 1.0);
+        // the focus border, as the focused pane card carries it
+        layer.bordered([x, y], [tw, th], theme.selected(), theme.focus(), 7.0, 1.0);
     } else if look.hovered {
         layer.rect([x, y], [tw, th], lift(theme, 0.06), 7.0);
     }

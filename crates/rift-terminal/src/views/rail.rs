@@ -446,7 +446,7 @@ fn render_folded(
                 [r[0], r[1]],
                 [r[2], r[3]],
                 theme.selected(),
-                theme.border,
+                theme.focus(),
                 7.0,
                 1.0,
             );
@@ -656,7 +656,17 @@ fn tab_row(
     } else {
         None
     };
-    if let Some(fill) = fill {
+    if is_active {
+        // the focus border, as the focused pane card carries it
+        layer.bordered(
+            [boxr[0], boxr[1]],
+            [boxr[2], boxr[3]],
+            theme.selected(),
+            theme.focus(),
+            ROW_RADIUS,
+            1.0,
+        );
+    } else if let Some(fill) = fill {
         layer.rect([boxr[0], boxr[1]], [boxr[2], boxr[3]], fill, ROW_RADIUS);
     }
     if let Some(c) = tab.marks.group_color.or(tab.color) {
