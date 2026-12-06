@@ -8,6 +8,14 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.40.0 — 2026-12-06
+
+### Improved
+
+- **Active tab stands out** — in the cards look, the active tab carries the
+  same blue edge as the focused pane: on the tab pill on top, and on the
+  side list, folded or not.
+
 ## 0.39.0 — 2026-12-05
 
 ### Improved
