@@ -6,6 +6,16 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.10.0 · update 5 — 2026-12-07
+
+Folders and branches with a quote or a backslash work in fish.
+
+### Fixed
+
+- **Folders and branches in fish** — changing folder or branch from the
+  chips above the prompt quotes a name with a quote or a backslash so fish
+  reads it as the same name, as sh, bash and zsh already did.
+
 ## 0.10.0 · update 4 — 2026-12-05
 
 Paste in the Attach sheet pastes on every tap; Graphite and Paper themes.

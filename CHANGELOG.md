@@ -8,6 +8,23 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.41.0 — 2026-12-07
+
+### New
+
+- **Phone tabs open in the folder you pick** — a new tab or pane opened
+  from the phone can start in a folder the phone names, instead of where
+  the pane it was opened from is. Phone apps that do not ask for a folder
+  open where they always did.
+
+### Fixed
+
+- **Paths in fish** — dropped and pasted paths with a quote or a backslash
+  in their name are quoted so fish reads them as the same name, as sh, bash
+  and zsh already did.
+- **No stray zsh left behind** — zsh completions could leave a hidden zsh
+  process running after the tab that used them closed.
+
 ## 0.40.0 — 2026-12-06
 
 ### Improved
