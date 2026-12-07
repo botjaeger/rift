@@ -1,24 +1,23 @@
 import { useEffect, useState } from "react";
 import { Pressable, Text, View, type AccessibilityActionEvent } from "react-native";
 import { keptZoom, onKeptZoom, setKeptZoom, ZOOM_MAX, ZOOM_MIN, zoomPercent, zoomStep } from "@/paneView";
-import { Icon } from "./Icon";
-import { CONTROL_FONT_SCALE, makeStyles, TOUCH, ui, useColors, useStacked } from "./theme";
+import { NavRow, RowIcon } from "./Rows";
+import { CONTROL_FONT_SCALE, makeStyles, TOUCH, ui, useStacked } from "./theme";
 
 /**
- * The ⋯ menu's Text size over a full-screen program (the New Screen board: "Text size · Pinch the
- * screen, or here"): tapping the row shows − / the size / + and Reset under it. They change the
- * zoom a pinch changes, within its bounds, kept for the app's run the same way (`setKeptZoom`), so
- * the screen behind the menu follows at once. For a screen reader the size is one adjustable
- * control (swipe up or down); Reset is its own button.
+ * This pane's Text size over a full-screen program (the UxThisPane board: "Text size  100 %  ›";
+ * pinch stays): tapping the row shows − / the size / + and Reset under it. They change the zoom a
+ * pinch changes, within its bounds, kept for the app's run the same way (`setKeptZoom`), so the
+ * screen behind the sheet follows at once. For a screen reader the size is one adjustable control
+ * (swipe up or down); Reset is its own button.
  */
-export function TextSizeMenu({ last }: { last?: boolean }) {
-  const colors = useColors();
+export function TextSizeMenu({ first }: { first?: boolean }) {
   const styles = useStyles();
-  // at the accessibility text sizes the ⋯ menu's rows have no icon: the words take the width
+  // at the accessibility text sizes Reset goes under the stepper when it has no room
   const stacked = useStacked();
   const [open, setOpen] = useState(false);
   const [zoom, setZoom] = useState(keptZoom.value);
-  // a pinch while the menu is open (or another view) moves the size shown here too
+  // a pinch while the sheet is open (or another view) moves the size shown here too
   useEffect(() => onKeptZoom(setZoom), []);
   const change = (z: number) => setZoom(setKeptZoom(z));
   const percent = zoomPercent(zoom);
@@ -27,22 +26,17 @@ export function TextSizeMenu({ last }: { last?: boolean }) {
     else if (e.nativeEvent.actionName === "decrement") change(zoomStep(zoom, -1));
   };
   return (
-    <View style={!last && styles.rule}>
-      <Pressable
-        accessibilityRole="menuitem"
-        accessibilityLabel="Text size"
-        accessibilityHint="Pinch the screen, or here"
-        accessibilityValue={{ text: percent }}
-        accessibilityState={{ expanded: open }}
+    <View>
+      <NavRow
+        first={first}
+        leading={<RowIcon name="textSize" />}
+        label="Text size"
+        value={percent}
+        expanded={open}
+        hint="Pinch the screen, or here"
+        accessibilityLabel={`Text size, ${percent}`}
         onPress={() => setOpen((o) => !o)}
-        style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-      >
-        {stacked ? null : <Icon name="textSize" size={20} color={colors.text} />}
-        <View style={styles.text}>
-          <Text style={styles.title}>Text size</Text>
-          <Text style={styles.hint}>Pinch the screen, or here</Text>
-        </View>
-      </Pressable>
+      />
       {open ? (
         <View style={[styles.controls, stacked && styles.controlsStacked]}>
           <View
@@ -96,17 +90,11 @@ export function TextSizeMenu({ last }: { last?: boolean }) {
 }
 
 const useStyles = makeStyles((colors) => ({
-  // the menu's rows (the pane route's menuRow, menuText, menuTitle, menuHint)
-  row: { minHeight: 60, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 6 },
-  rule: { borderBottomWidth: 1, borderBottomColor: colors.hairline },
   pressed: { opacity: 0.7 },
   off: { opacity: 0.4 },
-  text: { flex: 1 },
-  title: { fontFamily: ui(400), color: colors.text, fontSize: 15, lineHeight: 20 },
-  hint: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16 },
-  // under the row, lined up with its title: − size + then Reset
-  controls: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 44, paddingRight: 14, paddingBottom: 10 },
-  // at the accessibility text sizes: from the edge as the title, Reset under the stepper when it has no room
+  // under the row, lined up with its label (14 in, the 30 pt tile, 12 between): − size + then Reset
+  controls: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 56, paddingRight: 14, paddingBottom: 10 },
+  // at the accessibility text sizes: from the row's edge, Reset under the stepper when it has no room
   controlsStacked: { paddingLeft: 14, flexWrap: "wrap" },
   stepper: { flexDirection: "row", alignItems: "center", gap: 8 },
   // the terminal view's zoom buttons (32 pt round, the hit slop makes 44)

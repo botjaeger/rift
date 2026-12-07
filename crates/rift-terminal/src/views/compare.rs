@@ -842,10 +842,24 @@ mod tests {
         // gives up at the edit bound instead of searching N·M
         let a: String = (0..MAX_LINES * 2).map(|i| format!("left {i}\n")).collect();
         let b: String = (0..MAX_LINES * 2).map(|i| format!("right {i}\n")).collect();
-        let t = Instant::now();
-        let r = diff(&a, &b, Limits::default());
-        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
-        assert!(r.gave_up && r.lines_cut);
+        // No wall-clock bound here: a loaded machine stretches any one of
+        // them (a 0.09 s run took 8 s in the throttled gate). Each bound is
+        // proven alone instead: with the other one out of reach, it is what
+        // stops the search, so without it the diff completes (gave_up false).
+        let edits_only = Limits {
+            deadline: Duration::from_secs(3600),
+            ..Limits::default()
+        };
+        let r = diff(&a, &b, edits_only);
+        assert!(r.gave_up && r.lines_cut, "the edit bound stops the search");
+        assert_eq!(r.lines.len(), MAX_LINES * 2);
+        let deadline_only = Limits {
+            max_edits: usize::MAX,
+            deadline: Duration::from_millis(50),
+            ..Limits::default()
+        };
+        let r = diff(&a, &b, deadline_only);
+        assert!(r.gave_up && r.lines_cut, "the deadline stops the search");
         assert_eq!(r.lines.len(), MAX_LINES * 2);
     }
 

@@ -21,7 +21,7 @@ const { SHEET_HEIGHTS, SHEET_TOP_ROOM, sheetHeight, sheetUnder } = load("ui/shee
 
 describe("sheet heights: the boards', to the screen's end", () => {
   it("each board sheet has its board's height on the 402 × 874 phone", () => {
-    expect(SHEET_HEIGHTS).toEqual({ attach: 484, folder: 645, block: 690, newTab: 645, newPane: 507, confirm: 381, whatsNew: 484, connection: 541, localPage: 484 });
+    expect(SHEET_HEIGHTS).toEqual({ attach: 484, folder: 645, block: 690, new: 574, confirm: 381, whatsNew: 484, connection: 541, localPage: 484, allTabs: 778, computers: 504, thisPane: 788 });
     for (const board of Object.keys(SHEET_HEIGHTS)) expect(sheetHeight(board, 874, 62)).toBe(SHEET_HEIGHTS[board]);
   });
   it("a short screen keeps the sheet clear of the status bar", () => {
@@ -37,7 +37,7 @@ describe("sheet heights: the boards', to the screen's end", () => {
   });
   it("every board sheet sizes to its content and draws no system grabber", () => {
     const layout = src("app/_layout.tsx");
-    for (const name of ["new-tab", "new-pane", "attach", "whats-new", "block", "connection", "confirm"]) {
+    for (const name of ["new", "new-tab", "new-pane", "attach", "whats-new", "block", "connection", "confirm"]) {
       const at = layout.indexOf(`name="${name}"`);
       const options = layout.slice(at, layout.indexOf("/>", at));
       expect(options, name).toContain('sheetAllowedDetents: "fitToContents"');
@@ -52,8 +52,7 @@ describe("sheet heights: the boards', to the screen's end", () => {
   it("every board sheet is a SheetFrame of its board", () => {
     const boards: Record<string, string> = {
       "app/attach.tsx": "attach",
-      "app/new-tab.tsx": "newTab",
-      "app/new-pane.tsx": "newPane",
+      "ui/NewSheet.tsx": "new",
       "app/block.tsx": "block",
       "app/confirm.tsx": "confirm",
       "app/whats-new.tsx": "whatsNew",
@@ -79,7 +78,7 @@ describe("SheetFrame: the header, the content scrolling, the actions pinned to t
     const root = frame("ios", { type: "Button", props: { label: "Run again", children: [] } });
     expect(root.props.collapsable).toBe(false);
     // the render helper's insets: 47 over, 34 under
-    expect(style(root)).toMatchObject({ height: 690 - 34, backgroundColor: stubColors.surface });
+    expect(style(root)).toMatchObject({ height: 690 - 34, backgroundColor: stubColors.sheet });
     expect(style(root).flex).toBeUndefined();
     expect(style(root).flexGrow).toBeUndefined();
   });
@@ -100,12 +99,10 @@ describe("SheetFrame: the header, the content scrolling, the actions pinned to t
   it("no actions: no foot", () => {
     expect(parts(frame("ios", null))).toHaveLength(2);
   });
-  it("Run this?, Block, What's new and Connection pin their actions; New tab and New pane their confirmation", () => {
+  it("Run this?, Block, What's new and Connection pin their actions; the New sheet its confirmation", () => {
     for (const f of ["app/block.tsx", "app/confirm.tsx", "app/whats-new.tsx", "ui/ConnectionSheet.tsx"]) expect(src(f), f).toMatch(/footer=\{/);
-    for (const f of ["app/new-tab.tsx", "app/new-pane.tsx"]) {
-      expect(src(f), f).toContain("footer = <ConfirmProgramButtons");
-      expect(src(f), f).toContain("footer={footer}");
-    }
+    expect(src("ui/NewSheet.tsx")).toContain("footer = <ConfirmProgramButtons");
+    expect(src("ui/NewSheet.tsx")).toContain("footer={footer}");
     // equal halves 8 apart
     expect(src("ui/SheetFrame.tsx")).toContain('buttons: { flexDirection: "row", gap: 8 }');
     expect(src("app/confirm.tsx").match(/style=\{styles\.flex\}/g)).toHaveLength(2);
@@ -114,23 +111,22 @@ describe("SheetFrame: the header, the content scrolling, the actions pinned to t
 });
 
 describe("the sheets' contents", () => {
-  it("New tab: Folder is a row with the path cut at its start and a ›, which opens Change folder for the tab beside", () => {
-    const tab = src("app/new-tab.tsx");
-    expect(tab).toMatch(/<NavRow\s+first\s+path\s+label="Folder"/);
-    expect(tab).toContain('router.push({ pathname: "/chips", params: { key, pane: String(base), menu: "dirs" } })');
-    expect(tab).not.toContain("ValueRow");
+  it("New: Other… opens Change folder for the pane the new one starts from", () => {
+    expect(src("ui/NewSheet.tsx")).toContain('router.push({ pathname: "/chips", params: { key, pane: String(startPane), menu: "dirs" } })');
   });
-  it("New tab and New pane: no explaining footnote (0.8.0 extra)", () => {
-    expect(src("app/new-tab.tsx")).not.toContain("The new tab opens beside this one");
-    expect(src("app/new-pane.tsx")).not.toContain("The new pane starts in");
+  it("New: no explaining footnote (0.8.0 extra)", () => {
+    expect(src("ui/NewSheet.tsx")).not.toContain("The new tab opens beside this one");
+    expect(src("ui/NewSheet.tsx")).not.toContain("The new pane starts in");
   });
-  it("Run this?: no branch in the where line; the ❯ stays", () => {
+  it("Run this?: no branch in the where line; the identity's blue › leads the command (not a green ❯)", () => {
     const c = src("app/confirm.tsx");
     expect(c).toContain("const where = loc ? `In ${place} on ${hostName}.` : \"This pane has closed.\";");
-    expect(c).toContain("❯ ");
+    expect(c).toContain("<Text style={{ color: colors.accent }}>› </Text>");
+    expect(c).not.toContain("❯");
+    expect(src("ui/NewSheet.tsx")).toContain("<Text style={{ color: colors.accent }}>› </Text>");
     expect(c).toContain("padding: 12,");
   });
-  it("Block: Inter title, grey subtitle with the duration (the folder on its own line), uppercase caption, 150 pt of output growing into the sheet when longer", () => {
+  it("Block: Geist title, grey subtitle with the duration (the folder on its own line), uppercase caption, 150 pt of output growing into the sheet when longer", () => {
     const b = src("app/block.tsx");
     expect(b).not.toContain("titleMono");
     expect(b).not.toContain("subtitleColor");
@@ -190,9 +186,10 @@ describe("Settings (the Settings board)", () => {
     expect(s).toContain("<SwitchRow label=\"App lock\" detail={bio}");
     expect(s).not.toContain("When a command you ran from this phone finishes");
     expect(s).not.toContain("Nothing notifies for the pane on screen");
-    expect(s).toContain('detail="Shows the command first. ^C always sends at once."');
+    expect(s).toContain('detail="Shows the command first. ⌃C always sends at once."');
     expect(s).toContain('detail="Off: wide output scrolls sideways"');
-    expect(s).toContain('detail="Off: only under a program"');
+    // the key row always shows (the UxKeys board): no "Keys under the command line" switch
+    expect(s).not.toContain('label="Keys under the command line"');
     expect(s).toContain('<NavRow label="What\'s new"');
   });
   it("Other commands is a row with its value; the choices open under it (no segmented control)", () => {
@@ -200,10 +197,10 @@ describe("Settings (the Settings board)", () => {
     expect(s).not.toContain("<Segmented");
     expect(s).toMatch(/label="Other commands"\s+value=\{POLICIES\.find/);
   });
-  it("Keys: the keys as the row's value (Inter 15), not a mono line", () => {
-    expect(s).toMatch(/label="Keys"\s+value=\{st\.controlKeys/);
+  it("Keys: the keys as the row's value (Geist 15), not a mono line", () => {
+    expect(s).toMatch(/label="Keys"\s+value=\{st\.keySets\.shell/);
   });
-  it("Name: the value Inter 15 hugging the name, and a ›", () => {
+  it("Name: the value Geist 15 hugging the name, and a ›", () => {
     expect(s).toContain("fontSize: 15,\n    textAlign: \"right\"");
     expect(s).toContain("width: Math.min(NAME_MAX, Math.ceil(width) + 4)");
     expect(s).toMatch(/<Icon name="forward" size=\{CHEVRON\}/);

@@ -100,6 +100,19 @@ export function keyEventToAction(e: KeyEventLike): InputAction | null {
   return c === null ? null : { text: c };
 }
 
+/** The pane's own ⌘ shortcuts on a hardware keyboard (the UxHardware board). */
+export type PaneShortcut = "new-tab" | "prev-tab" | "next-tab";
+
+/** What the dock says under the message box while a hardware keyboard is connected (the UxHardware board). */
+export const PANE_SHORTCUTS_HINT = "⌘T new tab · ⌘[ ⌘] tabs";
+
+/** ⌘T a new tab, ⌘[ / ⌘] the previous / next tab; any other press (another modifier held too) is none. */
+export function paneShortcut(e: KeyEventLike): PaneShortcut | null {
+  if (!e.meta || e.ctrl || e.alt || e.shift) return null;
+  const key = e.key.toLowerCase();
+  return key === "t" ? "new-tab" : key === "[" ? "prev-tab" : key === "]" ? "next-tab" : null;
+}
+
 const CONTROL_KEY: Record<string, string> = {
   "\r": "enter",
   "\n": "enter",

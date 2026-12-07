@@ -15,6 +15,7 @@ pub mod ffi;
 pub mod ffi_conn;
 pub mod render;
 pub mod select;
+pub mod snapshot;
 pub mod term;
 pub mod view;
 

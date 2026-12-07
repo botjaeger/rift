@@ -20,18 +20,19 @@ export function useClose(
   onError: (message: string | null) => void,
   onDone?: (text: string) => void,
   afterSheet?: boolean,
-): (paneId: number, kind: CloseKind) => void {
+): (paneId: number, kind: CloseKind, asked?: boolean) => void {
   const router = useRouter();
   const scope = useActionScope(`${hostKey}:${current}`);
   // one at a time: a second tap while the first is out would close two
   const busy = useRef(false);
-  return (paneId, kind) => {
+  return (paneId, kind, asked = false) => {
     if (busy.current) return;
     const windows = fleet.state.hosts.find((h) => h.record.key === hostKey)?.windows ?? [];
     const loc = findPane(windows, paneId);
     if (!loc) return;
     const title = kind === "tab" ? tabTitle(loc.tab) : `${tabTitle(loc.tab)} · pane ${loc.paneIndex + 1}`;
-    const ask = closeConfirm(kind, title, runningCount(loc.tab, paneId, kind));
+    // `asked`: the caller already asked (This pane's Close…): never a second question
+    const ask = asked ? null : closeConfirm(kind, title, runningCount(loc.tab, paneId, kind));
     const isCurrent = scope.capture();
     busy.current = true;
     void (async () => {

@@ -285,6 +285,11 @@ export class PendingStore {
     this.set(key, { ...this.view(key), walking: false, failure });
   }
 
+  /** Why something sent from this box did not go, until a Composer shows it (the outbox's). */
+  fail(key: string, why: string) {
+    this.set(key, { ...this.view(key), failure: why });
+  }
+
   takeFailure(key: string): string {
     const v = this.view(key);
     if (v.failure === "") return "";
@@ -327,3 +332,165 @@ export function boxAlive(hosts: readonly { record: { key: string }; conn: { stat
 }
 
 export const pending = new PendingStore();
+
+/** Messages waiting in one pane's box at most. */
+export const OUTBOX_MAX = 5;
+
+/**
+ * A message written while the computer was out of reach (the UxReconnect board: "sends when
+ * back"): it waits here, shown in the box, and goes once the computer is back, in order, once.
+ */
+export interface OutMessage {
+  id: number;
+  host: string;
+  pane: number;
+  text: string;
+  /** The program it was written for: it goes only while that program still runs there. */
+  program: string;
+  /** A Return after it (typed into a program with its own keys by Send: none). */
+  enter: boolean;
+  /** On its way: it can no longer be cancelled, and never goes twice. */
+  sending: boolean;
+}
+
+type SendResult = { ok: true } | { ok: false; message: string };
+
+/** What the outbox needs of the app (fleet.ts), passed in so this file stays free of it. */
+export interface OutboxDeps {
+  /** The computer is connected and has sent its tabs since. */
+  ready(host: string): boolean;
+  /** What runs in the pane, as last known: its program, null at its prompt (or no such pane); undefined: not known. */
+  program(host: string, pane: number): string | null | undefined;
+  sendText(host: string, pane: number, text: string): Promise<SendResult>;
+  sendKeys(host: string, pane: number, keys: string[]): Promise<SendResult>;
+  /** A message that did not go: back into the pane's box, with why. */
+  giveBack(host: string, pane: number, text: string, why: string): void;
+}
+
+const boxOf = (host: string, pane: number) => `${host}:${pane}`;
+
+/**
+ * The messages waiting for their computer, by pane. `flush` sends a pane's in order, one at a
+ * time, and only one flush per pane runs: a reconnect that comes twice quickly sends nothing
+ * twice. A message leaves the queue the moment its text is accepted; one that fails is not tried
+ * again (it may have arrived) but given back to the box with why. One written for a program
+ * that no longer runs there goes back to the box too: at a shell prompt it would run as a command.
+ */
+export class Outbox {
+  private boxes = new Map<string, OutMessage[]>();
+  private flushing = new Set<string>();
+  private listeners = new Set<() => void>();
+  private next = 1;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  private changed() {
+    for (const l of [...this.listeners]) l();
+  }
+
+  private set(box: string, list: OutMessage[]) {
+    if (list.length === 0) this.boxes.delete(box);
+    else this.boxes.set(box, list);
+    this.changed();
+  }
+
+  /** The pane's waiting messages, oldest first. */
+  view(host: string, pane: number): readonly OutMessage[] {
+    return this.boxes.get(boxOf(host, pane)) ?? EMPTY_OUT;
+  }
+
+  /** Whether any message waits for `host`. */
+  waits(host: string): boolean {
+    for (const list of this.boxes.values()) if (list[0]?.host === host) return true;
+    return false;
+  }
+
+  /**
+   * Queues `text` for the program running in the pane (as last known); null when it cannot wait:
+   * empty, no program known to run there, or OUTBOX_MAX already waiting.
+   */
+  queue(deps: Pick<OutboxDeps, "program">, host: string, pane: number, text: string, enter: boolean): OutMessage | null {
+    if (text.trim() === "") return null;
+    const program = deps.program(host, pane);
+    if (!program) return null;
+    const box = boxOf(host, pane);
+    const list = this.boxes.get(box) ?? [];
+    if (list.length >= OUTBOX_MAX) return null;
+    const m: OutMessage = { id: this.next++, host, pane, text, program, enter, sending: false };
+    this.set(box, [...list, m]);
+    return m;
+  }
+
+  /** Takes a waiting message back (its text is the caller's again); false once it is on its way. */
+  cancel(id: number): OutMessage | null {
+    for (const [box, list] of this.boxes) {
+      const m = list.find((x) => x.id === id);
+      if (!m) continue;
+      if (m.sending) return null;
+      this.set(box, list.filter((x) => x.id !== id));
+      return m;
+    }
+    return null;
+  }
+
+  /** Drops what waits for a computer no longer paired (`paired` false). */
+  keep(paired: (host: string) => boolean) {
+    for (const [box, list] of [...this.boxes]) if (list[0] && !paired(list[0].host) && !this.flushing.has(box)) this.set(box, []);
+  }
+
+  /** Sends what waits for every computer that is back. */
+  flushAll(deps: OutboxDeps): Promise<void> {
+    const boxes = [...this.boxes.keys()];
+    return Promise.all(boxes.map((box) => this.flush(deps, box))).then(() => undefined);
+  }
+
+  private async flush(deps: OutboxDeps, box: string): Promise<void> {
+    if (this.flushing.has(box)) return;
+    this.flushing.add(box);
+    try {
+      for (;;) {
+        const list = this.boxes.get(box);
+        const m = list?.[0];
+        if (!list || !m || !deps.ready(m.host)) return;
+        const now = deps.program(m.host, m.pane);
+        if (now === undefined) return;
+        if (now !== m.program) {
+          // the program it was written for is gone: every message for it goes back to the box
+          this.set(box, []);
+          const why = now === null ? `${m.program} is no longer running there: not sent.` : `${now} runs there now, not ${m.program}: not sent.`;
+          deps.giveBack(m.host, m.pane, list.map((x) => x.text).join("\n"), why);
+          return;
+        }
+        this.set(box, [{ ...m, sending: true }, ...list.slice(1)]);
+        const t = await deps.sendText(m.host, m.pane, m.text);
+        // accepted or not, it leaves the queue: it never goes twice
+        const rest = (this.boxes.get(box) ?? []).filter((x) => x.id !== m.id);
+        if (!t.ok) {
+          // the ones after it go back with it: sent later, they would arrive out of order
+          this.set(box, []);
+          deps.giveBack(m.host, m.pane, [m, ...rest].map((x) => x.text).join("\n"), `Not sent: ${t.message}`);
+          return;
+        }
+        this.set(box, rest);
+        if (m.enter) {
+          const k = await deps.sendKeys(m.host, m.pane, ["enter"]);
+          if (!k.ok) {
+            deps.giveBack(m.host, m.pane, "", `Sent, but its Return did not go: ${k.message}`);
+            return;
+          }
+        }
+      }
+    } finally {
+      this.flushing.delete(box);
+    }
+  }
+}
+
+const EMPTY_OUT: readonly OutMessage[] = [];
+
+export const outbox = new Outbox();

@@ -32,6 +32,7 @@ while read -r t; do
     printf '%s\n' "$out" | grep -E '^test .*FAILED|^test result|panicked at|^---- ' || true
     if [ "$rc" -ne 0 ]; then
         printf '%s\n' "$out" | tail -40
+        echo "   ($t exited $rc)"
         failed=1
     fi
 done < "$repo/target/x86_64-pc-windows-gnu/win-tests.txt"

@@ -651,7 +651,9 @@ fn connects_are_rate_limited_per_address() {
 fn text_frames_oversized_frames_and_idle_pairs_close_both_sides() {
     let relay = start_relay(|c| {
         c.max_frame = 4096;
-        c.pair_idle = Duration::from_millis(500);
+        // far above the 250 ms traffic below and a pair's setup: at 500 ms
+        // the throttled gate run (load ~20) idled a pair out mid-test
+        c.pair_idle = Duration::from_millis(2000);
     });
     let (mut control, _) = register(relay.local_addr(), &K7, SECRET);
     // a text frame on a spliced pair
@@ -674,9 +676,9 @@ fn text_frames_oversized_frames_and_idle_pairs_close_both_sides() {
         assert_eq!(binary(&mut gw), [7]);
     }
     let t0 = Instant::now();
-    assert!(closed_within(&mut phone, Duration::from_secs(3)));
+    assert!(closed_within(&mut phone, Duration::from_secs(6)));
     assert!(
-        t0.elapsed() >= Duration::from_millis(400),
+        t0.elapsed() >= Duration::from_millis(1600),
         "{:?}",
         t0.elapsed()
     );

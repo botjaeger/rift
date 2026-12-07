@@ -54,7 +54,7 @@ struct State {
     /// What `complete` was asked: (pane, line, cursor).
     completes: Vec<(u64, String, usize)>,
     /// What `open` was asked: (pane, device name, kind).
-    opens: Vec<(u64, String, OpenKind)>,
+    opens: Vec<(u64, String, OpenKind, Option<String>)>,
     /// What `close` was asked: (pane, device name, kind).
     closes: Vec<(u64, String, CloseKind)>,
     moves: Vec<(u64, String, MoveKind, usize)>,
@@ -426,14 +426,21 @@ impl Source for Fake {
     }
 
     /// A new empty pane, numbered after the highest.
-    fn open(&self, pane: u64, device: &str, kind: OpenKind) -> Result<u64, InputError> {
+    fn open(
+        &self,
+        pane: u64,
+        device: &str,
+        kind: OpenKind,
+        cwd: Option<&str>,
+    ) -> Result<u64, InputError> {
         let mut st = self.0.lock().unwrap();
         if !st.panes.contains_key(&pane) {
             return Err(InputError::NoPane);
         }
         let new = st.panes.keys().max().unwrap() + 1;
         st.panes.insert(new, Vec::new());
-        st.opens.push((pane, device.to_string(), kind));
+        st.opens
+            .push((pane, device.to_string(), kind, cwd.map(str::to_string)));
         Ok(new)
     }
 
@@ -1094,7 +1101,7 @@ fn pairing_then_reconnecting_gets_welcome_and_topology() {
     assert_eq!(
         welcome,
         json!({"t":"welcome","v":2,"host":"test-host","os":"linux","version":"9.9.9",
-               "device":d.id,"permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","paste","mouse","clipboard","history","stitch","dirs_path","tunnel"],
+               "device":d.id,"permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","paste","mouse","clipboard","history","stitch","dirs_path","tunnel","open_cwd"],
                // where it listens now (a specific address: that one)
                "addresses":[env.addr.to_string()]})
     );
@@ -1700,8 +1707,8 @@ fn open_answers_the_new_pane_after_a_topology_with_it() {
     assert_eq!(
         env.fake.0.lock().unwrap().opens,
         [
-            (12, "Test Phone".to_string(), OpenKind::Tab),
-            (12, "Test Phone".to_string(), OpenKind::Pane),
+            (12, "Test Phone".to_string(), OpenKind::Tab, None),
+            (12, "Test Phone".to_string(), OpenKind::Pane, None),
         ]
     );
     // a third within the second is too many
@@ -1722,6 +1729,63 @@ fn open_answers_the_new_pane_after_a_topology_with_it() {
     );
     assert_eq!(code(&recv_t(&mut ch, "error")), ("error", "bad_request"));
     assert_eq!(env.fake.0.lock().unwrap().opens.len(), 2);
+}
+
+/// A folder the phone names is where the new shell starts (feature
+/// `open_cwd`); one that is not a folder here (deleted since the phone kept
+/// it, relative, a file) is refused before the source opens anything.
+#[test]
+fn open_with_a_cwd_starts_there_and_a_missing_folder_is_refused() {
+    let env = start(|c| c.topology_poll = Duration::from_secs(60));
+    let (_k, mut ch, welcome) = env.pair(Permission::Operate);
+    assert!(
+        welcome["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("open_cwd")),
+        "{welcome}"
+    );
+    let dir = std::env::temp_dir().join(format!("rift-open-cwd-{}", std::process::id()));
+    let folder = dir.join("it's $HOME `x`");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = dir.join("file");
+    std::fs::write(&file, b"").unwrap();
+    let folder = folder.to_string_lossy().into_owned();
+    put(
+        &mut ch,
+        json!({"t":"open","id":"n1","pane":12,"kind":"tab","cwd":folder}),
+    );
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    let gone = dir.join("gone").to_string_lossy().into_owned();
+    let file = file.to_string_lossy().into_owned();
+    for (i, (rid, cwd)) in [
+        ("n2", gone.as_str()),
+        ("n3", "relative/path"),
+        ("n4", file.as_str()),
+        ("n5", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // two `open`s a second
+        if i % 2 == 1 {
+            std::thread::sleep(Duration::from_millis(1050));
+        }
+        put(
+            &mut ch,
+            json!({"t":"open","id":rid,"pane":12,"kind":"pane","cwd":cwd}),
+        );
+        assert_eq!(
+            ack(&recv_t(&mut ch, "ack")),
+            (false, "bad_request"),
+            "{cwd:?}"
+        );
+    }
+    assert_eq!(
+        env.fake.0.lock().unwrap().opens,
+        [(12, "Test Phone".to_string(), OpenKind::Tab, Some(folder))]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

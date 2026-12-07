@@ -25,13 +25,13 @@ function styleEntries(text: string): Map<string, string> {
   return out;
 }
 
-describe("fonts (the mockups' Inter and JetBrains Mono, embedded)", () => {
+describe("fonts (the identity's Geist and JetBrains Mono, embedded)", () => {
   const app = JSON.parse(readFileSync(join(mobile, "app.json"), "utf8")) as { expo: { plugins: unknown[] } };
   const plugin = app.expo.plugins.find((p) => Array.isArray(p) && p[0] === "expo-font") as [string, { fonts: string[] }] | undefined;
   const embedded = plugin?.[1].fonts ?? [];
 
   it("embeds every face theme.ts names, each file present, named as its family", () => {
-    expect(faces).toEqual(["Inter-Regular", "Inter-Medium", "Inter-SemiBold", "JetBrainsMono-Regular", "JetBrainsMono-Medium", "JetBrainsMono-Bold"]);
+    expect(faces).toEqual(["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "JetBrainsMono-Regular", "JetBrainsMono-Medium", "JetBrainsMono-SemiBold", "JetBrainsMono-Bold"]);
     for (const face of faces) {
       const file = `./assets/fonts/${face}.ttf`;
       expect(embedded).toContain(file);

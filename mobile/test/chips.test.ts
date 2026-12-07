@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -125,6 +128,41 @@ describe("chip menu commands (as the desktop's chip_menu.rs builds them)", () =>
     expect(shellQuote("$(rm -rf ~)")).toBe("'$(rm -rf ~)'");
     expect(shellQuote("a;b")).toBe("'a;b'");
     expect(shellQuote("")).toBe("''");
+    // fish reads \\ and \' inside single quotes as escapes: both go outside
+    expect(shellQuote("a\\b")).toBe("'a'\\\\'b'");
+    expect(shellQuote("x\\'y")).toBe("'x'\\\\''\\''y'");
+  });
+
+  // Untrusted names (folders, branches) reach a typed command only through shellQuote: each shell
+  // the desktop may run reads the word back unchanged, and nothing in it runs.
+  const SHELLS = ["/bin/sh", "/bin/bash", "/bin/zsh", "/opt/homebrew/bin/fish", "/usr/bin/fish", "/usr/local/bin/fish"].filter((s) => existsSync(s));
+  const NASTY = [
+    "/Users/me/my project",
+    "/tmp/it's",
+    "/tmp/$(touch pwned)",
+    "/tmp/`touch pwned`",
+    "/tmp/$HOME;touch pwned",
+    "/tmp/end\\",
+    "/tmp/a\\'; touch pwned; echo \\'",
+    "/tmp/a\\\\b",
+    "/tmp/line\nbreak",
+    "-rf",
+    "/tmp/*",
+    "/tmp/{a,b}",
+    "/tmp/~x",
+    "/tmp/%1",
+  ];
+  it.each(SHELLS)("%s reads every quoted name back unchanged", (shell) => {
+    const cwd = mkdtempSync(join(tmpdir(), "rift-quote-"));
+    try {
+      for (const name of NASTY) {
+        const out = execFileSync(shell, ["-c", `printf '%s' ${shellQuote(name)}`], { encoding: "utf8", cwd });
+        expect(out, name).toBe(name);
+      }
+      expect(readdirSync(cwd)).toEqual([]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   it("cd, checkout and create, with untrusted names quoted", () => {

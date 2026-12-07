@@ -103,7 +103,7 @@ rebound. Full list: [keyboard shortcuts](docs/keyboard-shortcuts.md).
 | Progress reports (OSC 9;4) | Automatic: a bar under the tab, and the Dock icon badge on macOS |
 | SSH profiles with remote blocks | Palette → *SSH: host*; *Install Rift shell integration on host* once |
 | Automation socket | `rift-terminal ctl list`, `focus`, `blocks`, `split`, `open`, `send-text` |
-| Phone companion | Settings → *Remote access*: pair an iPhone or Android phone by QR code, follow panes live, run commands and send Ctrl-C from it; end-to-end encrypted, directly on your network, or from anywhere through Rift's relay (or your own) that only sees ciphertext (app in `mobile/`) |
+| Phone companion | Settings → *Remote access*: pair an iPhone or Android phone by QR code, follow panes live, switch tabs by swiping, answer an agent's question, run commands and send keys from it; end-to-end encrypted, directly on your network, or from anywhere through Rift's relay (or your own) that only sees ciphertext (app in `mobile/`) |
 | Themes — 13 built in, your TOML or Warp YAML (gradients too), OS light/dark sync | Settings → Themes, palette → *Theme picker (live preview)*, or `~/.config/rift/themes/` |
 | Text and cursor — font weight, OpenType features, minimum contrast, bold is bright; block, bar, underline, hollow or double underline cursor | Cursor: Settings → Appearance; text: `font_weight`, `font_features`, `minimum_contrast`, `bold_is_bright` in config.toml |
 | Window — padding per side, default size, maximized or fullscreen launch, always on top, named windows, snap to cells | Settings → Appearance; palette → *Toggle always on top*, *Rename window* |

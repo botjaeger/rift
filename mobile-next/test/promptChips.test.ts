@@ -3,19 +3,12 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { isMenuCommand, chipCommand } from "../src/chips";
 import {
-  CHIP_GAP,
-  DOT_GAP,
-  MIN_CUT,
-  DOT_SIZE,
   chipItems,
   compact,
   containerRows,
   dockerTitle,
   elapsedBody,
-  fitChips,
   isPrUrl,
-  moreSpoken,
-  moreWidth,
   spokenValue,
   toneColor,
   versionRows,
@@ -165,104 +158,6 @@ describe("short values", () => {
   });
 });
 
-describe("fitting the row", () => {
-  const moreBase = 40;
-  const shownWidth = (w: number[], count: number) => w.slice(0, count).reduce((a, b) => a + b, 0) + CHIP_GAP * Math.max(count - 1, 0);
-
-  it("shows every chip that fits, with no +N", () => {
-    expect(fitChips([80, 90, 70], [false, false, false], 80 + 90 + 70 + 2 * CHIP_GAP, moreBase)).toEqual({ count: 3, clamp: null });
-  });
-
-  it("folds the rest into +N and leaves room for it", () => {
-    const w = [80, 90, 70, 60];
-    const avail = 280;
-    const fit = fitChips(w, [false, false, false, false], avail, moreBase);
-    expect(fit.clamp).toBeNull();
-    expect(fit.count).toBe(2);
-    // chips + gaps + the +N chip fit the row
-    expect(shownWidth(w, fit.count) + CHIP_GAP + moreWidth(moreBase, 0)).toBeLessThanOrEqual(avail);
-    // and one more would not
-    expect(shownWidth(w, fit.count + 1) + CHIP_GAP + moreWidth(moreBase, 0)).toBeGreaterThan(avail);
-  });
-
-  it("makes room for a dot per folded chip that needs attention", () => {
-    const w = [100, 100, 60];
-    // without attention two chips + a bare +N just fit; with two dots on the folded ones they do not
-    const avail = 100 + CHIP_GAP + 100 + CHIP_GAP + moreWidth(moreBase, 0);
-    expect(fitChips(w, [false, false, false], avail, moreBase).count).toBe(2);
-    const dotted = fitChips([100, 100, 60, 60], [false, false, true, true], avail, moreBase);
-    // the second chip no longer fits whole; it is cut to what the two dots leave (146 - 6 - (40 + 20))
-    expect(dotted).toEqual({ count: 2, clamp: 80 });
-    expect(moreWidth(moreBase, 2) - moreWidth(moreBase, 0)).toBe(2 * (DOT_SIZE + DOT_GAP));
-  });
-
-  it("cuts a first chip wider than the row instead of dropping it, and never exceeds the row", () => {
-    const fit = fitChips([500, 60], [false, true], 340, moreBase);
-    expect(fit.count).toBe(1);
-    expect(fit.clamp).not.toBeNull();
-    expect(fit.clamp! + CHIP_GAP + moreWidth(moreBase, 1)).toBeLessThanOrEqual(340);
-    // alone, it needs no +N: it takes the whole row
-    expect(fitChips([500], [false], 340, moreBase)).toEqual({ count: 1, clamp: 340 });
-  });
-
-  it("uses the room left by cutting the next chip with … when that is at least MIN_CUT, else folds it", () => {
-    // two chips whole (80 + 6 + 90), then 70 more would need +N: 176 + 6 + 6 + 40 = 228 used, room left
-    const w = [80, 90, 200, 60];
-    const roomFor = (avail: number) => avail - (80 + CHIP_GAP + 90) - CHIP_GAP - CHIP_GAP - moreWidth(moreBase, 0);
-    const wide = 228 + MIN_CUT; // leaves exactly MIN_CUT for the third chip
-    expect(roomFor(wide)).toBe(MIN_CUT);
-    expect(fitChips(w, [false, false, false, false], wide, moreBase)).toEqual({ count: 3, clamp: MIN_CUT });
-    // one point less and it folds
-    expect(fitChips(w, [false, false, false, false], wide - 1, moreBase)).toEqual({ count: 2, clamp: null });
-    // a dot on a chip behind the cut one takes room from the cut chip
-    expect(fitChips(w, [false, false, false, true], wide, moreBase)).toEqual({ count: 2, clamp: null });
-  });
-
-  it("cuts a chip with a tight form down to that form's width, below MIN_CUT", () => {
-    const w = [80, 90, 200, 60];
-    const room = 40; // what is left for the third chip: under MIN_CUT
-    const avail = 228 + room;
-    expect(fitChips(w, [false, false, false, false], avail, moreBase)).toEqual({ count: 2, clamp: null });
-    // its tight form ("± 2") is 40 wide: it shows, cut to the room
-    expect(fitChips(w, [false, false, false, false], avail, moreBase, [undefined, undefined, 40])).toEqual({ count: 3, clamp: 40 });
-    // a tight form wider than the room still folds
-    expect(fitChips(w, [false, false, false, false], avail, moreBase, [undefined, undefined, 41])).toEqual({ count: 2, clamp: null });
-  });
-
-  it("has nothing to fit when there are no chips", () => {
-    expect(fitChips([], [], 340, moreBase)).toEqual({ count: 0, clamp: null });
-  });
-
-  it("never overflows, whatever the widths (200 random rows)", () => {
-    let seed = 7;
-    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-    for (let n = 0; n < 200; n++) {
-      const count = 1 + Math.floor(rnd() * 12);
-      const w = Array.from({ length: count }, () => 40 + Math.floor(rnd() * 160));
-      const att = w.map(() => rnd() < 0.3);
-      const avail = 200 + Math.floor(rnd() * 250);
-      const fit = fitChips(w, att, avail, 36);
-      // the shown chips (the last one cut to its clamp), then +N when any are folded, fit the row
-      const shown = w.slice(0, fit.count);
-      if (fit.clamp !== null) shown[shown.length - 1] = Math.min(shown[shown.length - 1]!, fit.clamp);
-      const hidden = count - fit.count;
-      const dots = att.slice(fit.count).filter(Boolean).length;
-      const used = shown.reduce((a, b) => a + b, 0) + CHIP_GAP * Math.max(shown.length - 1, 0) + (hidden > 0 ? CHIP_GAP + moreWidth(36, dots) : 0);
-      // a lone chip squeezed below the floor is the one case allowed to overflow (never, in practice: rows are wider)
-      expect(used, JSON.stringify({ w, att, avail, fit })).toBeLessThanOrEqual(avail);
-    }
-  });
-
-  it("speaks the folded chips and which need attention", () => {
-    const items = chipItems(
-      pane([wire("python", "warning", [["3.12.4", "bright"]]), wire("docker", "accent", [["flow", "bright"], ["3/4", "success"]], undefined, true)]),
-      null,
-      ON,
-    );
-    expect(moreSpoken(items)).toBe("2 more: Python, Docker (needs attention). Shows every chip");
-  });
-});
-
 describe("the menus of the new chips", () => {
   const v = (version: string, command: string, current = false): RuntimeVersion => ({ version, source: "pyenv", current, command });
 
@@ -271,6 +166,8 @@ describe("the menus of the new chips", () => {
       "rift-use pyenv '3.12.4'",
       "rift-use python '/opt/homebrew/opt/python@3.12/bin'",
       "rift-use php '/opt/o'\\''brien'",
+      // a \ written outside the quotes, as shell_quote does for fish
+      "rift-use php '/opt/a'\\\\'b'",
       "docker compose --project-directory '/Users/me/my flow' logs --follow --tail 200 api",
       "docker compose --project-directory /Users/me/flow logs --follow --tail 200 'wor'\\''ker'",
     ])

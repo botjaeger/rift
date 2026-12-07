@@ -94,7 +94,7 @@ export default function AppearanceScreen() {
           );
         })}
       </View>
-      <Text style={styles.foot}>With several computers paired, a pane uses its own computer&apos;s theme; Portals and Settings use the last one opened.</Text>
+      <Text style={styles.foot}>With several computers paired, a pane uses its own computer&apos;s theme; All tabs and Settings use the last one opened.</Text>
     </SettingsPage>
   );
 }

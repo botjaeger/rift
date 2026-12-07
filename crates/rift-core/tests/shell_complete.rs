@@ -622,14 +622,31 @@ fn the_zsh_server_ends_when_its_parent_is_gone_mid_request() {
     while alive(&pid) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(100));
     }
-    std::thread::sleep(Duration::from_millis(300));
+    // its inner shell gets the pty's hangup as the server ends (`zpty -d`):
+    // on a loaded machine its exit can take longer than a fixed pause
+    // (seen at 300 ms under the full gate run), so wait for it to the same
+    // deadline
+    while children.iter().any(|c| alive(c)) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let server_left = alive(&pid);
     let state = std::process::Command::new("ps")
         .args(["-o", "pid=,ppid=,stat=", "-p", &pid])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    let left: Vec<&String> = children.iter().filter(|c| alive(c)).collect();
+    let left: Vec<String> = children
+        .iter()
+        .filter(|c| alive(c))
+        .map(|c| {
+            let ps = std::process::Command::new("ps")
+                .args(["-o", "pid=,ppid=,pgid=,stat=,command=", "-p", c])
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
+            format!("{c} [{ps}]")
+        })
+        .collect();
     // never leave them running whatever the outcome
     for p in std::iter::once(&pid).chain(children.iter()) {
         let _ = std::process::Command::new("kill")

@@ -2,11 +2,11 @@
 // user, what runs, what finished; how a pane's blocks fold; the pane pager. Pure.
 
 import type { ActivityItem, AskedView, HostView } from "./fleet";
-import { replyChoice } from "./answer";
 import type { Block, Pane, Tab, Waiting } from "./protocol/types";
 import { tildePath } from "./chips";
 import { tabTitle } from "./topology";
 import { formatClock } from "./ui/format";
+import { needYou } from "./ui/needYou";
 
 /** A pane waiting for the user (Now › Needs you). */
 export interface NeedsItem {
@@ -77,6 +77,14 @@ export function programName(p: Pick<Pane, "job" | "last_command">): string | nul
   if (!p.job) return first(parts[0]);
   if (/^[\d.]+$/.test(p.job)) return first(parts.at(-1)) ?? p.job;
   return p.job;
+}
+
+/**
+ * The program that runs in the pane now (`programName`), or null at its prompt: a mark follows
+ * what runs, so the shell's `>_` comes back once Claude Code quits (its command stays the last one).
+ */
+export function runningProgram(p: Pick<Pane, "job" | "last_command" | "running">): string | null {
+  return p.job || p.running ? programName(p) : null;
 }
 
 /**
@@ -165,27 +173,6 @@ export function trackIdle(
   const idleKeys = new Set(idle.map((r) => r.key));
   for (const key of [...since.keys()]) if (!idleKeys.has(key)) since.delete(key);
   for (const key of idleKeys) if (!since.has(key) && seenWorking.has(key)) since.set(key, now);
-}
-
-/**
- * The agent card's short buttons (Now › Needs you: "Yes", "Yes, always", "No…"): one per
- * choice, or null when the menu has more than three (the card then only opens the answer).
- * A "No" choice opens the answer screen, where it can carry what to do instead. Null too when two
- * buttons would read the same (the answer screen shows the whole entries).
- */
-export function quickChoices(w: Waiting): { label: string; index: number; opens: boolean }[] | null {
-  // a button's short label would hide the command an entry runs: those are answered where it shows
-  if (w.kind !== "choice" || w.choices.length > 3 || w.choices.some((c) => /`[^`]+`/.test(c))) return null;
-  const reply = replyChoice(w);
-  const quick = w.choices.map((c, index) => {
-    const t = c.trim();
-    if (index === reply) return { label: "No…", index, opens: true };
-    if (/^yes\b/i.test(t) && /\b(always|don't ask|do not ask|accept edits|this session|all edits)\b/i.test(t))
-      return { label: "Yes, always", index, opens: false };
-    const short = t.split(/[,(]/)[0]!.trim();
-    return { label: short.length > 14 ? `${short.slice(0, 13)}…` : short, index, opens: false };
-  });
-  return new Set(quick.map((q) => q.label)).size === quick.length ? quick : null;
 }
 
 /** "now", "1 min", "4 min", "2 h", "yesterday", "3 d": how long ago, Now and Run style. */
@@ -318,6 +305,15 @@ export function focusPane(tab: Tab): Pane | undefined {
 /** Coding agents get a logo tile, everything else the `>_` one. */
 export const isAgentProgram = (program: string | null) => program === "claude" || program === "codex" || program === "opencode";
 
+/**
+ * The one test of whether a pane runs a coding agent: what the desktop says (`running.agent`, or
+ * the session title only an agent's pane carries), else the program's name (`program`: the name
+ * the caller already read, by default the pane's own).
+ */
+export function isAgentPane(p: Pick<Pane, "job" | "last_command" | "running">, program: string | null = programName(p)): boolean {
+  return p.running?.agent === true || p.running?.title !== undefined || isAgentProgram(program);
+}
+
 /** "now", "2m", "3h", "4d": a short age for the state texts. */
 export function agoCompact(ms: number): string {
   const min = Math.floor(Math.max(0, ms) / 60_000);
@@ -406,8 +402,8 @@ export interface PaneSummary {
 /** A pane's summary; `key`: its idle-since key (`host:pane`). */
 export function paneSummary(host: string, p: Pane, ctx: RowContext, idle: ReadonlyMap<string, number> = idleSince): PaneSummary {
   const kind = paneKind(p);
-  const program = programName(p);
-  const agent = isAgentProgram(program) || !!p.running?.title;
+  const program = runningProgram(p);
+  const agent = isAgentPane(p, program);
   const cwd = p.cwd ? tildePath(p.cwd) : null;
   const command = p.last_command ?? p.job ?? "";
   let elapsedMs: number | null = null;
@@ -507,35 +503,14 @@ export function tabRow(h: HostView, tab: Tab, ctx: RowContext, idle: ReadonlyMap
 }
 
 
-/** Portals' summary line, a count per state in words and none of them zero: "1 needs you", "2 working", "1 failed", "27 idle". */
+/** The Computers sheet's summary line, a count per state in words and none of them zero: "1 needs you", "2 working", "1 failed", "27 idle". */
 export function homeSummary(rows: readonly { kind: TabKind }[]): { kind: TabKind; text: string }[] {
   const n = sheetCounts(rows);
   const words: Record<TabKind, string> = { needs: "needs you", working: "working", failed: "failed", idle: "idle" };
-  return (["needs", "working", "failed", "idle"] as const).filter((k) => n[k] > 0).map((k) => ({ kind: k, text: `${n[k]} ${words[k]}` }));
+  return (["needs", "working", "failed", "idle"] as const).filter((k) => n[k] > 0).map((k) => ({ kind: k, text: k === "needs" ? needYou(n[k]) : `${n[k]} ${words[k]}` }));
 }
 
-/** How many tabs a computer's card on Portals shows; the rest are a tap away (Show all). */
-export const HOME_ROWS = 5;
-
-const RANK: Record<TabKind, number> = { needs: 0, working: 1, failed: 2, idle: 3 };
-
-/**
- * A card's rows, in the computer's tab order: all of them up to `max`; past that the `max` that
- * matter most (what needs you, then what works, what failed, what idles; the earlier tab first).
- * A tab never moves on the card because its state changed.
- */
-export function homeRows<T extends { kind: TabKind }>(rows: readonly T[], max = HOME_ROWS): T[] {
-  const kept = new Set(
-    rows
-      .map((r, i) => ({ r, i }))
-      .sort((a, b) => RANK[a.r.kind] - RANK[b.r.kind] || a.i - b.i)
-      .slice(0, max)
-      .map((x) => x.i),
-  );
-  return rows.filter((_, i) => kept.has(i));
-}
-
-/** The Tabs sheet's filter. */
+/** The All tabs sheet's filter (src/allTabs.ts). */
 export type SheetFilter = "all" | TabKind;
 
 export function sheetCounts(rows: readonly { kind: TabKind }[]): Record<SheetFilter, number> {
@@ -544,26 +519,46 @@ export function sheetCounts(rows: readonly { kind: TabKind }[]): Record<SheetFil
   return n;
 }
 
-/** The sheet's rows in the computer's tab order, filtered to one state or not. */
-export function sheetRows<T extends { kind: TabKind }>(rows: readonly T[], f: SheetFilter): T[] {
-  return f === "all" ? [...rows] : rows.filter((r) => r.kind === f);
-}
-
-/** What the Tabs page says when a filter holds nothing: that it is empty, and what would show there. */
+/** What the All tabs sheet says when a filter holds nothing: that it is empty, and what would show there. */
 export const EMPTY_FILTER: Record<SheetFilter, { title: string; line: string }> = {
-  all: { title: "No tabs", line: "This computer has no tabs open in Rift." },
+  all: { title: "No tabs", line: "No computer has tabs open in Rift." },
   needs: { title: "Nothing needs you", line: "Agents that ask a question show here." },
   working: { title: "Nothing is working", line: "Commands that run show here." },
   failed: { title: "Nothing failed", line: "Commands that fail show here." },
   idle: { title: "Nothing is idle", line: "Tabs that wait for a command show here." },
 };
 
-/** The mockup's answer pills: "Yes", "Always", "No" (the quick choices' own labels are longer). */
-export function homeChoiceLabel(label: string): string {
-  return label === "Yes, always" ? "Always" : label === "No…" ? "No" : label;
-}
-
 /** A tab's row key (`host:pane` of the pane that speaks for it): the keys of `trackIdle`. */
 export function tabKey(host: string, tab: Tab): string {
   return `${host}:${focusPane(tab)?.id ?? `tab${tab.index}`}`;
+}
+
+// --- the pane's dock: the tab switcher (the UxPane board) --------------------------------------
+
+/** The grid button's badge: the tabs that need you, on every paired computer (the pane's own tab too). */
+export function needTabs(hosts: readonly Pick<HostView, "windows">[]): number {
+  let n = 0;
+  for (const h of hosts) for (const w of h.windows) for (const t of w.tabs) if (t.panes.some((p) => p.waiting)) n++;
+  return n;
+}
+
+/**
+ * The switcher's second line: the tab's state, its place and its panes, "Working · 3 of 7 · 2 panes";
+ * a window of one tab says so, "Idle · 1 tab"; one pane says nothing of panes. `program`: a
+ * full-screen program with its own keys on screen says its name for the state, "vim · 3 of 7"
+ * (the UxTui board). `ageMs`: how long its question has waited, "Needs you · 2m · 2 of 7" (the
+ * UxAsk board: the docked question says no time of its own).
+ */
+export function switcherLine(tab: Tab, number: number, count: number, program: string | null = null, ageMs: number | null = null): string {
+  const kind = tabKind(tab);
+  const state = program ?? stateText(kind, { ageMs: kind === "needs" ? ageMs : null, elapsedMs: null, failed: failedCount(tab) });
+  const place = count === 1 ? "1 tab" : `${number} of ${count}`;
+  const panes = tab.panes.length;
+  return panes > 1 ? `${state} · ${place} · ${panes} panes` : `${state} · ${place}`;
+}
+
+/** The tab a swipe leads to from the `index`-th of `count` (0-based): the next or the previous, none past either end (no wrap). */
+export function switcherStep(index: number, count: number, dir: 1 | -1): number | null {
+  const to = index + dir;
+  return index < 0 || to < 0 || to >= count ? null : to;
 }

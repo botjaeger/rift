@@ -29,7 +29,7 @@ command -v docker >/dev/null || rift_die "docker is not installed"
 VERSION="$(rift_version)"
 [ "v$VERSION" = "$TAG" ] || rift_die "Cargo.toml is $VERSION, not $TAG"
 git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || rift_die "no tag $TAG"
-[ "$(git show "$TAG:Cargo.toml" | grep -m1 "^version = ")" = "version = \"$VERSION\"" ] ||
+[ "$(grep -m1 "^version = " <<<"$(git show "$TAG:Cargo.toml")")" = "version = \"$VERSION\"" ] ||
     rift_die "$TAG's Cargo.toml is not $VERSION"
 
 DIST="$PWD/target/release-local/$TAG"

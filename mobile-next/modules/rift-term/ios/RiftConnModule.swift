@@ -142,6 +142,10 @@ public class RiftConnModule: Module {
     Function("follow") { (id: Int, pane: Double) in
       self.box(id).map { rift_conn_follow($0.conn, Int64(pane)) }
     }
+    /// The pane whose full-screen program may be held tall; negative: none.
+    Function("tallOk") { (id: Int, pane: Double) in
+      self.box(id).map { rift_conn_tall_ok($0.conn, Int64(pane)) }
+    }
     Function("digest") { (id: Int, pane: Double) -> String? in
       guard let b = self.box(id), let s = rift_conn_digest(b.conn, UInt64(max(0, pane))) else {
         return nil

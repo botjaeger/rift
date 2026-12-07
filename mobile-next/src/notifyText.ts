@@ -26,7 +26,7 @@ export function durationText(ms: number): string {
 }
 
 /** `text` on one line, cut to `max` characters with a trailing "…". */
-function oneLine(text: string, max: number): string {
+export function oneLine(text: string, max: number): string {
   const chars = Array.from(text.split(/\s+/).filter(Boolean).join(" "));
   if (chars.length <= max) return chars.join("");
   return `${chars.slice(0, max - 1).join("").trimEnd()}…`;

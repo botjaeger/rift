@@ -1,65 +1,62 @@
-// What a pane's page says while it opens (the PaneLoading board): the status strip, the steps
-// card, and whether the blocks held in memory are shown dimmed. Free of React Native imports
-// (tested in node). The wording is the board's.
+// What a pane's page says while it is not live (the UxReconnect board): the last screen stays,
+// dimmed, with one line under it that says what is known and offers Try now; the steps (reach
+// the computer, open the pane, get its screen) live in the Connection sheet. Free of React
+// Native imports (tested in node). The wording is the board's.
 
 import { MAX_RETRIES, type ConnState } from "../protocol/client";
 import { failureLabel } from "./connLabel";
-import { agoText, backInText, failNote, QUIT_HINT, retryRound, UPDATE_HINT, updating } from "./connStatus";
-import { formatClock } from "./format";
+import { backInText, failNote, QUIT_HINT, retryRound, UPDATE_HINT, updating } from "./connStatus";
 
-/** After this long without the pane the card says "Taking longer than usual". */
+/** After this long connected without the pane the line says "Taking longer than usual". */
 export const SLOW_MS = 15_000;
 
 export interface PaneStep {
-  /** The step's glyph (the New Blocks board): done ✓, current ◌, to do ○, failed ✕. */
+  /** The step's mark: done ✓, current ◌ (drawn as the waiting cursor), to do ○, failed ✕. */
   mark: "✓" | "◌" | "○" | "✕";
   tone: "done" | "now" | "todo" | "bad";
   label: string;
   note: string;
 }
 
+/** The one line under the screen (the UxReconnect board). */
+export interface PaneBanner {
+  /** "Reconnecting to MacBook Pro" (bold). */
+  title: string;
+  /** After the title: "try 2 of 5"; "" for none. */
+  suffix: string;
+  /** "Your programs keep running there. This is the screen from 9:38." */
+  detail: string;
+  tone: "busy" | "quiet" | "bad";
+  /** The one action; null when another try cannot help (the computer refused this device, an update, no network). */
+  action: "Try now" | null;
+}
+
 export interface PaneLoad {
-  /** The full-width strip under the header; null when nothing needs saying (the pane is open and loaded). */
-  strip: { text: string; tone: "busy" | "quiet" | "bad"; busy: boolean; elapsed: string; retry?: boolean } | null;
-  /** The steps card over the skeleton; null when blocks are held or the pane is loaded. */
-  card: {
-    title: string;
-    steps: PaneStep[];
-    hint: string | null;
-    actions: boolean;
-    /** Details only: another try cannot help (the computer refused this device). */
-    noRetry?: boolean;
-    /** The way out to Portals: "Cancel" stops the retrying first, "Back to Portals" only leaves. */
-    leave?: "Cancel" | "Back to Portals";
-  } | null;
-  /** Show what is held in memory dimmed (the pane reconnects). */
+  /** The line under the screen; null while nothing needs saying (live, or the first moments of opening). */
+  banner: PaneBanner | null;
+  /** Show what is held (the blocks in memory, the last screen) dimmed: it is not live. */
   held: boolean;
 }
 
 export interface PaneLoadInput {
   conn: ConnState;
   now: number;
-  /** Epoch ms this page began waiting (it opened, or Try again was pressed). */
+  /** Epoch ms this page began waiting (it opened, or Try now was pressed). */
   waitingSince: number;
   hostName: string;
-  /** What the page waits for: the blocks, or the pane's screen (agent / terminal view). */
+  /** What the page shows: the blocks, or the pane's screen (agent / terminal view). */
   view: "blocks" | "screen";
-  /** The title of the card ("Opening “3.16.0 updates pull”"): see [openingTitle]. */
-  opening: string;
-  /** The computer's topology lists the pane. */
-  paneKnown: boolean;
-  /** The blocks (or the screen) are on this page. */
+  /** What the page shows is the live one. */
   loaded: boolean;
-  /** Epoch ms what is held in memory was last current (the computer last seen); null: nothing is held. */
+  /** Epoch ms what is shown was last current (the computer last seen, or the stored screen's time); null: nothing is shown. */
   heldSince: number | null;
 }
 
 /**
  * Whether the pane page has what it shows (`PaneLoadInput.loaded`). The blocks: once they came.
  * The screen: once the terminal had one, unless the computer refused the stream since (`denied`:
- * its window did not answer, or Remote access is off; the card's Try again asks again); a computer
- * without the stream (`streams` false once welcomed) has no screen to wait for, its update note
- * shows at once.
+ * its window did not answer, or Remote access is off; Try now asks again); a computer without the
+ * stream (`streams` false once welcomed) has no screen to wait for, its update note shows at once.
  */
 export function pageLoaded(p: {
   fullScreen: boolean;
@@ -73,10 +70,91 @@ export function pageLoaded(p: {
   return (p.screen && p.streamEnd !== "denied") || (p.welcomed && !p.streams);
 }
 
-/** "Opening project1" (the tab's title, as the New Blocks board), or "Opening claude" for a coding agent's pane. */
-export function openingTitle(title: string | null, agent: string | null): string {
-  if (agent) return `Opening ${agent}`;
-  return title ? `Opening ${title}` : "Opening this pane";
+/**
+ * Where the stored last screen shows (lastScreen.ts): `paint` on the pane's screen in place of
+ * blocks not here yet (a shell pane opened before its blocks came, or offline after a launch);
+ * `shown` whether what is on screen is the stored one (painted there, or under a full-screen
+ * program's screen that has not come yet), so its time is the stored one's.
+ */
+export function storedScreenView(p: { stored: boolean; closed: boolean; fullScreen: boolean; blocks: boolean; screen: boolean }): { paint: boolean; shown: boolean } {
+  const paint = p.stored && !p.closed && !p.fullScreen && !p.blocks;
+  return { paint, shown: paint || (p.stored && !p.closed && p.fullScreen && !p.screen) };
+}
+
+/** "9:38" (the phone's own clock and format): when a held screen was current. */
+export function screenTime(at: number): string {
+  return new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+/** A reason as a sentence: a capital first letter and one full stop ("connection error" → "Connection error."). */
+export function asSentence(reason: string): string {
+  const text = reason.trim().replace(/[.\s]+$/, "");
+  return text === "" ? "" : `${text[0]!.toUpperCase()}${text.slice(1)}.`;
+}
+
+/** Why the computer cannot be reached, in full: the client's failure, else what the paths reported. */
+export function reachFailure(conn: ConnState): string {
+  if (conn.status === "failed") return failureLabel(conn);
+  const failed = conn.paths.filter((p) => p.state === "failed");
+  // the relay is the last resort: its words say most
+  const last = failed.at(-1);
+  return last ? failNote(last) : (conn.error ?? "Could not reach the computer.");
+}
+
+/** "try 2 of 5": the reconnect round now (connecting) or next (waiting to retry); "" on a first try. */
+export function tryText(conn: Pick<ConnState, "status" | "attempt">): string {
+  if (conn.status === "connecting" && conn.attempt === 0) return "";
+  return `try ${Math.min(conn.attempt + 1, MAX_RETRIES)} of ${MAX_RETRIES}`;
+}
+
+const KEEP = "Your programs keep running there.";
+
+export function paneLoad(i: PaneLoadInput): PaneLoad {
+  const { conn } = i;
+  const open = conn.status === "open";
+  if (open && i.loaded) return { banner: null, held: false };
+  const held = i.heldSince !== null;
+  const since = held ? (i.view === "screen" ? `This is the screen from ${screenTime(i.heldSince!)}.` : `These blocks are from ${screenTime(i.heldSince!)}.`) : "";
+  const detail = (...parts: string[]) => parts.filter(Boolean).join(" ");
+  const banner = (b: Omit<PaneBanner, "suffix"> & { suffix?: string }): PaneLoad => ({ banner: { suffix: "", ...b }, held });
+
+  if (open) {
+    // connected and opening: silent, the last screen shows, until it takes too long
+    const wait = Math.max(0, i.now - Math.max(i.waitingSince, conn.since ?? 0));
+    if (wait < SLOW_MS) return { banner: null, held };
+    return banner({ title: "Taking longer than usual", detail: detail(`${i.hostName} is connected but has not sent this pane yet.`, since), tone: "busy", action: "Try now" });
+  }
+  if (updating(conn) && conn.closing) {
+    // Rift restarts on the computer: expected, so no try counter and no "Can’t reach"
+    const back = backInText(conn.closing, i.now);
+    return banner({ title: `${i.hostName} is updating Rift`, detail: detail(`${back[0]!.toUpperCase()}${back.slice(1)}.`, UPDATE_HINT, since), tone: "busy", action: null });
+  }
+  switch (conn.status) {
+    case "connecting":
+      return banner({ title: `${held ? "Reconnecting" : "Connecting"} to ${i.hostName}`, suffix: tryText(conn), detail: detail(KEEP, since), tone: "busy", action: "Try now" });
+    case "closed":
+    case "failed": {
+      if (conn.status === "closed" && conn.retryAt === null && conn.retryInMs === null) break;
+      if (conn.status === "closed") {
+        // retrying stays quiet: what failed is in Connection
+        return banner({ title: `Reconnecting to ${i.hostName}`, suffix: tryText(conn), detail: detail(KEEP, since), tone: "busy", action: "Try now" });
+      }
+      if (conn.failure === "host_quit") return banner({ title: `Rift quit on ${i.hostName}`, detail: detail("Open Rift there, then tap Try now.", since), tone: "quiet", action: "Try now" });
+      if (conn.failure === "gave_up")
+        return banner({
+          title: `Can’t reach ${i.hostName}`,
+          detail: detail(conn.attempt >= MAX_RETRIES ? `Rift stopped after ${MAX_RETRIES} tries.` : "Rift stopped trying.", KEEP, since),
+          tone: "bad",
+          action: "Try now",
+        });
+      if (conn.failure === "auth") return banner({ title: "Can’t open this pane", detail: detail(asSentence(reachFailure(conn)), since), tone: "bad", action: null });
+      return banner({ title: `Can’t reach ${i.hostName}`, detail: detail(asSentence(reachFailure(conn)), KEEP, since), tone: "bad", action: "Try now" });
+    }
+    case "offline":
+      return banner({ title: "Offline · this phone has no network", detail: detail("Rift reconnects as soon as it is back.", since), tone: "quiet", action: null });
+  }
+  // idle, or closed with nothing scheduled (the app was in the background): not trying right now
+  return banner({ title: `Not connected to ${i.hostName}`, detail: detail(KEEP, since), tone: "quiet", action: "Try now" });
 }
 
 const step = (tone: PaneStep["tone"], label: string, note = ""): PaneStep => ({
@@ -95,188 +173,56 @@ function reachNote(conn: ConnState): string {
   if (p.kind === "relay") {
     const status = conn.paths.find((x) => x.path.kind === "relay");
     if (status?.reached) return "Relay answered · waiting for your computer";
-    return conn.paths.some((x) => x.path.kind === "lan" && x.state === "failed")
-      ? "Not on this network · through the relay"
-      : "Connecting through the relay";
+    return conn.paths.some((x) => x.path.kind === "lan" && x.state === "failed") ? "Not on this network · through the relay" : "Connecting through the relay";
   }
   return "Looking on this network";
 }
 
-/** A reason as a sentence: a capital first letter and one full stop ("connection error" → "Connection error."). */
-export function asSentence(reason: string): string {
-  const text = reason.trim().replace(/[.\s]+$/, "");
-  return text === "" ? "" : `${text[0]!.toUpperCase()}${text.slice(1)}.`;
-}
-
-/** Why the computer cannot be reached, in full: the client's failure, else what the paths reported. */
-export function reachFailure(conn: ConnState): string {
-  if (conn.status === "failed") return failureLabel(conn);
-  const failed = conn.paths.filter((p) => p.state === "failed");
-  // the relay is the last resort: its words say most
-  const last = failed.at(-1);
-  return last ? failNote(last) : (conn.error ?? "Could not reach the computer.");
-}
-
-export function paneLoad(i: PaneLoadInput): PaneLoad {
+/**
+ * The pane's steps for the Connection sheet (they left the pane, the UxReconnect board): reach
+ * the computer, open the pane, get its screen (or blocks), each done, current, to do or failed,
+ * with a note where it waits on something, and a hint under them saying what happens next.
+ */
+export function paneSteps(i: { conn: ConnState; now: number; hostName: string; view: "blocks" | "screen"; paneKnown: boolean; loaded: boolean }): { steps: PaneStep[]; hint: string | null } {
   const { conn } = i;
-  const none: PaneLoad = { strip: null, card: null, held: false };
-  const open = conn.status === "open";
-  if (open && i.loaded) return none;
-  const hasHeld = i.heldSince !== null;
-  const what = i.view === "blocks" ? "blocks" : "the screen";
-  const loadLabel = i.view === "blocks" ? "Load its blocks" : "Get the screen";
   const reach = `Reach ${i.hostName}`;
-  const wait = Math.max(0, i.now - Math.max(i.waitingSince, conn.since ?? 0));
-  const slow = wait >= SLOW_MS;
-  const todo = [step("todo", "Open this pane"), step("todo", loadLabel)];
-  const loadHint = i.view === "blocks" ? "Your blocks" : "Your screen";
-
-  if (open) {
-    // the New Blocks board's wording: reached, the blocks loading, the screen still to come
-    const loading = i.view === "blocks" ? "Loading the pane’s blocks…" : "Loading the screen…";
-    const steps = [
-      step("done", `Reached ${i.hostName} ${viaPhrase(conn)}`),
-      ...(i.paneKnown
-        ? [step("now", loading), ...(i.view === "blocks" ? [step("todo", "The screen")] : [])]
-        : [step("now", "Open this pane", "Waiting for the computer’s tab list"), step("todo", i.view === "blocks" ? "The pane’s blocks" : "The screen")]),
-    ];
-    return {
-      // connected: no strip (the board), the card says what is left
-      strip: null,
-      card: slow
-        ? { title: "Taking longer than usual", steps, hint: "The computer is connected but has not sent this pane yet. This keeps trying.", actions: true }
-        : { title: i.opening, steps, hint: null, actions: false },
-      held: false,
-    };
-  }
-
-  const heldAgo = hasHeld ? agoText(i.now - i.heldSince!) : "";
+  const open = conn.status === "open";
+  const load =
+    i.loaded && open
+      ? step("done", i.view === "blocks" ? "Loaded its blocks" : "Got the screen")
+      : open && i.paneKnown
+        ? step("now", i.view === "blocks" ? "Loading the pane’s blocks…" : "Loading the screen…")
+        : step("todo", i.view === "blocks" ? "Load its blocks" : "Get the screen");
+  const pane = open && i.paneKnown ? step("done", "Opened this pane") : open ? step("now", "Open this pane", "Waiting for the computer’s tab list") : step("todo", "Open this pane");
+  const with3 = (first: PaneStep, hint: string | null) => ({ steps: [first, pane, load], hint });
+  if (open) return with3(step("done", `Reached ${i.hostName} ${viaPhrase(conn)}`), null);
   if (updating(conn) && conn.closing) {
-    // Rift restarts on the computer: expected, so no retry counter and no "Can’t reach"
-    const strip = { text: `${i.hostName} is updating Rift`, tone: "busy" as const, busy: true, elapsed: "" };
-    if (hasHeld) return { strip, card: null, held: true };
     const back = backInText(conn.closing, i.now);
-    return {
-      strip,
-      card: {
-        title: `${i.hostName} is updating Rift`,
-        steps: [step("now", reach, `${back[0]!.toUpperCase()}${back.slice(1)}`), ...todo],
-        hint: UPDATE_HINT,
-        actions: true,
-        noRetry: true,
-        leave: "Cancel",
-      },
-      held: false,
-    };
+    return with3(step("now", reach, `${back[0]!.toUpperCase()}${back.slice(1)}`), UPDATE_HINT);
   }
   switch (conn.status) {
-    case "connecting": {
-      const via = conn.path?.kind === "relay" ? " through the relay" : conn.path ? " on this network" : "";
-      if (hasHeld) {
-        return {
-          strip: { text: `Reconnecting · showing ${what} from ${heldAgo}`, tone: "busy", busy: true, elapsed: formatClock(wait) },
-          card: null,
-          held: true,
-        };
-      }
-      return {
-        strip: { text: `${slow ? "Still connecting" : "Connecting"}${via}`, tone: "busy", busy: true, elapsed: formatClock(wait) },
-        card: slow
-          ? {
-              title: "Taking longer than usual",
-              steps: [step("now", reach, reachNote(conn)), ...todo],
-              hint: "Rift on your computer may be asleep, closed, or still joining the relay. This keeps trying.",
-              actions: true,
-            }
-          : { title: i.opening, steps: [step("now", reach, reachNote(conn)), ...todo], hint: null, actions: false },
-        held: false,
-      };
-    }
+    case "connecting":
+      return with3(step("now", reach, reachNote(conn)), null);
     case "closed":
     case "failed": {
       if (conn.status === "closed" && conn.retryAt === null && conn.retryInMs === null) break;
-      const retrying = conn.status === "closed";
-      const gaveUp = conn.status === "failed" && conn.failure === "gave_up";
-      const quit = conn.status === "failed" && conn.failure === "host_quit";
-      const text = retrying
-        ? `Can’t reach your computer · ${retryRound(conn, i.now)}`
-        : quit
-          ? `Rift quit on ${i.hostName}`
-          : `Can’t reach ${i.hostName}`;
-      // retrying is over: Try again on the strip itself, not two taps away in the Connection sheet
-      const strip = { text, tone: quit ? ("quiet" as const) : ("bad" as const), busy: false, elapsed: "", retry: !retrying && !quit };
-      if (hasHeld) return { strip, card: null, held: true };
-      if (quit) {
-        return {
-          strip,
-          card: {
-            title: `Rift quit on ${i.hostName}`,
-            steps: [step("bad", reach, "Rift quit on this computer")],
-            hint: QUIT_HINT,
-            actions: true,
-            leave: "Back to Portals",
-          },
-          held: false,
-        };
-      }
-      if (retrying) {
+      if (conn.status === "closed") {
         const round = retryRound(conn, i.now);
-        return {
-          strip,
-          card: {
-            title: `Reconnecting to ${i.hostName}`,
-            steps: [step("now", reach, `${round[0]!.toUpperCase()}${round.slice(1)}`), ...todo],
-            hint: [asSentence(reachFailure(conn)), `Rift retries ${MAX_RETRIES} times, then stops and waits for you.`].filter(Boolean).join(" "),
-            actions: true,
-            noRetry: true,
-            leave: "Cancel",
-          },
-          held: false,
-        };
+        return with3(
+          step("now", reach, `${round[0]!.toUpperCase()}${round.slice(1)}`),
+          [asSentence(reachFailure(conn)), `Rift retries ${MAX_RETRIES} times, then stops and waits for you.`].filter(Boolean).join(" "),
+        );
       }
-      if (gaveUp) {
+      if (conn.failure === "host_quit") return { steps: [step("bad", reach, "Rift quit on this computer")], hint: QUIT_HINT };
+      if (conn.failure === "gave_up")
         return {
-          strip,
-          card: {
-            title: `Can’t reach ${i.hostName}`,
-            steps: [step("bad", reach, conn.attempt >= MAX_RETRIES ? `No answer after ${MAX_RETRIES} retries` : "Stopped")],
-            hint: `Rift stopped trying. Check that ${i.hostName} is on and Rift is running there, then try again.`,
-            actions: true,
-            leave: "Back to Portals",
-          },
-          held: false,
+          steps: [step("bad", reach, conn.attempt >= MAX_RETRIES ? `No answer after ${MAX_RETRIES} retries` : "Stopped")],
+          hint: `Rift stopped trying. Check that ${i.hostName} is on and Rift is running there, then try again.`,
         };
-      }
-      return {
-        strip,
-        card: {
-          title: "Can’t open this pane",
-          steps: [step("bad", reach, reachFailure(conn)), ...todo],
-          hint: `Open Rift on your computer and check Settings › Remote access. ${loadHint} come${i.view === "blocks" ? "" : "s"} back when it answers.`,
-          actions: true,
-          noRetry: conn.failure === "auth",
-          leave: "Back to Portals",
-        },
-        held: false,
-      };
+      return with3(step("bad", reach, reachFailure(conn)), "Open Rift on your computer and check Settings › Remote access.");
     }
-    case "offline": {
-      const strip = { text: "Offline · this phone has no network", tone: "quiet" as const, busy: false, elapsed: "" };
-      if (hasHeld) return { strip, card: null, held: true };
-      return {
-        strip,
-        card: {
-          title: "Can’t open this pane",
-          steps: [step("now", reach, "Waiting for a network"), ...todo],
-          hint: "Rift reconnects as soon as this phone is back online.",
-          actions: false,
-        },
-        held: false,
-      };
-    }
+    case "offline":
+      return with3(step("now", reach, "Waiting for a network"), "Rift reconnects as soon as this phone is back online.");
   }
-  // idle, or closed with nothing scheduled (the app was in the background): not trying right now
-  const strip = { text: "Not connected", tone: "quiet" as const, busy: false, elapsed: "" };
-  if (hasHeld) return { strip, card: null, held: true };
-  return { strip, card: { title: i.opening, steps: [step("now", reach, "Not connected"), ...todo], hint: null, actions: false }, held: false };
+  return with3(step("now", reach, "Not connected"), null);
 }

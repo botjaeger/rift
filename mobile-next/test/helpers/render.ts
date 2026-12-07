@@ -45,6 +45,10 @@ export function uiDeps(platform: "ios" | "android" | "web", extra: Record<string
       openLink: (url: string) => (deps["react-native"] as { Linking?: { openURL(u: string): unknown } }).Linking?.openURL(url),
     },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) },
+    // the app's one way to hide the keyboard: here, React Native's dismiss as the fixture stubs it
+    "../../modules/rift-keys": {
+      dismissKeyboard: () => (deps["react-native"] as { Keyboard?: { dismiss?(): void } }).Keyboard?.dismiss?.(),
+    },
     "./theme": themeStub,
     // a link's colour lifted on the screen's ground: the accent as it is (no contrast to judge in a stub)
     "./palette": { lift: (fg: string) => fg },

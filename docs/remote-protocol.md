@@ -164,6 +164,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 {"t":"screen","pane":12,"mode":"auto"}
 {"t":"output","id":"o1","pane":12,"block":86,"from":0,"limit":500}
 {"t":"open","id":"n1","pane":12,"kind":"tab"}
+{"t":"open","id":"n3","pane":12,"kind":"tab","cwd":"/Users/me/code/project1"}
 {"t":"close","id":"c1","pane":12,"kind":"pane"}
 {"t":"close","id":"c2","pane":12,"kind":"tab"}
 {"t":"move","id":"v1","pane":12,"kind":"tab","to":0}
@@ -243,8 +244,13 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   `stream_resize` in byte order.
 - `open` (feature `open`) opens a shell next to `pane`: `kind` `tab` is a
   new tab in the pane's window, `pane` a new pane split to its right; both
-  start where a new pane from that pane would (its folder, or the
-  desktop's `start_dir`). The desktop shows it and a toast naming the
+  start in `cwd` when the phone names one (feature `open_cwd`; absolute,
+  a folder on the computer, whatever the desktop's `working_directory`
+  says), else where a new pane from that pane would (its folder, or the
+  desktop's `working_directory`). A `cwd` that is not a folder there
+  (deleted since the phone kept it, relative, past 1024 bytes) is refused
+  with `ack` `error` `bad_request` before anything opens; the folder never
+  travels as a typed `cd`. The desktop shows it and a toast naming the
   device. Every connection gets the `topology` holding the new pane before
   the `ack`, which names it in `pane`. A window that cannot split the pane
   answers `ack` with `error` `busy`.
@@ -418,7 +424,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   (`push.failures_only`, § Push), `push_ntfy` (`push.ntfy` and `visible`, § Push), `git`
   (a pane's `git` in `topology`, below), `notify_off` (`notify` with
   `off`, § Push), `chips` (`dirs`, `branches`, `changes`, `diff`, §
-  Phase 3), `dirs_path` (`dirs` with a `path`, § Prompt chip menus), `waiting` (a pane's `waiting` in `topology`, below),
+  Phase 3), `dirs_path` (`dirs` with a `path`, § Prompt chip menus), `open_cwd` (`open` with a `cwd`, below), `waiting` (a pane's `waiting` in `topology`, below),
   `complete` (§ Phase 3), `running` (a pane's `running` in
   `topology`, below), `fit` (§ Phase 3), `prompt_chips` (a pane's `chips`
   in `topology`, below, and the `chip` and `reset_elapsed` requests, §
@@ -1377,9 +1383,14 @@ read-only.
   reading for 5 s ends it. Fixtures: `stream*.json` in `fixtures/client`
   and `fixtures/server`.
 - **Held tall** (feature `tall`). While the followed pane shows a
-  full-screen program, the phone asks for it 1000 rows tall (`tall`, a
-  lease); the program then draws a thousand rows of its document at once,
-  which the phone scrolls locally at the display's rate. A program at its
+  full-screen program that draws a document to scroll (a coding agent, or a
+  pager: `less`, `man`, git's pager), the phone asks for it 1000 rows tall
+  (`tall`, a lease); the program then draws a thousand rows of its document
+  at once, which the phone scrolls locally at the display's rate. An editor
+  or a program with a bottom bar (vim, nano, htop) is never held: it gets
+  the phone's rows, so its last line sits on the phone's last row. The
+  phone classes the program from the topology (`job`, `last_command`,
+  `running.agent`). A program at its
   own size gets the phone's drags as `scroll` and its taps as `mouse`. The
   window in use gives the pane its own size back (`stream_resize`).
 

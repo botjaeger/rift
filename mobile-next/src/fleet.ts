@@ -3,21 +3,23 @@
 // the platform pieces (storage, randomness, notifications) come in as dependencies
 // (src/runtime.ts in the app, fakes in the tests).
 
-import { alertAnswers, answerPlan, questionKey, sameQuestion, type Pick as AnswerPick } from "./answer";
+import { answerPlan, questionKey, sameQuestion, type Pick as AnswerPick } from "./answer";
 import { askText, doneText } from "./notifyText";
 import { programName } from "./now";
+import { folderName } from "./launch";
 import { fromBase64Url, toBase64Url } from "./noise/bytes";
 import type { KeyPair, RandomBytes } from "./noise/noise";
 import { emptyEarlier, fetchRange, mergeRange, nextRequest, type EarlierOutput } from "./earlier";
 import {
-  ASK_CATEGORY,
-  ASK_OPEN_CATEGORY,
+  ASK_QUIET_MS,
+  askCategory,
   newNtfyTopic,
   normalizeNtfyServer,
   ntfyUrl,
   pushCovers,
   pushRegistration,
   shouldNotify,
+  type AskCategory,
   type PushRegistration,
 } from "./notify";
 import type { PairLink } from "./pairing";
@@ -56,17 +58,21 @@ import {
   loadLastView,
   loadOrCreateIdentity,
   loadPaneTitles,
+  loadRecentFolders,
   loadSettings,
+  addRecentFolder,
   saveHostTheme,
   saveLastTheme,
   saveLastView,
   savePaneTitles,
+  saveRecentFolders,
   saveSettings,
   replacedPairing,
   type HostRecord,
   type KeyValueStore,
   type LastView,
   type PaneTitles,
+  type RecentFolders,
   type Settings,
 } from "./stores";
 
@@ -91,6 +97,14 @@ const MAX_ASKED = 50;
  */
 export const ASKED_TTL_MS = 24 * 60 * 60_000;
 
+/**
+ * A question this phone answered that is still asked this long after is a new ask of the same
+ * words (an agent asking the same again): it alerts again and its age starts over. The topology
+ * (polled every second on the computer) has shown the answer by then; it is sent only when it
+ * changes, so an unchanged one is looked at again by a timer.
+ */
+export const ANSWER_SETTLE_MS = 2_500;
+
 interface Asked {
   host: string;
   pane: number;
@@ -108,15 +122,21 @@ interface Asked {
 export interface Notifier {
   /** Asks the OS for permission (once); true when granted. */
   requestPermission(): Promise<boolean>;
-  /** `category`: the alert's buttons (notify.ts `ASK_CATEGORY`); `data.ask`: the question it is about (answer.ts `questionKey`). */
+  /**
+   * `category`: the alert's actions (notify.ts `askCategory`); `data.ask`: the question it is about
+   * (answer.ts `questionKey`); `urgent`: a blocked agent (Time Sensitive where the build may);
+   * `delayMs`: shown this much later, unless `dismissAsk` takes it back first.
+   */
   notify(n: {
     title: string;
     subtitle?: string;
     body: string;
     data: { host: string; pane: number; ask?: string };
-    category?: string;
+    category?: AskCategory;
+    urgent?: boolean;
+    delayMs?: number;
   }): Promise<void>;
-  /** Removes the delivered "Needs you" alerts about `ask` (its `data.ask`) in `host`'s `pane`: the question went. */
+  /** Removes the "Needs you" alerts about `ask` (its `data.ask`) in `host`'s `pane`, delivered or still delayed: the question went. */
   dismissAsk?(host: string, pane: number, ask: string): Promise<void>;
 }
 
@@ -229,6 +249,8 @@ export interface AppState {
   lastView: LastView | null;
   /** The tab title last seen for each pane (`host:pane`), shown in a pane's header before the topology arrives. */
   paneTitles: PaneTitles;
+  /** Per computer, the folders tabs and panes were last started in from the phone (stored; the New sheet's chips). */
+  recentFolders: RecentFolders;
   /** The last settings change could not be saved (it was put back); shown in Settings until one saves. */
   settingsError: string | null;
   /** The computer's theme the app last showed (stored): what a computer that sends none keeps. */
@@ -368,6 +390,9 @@ export function hasFeature(host: HostView | undefined, feature: Feature): boolea
   return host?.welcome?.features.includes(feature) ?? false;
 }
 
+/** Whether `open` on `host` takes the folder to start in (`open_cwd`); else a cd is typed after it opens. */
+export const opensIn = (host: HostView | undefined): boolean => hasFeature(host, "open_cwd");
+
 /** The earlier lines held for each block still in `state`; the others are dropped. */
 function keepEarlier(
   earlier: Record<number, EarlierOutput>,
@@ -483,6 +508,7 @@ export class Fleet {
       wrap: {},
       lastView: null,
       paneTitles: {},
+      recentFolders: {},
       settingsError: null,
       lastTheme: null,
     });
@@ -499,6 +525,7 @@ export class Fleet {
       const records = await this.hostsStore.load();
       const lastView = await loadLastView(this.deps.kv);
       const paneTitles = await loadPaneTitles(this.deps.kv);
+      const recentFolders = await loadRecentFolders(this.deps.kv);
       const lastTheme = await loadLastTheme(this.deps.kv);
       const themes = new Map<string, Theme>();
       for (const r of records) {
@@ -509,6 +536,7 @@ export class Fleet {
         ...s,
         lastView,
         paneTitles,
+        recentFolders,
         lastTheme,
         settings,
         deviceName: settings.deviceName ?? this.deps.systemDeviceName,
@@ -1112,6 +1140,7 @@ export class Fleet {
     this.failPending(key, "disconnected");
     await this.hostsStore.remove(key);
     this.setAsked(this.asked.filter((a) => a.host !== key));
+    for (const a of this.answered.keys()) if (a.startsWith(`${key}\n`)) this.answered.delete(a);
     this.store.update((s) => ({
       ...s,
       hosts: s.hosts.filter((h) => h.record.key !== key),
@@ -1119,9 +1148,12 @@ export class Fleet {
       activity: s.activity.filter((a) => a.host !== key),
       drafts: Object.fromEntries(Object.entries(s.drafts).filter(([k]) => !k.startsWith(`${key}:`))),
       paneTitles: Object.fromEntries(Object.entries(s.paneTitles).filter(([k]) => !k.startsWith(`${key}:`))),
+      recentFolders: Object.fromEntries(Object.entries(s.recentFolders).filter(([k]) => k !== key)),
     }));
     const titles = this.store.peek().paneTitles;
     void this.saveNavigation(() => savePaneTitles(this.deps.kv, titles)).catch(() => undefined);
+    const folders = this.store.peek().recentFolders;
+    void this.saveNavigation(() => saveRecentFolders(this.deps.kv, folders)).catch(() => undefined);
     if (this.viewing?.host === key) this.viewing = null;
     if (this.store.peek().lastView?.host === key) await this.setLastView(null);
     this.store.flush();
@@ -1159,6 +1191,30 @@ export class Fleet {
     } catch {
       // kept in memory; the app opens Hosts next time
     }
+  }
+
+  /** A tab or pane was started from the phone in `folder` on `host`: it leads that computer's recent folders (stored). */
+  noteFolder(host: string, folder: string): void {
+    const cur = this.store.peek().recentFolders;
+    const list = addRecentFolder(cur[host] ?? [], folder);
+    if (list.length === (cur[host] ?? []).length && list.every((p, i) => cur[host]![i] === p)) return;
+    const next: RecentFolders = { ...cur, [host]: list };
+    this.store.update((s) => ({ ...s, recentFolders: next }));
+    this.store.flush();
+    void this.saveNavigation(() => saveRecentFolders(this.deps.kv, next)).catch(() => undefined);
+  }
+
+  /** `folder` is gone on `host`: it leaves that computer's recent folders (stored). */
+  forgetFolder(host: string, folder: string): void {
+    const cur = this.store.peek().recentFolders;
+    const list = (cur[host] ?? []).filter((p) => p !== folder);
+    if (list.length === (cur[host] ?? []).length) return;
+    const next: RecentFolders = { ...cur };
+    if (list.length > 0) next[host] = list;
+    else delete next[host];
+    this.store.update((s) => ({ ...s, recentFolders: next }));
+    this.store.flush();
+    void this.saveNavigation(() => saveRecentFolders(this.deps.kv, next)).catch(() => undefined);
   }
 
   /** The pane header's "Wrap long lines" switch: for this pane only, until the app closes. */
@@ -1564,6 +1620,7 @@ export class Fleet {
               : await this.sendKeys(host, pane, step.keys);
         if (!r.ok) return r;
       }
+      this.noteAnswered(host, pane, now);
       return { ok: true };
     } finally {
       this.answering.delete(k);
@@ -1572,6 +1629,24 @@ export class Fleet {
 
   /** The panes an answer is going out to (`draftKey`): a second tap must not send it twice. */
   private readonly answering = new Set<string>();
+
+  /** The questions this phone answered (`host`, then `askKey`), with when: see ANSWER_SETTLE_MS. */
+  private readonly answered = new Map<string, number>();
+
+  /**
+   * `w` in `pane` was answered from here: once ANSWER_SETTLE_MS has passed, the questions are
+   * looked at again (an unchanged topology is not sent again), so one still asked alerts anew.
+   */
+  private noteAnswered(host: string, pane: number, w: Waiting): void {
+    const k = `${host}\n${askKey(pane, w)}`;
+    this.answered.set(k, this.now());
+    setTimeout(() => {
+      const h = this.host(host);
+      // a connection that has not had its first topology: that topology looks
+      if (!this.answered.has(k) || !h || h.conn.status !== "open" || this.welcomedAt.has(host)) return;
+      this.alertAsks(host, h.windows, false);
+    }, ANSWER_SETTLE_MS);
+  }
 
   /** Types text into the program running in the pane (only a gateway with `text`). */
   sendText(host: string, pane: number, text: string): Promise<ActionResult> {
@@ -1642,15 +1717,23 @@ export class Fleet {
   /**
    * Opens a new tab in the pane's window, or a split of the pane (feature `open`); the result's
    * `pane` is the new pane, already in the host's topology (the gateway sends it before the ack).
+   * `cwd` is where it starts (sent only to a computer with `open_cwd`: `opensIn`); a folder the
+   * computer no longer has leaves its recent folders.
    */
-  async openShell(host: string, pane: number, kind: OpenKind): Promise<ActionResult> {
+  async openShell(host: string, pane: number, kind: OpenKind, cwd: string | null = null): Promise<ActionResult> {
     const h = this.host(host);
     const name = h?.record.name ?? "the computer";
     if (h?.welcome && !hasFeature(h, "open"))
       return { ok: false, code: "unsupported", message: `Rift on ${name} cannot open tabs from the phone. Update it.` };
-    const r = await (this.operating(host) ?? this.request(host, (c) => c.openShell(pane, kind)));
+    const folder = cwd !== null && opensIn(h) ? cwd : undefined;
+    const r = await (this.operating(host) ?? this.request(host, (c) => c.openShell(pane, kind, folder)));
     // busy is the desktop's own reason here, not a running command
     if (!r.ok && r.code === "busy") return { ...r, message: `${name} could not open it. Try again.` };
+    // the gateway checks the folder before anything opens: bad_request is the folder
+    if (!r.ok && r.code === "bad_request" && folder !== undefined) {
+      this.forgetFolder(host, folder);
+      return { ...r, message: `${folderName(folder)} is no longer on ${name}, so nothing opened.` };
+    }
     return r;
   }
 
@@ -1986,9 +2069,11 @@ export class Fleet {
   }
 
   /**
-   * "Needs you" alerts (the P6 Lock board): one for each question a pane starts asking, unless
+   * "Needs you" alerts (the UxLock board): one for each question a pane starts asking, unless
    * it is on screen or the computer's notifications are off; `quiet` only records them. A menu
-   * with a Yes and a No gets those buttons (Yes / No / Open), anything else Open only.
+   * gets its own choices as actions (notify.ts `askCategory`), anything else none (a tap opens
+   * it). Time Sensitive, and shown `ASK_QUIET_MS` later: one answered at the desk meanwhile
+   * never alerts the phone (its alert is taken back below).
    */
   private alertAsks(host: string, windows: Window[], quiet: boolean): void {
     const prev = this.asks.get(host) ?? new Map<string, number>();
@@ -2000,8 +2085,13 @@ export class Fleet {
           const ask = p.waiting;
           if (!ask) continue;
           const k = askKey(p.id, ask);
-          seen.set(k, prev.get(k) ?? this.now());
-          if (quiet || prev.has(k) || this.isViewing(host, p.id) || view?.record.notifications === false) continue;
+          // answered here and still asked after the settle: the same words asked again
+          const answeredAt = this.answered.get(`${host}\n${k}`);
+          const again = answeredAt !== undefined && this.now() - answeredAt >= ANSWER_SETTLE_MS;
+          if (again) this.answered.delete(`${host}\n${k}`);
+          const first = again ? undefined : prev.get(k);
+          seen.set(k, first ?? this.now());
+          if (quiet || first !== undefined || this.isViewing(host, p.id) || view?.record.notifications === false) continue;
           const text = askText({
             program: programName(p),
             kind: ask.kind,
@@ -2010,16 +2100,24 @@ export class Fleet {
             pane: t.panes.indexOf(p) + 1,
             prompt: ask.prompt,
           });
+          // a view-only device cannot answer: no actions, a tap opens it
+          const category = view && canOperate(view) ? askCategory(ask) : null;
           void this.deps.notifier
             .notify({
               ...text,
               body: text.body ?? "",
               data: { host, pane: p.id, ask: questionKey(ask) },
-              // a view-only device cannot answer: Open only
-              category: alertAnswers(ask) && view && canOperate(view) ? ASK_CATEGORY : ASK_OPEN_CATEGORY,
+              ...(category ? { category } : {}),
+              urgent: true,
+              delayMs: ASK_QUIET_MS,
             })
             .catch(() => undefined);
         }
+    // an answer that took (the question went): nothing to look at again
+    for (const a of this.answered.keys()) {
+      const nl = a.indexOf("\n");
+      if (a.slice(0, nl) === host && !seen.has(a.slice(nl + 1))) this.answered.delete(a);
+    }
     // answered, or the program moved on: its alert no longer offers anything
     for (const k of prev.keys()) {
       if (seen.has(k)) continue;
@@ -2035,12 +2133,19 @@ export class Fleet {
   }
 
   /**
-   * An alert's Yes or No: once `host` is connected again (the app was just opened by it) and the
+   * An alert's action: once `host` is connected again (the app was just opened by it) and the
    * pane still asks `ask` (answer.ts `questionKey`: the same wording, choices and lines),
-   * answers with the menu's first "Yes…" or "No…" (answer.ts `alertAnswers`). Waits at most
-   * `waitMs`.
+   * answers with the menu entry `choice`, then the `reply` typed into the alert when there is
+   * one (an empty one sends the choice alone, answer.ts `answerPlan`). Waits at most `waitMs`.
    */
-  async answerFromAlert(host: string, pane: number, ask: string, action: "yes" | "no", waitMs = 15_000): Promise<ActionResult> {
+  async answerFromAlert(
+    host: string,
+    pane: number,
+    ask: string,
+    choice: number,
+    reply?: string,
+    waitMs = 15_000,
+  ): Promise<ActionResult> {
     const asking = () => {
       const h = this.host(host);
       const w = h?.conn.status === "open" ? findPane(h.windows, pane)?.pane.waiting : undefined;
@@ -2053,9 +2158,7 @@ export class Fleet {
     }
     const name = this.host(host)?.record.name ?? "the computer";
     if (!w) return { ok: false, code: "answered", message: `${name} no longer asks that.` };
-    const pick = alertAnswers(w);
-    if (!pick) return { ok: false, code: "bad_request", message: "That question has no Yes and No." };
-    return this.answer(host, pane, w, { choice: pick[action] });
+    return this.answer(host, pane, w, reply ? { choice, reply } : { choice });
   }
 
   /** Whether an alert about `host`'s `pane` would show what is already on screen. */
@@ -2097,9 +2200,51 @@ export class Fleet {
     }
   }
 
-  /** Stops every connection (tests). */
+  /** Stops every connection for good (tests; a Fleet replaced by a development Fast Refresh). */
   shutdown(): void {
     for (const c of this.clients.values()) c.close();
     this.clients.clear();
   }
+}
+
+/** A pane that waits for an answer, the one a Next leads to (the UxAsk board). */
+export interface WaitingPane {
+  host: string;
+  /** The computer's name (said to a screen reader: tabs on two computers may share a name). */
+  hostName: string;
+  pane: number;
+  /** Its tab's title ("api"). */
+  tab: string;
+}
+
+/**
+ * Next waiting (the UxAsk board): the question to go to after the pane `here`, and how many others
+ * wait besides it (`more` counts every other one, the next included: "1 more waits"). Needs you,
+ * oldest first (`since`: when the phone first saw the question, fleet.waitingSince; one not yet seen
+ * goes last), across every computer connected now (an unreachable one's question may be gone);
+ * a tie keeps the computers', windows', tabs' and panes' order. Null when nothing else waits.
+ * Read from the live topology, so a question answered elsewhere drops out at once.
+ */
+export function nextWaiting(
+  hosts: readonly Pick<HostView, "record" | "conn" | "windows">[],
+  here: { host: string; pane: number },
+  since: (host: string, pane: number, w: Waiting) => number | null,
+): { next: WaitingPane; more: number } | null {
+  const waits: { p: WaitingPane; at: number; order: number }[] = [];
+  for (const h of hosts) {
+    if (h.conn.status !== "open") continue;
+    for (const w of h.windows)
+      for (const t of w.tabs)
+        for (const p of t.panes) {
+          if (!p.waiting || (h.record.key === here.host && p.id === here.pane)) continue;
+          waits.push({
+            p: { host: h.record.key, hostName: h.record.name, pane: p.id, tab: tabTitle(t) },
+            at: since(h.record.key, p.id, p.waiting) ?? Number.POSITIVE_INFINITY,
+            order: waits.length,
+          });
+        }
+  }
+  if (waits.length === 0) return null;
+  waits.sort((a, b) => a.at - b.at || a.order - b.order);
+  return { next: waits[0]!.p, more: waits.length };
 }

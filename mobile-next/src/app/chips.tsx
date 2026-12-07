@@ -1,7 +1,7 @@
 import { useActionScope } from "@/ui/useActionScope";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { AccessibilityInfo, ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from "react-native";
+import { AccessibilityInfo, Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { branchRows, childPath, chipCommand, dirRows, parentPath, splitPath, tildePath, type ChipAction } from "@/chips";
 import { canOperate, hasFeature } from "@/fleet";
@@ -17,6 +17,7 @@ import type { ColorName } from "@/ui/palette";
 import { SheetFrame } from "@/ui/SheetFrame";
 import { CardBox, NavRow } from "@/ui/Rows";
 import { SheetHeader } from "@/ui/SheetHeader";
+import { WaitCursor } from "@/ui/StatusMark";
 import { CONTROL_FONT_SCALE, mono, radius, ui, makeStyles, useColors } from "@/ui/theme";
 
 type Menu = ChipOpen;
@@ -330,7 +331,7 @@ export default function ChipsScreen() {
     if (answer.t === "dirs") {
       const rows = dirRows(answer.parent, answer.dirs, query);
       if (rows.length === 0) return <Text style={styles.empty}>{query ? "No matches" : "No folders here"}</Text>;
-      // the Change folder board: settings rows, a 28 pt grey tile, the name in Inter, a ›
+      // the Change folder board: settings rows, a 28 pt grey tile, the name in Geist, a ›
       const cwd = answer.cwd ?? "";
       return (
         <CardBox>
@@ -505,7 +506,7 @@ export default function ChipsScreen() {
         {error ? <ErrorText>{error}</ErrorText> : null}
         {!answer && !error ? (
           <View style={styles.loading} accessible accessibilityLabel="Loading">
-            <ActivityIndicator color={colors.accent} />
+            <WaitCursor />
           </View>
         ) : null}
         {list()}
@@ -558,7 +559,7 @@ export default function ChipsScreen() {
         {error ? <ErrorText>{error}</ErrorText> : null}
         {!answer && !error ? (
           <View style={styles.loading} accessible accessibilityLabel="Loading">
-            <ActivityIndicator color={colors.accent} />
+            <WaitCursor />
           </View>
         ) : null}
         {list()}
@@ -569,7 +570,7 @@ export default function ChipsScreen() {
 }
 
 const useStyles = makeStyles((colors) => ({
-  fill: { flex: 1, backgroundColor: colors.surface },
+  fill: { flex: 1, backgroundColor: colors.sheet },
   content: { paddingHorizontal: 16, gap: 14 },
   hidden: { opacity: 0 },
   note: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18, paddingHorizontal: 4 },

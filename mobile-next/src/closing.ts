@@ -30,6 +30,22 @@ export function closeConfirm(
   };
 }
 
+/**
+ * This pane's Close… (the UxThisPane board: asks once, always): the question and what it offers,
+ * the pane (when its tab has others) then the tab. `title` is the tab's name.
+ */
+export function closeChoice(tab: Tab, paneId: number, title: string): { title: string; message: string; kinds: CloseKind[] } {
+  const running = runningCount(tab, paneId, "tab");
+  const ends = running > 0 ? `${running} running ${running === 1 ? "command ends" : "commands end"} on your computer.` : "It closes on your computer too.";
+  if (tab.panes.length === 1) return { title: `Close “${title}”?`, message: ends, kinds: ["tab"] };
+  const mine = runningCount(tab, paneId, "pane");
+  return {
+    title: `Close this pane of “${title}”?`,
+    message: running > 0 ? `Running: ${mine} in this pane, ${running} in the tab. They end on your computer.` : "Or the whole tab. It closes on your computer too.",
+    kinds: ["pane", "tab"],
+  };
+}
+
 /** What the toast says once it is closed. */
 export const closedText = (kind: CloseKind, title: string) => `${kind === "tab" ? "Tab" : "Pane"} “${title}” closed`;
 

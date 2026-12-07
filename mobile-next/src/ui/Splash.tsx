@@ -95,5 +95,5 @@ const useStyles = makeStyles((colors) => ({
   armTop: { top: 13 - STROKE / 2, transform: [{ rotate: ANGLE }] },
   armBottom: { top: 27 - STROKE / 2, transform: [{ rotate: `-${ANGLE}` }] },
   word: { fontFamily: monoMedium, fontSize: 34, lineHeight: 40, color: colors.textBright },
-  cursor: { width: 18, height: 36, borderRadius: 2, backgroundColor: colors.fg },
+  cursor: { width: 18, height: 36, borderRadius: 2, backgroundColor: colors.bone },
 }));

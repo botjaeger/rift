@@ -8,12 +8,13 @@
 //   rift.last         LastView: the host (and pane) on screen when the app last showed one
 //   rift.theme.<key>  the theme a paired desktop last sent (Theme)
 //   rift.theme.last   the computer's theme the app last showed (Theme)
+//   rift.recentFolders  RecentFolders: per computer, the folders last started in from the phone
 //
 // Hosts live one per entry so no single keychain item grows with the number of desktops.
 
 import { fromBase64Url, toBase64Url } from "./noise/bytes";
 import { keyPairFromPrivate, type KeyPair, type RandomBytes } from "./noise/noise";
-import { DEFAULT_CONTROL_KEYS, validControlKeys } from "./controlKeys";
+import { defaultKeySets, validKeySets, type KeySets } from "./controlKeys";
 import { isNtfyTopic, normalizeNtfyServer, NTFY_SERVER } from "./notify";
 import { isAddress, normalizeRelayUrl } from "./pairing";
 import { isTheme, type Permission, type Theme } from "./protocol/types";
@@ -218,8 +219,6 @@ export interface Settings {
   notifyMyCommands: boolean;
   /** "Wrap long lines" in block output (off: each block scrolls sideways). */
   wrapLines: boolean;
-  /** "Show keys above the command line" (off: the row shows only under a full-screen program). */
-  showKeys: boolean;
   /** Which finished commands notify (besides "Notify me"): none, failed ones, or all. */
   notifyPolicy: NotifyPolicy;
   /** Only commands that ran at least this long notify (one of NOTIFY_AFTER_CHOICES). */
@@ -229,8 +228,8 @@ export interface Settings {
   biometricLock: boolean;
   /** With the lock and "Ask before running" on: authenticate before Run ("Run with Face ID"). */
   authBeforeRun: boolean;
-  /** The control-key row, in order (ids from CONTROL_KEYS). */
-  controlKeys: string[];
+  /** The key row's three sets (Shell, Agent, Full screen), each its keys in order (ids from CONTROL_KEYS). */
+  keySets: KeySets;
   /** The ntfy server alerts go through (`https://<host>[:port]`; NTFY_SERVER unless self-hosted). */
   ntfyServer: string;
   /** "Alerts through ntfy". */
@@ -275,14 +274,13 @@ export const DEFAULT_SETTINGS: Settings = {
   askBeforeRun: false,
   notifyMyCommands: true,
   wrapLines: true,
-  showKeys: false,
   notifyPolicy: "off",
   notifyAfterMs: 30_000,
   showCommandInNotification: false,
   biometricLock: false,
   // Takes effect only with the lock on, so turning the lock on also asks before running.
   authBeforeRun: true,
-  controlKeys: [...DEFAULT_CONTROL_KEYS],
+  keySets: defaultKeySets(),
   ntfyServer: NTFY_SERVER,
   ntfyEnabled: false,
   ntfyTopic: null,
@@ -307,9 +305,6 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
       askBeforeRun: bool("askBeforeRun"),
       notifyMyCommands: bool("notifyMyCommands"),
       wrapLines: bool("wrapLines"),
-      // absent before the switch: off (the default), as the P3 Pane board draws the command line
-      // without the key row
-      showKeys: bool("showKeys"),
       // Before Phase 3 a boolean `notifyDone` (long commands, failed or not).
       notifyPolicy:
         v.notifyPolicy === "off" || v.notifyPolicy === "failures" || v.notifyPolicy === "all"
@@ -326,7 +321,8 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
       showCommandInNotification: bool("showCommandInNotification"),
       biometricLock: bool("biometricLock"),
       authBeforeRun: bool("authBeforeRun"),
-      controlKeys: validControlKeys(v.controlKeys),
+      // before the sets one list (`controlKeys`): a customised one is the Shell set now
+      keySets: validKeySets(v.keySets, v.controlKeys),
       // Absent before ntfy: off, on ntfy.sh.
       ntfyServer:
         (typeof v.ntfyServer === "string" && normalizeNtfyServer(v.ntfyServer) === v.ntfyServer && v.ntfyServer) ||
@@ -456,6 +452,48 @@ export async function loadPaneTitles(kv: KeyValueStore): Promise<PaneTitles> {
 
 export async function savePaneTitles(kv: KeyValueStore, titles: PaneTitles): Promise<void> {
   await kv.set(PANE_TITLES_KEY, JSON.stringify(titles));
+}
+
+// --- recent folders --------------------------------------------------------------------------
+
+const RECENT_FOLDERS_KEY = "rift.recentFolders";
+
+/** How many folders the phone keeps per computer (the New sheet's chips). */
+export const MAX_RECENT_FOLDERS = 5;
+/** A stored folder longer than this is dropped (a path, not a payload). */
+const MAX_FOLDER_CHARS = 4096;
+
+/** Per computer (its key), the folders tabs and panes were last started in from the phone, newest first. */
+export type RecentFolders = Record<string, string[]>;
+
+/** `list` with `path` put first: once, and at most MAX_RECENT_FOLDERS kept. */
+export function addRecentFolder(list: readonly string[], path: string): string[] {
+  return [path, ...list.filter((p) => p !== path)].slice(0, MAX_RECENT_FOLDERS);
+}
+
+const isFolder = (p: unknown): p is string => typeof p === "string" && p.startsWith("/") && p.length <= MAX_FOLDER_CHARS && !/[\n\r]/.test(p);
+
+/** Empty when none is stored or it cannot be read; a computer's list is cleaned (absolute paths, once, capped). */
+export async function loadRecentFolders(kv: KeyValueStore): Promise<RecentFolders> {
+  try {
+    const raw = await kv.get(RECENT_FOLDERS_KEY);
+    if (raw === null) return {};
+    const v: unknown = JSON.parse(raw);
+    if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
+    const out: RecentFolders = {};
+    for (const [host, list] of Object.entries(v)) {
+      if (fromBase64Url(host)?.length !== 32 || !Array.isArray(list)) continue;
+      const folders = [...new Set(list.filter(isFolder))].slice(0, MAX_RECENT_FOLDERS);
+      if (folders.length > 0) out[host] = folders;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveRecentFolders(kv: KeyValueStore, folders: RecentFolders): Promise<void> {
+  await kv.set(RECENT_FOLDERS_KEY, JSON.stringify(folders));
 }
 
 /**

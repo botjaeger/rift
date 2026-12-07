@@ -3,9 +3,11 @@
 // device's push token alerts through push instead (crates/rift-remote/src/push.rs, same words
 // and the same rules: `pushRegistration`).
 
+import { replyChoice } from "./answer";
 import { toBase64Url } from "./noise/bytes";
 import type { RandomBytes } from "./noise/noise";
-import { isNtfyUrl } from "./protocol/types";
+import { answerLabel } from "./paneView";
+import { isNtfyUrl, type Waiting } from "./protocol/types";
 import type { NotifyPolicy } from "./stores";
 
 // --- ntfy (https://ntfy.sh, or a self-hosted server) ------------------------------------------
@@ -180,16 +182,104 @@ export function pushCovers(
 
 /** The parts of a notification response (expo-notifications) that `tapTarget` reads. */
 export interface TapResponse {
-  /** The alert's action button pressed ("yes", "no", "open"), or the system's default tap. */
+  /** The alert's action button pressed (`choice-<n>`, `askCategory`), or the system's default tap. */
   actionIdentifier?: string;
+  /** What was typed into a text-input action (absent when nothing was). */
+  userText?: string;
   notification: {
     request: { identifier: string; content: { data?: unknown } };
   };
 }
 
-/** The alert categories (the P6 Lock board): a question with Yes / No / Open, or Open only. */
-export const ASK_CATEGORY = "rift-ask";
-export const ASK_OPEN_CATEGORY = "rift-ask-open";
+/**
+ * How long a question's alert waits before it shows (the UxLock board's "quiet while you are at
+ * the computer"): one answered at the desk within this never reaches the phone.
+ */
+export const ASK_QUIET_MS = 5_000;
+
+/**
+ * An alert's interruption level: Time Sensitive for a blocked agent (`urgent`: it waits now),
+ * where the build carries the entitlement (`entitled`; a free personal team cannot sign it, so
+ * an RIFT_NO_APNS build has none); a finished command stays ordinary ("active").
+ */
+export function interruptionLevel(urgent: boolean, entitled: boolean): "timeSensitive" | "active" {
+  return urgent && entitled ? "timeSensitive" : "active";
+}
+
+/** Apple's limit: a notification shows at most four actions. */
+export const MAX_ALERT_ACTIONS = 4;
+
+/**
+ * Which of a question's choices its alert carries (the UxLock board), in menu order: all of them
+ * up to four; from five on, the first three and the "No" that asks for an explanation (answer.ts
+ * `replyChoice`) when it is not among them, else the first four. Empty for a question that is not
+ * a menu.
+ */
+export function alertChoices(w: Waiting): number[] {
+  if (w.kind !== "choice") return [];
+  const all = w.choices.map((_, i) => i);
+  if (all.length <= MAX_ALERT_ACTIONS) return all;
+  const explain = replyChoice(w);
+  return explain !== null && explain >= MAX_ALERT_ACTIONS - 1
+    ? [...all.slice(0, MAX_ALERT_ACTIONS - 1), explain]
+    : all.slice(0, MAX_ALERT_ACTIONS);
+}
+
+/** An alert action as expo-notifications `setNotificationCategoryAsync` takes it. */
+export interface AlertAction {
+  identifier: string;
+  buttonTitle: string;
+  /** The explain choice: typing the reason in the alert (UNTextInputNotificationAction). */
+  textInput?: { submitButtonTitle: string; placeholder: string };
+  /** Answering needs the app (it holds the connection) and an unlocked phone. */
+  options: { opensAppToForeground: true; isAuthenticationRequired: true };
+}
+
+/** The category of a question's alert: its id (the same actions, the same id) and its actions. */
+export interface AskCategory {
+  id: string;
+  actions: AlertAction[];
+}
+
+/** A short stable hash (FNV-1a, hex) of `s`: a category id per set of actions. */
+function fnv1a(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
+
+/**
+ * The actions of a question's alert (the UxLock board): the program's own choices
+ * (`alertChoices`), labelled as the app's answer buttons are (paneView `answerLabel`), the
+ * explain choice a text reply; no Open action (a tap on the alert opens the pane). Null when the
+ * alert carries none (not a menu).
+ */
+export function askCategory(w: Waiting): AskCategory | null {
+  const picks = alertChoices(w);
+  if (picks.length === 0) return null;
+  const explain = replyChoice(w);
+  const actions = picks.map(
+    (i): AlertAction => ({
+      identifier: `choice-${i}`,
+      buttonTitle: answerLabel(w, i),
+      ...(i === explain ? { textInput: { submitButtonTitle: "Send", placeholder: "What should it do instead?" } } : {}),
+      options: { opensAppToForeground: true, isAuthenticationRequired: true },
+    }),
+  );
+  return { id: `rift-ask-${fnv1a(JSON.stringify(actions))}`, actions };
+}
+
+/** What a tapped notification opens or answers (`tapTarget`). */
+export interface TapTarget {
+  host: string;
+  pane: number;
+  /** A "Needs you" alert's question (answer.ts `questionKey`). */
+  ask?: string;
+  /** The choice its action picked (absent: a tap, which opens the question). */
+  choice?: number;
+  /** What was typed after the explain choice (absent or empty: the choice alone). */
+  reply?: string;
+}
 
 /**
  * The pane a tapped notification opens, once per notification: the launch response and the
@@ -197,22 +287,22 @@ export const ASK_OPEN_CATEGORY = "rift-ask-open";
  * launch response again. `handled` holds the identifiers already opened. Null when the tap was
  * handled already or carries no pane.
  */
-export function tapTarget(
-  r: TapResponse | null,
-  handled: Set<string>,
-): { host: string; pane: number; ask?: string; action?: "yes" | "no" | "open" } | null {
+export function tapTarget(r: TapResponse | null, handled: Set<string>): TapTarget | null {
   if (!r) return null;
   const id = r.notification.request.identifier;
   if (handled.has(id)) return null;
   const data = r.notification.request.content.data as { host?: unknown; pane?: unknown; ask?: unknown } | undefined;
   if (typeof data?.host !== "string" || typeof data.pane !== "number") return null;
   handled.add(id);
-  const out: { host: string; pane: number; ask?: string; action?: "yes" | "no" | "open" } = { host: data.host, pane: data.pane };
-  // a "Needs you" alert carries its question: Yes and No answer it, a tap opens it
+  const out: TapTarget = { host: data.host, pane: data.pane };
+  // a "Needs you" alert carries its question: its choices answer it, a tap opens it
   if (typeof data.ask === "string") {
     out.ask = data.ask;
-    const a = r.actionIdentifier;
-    out.action = a === "yes" || a === "no" ? a : "open";
+    const m = /^choice-(\d+)$/.exec(r.actionIdentifier ?? "");
+    if (m) {
+      out.choice = Number(m[1]);
+      if (r.userText) out.reply = r.userText;
+    }
   }
   return out;
 }

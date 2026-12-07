@@ -86,7 +86,7 @@ const DONE_RUNNING: usize = 64;
 /// after the 45 s idle timeout.
 pub const FOLLOW_FRESH: Duration = Duration::from_secs(20);
 /// What this gateway serves beyond Phase 2 (`welcome.features`).
-const FEATURES: [&str; 27] = [
+const FEATURES: [&str; 28] = [
     "screen",
     "text",
     "output",
@@ -114,6 +114,7 @@ const FEATURES: [&str; 27] = [
     "stitch",
     "dirs_path",
     "tunnel",
+    "open_cwd",
 ];
 
 /// Gateway settings. [`Config::new`] takes the limits from the protocol;
@@ -2615,7 +2616,16 @@ fn session<S: Source, T: Socket>(
                 id: rid,
                 pane,
                 kind,
-            }) => Some(open(shared, device, &mut opens, rid, pane, kind)),
+                cwd,
+            }) => Some(open(
+                shared,
+                device,
+                &mut opens,
+                rid,
+                pane,
+                kind,
+                cwd.as_deref(),
+            )),
             Ok(ClientMsg::Close {
                 id: rid,
                 pane,
@@ -4646,9 +4656,10 @@ fn sync_fits<S: Source>(shared: &Shared<S>, force: Option<u64>) -> Result<(), In
     result
 }
 
-/// `open`: permission and rate like `run`, then the source. On success
-/// every connection gets the new topology before the ack, so the client
-/// already knows the new pane when it goes there.
+/// `open`: permission and rate like `run`, a `cwd` that is a folder here
+/// (else `bad_request`: a folder deleted since the phone kept it), then the
+/// source. On success every connection gets the new topology before the
+/// ack, so the client already knows the new pane when it goes there.
 fn open<S: Source>(
     shared: &Shared<S>,
     device: &Device,
@@ -4656,6 +4667,7 @@ fn open<S: Source>(
     rid: String,
     pane: u64,
     kind: OpenKind,
+    cwd: Option<&str>,
 ) -> ServerMsg {
     if rid.chars().count() > MAX_REQUEST_ID {
         return ServerMsg::error(
@@ -4669,10 +4681,13 @@ fn open<S: Source>(
     if !rate.allow(Instant::now()) {
         return ServerMsg::ack_err(rid, ErrorCode::Rate, "too many requests; slow down");
     }
+    if let Some(Err(why)) = cwd.map(crate::start_folder) {
+        return ServerMsg::ack_err(rid, ErrorCode::BadRequest, why);
+    }
     opened(
         shared,
         rid,
-        shared.source.open(pane, &device.name, kind),
+        shared.source.open(pane, &device.name, kind, cwd),
         || format!("no pane {pane}"),
     )
 }

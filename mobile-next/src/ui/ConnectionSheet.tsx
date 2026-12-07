@@ -6,6 +6,8 @@ import { fleet, useApp } from "@/runtime";
 import { replacedPairing } from "@/stores";
 import { Button } from "./Button";
 import { hostLine, lastSeenAt, pathLine, pathRows, type LineTone, type PathTone } from "./connStatus";
+import { paneSteps } from "./paneLoad";
+import { PaneSteps } from "./PaneLoading";
 import { Icon } from "./Icon";
 import { glyph } from "./Screen";
 import { SheetFrame } from "./SheetFrame";
@@ -39,9 +41,11 @@ const speedLine = (conn: Pick<ConnState, "paths">) => {
  * "Connection" (the New Portals board): how a computer is being reached, one row per path (this
  * network's address, the relay) with where and why in one line, the one in use ticked; that it
  * is end-to-end encrypted; "Try again now" when it cannot be reached, "Test again" while
- * connected, at the sheet's foot. Opened from Portals' status line and the computer menu.
+ * connected, at the sheet's foot. Opened from a computer's header in All tabs and from Computers; from a
+ * pane (its reconnect line, This pane) it starts with the pane's steps while the pane is not live
+ * (reach the computer, open the pane, get its screen: they left the pane, the UxReconnect board).
  */
-export function ConnectionSheet({ hostKey }: { hostKey: string }) {
+export function ConnectionSheet({ hostKey, paneId = null, view = "screen" }: { hostKey: string; paneId?: number | null; view?: "blocks" | "screen" }) {
   const colors = useColors();
   const styles = useStyles();
   const router = useRouter();
@@ -61,6 +65,13 @@ export function ConnectionSheet({ hostKey }: { hostKey: string }) {
   const line = hostLine(host.conn, now, tabs, lastSeenAt(host), replacedPairing(host.record, s.hosts.map((h) => h.record)));
   const open = host.conn.status === "open";
   const rows = pathRows(host.conn);
+  // the pane's steps, while it is not live: what this phone holds of it says how far it got
+  const followed = paneId !== null && s.pane?.host === hostKey && s.pane.paneId === paneId ? s.pane : null;
+  const paneLive = !!followed && (view === "blocks" ? followed.state !== null : followed.screen !== null);
+  const steps =
+    paneId !== null && !(open && paneLive)
+      ? paneSteps({ conn: host.conn, now, hostName: host.record.name, view, paneKnown: host.windows.some((w) => w.tabs.some((t) => t.panes.some((p) => p.id === paneId))), loaded: paneLive })
+      : null;
   return (
     // the board's height, Test again (Try again now) pinned 24 pt above the screen's end
     <SheetFrame
@@ -78,6 +89,14 @@ export function ConnectionSheet({ hostKey }: { hostKey: string }) {
         ) : null
       }
     >
+      {steps ? (
+        <View style={[styles.card, styles.stepsCard]} accessibilityLabel="This pane">
+          <Text style={styles.stepsTitle} accessibilityRole="header">
+            This pane
+          </Text>
+          <PaneSteps steps={steps.steps} hint={steps.hint} />
+        </View>
+      ) : null}
       <View style={styles.card}>
         {rows.map((r) => (
           <View key={r.key} style={[styles.row, styles.rule]} accessible accessibilityLabel={`${r.title}, ${r.addr}, ${TONE_WORD[r.tone]}. ${r.note}`}>
@@ -131,5 +150,7 @@ const useStyles = makeStyles((colors) => ({
   rowText: { flex: 1, minWidth: 0, gap: 2 },
   rowTitle: { fontFamily: ui(400), color: colors.text, fontSize: 16, lineHeight: 21 },
   line: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
+  stepsCard: { padding: 16, gap: 12, marginBottom: 12 },
+  stepsTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 14, lineHeight: 19 },
   lockTile: { width: 28, height: 28, borderRadius: 8, backgroundColor: colors.faint, alignItems: "center", justifyContent: "center" },
 }));

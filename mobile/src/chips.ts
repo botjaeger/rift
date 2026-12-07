@@ -82,15 +82,17 @@ export function chipsSpoken(c: PromptChips): string {
 /**
  * A word for the shell, as the desktop quotes it (crates/rift-terminal/src/input.rs
  * `shell_quote`): plain when it is only safe characters, else single-quoted with each `'`
- * written as `'\''`. Names from the computer are untrusted: they only ever reach a command
- * through this.
+ * written as `'\''` and each `\` as `'\\'` (fish reads `\'` and `\\` inside single quotes as
+ * escapes; sh, bash and zsh read both forms alike). Names from the computer are untrusted: they
+ * only ever reach a command through this.
  */
 export function shellQuote(s: string): string {
   if (s !== "" && /^[A-Za-z0-9/._\-+,:@%~=]+$/.test(s)) return s;
-  return `'${s.replace(/'/g, "'\\''")}'`;
+  return `'${s.replace(/['\\]/g, (c) => (c === "'" ? "'\\''" : "'\\\\'"))}'`;
 }
 
-const QUOTED = String.raw`'(?:[^'\n\r]|'\\'')*'`;
+// a quoted word as shellQuote writes it (a desktop from before the fish form may leave a \ inside)
+const QUOTED = String.raw`'(?:[^'\n\r]|'\\''|'\\\\')*'`;
 const PLAIN = String.raw`[A-Za-z0-9/._\-+,:@%~=]+`;
 const USE = new RegExp(`^rift-use (?:php|python|pyenv) ${QUOTED}$`);
 const LOGS = new RegExp(`^docker compose --project-directory (?:${QUOTED}|${PLAIN}) logs --follow --tail 200 (?:${QUOTED}|${PLAIN})$`);

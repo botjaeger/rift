@@ -6,6 +6,75 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## Unreleased
+
+A new look and a new way around: a dock at the bottom of every pane, one list of
+all your tabs, and one key row that changes with what runs.
+
+### New
+
+- **A new look** — Geist for words and JetBrains Mono for commands, paths,
+  output and keys, in a Night and a Day set (Night on a dark theme, Day on a light
+  one; the terminal keeps the theme's colours). One bone-coloured primary button
+  per screen; amber means a question needs you. Waiting shows a blinking cursor
+  instead of a spinner.
+- **The dock** — A pane has one line on top (computer, folder, branch, changed
+  lines) and a dock at the bottom: the *All tabs* button with a count of the tabs
+  that need you, the tab switcher and ⋯ for *This pane*, then the message box and
+  its keys. Swipe the switcher left or right for the next or previous tab; tap it
+  for *All tabs*; hold the button for *New tab*.
+- **All tabs** — One list of every tab on every computer, grouped by computer,
+  what needs you first, with *All*, *Needs you*, *Working* and *Failed* filters, a
+  search at the bottom, a split tab's panes under it, and *Try again* or *Pair
+  again* on a computer that cannot be reached. Hold a tab to drag it into a new
+  place. The *Computers* button there holds each computer's settings, *Connection*,
+  *Open a local page*, *Pair a computer* and *Settings*. It replaces Portals, Tabs,
+  Panes and the computer menu.
+- **One key row** — Three sets of keys, picked from what the pane runs: Shell,
+  Agent (Claude Code, Codex, OpenCode) and Full screen (vim, htop, less). An arrow
+  nub replaces the arrow pad: hold it and slide, and the arrows repeat faster the
+  further you go. ⌃ ⌥ ⇧ latch for the next key (a double tap locks them). Hold the
+  row to edit it in place: drag keys, remove them with ✕, add from a tray, switch
+  sets; Settings › Panes › Keys edits the same sets. Your old key list becomes
+  the Shell set.
+- **New sheet** — One sheet for *New tab* and *Split this tab*, with your recent
+  folders per computer and a tile for a shell, Claude Code, Codex and OpenCode: a tap
+  starts it (*Ask before running* still asks first).
+- **This pane** — From ⋯ or the line on top: the pane's folder, branch and changes,
+  its computer, *Search this pane*, *Wrap long lines* or *Text size*, *Notify when
+  it needs me*, *Split*, *New tab* and *Close…*, which asks once.
+- **Next waiting** — A question is docked above the keys with its answers side by
+  side. After you answer, *Next* goes to the oldest question that waits on any
+  computer, and says how many more wait.
+- **A hardware keyboard** — The key row hides while one is connected; ⌘T opens a
+  new tab and ⌘[ ⌘] step through the tabs.
+- **Lock screen** — One Live Activity counts what needs you and what is working,
+  with the newest question and an *Answer* button. A question alert shows the
+  program's own choices as buttons (up to four), and *No, say why* takes a typed
+  reply right in the alert. An alert waits 5 seconds, so a question you answer at
+  the desk never buzzes. Alerts for a blocked agent are Time Sensitive when the app
+  is built with a paid Apple Developer account; otherwise they are ordinary alerts.
+- **Reconnecting keeps your screen** — While a pane is not live, its last screen
+  stays, dimmed, with one line under it that says what is known and offers *Try
+  now* ("Your programs keep running there. This is the screen from 9:38."). The
+  steps moved into *Connection*. The last screen of each pane is kept on the phone,
+  so a pane opened after a launch with the computer out of reach shows it.
+- **Messages typed offline** — A message typed to a running program while the
+  computer is out of reach waits above the box (tap ✕ to take it back) and is sent
+  once, in order, when the computer is back.
+
+### Improved
+
+- **No, say why** — The answer that carries a reason says what it does everywhere,
+  alerts included (it was *No, explain*).
+- **Keys under the box** — The keyboard toggle next to the field and the setting that
+  hid the keys are gone: the keys are always under the box (hidden with a hardware
+  keyboard), and the key at the row's end shows or hides the keyboard.
+- **Suggestions** — Command suggestions show only while you are typing.
+- **Full screen programs** — For vim, htop and the like, *Send* types your words in
+  without a Return; the key row's ↵ or the keyboard's Return types them and presses
+  Return.
+
 ## 0.10.0 · update 2 — 2026-11-23
 
 Local pages stay open on iPhone.

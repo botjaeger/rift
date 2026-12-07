@@ -14,6 +14,35 @@ export function shiftOf(i: number, from: number, slot: number, rowH: number): nu
   return 0;
 }
 
+// --- rows of their own heights (All tabs: a split tab carries its pane lines) ---------------------
+
+const sum = (heights: readonly number[], from: number, to: number) => heights.slice(from, to).reduce((a, h) => a + h, 0);
+
+/**
+ * The place row `from` lands in when dragged `dy` points over rows of `heights`: it passes a
+ * row once it is dragged over half of it.
+ */
+export function slotAtHeights(from: number, dy: number, heights: readonly number[]): number {
+  let slot = from;
+  let left = Math.abs(dy);
+  const dir = dy > 0 ? 1 : -1;
+  for (let i = from + dir; i >= 0 && i < heights.length; i += dir) {
+    const h = heights[i]!;
+    if (h <= 0 || left < h / 2) break;
+    slot = i;
+    left -= h;
+  }
+  return slot;
+}
+
+/** How far row `i` slides to make room while `from` (its own height) is dragged over `slot`. */
+export function shiftOfHeights(i: number, from: number, slot: number, heights: readonly number[]): number {
+  return shiftOf(i, from, slot, heights[from] ?? 0);
+}
+
+/** How far row `index` can be dragged up (negative) and down before it leaves the list. */
+export const dragRange = (index: number, heights: readonly number[]): [number, number] => [-sum(heights, 0, index), sum(heights, index + 1, heights.length)];
+
 /** Row `from` one place up (-1) or down (1), or null at the end of the list: a screen reader's Move up / Move down. */
 export function stepTo(from: number, dir: -1 | 1, count: number): number | null {
   const to = from + dir;

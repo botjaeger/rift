@@ -2,6 +2,8 @@ import { useActionScope } from "@/ui/useActionScope";
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
+import { Directions, GestureDetector, useFlingGesture } from "react-native-gesture-handler";
+import { rowCharTarget } from "./rowKeys";
 import {
   AccessibilityInfo,
   Keyboard,
@@ -14,29 +16,28 @@ import {
   View,
   type TextInputInstance,
 } from "react-native";
-import { clipboardFiles, KeyCaptureView, type KeyEvent } from "../../modules/rift-keys";
+import { clipboardFiles, dismissKeyboard, KeyCaptureView, useHardwareKeyboard, type KeyEvent } from "../../modules/rift-keys";
 import { commandProblem, utf8Length, type CompleteMsg } from "@/protocol/types";
 import { draftKey, type ActionResult } from "@/fleet";
-import { applySticky, keyEventToAction, splitText, stickyKey } from "@/keyboard";
+import { applySticky, keyEventToAction, PANE_SHORTCUTS_HINT, splitText, stickyKey } from "@/keyboard";
 import { keysNeedAuth } from "@/lock";
 import { authenticate, fleet, useApp } from "@/runtime";
 import { AT_PROMPT } from "@/upload";
 import { cursorOutOfToken, insertedBy, pastesAsToken, spokenLabel, staleField } from "@/draftTokens";
-import { isImageItem, outHead, outParts, UPLOAD_GAP_MS, waitForImage, pending, PENDING_FULL, plainDraft, readClipboard, sendParts, type AttachRules, type Attached } from "@/pending";
-import { chipRowMode, completionRows, NO_COMPLETIONS, NO_COMPLETIONS_PROGRAM, returnTakes } from "@/chips";
+import { isImageItem, outbox, outHead, outParts, UPLOAD_GAP_MS, waitForImage, pending, PENDING_FULL, plainDraft, readClipboard, sendParts, type AttachRules, type Attached } from "@/pending";
+import { completionRows, NO_COMPLETIONS, NO_COMPLETIONS_PROGRAM, returnTakes, suggesting } from "@/chips";
 import { boxImages, commandNote, fieldKey, fitPlaceholder, isOneLineRefusal, MAX_FIELD_PASTE_BYTES, messageLines, messagePlaceholder, partSend, programSend } from "@/paneView";
-import type { ChipItem, ChipOpen } from "@/promptChips";
-import { rowWithPaste } from "@/controlKeys";
-import { showsKeyRow } from "@/terminal";
-import { ChipRow } from "./ChipRow";
-import { ControlRow, NO_STICKY, type Sticky } from "./ControlRow";
+import { anyHeld, heldMods, spendMods, type KeySetName, type Mods } from "@/controlKeys";
+import { ControlRow, KeyEditor } from "./ControlRow";
+import { outboxDeps, startOutbox, useOutbox } from "./outboxRunner";
 import { usePending } from "./usePending";
+import { WaitCursor } from "./StatusMark";
 import { insertedChar, plainPunctuation } from "./format";
 import { Icon } from "./Icon";
 import { ErrorText } from "./Notice";
 import { glyph } from "./Screen";
 import { useOpenShell } from "./useOpenShell";
-import { CONTROL_FONT_SCALE, mono, TOUCH, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, mono, monoBold, TOUCH, ui, makeStyles, useColors } from "./theme";
 
 /** Suggestions shown above the command line (the command line board). */
 const MAX_SUGGESTIONS = 6;
@@ -55,13 +56,18 @@ const COMPLETE_DELAY_MS = 200;
  * "+N" for the rest; folder and branch are chips that open their menus, a timer is plain text);
  * then the completions (the desktop's, feature `complete`, and this pane's history, with where
  * each comes from), the first marked: the phone keyboard's Return takes it at a prompt; then one
- * line: + (the Attach sheet: paste, photo, camera, file), ⌃, which shows the control keys (the key
- * block and arrow pad, ControlRow.tsx) under the field, so the field stays in sight above them
- * while the keyboard is up, and the round field with its run button. Run runs; through the Confirm sheet only
+ * line: + (the Attach sheet: paste, photo, camera, file) and the round field with its run button;
+ * then the key row (ControlRow.tsx: the pane's key set `keySet`, the arrow nub), under the field
+ * so the field stays in sight above it while the keyboard is up, hidden while a hardware keyboard
+ * is connected (the pane's ⌘ shortcuts are said there instead). Held, the row turns editable in place (`editing`, the pane's). Run runs; through the Confirm sheet only
  * with Settings › Ask before running on. While a program runs (`running`) the field says who it
  * types to; Send sends the
  * line as text, then Return as a key (feature `text`), with no Confirm sheet. The phone keyboard's Return is a new line; only Run or Send sends. A hardware
  * keyboard's Return sends and Shift+Return is a new line; its ctrl/alt combinations, Escape, Tab and F-keys in the field go to the pane as keys.
+ * A program with its own keys (`keystrokes`: vim, htop) is typed into instead: Send types the words
+ * in with no Return after them; any Return (the phone keyboard's, the row's ↵, a hardware one) types
+ * them in and then Return. A key-row character (":", "q") goes straight to such a program while
+ * the field is empty (rowKeys.ts), into the field otherwise. A flick down on the line hides the keyboard.
  * What Attach or Paste brings waits in the field: an image, a file or a long text is a token at the cursor
  * (draftTokens.ts), typed around, and Send sends the draft in order. While the host is not connected (`online` false) nothing can be sent; the draft stays editable.
  */
@@ -71,7 +77,6 @@ export function Composer({
   running,
   program,
   online,
-  chips,
   complete,
   recent,
   label,
@@ -80,8 +85,13 @@ export function Composer({
   canUploadFiles = false,
   canPaste = false,
   agent = false,
-  compact = false,
   waiting = false,
+  keystrokes = false,
+  keySet,
+  mods: sticky,
+  onMods: setSticky,
+  editing,
+  onEditing,
 }: {
   hostKey: string;
   paneId: number;
@@ -89,8 +99,6 @@ export function Composer({
   /** The running program's name ("claude"), for the field's placeholder. */
   program: string;
   online: boolean;
-  /** The pane's prompt chips (promptChips.ts `chipItems`). */
-  chips: ChipItem[];
   /** The computer completes command lines (feature `complete`). */
   complete: boolean;
   /** The pane's recent commands, newest first (suggestions without `complete`). */
@@ -107,10 +115,18 @@ export function Composer({
   canPaste?: boolean;
   /** The pane runs a coding agent: ctrl+j starts a new line there and submits nothing. */
   agent?: boolean;
-  /** Little height to spare (landscape): the row above the field stays away while nothing is typed. */
-  compact?: boolean;
   /** The computer is not connected (PaneLoading board): the field is off and says it waits. */
   waiting?: boolean;
+  /** A program with its own keys (vim, htop): Send types the words in, a Return adds Return. */
+  keystrokes?: boolean;
+  /** The key row's set: what the pane runs (controlKeys.ts `keySetFor`). */
+  keySet: KeySetName;
+  /** The key row's latched modifiers, the pane's (its screen's typing takes them too). */
+  mods: Mods;
+  onMods: (mods: Mods) => void;
+  /** The key row is in edit mode (a hold on it; Done or a tap on the terminal ends it). */
+  editing: boolean;
+  onEditing: (on: boolean) => void;
 }) {
   const colors = useColors();
   const styles = useStyles();
@@ -127,7 +143,8 @@ export function Composer({
   const pk = draftKey(hostKey, paneId);
   const draft = s.drafts[pk] ?? "";
   const queued = usePending(pk);
-  const [sticky, setSticky] = useState<Sticky>(NO_STICKY);
+  // a hardware keyboard has its own keys: the row hides (the UxHardware board)
+  const hardware = useHardwareKeyboard();
   const [error, setError] = useState<string | null>(null);
   // Return was pressed while not connected
   const [offlineTried, setOfflineTried] = useState(false);
@@ -136,11 +153,12 @@ export function Composer({
     error ?? (queued.failure || null) ?? (offlineTried && !online ? running !== null ? "Not connected. The message stays here; Send sends it once the computer is back." : "Not connected. The command stays here; Run runs it once the computer is back." : null);
   // a command on its way: a ref, not state, so a second Return before the re-render sends nothing
   const sending = useRef(false);
-  // ⌨: the keys under the field; Settings › Keys on the command line opens them to start with
-  const [keys, setKeys] = useState(() => showsKeyRow(s.settings.showKeys, false));
   const [completed, setCompleted] = useState<{ draft: string; msg: CompleteMsg } | null>(null);
   // the row leads with Hide keyboard while the keyboard is up
   const [keyboardUp, setKeyboardUp] = useState(false);
+  const flickDown = useFlingGesture({ runOnJS: true, direction: Directions.DOWN, onDeactivate: (e) => !e.canceled && dismissKeyboard() });
+  // the field has focus: suggestions show only then
+  const [focused, setFocused] = useState(false);
   useEffect(() => {
     const ios = Platform.OS === "ios";
     const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setKeyboardUp(true));
@@ -183,23 +201,30 @@ export function Composer({
     const r = await fleet.sendKeys(hostKey, paneId, k);
     if (current() && !r.ok) setError(r.message);
   };
+  // a key row character typed straight into a program with its own keys (ui/rowKeys.ts)
+  const sendText = async (text: string) => {
+    const current = scope.capture();
+    setError(null);
+    const r = await fleet.sendText(hostKey, paneId, text);
+    if (current() && !r.ok) setError(r.message);
+  };
 
   // what the field held when a token's deletion last corrected it, until it shows the correction
   const corrected = useRef<{ typed: string; to: string; at: number; cursor?: number } | null>(null);
   const onChange = (typed: string) => {
     const text = plainPunctuation(typed);
     // at a prompt the phone keyboard's Return takes the first completion (marked): a command is one line
-    const taken = running === null && !sticky.ctrl && !sticky.alt && !sticky.shift ? returnTakes(draft, text, rows[0]?.text) : null;
+    const taken = running === null && !anyHeld(sticky) ? returnTakes(draft, text, rows[0]?.text) : null;
     if (taken !== null) {
       setError(null);
       fleet.setDraft(hostKey, paneId, taken);
       moveCursor(taken.length);
       return;
     }
-    if (sticky.ctrl || sticky.alt || sticky.shift) {
-      setSticky(NO_STICKY);
+    if (anyHeld(sticky)) {
+      setSticky(spendMods(sticky));
       const ch = insertedChar(draft, text);
-      const key = ch ? stickyKey(ch, sticky) : null;
+      const key = ch ? stickyKey(ch, heldMods(sticky)) : null;
       if (key) {
         void sendKeys([key]);
         return; // the character is a key, not text
@@ -278,15 +303,27 @@ export function Composer({
 
   const onRowKey = (id: string) => {
     // Shift+Return is a new line: ctrl+j reaches every agent, where Return with shift can submit
-    const key = id === "shift+enter" ? "ctrl+j" : applySticky(id, sticky);
-    setSticky(NO_STICKY);
+    const key = id === "shift+enter" ? "ctrl+j" : applySticky(id, heldMods(sticky));
+    setSticky(spendMods(sticky));
     // only the send or run button sends: with text in the field Return goes on writing it, and
     // with an empty field it is the program's Return
     // (only new lines from the phone keyboard's Return count as nothing typed: ↵ still confirms a menu)
     const typed = draft.trim() !== "";
+    // a program with its own keys: the words go in, then its Return
+    if (typed && keystrokes && key === "enter") return void run(true);
     if (typed && (key === "enter" || key === "shift+enter")) return insert("\n");
     if (typed && running !== null && key === "ctrl+j") return insert("\n");
     void sendKeys([key]);
+  };
+  // a character key (| ~ - / @): into the field at the cursor; with a modifier held, that key
+  const onRowChar = (ch: string) => {
+    if (anyHeld(sticky)) {
+      const key = stickyKey(ch, heldMods(sticky));
+      setSticky(spendMods(sticky));
+      if (key) return void sendKeys([key]);
+    }
+    if (rowCharTarget({ keystrokes, running: running !== null, draft }) === "program") return void sendText(ch);
+    insert(ch);
   };
 
   // the row's Paste: also iOS's own paste button and the Attach sheet. Nothing pasted reaches the program
@@ -341,23 +378,27 @@ export function Composer({
   });
   const openAttach = () => {
     // the sheet opened over the keyboard would take the full height
-    Keyboard.dismiss();
+    dismissKeyboard();
     router.push({ pathname: "/attach", params: { key: hostKey, pane: String(paneId), program: running !== null ? program : "", running: running !== null ? "1" : "0" } });
   };
 
   // hardware shortcuts taken from the command line (modules/rift-keys, shortcuts mode)
   const onShortcut = (e: KeyEvent) => {
-    if (!online) return;
     const action = keyEventToAction(e);
     if (!action || !("keys" in action)) return;
     const name = action.keys[0]!;
+    // out of reach only a hardware Return does something: the message waits (run)
+    if (!online) {
+      if (fieldKey(name) === "send") void run(true);
+      return;
+    }
     // a hardware keyboard's paste, on Android: the phone's clipboard, as the row's Paste (a program's Ctrl+V reads the computer's)
     if (name === "ctrl+v") return void onPaste();
     // reaching for undo while writing must not suspend the program
     if (name === "ctrl+z" && draft !== "") return;
     // a hardware Return sends (the phone keyboard's is a new line, in the field); Shift+Return writes one
     const k = fieldKey(name);
-    if (k === "send") return void run();
+    if (k === "send") return void run(true);
     if (k === "newline") return insert("\n");
     onRowKey(name);
   };
@@ -383,8 +424,9 @@ export function Composer({
   };
 
   // A program is running: the line goes to it as text, then Return as its own request (a program
-  // such as Claude Code reads text with a Return in the same write as a paste, not a send).
-  const sendToProgram = async (authed = false) => {
+  // such as Claude Code reads text with a Return in the same write as a paste, not a send); with
+  // `enter` false the text alone (typed into a program with its own keys).
+  const sendToProgram = async (authed = false, enter = true) => {
     const current = scope.capture();
     const p = programSend(draft, canType, canPaste);
     if (!p.ok) {
@@ -395,7 +437,7 @@ export function Composer({
     setError(null);
     try {
       // the Return submits the line: it asks like Run does, before any text goes out
-      if (!authed && keysNeedAuth(["enter"], s.settings)) {
+      if (!authed && enter && keysNeedAuth(["enter"], s.settings)) {
         const auth = await authenticate("Send enter");
         if (!current()) return;
         if (!auth.ok) {
@@ -409,9 +451,11 @@ export function Composer({
       if (t.ok) fleet.clearDraft(hostKey, paneId, draft);
       if (!current()) return;
       if (!t.ok) return setError(t.message);
-      const k = await fleet.sendKeys(hostKey, paneId, ["enter"]);
-      if (!current()) return;
-      if (!k.ok) return setError(k.message);
+      if (enter) {
+        const k = await fleet.sendKeys(hostKey, paneId, ["enter"]);
+        if (!current()) return;
+        if (!k.ok) return setError(k.message);
+      }
       AccessibilityInfo.announceForAccessibility("Sent");
     } finally {
       sending.current = false;
@@ -419,15 +463,57 @@ export function Composer({
   };
 
   const problem = commandProblem(draft);
-  const run = async () => {
+  // the box's message queued for when the computer is back; asked for now, like Send asks, since
+  // nothing can ask then. False when it cannot wait (the outbox says why: nothing known to run).
+  const waitingOut = useOutbox(hostKey, paneId);
+  const queueOffline = async (enter: boolean): Promise<boolean> => {
+    const text = draft;
+    if (text.trim() === "" || !programSend(text, canType, canPaste).ok) return false;
+    if (enter && keysNeedAuth(["enter"], s.settings)) {
+      const current = scope.capture();
+      const auth = await authenticate("Send enter");
+      if (!current()) return true;
+      if (!auth.ok) {
+        if (auth.message !== "Cancelled.") setError(auth.message);
+        return true;
+      }
+    }
+    if (!outbox.queue(outboxDeps, hostKey, paneId, text, enter)) return false;
+    startOutbox();
+    setOfflineTried(false);
+    setError(null);
+    fleet.clearDraft(hostKey, paneId, text);
+    AccessibilityInfo.announceForAccessibility("Waits to send");
+    return true;
+  };
+  // a waiting message taken back: its words are the field's again, before what is there
+  const takeBack = (id: number) => {
+    const m = outbox.cancel(id);
+    if (!m) return;
+    const now = liveDraft();
+    fleet.setDraft(hostKey, paneId, now === "" ? m.text : `${m.text}\n${now}`);
+  };
+  useEffect(() => {
+    // messages waiting from an earlier visit go once the computer is back, this screen or not
+    if (waitingOut.length > 0) startOutbox();
+  }, [waitingOut.length]);
+
+  // `withReturn`: a Return asked for it, not Send (only a program with its own keys tells them apart)
+  const run = async (withReturn = false) => {
     if (sending.current || pending.view(pk).walking) return;
     if (!online) {
-      // Return did nothing at all before: say why, and that the line is kept (shown while offline)
+      // a message for the program running there waits and goes once the computer is back (the
+      // UxReconnect board); a command, an attachment or a pane not known to run a program stays in
+      // the field, and says why (a command run later could land somewhere else)
+      if (running !== null && queued.items.length === 0 && (await queueOffline(!keystrokes || withReturn))) return;
       setOfflineTried(true);
       return;
     }
     setOfflineTried(false);
-    if (running !== null) return void (queued.items.length > 0 ? sendWithItems() : sendToProgram());
+    const enter = !keystrokes || withReturn;
+    // a Return with nothing typed is the program's Return
+    if (keystrokes && running !== null && withReturn && draft.trim() === "" && queued.items.length === 0) return void sendKeys(["enter"]);
+    if (running !== null) return void (queued.items.length > 0 ? sendWithItems(enter) : sendToProgram(false, enter));
     if (queued.items.some((i) => i.kind !== "text")) return setError(AT_PROMPT);
     if (queued.items.length > 0) {
       // the program ended with a long text waiting: at a prompt it is the command line's text
@@ -442,7 +528,7 @@ export function Composer({
     }
     if (s.settings.askBeforeRun) {
       // the sheet opened over the keyboard would take the full height, under the status bar
-      Keyboard.dismiss();
+      dismissKeyboard();
       router.push({ pathname: "/confirm", params: { key: hostKey, pane: String(paneId) } });
       return;
     }
@@ -460,8 +546,8 @@ export function Composer({
   // (which pastes its path at the cursor), a long text as one paste, then Return as its own request (asked
   // once, before anything goes). What went leaves the box as it goes; a failure stops there, and the failed
   // part and all after it stay in the field, with a message naming it. Once begun it finishes without this
-  // screen: leaving half way must not strand the message in the program's input with no Return.
-  const sendWithItems = async () => {
+  // screen: leaving half way must not strand the message in the program's input with no Return (`enter` false: no Return after it).
+  const sendWithItems = async (enter = true) => {
     const current = scope.capture();
     const parts = outParts(draft, queued.items);
     const plans = new Map(parts.map((part) => [part, "text" in part ? partSend(part.text, canType, canPaste) : part.item.kind === "text" ? programSend(part.item.text, canType, canPaste) : null]));
@@ -474,7 +560,7 @@ export function Composer({
     sending.current = true;
     setError(null);
     try {
-      if (keysNeedAuth(["enter"], s.settings)) {
+      if (enter && keysNeedAuth(["enter"], s.settings)) {
         const auth = await authenticate("Send enter");
         if (!current()) return;
         if (!auth.ok) {
@@ -505,7 +591,7 @@ export function Composer({
         );
         if (!r.ok) failure = r.message;
         else {
-          const k = await fleet.sendKeys(hostKey, paneId, ["enter"]);
+          const k = enter ? await fleet.sendKeys(hostKey, paneId, ["enter"]) : { ok: true as const };
           if (!k.ok) failure = k.message;
           else AccessibilityInfo.announceForAccessibility("Sent");
         }
@@ -517,26 +603,23 @@ export function Composer({
     }
   };
 
-  const openMenu = (menu: ChipOpen) => {
-    // the sheet opened over the keyboard would take the full height
-    Keyboard.dismiss();
-    router.push({ pathname: "/chips", params: { key: hostKey, pane: String(paneId), menu } });
-  };
-  const openAll = () => {
-    Keyboard.dismiss();
-    router.push({ pathname: "/pane-chips", params: { key: hostKey, pane: String(paneId) } });
-  };
-  const stickyName = [sticky.ctrl ? "ctrl" : null, sticky.alt ? "alt" : null, sticky.shift ? "shift" : null].filter(Boolean).join("+");
+  const stickyName = Object.entries(heldMods(sticky))
+    .filter(([, on]) => on)
+    .map(([mod]) => mod)
+    .join("+");
   const note = commandNote(draft, running !== null);
-  const canRun = online && !waiting && draft.trim() !== "" && note === null;
+  // out of reach, a message for the program there can still be sent: it waits (the UxReconnect board)
+  const offlineBox = waiting && running !== null;
+  const canQueue = !online && running !== null && draft.trim() !== "" && queued.items.length === 0;
+  const canRun = (online && !waiting && draft.trim() !== "" && note === null) || canQueue;
   // the computer's answer for this draft (or the last one, while the next is on its way), then the pane's history
-  const typing = chipRowMode(draft) === "completions" && !agent;
+  // only while typing: text in the field and the field focused (the UxPane board)
+  const typing = suggesting(draft, focused) && !agent;
   const answer = complete && online ? completed : null;
   // (the React Compiler memoizes it; the field's Return reads it too)
   const rows = typing ? completionRows(draft, answer?.msg.items ?? [], answer?.msg.history ?? [], recentKey === "" ? [] : recentKey.split("\n"), MAX_SUGGESTIONS) : [];
   // "No completions" only once the computer has answered for this very draft
   const settled = !(complete && online) || completed?.draft === draft;
-  const hasChips = chips.length > 0;
   // the field, for the keyboard key that opens the keyboard
   const input = useRef<Field>(null);
   const completions = typing ? (
@@ -591,7 +674,6 @@ export function Composer({
       onKey={onShortcut}
       style={styles.wrap}
     >
-      {hasChips && !compact ? <ChipRow items={chips} onOpen={(c) => c.opens && openMenu(c.opens)} onMore={openAll} /> : null}
       {shownError ? <ErrorText>{shownError}</ErrorText> : null}
       {note && !shownError ? <Text style={styles.none} accessibilityLiveRegion="polite">{note}</Text> : null}
       {queued.walking ? (
@@ -600,7 +682,31 @@ export function Composer({
         </Text>
       ) : null}
       {completions}
-      <View style={[styles.inputRow, waiting && styles.waiting]}>
+      {waitingOut.length > 0 ? (
+        // what waits for the computer, oldest first, each taken back with its ✕ until it goes
+        <View style={styles.outbox} accessibilityLiveRegion="polite">
+          {waitingOut.map((m) => (
+            <View key={m.id} style={styles.outRow}>
+              <WaitCursor size={11} color={colors.warning} />
+              <Text style={styles.outText} numberOfLines={2} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityLabel={`${m.text}. ${m.sending ? "Sending" : "Sends when the computer is back"}`}>
+                {m.text}
+              </Text>
+              <Text style={styles.outState} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityElementsHidden importantForAccessibility="no">
+                {m.sending ? "sending" : "waits"}
+              </Text>
+              {m.sending ? null : (
+                <Pressable accessibilityRole="button" accessibilityLabel="Don’t send it" accessibilityHint="Puts it back in the message box" hitSlop={6} onPress={() => takeBack(m.id)} style={({ pressed }) => [styles.outX, pressed && styles.pressed]}>
+                  <Icon name="close" size={glyph(14, 11)} color={colors.textMuted} />
+                </Pressable>
+              )}
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {/* a flick down on the message box puts the keyboard away, whoever holds it (the box, or
+          the terminal typing raw into a full-screen program, whose own drags scroll it) */}
+      <GestureDetector gesture={flickDown}>
+      <View style={[styles.inputRow, waiting && !offlineBox && styles.waiting]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Attach"
@@ -613,24 +719,17 @@ export function Composer({
           {/* the boards' add 20, ⌃ 18 and arrow 18 (glyph: their SF sizes on iOS) */}
           <Icon name="add" size={glyph(20, 13)} color={colors.text} />
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Control keys"
-          accessibilityHint={keys ? "Hides the control keys" : "Shows the control keys under the command line"}
-          accessibilityState={{ expanded: keys, disabled: waiting }}
-          disabled={waiting}
-          onPress={() => setKeys((k) => !k)}
-          style={({ pressed }) => [styles.round, keys && styles.roundOn, pressed && styles.pressed]}
-        >
-          {/* a keyboard, in the accent while the keys are shown (a chevron read as "scroll up") */}
-          <Icon name="keyboard" size={glyph(20, 17)} weight="medium" color={keys ? colors.accent : colors.text} />
-        </Pressable>
-        <View style={styles.field}>
+        <View style={[styles.field, focused && styles.fieldOn]}>
+          <Text style={styles.prompt} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityElementsHidden importantForAccessibility="no">
+            ›
+          </Text>
           <TextInput
             ref={input}
             keyboardAppearance={colors.dark ? "dark" : "light"}
             value={draft}
             onChangeText={onChange}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
             multiline
             selection={place}
             onSelectionChange={(e) => {
@@ -644,9 +743,11 @@ export function Composer({
               const out = sel.start === sel.end ? cursorOutOfToken(sel.start, pending.view(pk).items) : null;
               if (out !== null) moveCursor(out);
             }}
-            editable={!waiting}
+            editable={!waiting || offlineBox}
             placeholder={
-              waiting
+              offlineBox
+                ? fitPlaceholder(`Message ${program} · sends when back`, "Sends when back", fitWidth)
+                : waiting
                 ? fitPlaceholder("Waiting for your computer…", "Waiting…", fitWidth)
                 : stickyName
                   ? fitPlaceholder(`Type a letter for ${stickyName}+letter`, "Type a letter", fitWidth)
@@ -658,11 +759,13 @@ export function Composer({
             autoCapitalize="none"
             autoCorrect={false}
             spellCheck={false}
-            // the phone keyboard's Return is a new line; only Send or Run sends (a hardware Return: onShortcut)
-            submitBehavior="newline"
+            // the phone keyboard's Return is a new line; only Send or Run sends (a hardware Return: onShortcut).
+            // A program with its own keys takes no lines: Return types the words in, then Return.
+            submitBehavior={keystrokes ? "submit" : "newline"}
+            onSubmitEditing={keystrokes ? () => void run(true) : undefined}
             accessibilityLabel={running !== null ? `Message for ${program} in ${label}` : `Command for ${label}`}
             accessibilityHint={
-              running !== null ? "Send sends it to the program" : s.settings.askBeforeRun ? "Run shows the command first" : "Run runs it"
+              running !== null ? (keystrokes ? "Send types it in; Return types it in and presses Return" : "Send sends it to the program") : s.settings.askBeforeRun ? "Run shows the command first" : "Run runs it"
             }
             // an empty box is one line: iOS keeps the old height when a new line from a hardware
             // keyboard is cleared by JS (Shift+Return then Return)
@@ -676,43 +779,51 @@ export function Composer({
             accessibilityState={{ disabled: !canRun }}
             disabled={!canRun}
             onPress={() => void run()}
-            hitSlop={4}
+            hitSlop={5}
             style={({ pressed }) => [styles.send, canRun && styles.sendOn, pressed && styles.pressed]}
           >
-            <Icon name="run" size={glyph(18, 15)} color={colors.onAccent} />
+            <Icon name="run" size={glyph(18, 15)} color={canRun ? colors.onBone : colors.textMuted} />
           </Pressable>
         </View>
       </View>
-      {keys ? (
+      </GestureDetector>
+      {hardware ? (
+        // the keyboard has the keys; the dock says the pane's own shortcuts (the UxHardware board)
+        <Text style={styles.hint} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          {PANE_SHORTCUTS_HINT}
+        </Text>
+      ) : (
         <View style={styles.keys}>
-        <ControlRow
-          ids={rowWithPaste(s.settings.controlKeys, canUpload && running !== null)}
-          sticky={sticky}
-          disabled={!online}
-          onSticky={setSticky}
-          onKey={onRowKey}
-          onOpen={onOpen}
-          onPaste={canType || canUpload || running === null ? () => void onPaste() : undefined}
-          onHideKeyboard={keyboardUp ? () => Keyboard.dismiss() : undefined}
-          onShowKeyboard={keyboardUp || waiting ? undefined : () => input.current?.focus()}
-        />
+          {editing ? (
+            <KeyEditor sets={s.settings.keySets} inUse={keySet} onSets={(keySets) => void fleet.updateSettings({ keySets })} onDone={() => onEditing(false)} />
+          ) : (
+            <ControlRow
+              ids={s.settings.keySets[keySet]}
+              mods={sticky}
+              disabled={!online}
+              onMods={setSticky}
+              onKey={onRowKey}
+              onChar={onRowChar}
+              onOpen={onOpen}
+              onPaste={canType || canUpload || running === null ? () => void onPaste() : undefined}
+              onHideKeyboard={keyboardUp ? () => dismissKeyboard() : undefined}
+              onShowKeyboard={keyboardUp || waiting ? undefined : () => input.current?.focus()}
+              onEdit={() => {
+                dismissKeyboard();
+                onEditing(true);
+              }}
+            />
+          )}
         </View>
-      ) : null}
+      )}
     </KeyCaptureView>
   );
 }
 
-// The New Blocks board's command line: chrome ground, 8 / 12 pt padding, 8 pt between rows.
+// The UxPane board's message box, inside the dock (ui/Dock.tsx, which holds its ground and 6 pt
+// sides): 6 pt between its rows, 8 pt under the keys.
 const useStyles = makeStyles((colors) => ({
-  wrap: {
-    backgroundColor: colors.chrome,
-    borderTopWidth: 1,
-    borderTopColor: colors.hairline,
-    paddingHorizontal: 12,
-    paddingTop: 8,
-    paddingBottom: 8,
-    gap: 8,
-  },
+  wrap: { paddingBottom: 8, gap: 6 },
   pressed: { opacity: 0.7 },
   // the completions' strip reaches 6 pt past the 32 pt pills (a scroll view takes no touch outside it): a 44 pt touch
   chipStrip: { marginVertical: -6, flexGrow: 0 },
@@ -726,43 +837,51 @@ const useStyles = makeStyles((colors) => ({
   // where a completion comes from, small after it
   source: { fontFamily: ui(400), color: colors.textMuted, fontSize: 10 },
   none: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, alignSelf: "center" },
-  inputRow: { flexDirection: "row", gap: 8, alignItems: "flex-end" },
+  // the UxHardware board's line under the box: 12 pt, centred, muted
+  hint: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, textAlign: "center", paddingTop: 2 },
+  inputRow: { flexDirection: "row", gap: 6, alignItems: "flex-end" },
   // the pane has not opened: the board dims the whole row
   waiting: { opacity: 0.5 },
-  // the board's 44 pt round glass buttons (+, ⌃), level with the 46 pt field
+  // messages waiting for the computer, over the box: one line each, the cursor, the words, ✕
+  outbox: { gap: 4, paddingHorizontal: 6 },
+  outRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28 },
+  outText: { flex: 1, minWidth: 0, fontFamily: mono, color: colors.text, fontSize: 12.5, lineHeight: 17 },
+  outState: { fontFamily: ui(400), color: colors.warning, fontSize: 11 },
+  // a 32 pt target (44 with its slop) that does not grow the row
+  outX: { width: 32, height: 32, marginVertical: -9, marginRight: -9, alignItems: "center", justifyContent: "center" },
+  // `.cl .ib`: the 46 pt + beside the 46 pt field, radius 12, the surface with its line
   round: {
-    width: TOUCH,
-    height: TOUCH,
-    marginBottom: 1,
-    borderRadius: TOUCH / 2,
+    width: TOUCH + 2,
+    height: TOUCH + 2,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.glass,
+    borderColor: colors.hairline,
+    backgroundColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",
   },
-  // ⌃ while the keys show: the accent tint and rim
-  roundOn: { borderColor: colors.accent, backgroundColor: colors.tints.accentBadge },
-  // the round field: 44 pt inside its rim, 14 pt before the text, 5 after the 34 pt run button
+  // `.cmd`: 46 pt, radius 12, the surface with its line (blue while focused), the blue › 12 pt in, 5 after the 34 pt run button
   field: {
     flex: 1,
     minWidth: 0,
     minHeight: TOUCH + 2,
     flexDirection: "row",
     alignItems: "flex-end",
-    gap: 6,
-    paddingLeft: 14,
+    gap: 8,
+    paddingLeft: 12,
     paddingRight: 5,
-    borderRadius: (TOUCH + 2) / 2,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.bg,
+    borderColor: colors.hairline,
+    backgroundColor: colors.surface,
   },
-  // JetBrains Mono 15/20; grows with the message, up to five lines, then scrolls
-  input: { flex: 1, minWidth: 0, minHeight: TOUCH, maxHeight: 124, paddingTop: 12, paddingBottom: 12, paddingHorizontal: 0, color: colors.textBright, fontFamily: mono, fontSize: 15, lineHeight: 20, textAlignVertical: "top" },
-  // the board dims the run button to 40 % while the field is empty
-  send: { width: 34, height: 34, marginBottom: 5, borderRadius: 17, backgroundColor: `${colors.accent}66`, alignItems: "center", justifyContent: "center" },
-  sendOn: { backgroundColor: colors.accent },
-  // the key block 10 pt under the field (the row's 8 and 2)
+  fieldOn: { borderColor: colors.accent },
+  prompt: { fontFamily: monoBold, color: colors.accent, fontSize: 13.5, lineHeight: 20, paddingBottom: 12 },
+  // JetBrains Mono 13.5/20 (`.cmd`); grows with the message, up to five lines, then scrolls
+  input: { flex: 1, minWidth: 0, minHeight: TOUCH, maxHeight: 124, paddingTop: 12, paddingBottom: 12, paddingHorizontal: 0, color: colors.textBright, fontFamily: mono, fontSize: 13.5, lineHeight: 20, textAlignVertical: "top" },
+  // `.run`: 34 pt, radius 9, on the raised ground; `.run.go`: the bone tone once there is something to run
+  send: { width: 34, height: 34, marginBottom: 5, borderRadius: 9, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
+  sendOn: { backgroundColor: colors.bone },
+  // the key row 8 pt under the field (the wrap's 6 and 2)
   keys: { marginTop: 2, zIndex: 2 },
 }));

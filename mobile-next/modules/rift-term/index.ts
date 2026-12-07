@@ -1,6 +1,6 @@
 // The native terminal view (crates/rift-mobile drawing with wgpu): iOS in
 // ios/RiftTermView.swift, Android in android/…/RiftTermView.kt.
-import { requireNativeView } from "expo";
+import { requireNativeView, requireOptionalNativeModule } from "expo";
 import type { Ref } from "react";
 import type { ViewProps } from "react-native";
 
@@ -38,7 +38,31 @@ export type RiftTermViewRef = {
   copyScreen(): Promise<void>;
   /** Grow the selection to whole words or whole rows, and copy it (onCopy). */
   widen(kind: "word" | "line"): Promise<void>;
+  /** The terminal as a stored snapshot of at most `maxBytes` (src/lastScreen.ts); null while it
+   *  holds nothing from the computer (empty, or itself a stored screen). iOS only. */
+  snapshot?(maxBytes: number): Promise<string | null>;
+  /** Paints a stored snapshot until the live repaint replaces it, only into a terminal nothing
+   *  fed yet; the core checks it as untrusted. iOS only. */
+  restore?(text: string): Promise<boolean>;
 };
+
+/** A stored last screen's file, as listed: its name, size and when it was written (epoch ms). */
+export type ScreenFile = { name: string; bytes: number; at: number };
+
+/** The files the last screens live in (Application Support/RiftScreens); null where the native
+ *  side has none (Android, web, tests). */
+export type ScreenFiles = {
+  screenList(): Promise<ScreenFile[]>;
+  screenRead(name: string): Promise<string | null>;
+  screenWrite(name: string, text: string): Promise<boolean>;
+  screenDelete(name: string): Promise<void>;
+};
+
+const termModule = requireOptionalNativeModule<Partial<ScreenFiles>>("RiftTerm");
+export const screenFiles: ScreenFiles | null =
+  termModule && typeof termModule.screenList === "function" && typeof termModule.screenRead === "function" && typeof termModule.screenWrite === "function" && typeof termModule.screenDelete === "function"
+    ? (termModule as ScreenFiles)
+    : null;
 
 export type RiftTermViewProps = ViewProps & {
   ref?: Ref<RiftTermViewRef>;

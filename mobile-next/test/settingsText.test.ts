@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_THEMES } from "../src/themes.data";
-import { DARK_DEFAULT, contrast, over, paletteFrom } from "../src/ui/palette";
+import { DARK_DEFAULT, contrast, paletteFrom } from "../src/ui/palette";
 
 const colors = paletteFrom(DARK_DEFAULT);
 import { hostMeta, placeWord, notifyExample, ntfySummary, shortAfter, unpairFooter, updateLine } from "../src/ui/settingsText";
@@ -68,21 +68,22 @@ describe("Settings board colours", () => {
   const rows = readFileSync(fileURLToPath(new URL("../src/ui/Rows.tsx", import.meta.url)), "utf8");
 
   it("the chosen segment's ground keeps textBright above 4.5:1, in every builtin theme", () => {
-    expect(colors.segmentOn).toBe("#373737");
-    expect(rows).toContain("segmentOn: { backgroundColor: colors.segmentOn }");
+    // `.seg button.on`: the raised ground with a line
+    expect(colors.segmentOn).toBe("#1b1e24");
+    expect(rows).toContain("segmentOn: { backgroundColor: colors.segmentOn, borderColor: colors.hairline }");
     for (const t of BUILTIN_THEMES) {
       const c = paletteFrom(t);
       expect(contrast(c.textBright, c.segmentOn), t.name).toBeGreaterThanOrEqual(4.5);
     }
   });
 
-  it("the off track keeps the switch visible on a card and on a menu, the on track is the accent (Warp)", () => {
-    // the boards' #3a3a3c on a card, made from the theme
-    expect(over(colors.switchOff, colors.surface)).toBe("#3a3a3a");
-    expect(rows).toContain("backgroundColor: on ? colors.accent : colors.switchOff");
+  it("the off track keeps the switch visible on a card and on a menu (its line), the on track is the blue", () => {
+    // `.tog.off`: the raised ground and the line
+    expect(colors.switchOff).toBe("#1b1e24");
+    expect(rows).toContain("on ? { backgroundColor: colors.accent, borderColor: colors.accent } : { backgroundColor: colors.switchOff, borderColor: colors.hairline }");
     for (const t of BUILTIN_THEMES) {
       const c = paletteFrom(t);
-      for (const ground of [c.surface, c.menu]) expect(contrast(over(c.switchOff, ground), ground), t.name).toBeGreaterThan(1.2);
+      for (const ground of [c.surface, c.menu]) expect(contrast(c.hairline, ground), t.name).toBeGreaterThan(1.2);
     }
   });
 });

@@ -1,6 +1,6 @@
 // The app's palette at runtime (palette.ts makes it from a theme; the root layout provides the
-// one Settings › Appearance resolves to) and the mockups' faces: Inter for the UI, JetBrains
-// Mono for commands and output. The fonts are embedded at build time (app.json, expo-font
+// one Settings › Appearance resolves to) and the identity's faces: Geist for prose, JetBrains
+// Mono for titles, labels, commands and output. The fonts are embedded at build time (app.json, expo-font
 // `fonts`; mobile/assets/fonts). Android takes no weight from fontWeight on a custom family, so
 // every weight is a family of its own, and no style sets fontWeight (test/fonts.test.ts).
 //
@@ -63,11 +63,12 @@ export function makeStyles<T extends NamedStyles>(factory: (colors: Palette) => 
 
 /** Each face's family name: its PostScript name, which is also its file name (iOS and Android). */
 export const FONT_FACES = {
-  regular: "Inter-Regular",
-  medium: "Inter-Medium",
-  semibold: "Inter-SemiBold",
+  regular: "Geist-Regular",
+  medium: "Geist-Medium",
+  semibold: "Geist-SemiBold",
   mono: "JetBrainsMono-Regular",
   monoMedium: "JetBrainsMono-Medium",
+  monoSemibold: "JetBrainsMono-SemiBold",
   monoBold: "JetBrainsMono-Bold",
 } as const;
 
@@ -87,14 +88,16 @@ export function fromPalette<T>(make: (colors: Palette) => T): (colors: Palette) 
   };
 }
 
-/** Inter at the mockups' weights: 400 (text), 500 (labels), 600 (titles, primary buttons). */
+/** Geist at the boards' weights: 400 (text), 500 (buttons, a chosen segment), 600 (a tab's name, primary buttons). */
 export function ui(weight: 400 | 500 | 600 = 400): string {
   const name = weight === 600 ? FONT_FACES.semibold : weight === 500 ? FONT_FACES.medium : FONT_FACES.regular;
-  return face(name, "Inter, system-ui, sans-serif");
+  return face(name, "Geist, system-ui, sans-serif");
 }
 
 export const mono = face(FONT_FACES.mono, "'JetBrains Mono', Menlo, monospace");
 export const monoMedium = face(FONT_FACES.monoMedium, "'JetBrains Mono', Menlo, monospace");
+/** Titles, keys and labels set in mono (the boards' `.ttl`, `.k`: 600). */
+export const monoSemibold = face(FONT_FACES.monoSemibold, "'JetBrains Mono', Menlo, monospace");
 /** Bold terminal text (a run's bold flag). */
 export const monoBold = face(FONT_FACES.monoBold, "'JetBrains Mono', Menlo, monospace");
 
@@ -121,10 +124,11 @@ export function useStacked(): boolean {
 /** Minimum touch target (Apple HIG 44 pt). */
 export const TOUCH = 44;
 /**
- * One radius per role (the Standard board): keys and small chips 6, buttons and fields 10, cards
- * 14, sheets 20; filter chips are 32 pt pills (16); icon buttons are round.
+ * One radius per role (the identity's kit boards): keys 9 (`.k`), small chips 8 (`.chip`),
+ * buttons and fields 11 (`.btn`, `.fbox`; a small button 9), lists and cards 12 (`.list`), sheets
+ * 18 (`.sheet`); filter chips are 32 pt pills (16); icon buttons 10 (`.ib`).
  */
-export const radius = { control: 6, small: 6, button: 10, field: 10, chip: 16, card: 14, sheet: 20 } as const;
+export const radius = { control: 9, small: 8, button: 11, field: 11, chip: 16, card: 12, sheet: 18 } as const;
 
 /** `#rrggbb` with an alpha byte (`tint(colors.accent, 0x22)`): the mockups' tinted grounds. */
 export const tint = withAlpha;

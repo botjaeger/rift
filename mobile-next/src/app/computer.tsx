@@ -11,6 +11,7 @@ import { CardBox, Group, NavRow, SettingsPage, SwitchRow, ValueRow } from "@/ui/
 import { placeWord, unpairFooter } from "@/ui/settingsText";
 import { ui, makeStyles } from "@/ui/theme";
 import { useHostNotifications } from "@/ui/useHostNotifications";
+import { lastScreens } from "@/ui/useLastScreen";
 import { useNow } from "@/ui/useNow";
 
 /**
@@ -53,6 +54,8 @@ export default function ComputerScreen() {
     setError(null);
     try {
       await fleet.unpair(host.record.key);
+      // its panes' last screens stay on the phone no longer
+      void lastScreens.forget(host.record.key);
       if (router.canGoBack()) router.back();
       else router.replace("/");
     } catch {
@@ -69,7 +72,7 @@ export default function ComputerScreen() {
     >
       <Group title="This computer">
         <CardBox>
-          {/* opens the Connection sheet, as the computer menu does: its paths and its speed */}
+          {/* opens the Connection sheet, as a computer's All tabs header does: its paths and its speed */}
           <NavRow
             first
             label="Connection"

@@ -1,20 +1,22 @@
-// The key block under the command line and under the terminal screen: which keys it holds and
-// in what order (Settings › Keys), the arrow pad beside it, and a held arrow's repeat. Pure; the
-// ids are stored in settings.
+// The key row under the message box and under a full-screen program's screen (the UxKeys board):
+// its three key sets (Shell, Agent, Full screen), picked from what the pane runs, which keys each
+// holds and in what order (Settings › Keys and the row's own edit mode), the latched modifiers and
+// the arrow nub's drive. Pure; the sets are stored in settings.
 
 import type { OpenKind } from "./protocol/types";
 import type { IconName } from "./ui/Icon";
 
 /**
- * A key of the row: a protocol key name sent with `keys`, a sticky modifier for the next key, an
- * action on the computer (`open`: a new tab or pane, feature `open`), or the clipboard (`paste`).
+ * A key of the row: a protocol key name sent with `keys`, a character typed as text (`char`), a
+ * sticky modifier for the next key, an action on the computer (`open`: a new tab or pane, feature
+ * `open`), or the clipboard (`paste`).
  */
 export interface ControlKey {
-  /** Stored id: the protocol key name, `ctrl` / `alt` / `shift` for the sticky modifiers, `new_tab` / `new_pane`, `paste`. */
+  /** Stored id: the protocol key name, the character itself for a typed one, `ctrl` / `alt` / `shift` for the sticky modifiers, `new_tab` / `new_pane`, `paste`. */
   id: string;
-  /** What the round key shows when it has no icon ("Esc", "⌃", "⌃D", "F5"). */
+  /** What the key shows when it has no icon ("Esc", "⌃C", "|", "F5"). */
   label: string;
-  /** The key's icon (the Keys board's arrows, interrupt, paste); drawn instead of the label. */
+  /** The key's icon (Return, the modifiers, paste); drawn instead of the label. */
   icon?: IconName;
   /** A modifier's icon drawn before the label ("⇧" before "Tab"): no font glyph for a symbol. */
   lead?: IconName;
@@ -28,8 +30,8 @@ export interface ControlKey {
   tip: string;
   /** Applies to the next letter typed or key pressed instead of being sent. */
   sticky?: boolean;
-  /** Interrupts the program: marked in the row. */
-  danger?: boolean;
+  /** Typed as this text (feature `text`), into the message box when one is there. */
+  char?: string;
   /** Opens a new tab or pane on the computer instead of sending a key. */
   open?: OpenKind;
   /** Types the phone's clipboard into the pane (feature `text`). */
@@ -43,25 +45,28 @@ const fkeys: ControlKey[] = Array.from({ length: 12 }, (_, i) => ({
   spoken: `F${i + 1}`,
 }));
 
+/** A key that types its character (the sets' | ~ - / @ : q, the tray's & *). */
+const char = (ch: string, spoken: string, tip: string): ControlKey => ({ id: ch, char: ch, label: ch, spoken, tip: `Types ${ch}: ${tip}` });
+
 /** Every key the row can hold, in the order Settings lists them. */
 export const CONTROL_KEYS: readonly ControlKey[] = [
-  { id: "ctrl+c", tip: "Sends Ctrl+C: stops the running command", label: "⌃C", icon: "interrupt", spoken: "Control C, interrupt", name: "Interrupt", danger: true },
+  { id: "ctrl+c", tip: "Sends Ctrl+C: stops the running command", label: "⌃C", spoken: "Control C, interrupt", name: "Interrupt" },
   { id: "esc", tip: "Sends Escape: leaves a mode, cancels a prompt, closes a menu", label: "Esc", spoken: "Escape" },
   { id: "tab", tip: "Sends Tab: completes what you typed, or moves to the next field", label: "Tab", spoken: "Tab" },
   { id: "shift+tab", tip: "Sends Shift+Tab: moves back, or to the previous option", label: "⇧Tab", lead: "shift", spoken: "Shift Tab", short: "Back tab" },
   { id: "enter", tip: "Sends Return: confirms a menu or a picker in the program. With text in the message box, a new line there", label: "↵", icon: "enter", spoken: "Return", name: "Return", short: "Return" },
   { id: "ctrl+j", tip: "Starts a new line in the message, without sending it", label: "New line", icon: "newLine", spoken: "New line", name: "New line", short: "New line" },
-  { id: "ctrl", tip: "Holds Control for the next key you type or press: Ctrl, then R is Ctrl+R", label: "⌃", icon: "control", spoken: "Control, held for the next key", short: "Control", sticky: true },
-  { id: "alt", tip: "Holds Alt for the next key you type or press: Alt, then B moves back a word", label: "⌥", icon: "option", spoken: "Alt, held for the next key", short: "Alt", sticky: true },
-  { id: "shift", tip: "Holds Shift for the next key you type or press", label: "⇧", icon: "shift", spoken: "Shift, held for the next key", short: "Shift", sticky: true },
-  { id: "up", tip: "Sends the up arrow: the previous command, or up in a menu", label: "↑", icon: "up", spoken: "Up arrow", short: "Up" },
-  { id: "down", tip: "Sends the down arrow: the next command, or down in a menu", label: "↓", icon: "down", spoken: "Down arrow", short: "Down" },
-  { id: "left", tip: "Sends the left arrow: moves the cursor one character left", label: "←", icon: "left", spoken: "Left arrow", short: "Left" },
-  { id: "right", tip: "Sends the right arrow: moves the cursor one character right", label: "→", icon: "right", spoken: "Right arrow", short: "Right" },
-  { id: "home", tip: "Sends Home: jumps to the start of the line", label: "Home", icon: "home", spoken: "Home" },
-  { id: "end", tip: "Sends End: jumps to the end of the line", label: "End", icon: "end", spoken: "End" },
-  { id: "pageup", tip: "Sends Page Up: scrolls a screen up in a pager or editor", label: "PgUp", icon: "pageUp", spoken: "Page up" },
-  { id: "pagedown", tip: "Sends Page Down: scrolls a screen down in a pager or editor", label: "PgDn", icon: "pageDown", spoken: "Page down" },
+  { id: "ctrl", tip: "Holds Control for the next key you type or press: Ctrl, then R is Ctrl+R. Twice: it stays on", label: "⌃", icon: "control", spoken: "Control, held for the next key", short: "Control", sticky: true },
+  { id: "alt", tip: "Holds Alt for the next key you type or press: Alt, then B moves back a word. Twice: it stays on", label: "⌥", icon: "option", spoken: "Alt, held for the next key", short: "Alt", sticky: true },
+  { id: "shift", tip: "Holds Shift for the next key you type or press. Twice: it stays on", label: "⇧", icon: "shift", spoken: "Shift, held for the next key", short: "Shift", sticky: true },
+  { id: "up", tip: "Sends the up arrow: the previous command, or up in a menu", label: "↑", spoken: "Up arrow", short: "Up" },
+  { id: "down", tip: "Sends the down arrow: the next command, or down in a menu", label: "↓", spoken: "Down arrow", short: "Down" },
+  { id: "left", tip: "Sends the left arrow: moves the cursor one character left", label: "←", spoken: "Left arrow", short: "Left" },
+  { id: "right", tip: "Sends the right arrow: moves the cursor one character right", label: "→", spoken: "Right arrow", short: "Right" },
+  { id: "home", tip: "Sends Home: jumps to the start of the line", label: "Home", spoken: "Home" },
+  { id: "end", tip: "Sends End: jumps to the end of the line", label: "End", spoken: "End" },
+  { id: "pageup", tip: "Sends Page Up: scrolls a screen up in a pager or editor", label: "PgUp", spoken: "Page up" },
+  { id: "pagedown", tip: "Sends Page Down: scrolls a screen down in a pager or editor", label: "PgDn", spoken: "Page down" },
   { id: "backspace", tip: "Sends Backspace: deletes the character before the cursor", label: "⌫", icon: "backspace", spoken: "Backspace" },
   { id: "delete", tip: "Sends Delete: deletes the character under the cursor", label: "Del", icon: "deleteKey", spoken: "Delete" },
   { id: "insert", tip: "Sends Insert: switches insert and overwrite in editors", label: "Ins", spoken: "Insert" },
@@ -73,6 +78,15 @@ export const CONTROL_KEYS: readonly ControlKey[] = [
   { id: "ctrl+e", tip: "Sends Ctrl+E: jumps to the end of the line", label: "⌃E", spoken: "Control E", short: "Line end" },
   { id: "ctrl+u", tip: "Sends Ctrl+U: deletes from the cursor to the start of the line", label: "⌃U", spoken: "Control U", short: "Clear line" },
   { id: "ctrl+w", tip: "Sends Ctrl+W: deletes the word before the cursor", label: "⌃W", spoken: "Control W", short: "Delete word" },
+  char("|", "Pipe", "sends one command's output to the next"),
+  char("~", "Tilde", "your home folder"),
+  char("-", "Dash", "starts an option"),
+  char("/", "Slash", "a path, or a coding agent's command"),
+  char("@", "At", "a file for a coding agent"),
+  char(":", "Colon", "an editor's command line"),
+  char("q", "Q", "quits a pager or a menu"),
+  char("&", "Ampersand", "runs a command in the background"),
+  char("*", "Star", "matches any name"),
   { id: "paste", tip: "Puts the phone's clipboard in the message box: text, or an image or file (a screenshot) the program attaches on Send", label: "Paste", icon: "paste", spoken: "Paste the clipboard", name: "Paste", paste: true },
   { id: "new_tab", tip: "Opens a new tab on your computer", label: "+Tab", icon: "newTab", spoken: "New tab", name: "New tab on the computer", short: "New tab", open: "tab" },
   { id: "new_pane", tip: "Splits this pane: a new pane beside it on your computer", label: "+Pane", icon: "newPane", spoken: "New pane", name: "New pane beside this one", short: "New pane", open: "pane" },
@@ -88,80 +102,94 @@ export function controlKey(id: string): ControlKey | undefined {
   return BY_ID.get(id);
 }
 
-/** The arrow pad's keys, in its order (↑ above ← ↓ →): beside the key block, never in it. */
+/** The arrows: the nub sends them, never a key of a set. */
 export const ARROW_KEYS: readonly string[] = ["up", "left", "down", "right"];
 const isArrow = (id: string) => ARROW_KEYS.includes(id);
 
-/**
- * The default key block (the Keys redesign board): Esc Tab ⌃ Return Paste, then the keyboard key,
- * which is always the block's last. ⌃C is ⌃ then C; New line is in Settings › Keys, not here: the phone keyboard's Return is a new line.
- */
-export const DEFAULT_CONTROL_KEYS: readonly string[] = ["esc", "tab", "ctrl", "enter", "paste"];
-/** The default before the arrows joined: a row stored as exactly this moves to the new default. */
-export const OLD_DEFAULT_CONTROL_KEYS: readonly string[] = ["ctrl+c", "esc", "tab", "ctrl", "up", "down"];
-/** The default before Return and New line joined: a row stored as exactly this moves too. */
-const ARROWS_DEFAULT_CONTROL_KEYS: readonly string[] = ["esc", "tab", "ctrl+c", "ctrl", "left", "up", "down", "right"];
-/** The default with New line after Return: a row stored as exactly this moves too. */
-const NEWLINE_DEFAULT_CONTROL_KEYS: readonly string[] = ["esc", "tab", "ctrl+c", "ctrl", "up", "down", "enter", "ctrl+j"];
-/** The one-line row's default, before the key block and arrow pad: a row stored as exactly this moves too. */
-export const ROW_DEFAULT_CONTROL_KEYS: readonly string[] = ["esc", "tab", "ctrl+c", "ctrl", "up", "down", "enter"];
-/** Places in the key block, the keyboard key's included. */
-export const BLOCK_SLOTS = 8;
-/** Keys Settings › Keys can put in the block: every place but the keyboard key's. */
-export const MAX_ROW_KEYS = BLOCK_SLOTS - 1;
+// --- the three sets ------------------------------------------------------------------------------
 
-/** Settings › Keys' subtitle: the keys its list holds and the room left ("5 keys · room for 2 more"). */
+/** The row's sets: a shell at its prompt, a coding agent, a full-screen program (vim, htop, less). */
+export type KeySetName = "shell" | "agent" | "screen";
+export const KEY_SET_NAMES: readonly KeySetName[] = ["shell", "agent", "screen"];
+/** What the set chips and Settings › Keys call each set. */
+export const KEY_SET_TITLES: Record<KeySetName, string> = { shell: "Shell", agent: "Agent", screen: "Full screen" };
+export type KeySets = Record<KeySetName, string[]>;
+
+/**
+ * The default sets (the UxKeys board): Shell Tab ⌃C ⌃R | ~ -; a coding agent Esc ⇧Tab ⏎ / @ ⌃C;
+ * a full-screen program Esc : ⌃ Tab q ⌃C. The nub comes first and the keyboard key last in every one.
+ */
+export const DEFAULT_KEY_SETS: Readonly<Record<KeySetName, readonly string[]>> = {
+  shell: ["tab", "ctrl+c", "ctrl+r", "|", "~", "-"],
+  agent: ["esc", "shift+tab", "enter", "/", "@", "ctrl+c"],
+  screen: ["esc", ":", "ctrl", "tab", "q", "ctrl+c"],
+};
+export const defaultKeySets = (): KeySets => ({ shell: [...DEFAULT_KEY_SETS.shell], agent: [...DEFAULT_KEY_SETS.agent], screen: [...DEFAULT_KEY_SETS.screen] });
+
+/**
+ * Which set the row shows, from what the pane already knows: a coding agent (on either screen) has
+ * the Agent set, any other program on the alternate screen the Full screen set, everything else
+ * (a shell's prompt, a command in the blocks) the Shell set. Follows the program as it changes.
+ */
+export function keySetFor(p: { agent: boolean; alt: boolean }): KeySetName {
+  return p.agent ? "agent" : p.alt ? "screen" : "shell";
+}
+
+/** Keys a set holds at most: the nub and the keyboard key take the row's other two places. */
+export const MAX_ROW_KEYS = 7;
+
+/** Settings › Keys' subtitle: the keys the set holds and the room left ("5 keys · room for 2 more"). */
 export function keysSubtitle(count: number): string {
   const room = Math.max(0, MAX_ROW_KEYS - count);
-  return `${count} ${count === 1 ? "key" : "keys"} · ${room === 0 ? "the block is full" : `room for ${room} more`}`;
+  return `${count} ${count === 1 ? "key" : "keys"} · ${room === 0 ? "the row is full" : `room for ${room} more`}`;
 }
 
-/**
- * The block as shown: `ids`, with Paste at the end where an image can be pasted (`images`: the
- * computer takes uploads and this device operates) and the block lacks it. A screenshot for Claude
- * Code or vim starts with Paste, so it is never left to Settings › Keys to add (the stored list
- * stays as the user set it).
- */
-export function rowWithPaste(ids: readonly string[], images: boolean): readonly string[] {
-  return images && !ids.includes("paste") ? [...ids, "paste"] : ids;
-}
-
-/**
- * The key block's columns for `count` keys (the keyboard key included): 3 x 2 as the board draws
- * six, wider when Settings › Keys holds more, so the block keeps its two rows and its 88 pt.
- */
-export const blockColumns = (count: number): number => Math.max(3, Math.ceil(count / 2));
-
-/** Whether the block has room for another key. */
+/** Whether the set has room for another key. */
 export const canAddKey = (ids: readonly string[]) => ids.length < MAX_ROW_KEYS;
 
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, i) => id === b[i]);
 
-/**
- * A stored list: known ids, each once, in order; anything else (not an array) is the default, and
- * so is any earlier default. The arrows leave the list: the arrow pad always has them, so a key
- * nobody chose to drop is never lost. A customised list is kept otherwise, even longer than the maximum.
- */
-export function validControlKeys(v: unknown): string[] {
-  if (!Array.isArray(v)) return [...DEFAULT_CONTROL_KEYS];
+/** A stored list: known ids, each once, in order, the arrows left out (the nub has them); null for anything not a list. */
+function knownIds(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null;
   const seen = new Set<string>();
   const out: string[] = [];
   for (const id of v) {
-    if (typeof id !== "string" || !BY_ID.has(id) || seen.has(id)) continue;
+    if (typeof id !== "string" || !BY_ID.has(id) || seen.has(id) || isArrow(id)) continue;
     seen.add(id);
     out.push(id);
   }
-  const earlier = [OLD_DEFAULT_CONTROL_KEYS, ARROWS_DEFAULT_CONTROL_KEYS, NEWLINE_DEFAULT_CONTROL_KEYS, ROW_DEFAULT_CONTROL_KEYS];
-  return earlier.some((d) => sameIds(out, d)) ? [...DEFAULT_CONTROL_KEYS] : out.filter((id) => !isArrow(id));
+  return out;
 }
 
-/** `ids` with the key at `index` moved one place up (-1) or down (+1); unchanged at an end. */
-export function moveKey(ids: readonly string[], index: number, by: -1 | 1): string[] {
-  const to = index + by;
-  if (index < 0 || index >= ids.length || to < 0 || to >= ids.length) return [...ids];
-  const next = [...ids];
-  [next[index], next[to]] = [next[to]!, next[index]!];
-  return next;
+/**
+ * The one list before the sets (`controlKeys`), each default it ever had: a list stored as exactly
+ * one of them was never customised. Arrows already left out, as `knownIds` reads them.
+ */
+const EARLIER_DEFAULTS: readonly (readonly string[])[] = [
+  ["ctrl+c", "esc", "tab", "ctrl"],
+  ["esc", "tab", "ctrl+c", "ctrl"],
+  ["esc", "tab", "ctrl+c", "ctrl", "enter", "ctrl+j"],
+  ["esc", "tab", "ctrl+c", "ctrl", "enter"],
+  ["esc", "tab", "ctrl", "enter", "paste"],
+];
+
+/**
+ * The stored sets as they can be used: each set's own list (known ids, once, no arrows), its
+ * default where it is missing. Before the sets there was one list (`legacy`, Settings' old
+ * `controlKeys`): a customised one becomes the Shell set, one never changed (any earlier default)
+ * leaves every set at its default.
+ */
+export function validKeySets(v: unknown, legacy?: unknown): KeySets {
+  const sets = defaultKeySets();
+  if (typeof v === "object" && v !== null && !Array.isArray(v)) {
+    const o = v as Record<string, unknown>;
+    for (const name of KEY_SET_NAMES) sets[name] = knownIds(o[name]) ?? sets[name];
+    return sets;
+  }
+  const old = knownIds(legacy);
+  if (old !== null && !EARLIER_DEFAULTS.some((d) => sameIds(old, d))) sets.shell = old;
+  return sets;
 }
 
 /** `ids` with the key at `from` moved to `to` (drag to reorder); clamped to the row. */
@@ -181,17 +209,15 @@ const searchText = (k: ControlKey) => [k.label, k.name, k.short, k.spoken, k.id]
 export const FKEYS_CHIP = "F1–F12";
 
 /**
- * Add a key's order (the Keys, adding board): the default block's keys first (offered once
- * removed), then the board's chips (⇧Tab, ⌥, ⇧, Home, End, Page up, Page down, ⌃D ⌃Z ⌃R ⌃L ⌃U,
- * the function keys), then the keys the app had before that board (Interrupt, New line, ⌫, Del,
- * Ins, ⌃A ⌃E ⌃W, New tab, New pane).
+ * The tray's and Add a key's order (the UxKeyEdit board's tray: Esc ⌃D ⌃Z ⌃L ⌥ ⇧ Home End PgUp
+ * PgDn F1 & * Paste), then the sets' other keys, then the rest the app had before.
  */
 const ADD_ORDER: readonly string[] = [
-  ...DEFAULT_CONTROL_KEYS,
-  "shift+tab", "alt", "shift", "home", "end", "pageup", "pagedown",
-  "ctrl+d", "ctrl+z", "ctrl+r", "ctrl+l", "ctrl+u",
+  "esc", "ctrl+d", "ctrl+z", "ctrl+l", "alt", "shift", "home", "end", "pageup", "pagedown",
   ...fkeys.map((k) => k.id),
-  "ctrl+c", "ctrl+j", "backspace", "delete", "insert", "ctrl+a", "ctrl+e", "ctrl+w", "new_tab", "new_pane",
+  "&", "*", "paste",
+  "tab", "shift+tab", "enter", "ctrl", "ctrl+c", "ctrl+r", "|", "~", "-", "/", "@", ":", "q",
+  "ctrl+j", "ctrl+u", "backspace", "delete", "insert", "ctrl+a", "ctrl+e", "ctrl+w", "new_tab", "new_pane",
 ];
 const rank = (id: string) => {
   const i = ADD_ORDER.indexOf(id);
@@ -200,7 +226,7 @@ const rank = (id: string) => {
 const isFKey = (id: string) => /^f\d+$/.test(id);
 
 /**
- * Settings › Keys' Add a key: every key not in the block and not on the arrow pad, matching
+ * The tray and Settings › Keys' Add a key: every key not in the set and not on the nub, matching
  * `query` (any word of its label or names; empty: all of them), in the board's order. With no
  * query the function keys left to add are one chip (`FKEYS_CHIP`, its `ids` all of them) unless
  * `everyFKey`; a search finds each one.
@@ -219,20 +245,45 @@ export function addChoices(ids: readonly string[], query = "", everyFKey = false
   return out;
 }
 
-/** `ids` with `id` added at the end (on; unchanged when the row is full) or removed (off). */
+/** `ids` with `id` added at the end (on; unchanged when it is there already or the row is full) or removed (off). */
 export function toggleKey(ids: readonly string[], id: string, on: boolean): string[] {
   if (on && (ids.includes(id) || !canAddKey(ids))) return [...ids];
   const without = ids.filter((k) => k !== id);
   return on && BY_ID.has(id) && !isArrow(id) ? [...without, id] : without;
 }
 
+// --- editing in place (the UxKeyEdit board) ------------------------------------------------------
+
+/** The row's edit mode: which set the chips chose, and the sets as they are now. */
+export interface KeyEdit {
+  set: KeySetName;
+  sets: KeySets;
+}
+
+export type KeyEditAction =
+  | { type: "pick"; set: KeySetName }
+  | { type: "remove"; id: string }
+  | { type: "add"; id: string }
+  | { type: "move"; from: number; to: number };
+
+/**
+ * One change in edit mode, to the chosen set only: a chip picks the set, ✕ removes a key (every
+ * one can go), a tray key goes to the end (refused when the set has it or is full), a drag moves one.
+ */
+export function editKeys(e: KeyEdit, a: KeyEditAction): KeyEdit {
+  if (a.type === "pick") return { ...e, set: a.set };
+  const ids = e.sets[e.set];
+  const next = a.type === "remove" ? toggleKey(ids, a.id, false) : a.type === "add" ? toggleKey(ids, a.id, true) : moveKeyTo(ids, a.from, a.to);
+  return sameIds(next, ids) ? e : { ...e, sets: { ...e.sets, [e.set]: next } };
+}
+
 /** What a key is called in its long-press tip: "⌃C · Interrupt". */
 export const keyTipTitle = (k: ControlKey) => `${k.label} · ${k.name ?? k.short ?? k.spoken}`;
 
 /**
- * One touch on a key: a press that lasted long enough to show the tip is not a tap. The row calls
- * `begin` when the finger goes down, `longPress` when the tip shows and `release` when it lifts; `release` says whether the
- * key is sent (a short press) or not (the tip was shown).
+ * One touch on a key: a press that lasted long enough to show the tip (or start the edit mode) is
+ * not a tap. The row calls `begin` when the finger goes down, `longPress` when the hold is taken and
+ * `release` when it lifts; `release` says whether the key is sent (a short press) or not.
  */
 export class PressGate {
   private long = false;
@@ -250,58 +301,114 @@ export class PressGate {
   }
 }
 
-/** A held arrow repeats after this long (milliseconds), as a hardware keyboard's does. */
-export const REPEAT_DELAY_MS = 400;
-/** Then once every this long. */
-export const REPEAT_EVERY_MS = 80;
+// --- latched modifiers ---------------------------------------------------------------------------
+
+/** A modifier key's state: off, latched for the next key (`once`), or locked on (a double tap). */
+export type Latch = "off" | "once" | "locked";
+export interface Mods {
+  ctrl: Latch;
+  alt: Latch;
+  shift: Latch;
+}
+export type Mod = keyof Mods;
+export const NO_MODS: Mods = { ctrl: "off", alt: "off", shift: "off" };
+
+/** A sticky key's modifier ("ctrl", "alt", "shift"). */
+export const modOf = (id: string): Mod => (id === "alt" ? "alt" : id === "shift" ? "shift" : "ctrl");
 
 /**
- * A held arrow on the pad: the key goes once when the finger goes down (`start`), again after
- * `REPEAT_DELAY_MS`, then every `REPEAT_EVERY_MS` until `stop` (the finger lifts, the touch is
- * cancelled, the key is disabled, the view goes away or the app leaves the foreground). `tap` is
- * the press that follows: it sends nothing after a touch (the touch sent already) and once for a
- * screen reader's activation, which has no touch.
+ * A tap on a modifier key (`double`: soon after its previous one, paneView.ts `isDoubleTap`): off
+ * latches it for the next key; latched, a double tap locks it, a later tap lets it go; locked, a tap lets it go.
  */
-export class KeyRepeat {
-  private delay: ReturnType<typeof setTimeout> | null = null;
-  private every: ReturnType<typeof setInterval> | null = null;
-  private touched = false;
-  // a touch that ends without a press (the finger slid off) forgets itself once the release
-  // handler has run, so the next screen reader activation still goes
-  private forget: ReturnType<typeof setTimeout> | null = null;
-  start(fire: () => void): void {
-    this.stop();
-    this.cancelForget();
-    this.touched = true;
-    fire();
-    this.delay = setTimeout(() => {
-      this.delay = null;
-      this.every = setInterval(fire, REPEAT_EVERY_MS);
-    }, REPEAT_DELAY_MS);
+export function latchTap(cur: Latch, double: boolean): Latch {
+  if (cur === "off") return "once";
+  if (cur === "once") return double ? "locked" : "off";
+  return "off";
+}
+
+/** The modifiers a key or letter takes now (latched or locked), as keyboard.ts applies them. */
+export const heldMods = (m: Mods) => ({ ctrl: m.ctrl !== "off", alt: m.alt !== "off", shift: m.shift !== "off" });
+export const anyHeld = (m: Mods) => m.ctrl !== "off" || m.alt !== "off" || m.shift !== "off";
+
+/** After a key or letter went with them: a latched modifier lets go, a locked one stays. */
+export const spendMods = (m: Mods): Mods => ({
+  ctrl: m.ctrl === "locked" ? "locked" : "off",
+  alt: m.alt === "locked" ? "locked" : "off",
+  shift: m.shift === "locked" ? "locked" : "off",
+});
+
+// --- the arrow nub -------------------------------------------------------------------------------
+
+/** How far (points) the finger must slide from where it went down before an arrow goes. */
+export const NUB_DEAD = 8;
+/** At this distance and beyond, the arrows repeat their fastest. */
+export const NUB_FAR = 64;
+/** The slowest and fastest repeats (milliseconds between arrows). */
+export const NUB_SLOW_MS = 220;
+export const NUB_FAST_MS = 35;
+
+/** The arrow a slide points at: its larger axis; null inside the dead zone. */
+export function nubDirection(dx: number, dy: number): "up" | "down" | "left" | "right" | null {
+  if (Math.hypot(dx, dy) < NUB_DEAD) return null;
+  return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
+}
+
+/** Milliseconds to the next arrow at `distance` from the start: slower near, faster further; null inside the dead zone. */
+export function nubInterval(distance: number): number | null {
+  if (!(distance >= NUB_DEAD)) return null;
+  const t = Math.min(1, (distance - NUB_DEAD) / (NUB_FAR - NUB_DEAD));
+  return Math.round(NUB_SLOW_MS - (NUB_SLOW_MS - NUB_FAST_MS) * t);
+}
+
+/**
+ * The nub held and slid: the first arrow goes as the finger leaves the dead zone, then repeats in
+ * the direction it points now, at the rate its distance gives, until `end` (lifted, cancelled, the
+ * key disabled, the view gone or the app in the background). Back inside the dead zone it pauses.
+ * A touch that never leaves the dead zone sends nothing; a quick flick sends one arrow.
+ */
+export class NubDrive {
+  private dx = 0;
+  private dy = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private active = false;
+  private fire: (arrow: "up" | "down" | "left" | "right") => void = () => {};
+  /** What sends an arrow: the latest handler (a repeat after a held modifier was used up sends plain). */
+  send(fire: (arrow: "up" | "down" | "left" | "right") => void): void {
+    this.fire = fire;
   }
-  stop(): void {
-    if (this.delay !== null) clearTimeout(this.delay);
-    if (this.every !== null) clearInterval(this.every);
-    this.delay = null;
-    this.every = null;
-    if (this.touched && this.forget === null) {
-      this.forget = setTimeout(() => {
-        this.forget = null;
-        this.touched = false;
-      }, 0);
+  /** The finger went down. */
+  start(): void {
+    this.end();
+    this.active = true;
+    this.dx = 0;
+    this.dy = 0;
+  }
+  move(dx: number, dy: number): void {
+    if (!this.active) return;
+    this.dx = dx;
+    this.dy = dy;
+    if (this.timer === null) this.tick();
+  }
+  end(): void {
+    this.active = false;
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+  }
+  private tick(): void {
+    const arrow = nubDirection(this.dx, this.dy);
+    const every = nubInterval(Math.hypot(this.dx, this.dy));
+    if (!this.active || arrow === null || every === null) {
+      this.timer = null;
+      return;
     }
+    this.fire(arrow);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.tick();
+    }, every);
   }
-  tap(fire: () => void): void {
-    this.cancelForget();
-    if (!this.touched) fire();
-    this.touched = false;
-  }
-  private cancelForget(): void {
-    if (this.forget !== null) clearTimeout(this.forget);
-    this.forget = null;
-  }
-  /** Whether a repeat is running (tests). */
-  get held(): boolean {
-    return this.delay !== null || this.every !== null;
+  /** Whether arrows are going (tests). */
+  get repeating(): boolean {
+    return this.timer !== null;
   }
 }

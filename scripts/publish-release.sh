@@ -123,7 +123,7 @@ done < <(find "$DIST" -type f -print0 | sort -z)
 # (e.g. both macOS tarballs named for the build host) would collide
 DUPES="$(printf '%s\n' "${FILES[@]##*/}" | sort | uniq -d)"
 [ -z "$DUPES" ] || rift_die "artifacts share a file name: $(printf '%s' "$DUPES" | tr '\n' ' ')"
-printf '%s\n' "${FILES[@]##*/}" | grep -qx 'latest.json.sig' ||
+grep -qx 'latest.json.sig' <<<"$(printf '%s\n' "${FILES[@]##*/}")" ||
     rift_die "latest.json.sig is not among the release files"
 printf 'publishing to %s %s:\n' "$PUBLIC_REPO" "$TAG"
 printf '  %s\n' "${FILES[@]##*/}"

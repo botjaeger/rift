@@ -170,7 +170,7 @@ const useStyles = makeStyles((colors) => ({
   // the first output line: JetBrains Mono 12/17 in the text colour (the New Blocks board)
   line: { fontFamily: mono, color: colors.text, fontSize: 12 },
   probe: { position: "absolute", left: 0, right: 0, top: 0, opacity: 0, lineHeight: 17 },
-  // "299 more lines": Inter 12 in the muted text colour, under the line
+  // "299 more lines": Geist 12 in the muted text colour, under the line
   more: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16, marginTop: 2 },
   // the list runs edge to edge in the card: its rows carry the card's 12 pt gutter
   list: { marginHorizontal: -12 },

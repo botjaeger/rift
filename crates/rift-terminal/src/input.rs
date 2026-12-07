@@ -1030,14 +1030,27 @@ pub fn paste_submits_lines(text: &str) -> bool {
     text.contains(['\n', '\r'])
 }
 
-/// Quote `s` for a POSIX shell when it contains anything but safe path
-/// characters (dropped files, pasted paths).
+/// Quote `s` for a POSIX shell or fish when it contains anything but safe
+/// path characters (dropped files, pasted paths): single quotes, each `'`
+/// and `\` written outside them (`'\''`, `'\\'`), since fish reads `\'` and
+/// `\\` inside single quotes as escapes. The phone quotes alike
+/// (mobile-next/src/chips.ts `shellQuote`).
 pub fn shell_quote(s: &str) -> String {
     let safe = |c: char| c.is_ascii_alphanumeric() || "/._-+,:@%~=".contains(c);
     if !s.is_empty() && s.chars().all(safe) {
         return s.to_string();
     }
-    format!("'{}'", s.replace('\'', "'\\''"))
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        match c {
+            '\'' => out.push_str("'\\''"),
+            '\\' => out.push_str("'\\\\'"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
 }
 
 /// Files as one shell line: each path quoted, separated and followed by a
@@ -1728,6 +1741,10 @@ mod tests {
         assert_eq!(shell_quote("/tmp/my file"), "'/tmp/my file'");
         assert_eq!(shell_quote("it's"), "'it'\\''s'");
         assert_eq!(shell_quote(""), "''");
+        // fish reads \\ and \' inside single quotes as escapes: both go outside
+        assert_eq!(shell_quote("a\\b"), "'a'\\\\'b'");
+        assert_eq!(shell_quote("end\\"), "'end'\\\\''");
+        assert_eq!(shell_quote("x\\'y"), "'x'\\\\''\\''y'");
     }
 
     #[test]

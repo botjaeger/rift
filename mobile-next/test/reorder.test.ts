@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { moved, movedText, shiftOf, slotAt, stepTo } from "../src/reorder";
+import { dragRange, moved, movedText, shiftOf, shiftOfHeights, slotAt, slotAtHeights, stepTo } from "../src/reorder";
 
 describe("reorder maths", () => {
   it("slotAt rounds to the nearest row and stays in the list", () => {
@@ -35,6 +35,28 @@ describe("reorder maths", () => {
 
   it("says where it went", () => {
     expect(movedText("build", 1, 5)).toBe("Moved build to position 2 of 5");
+  });
+});
+
+describe("rows of their own heights (All tabs: a split tab carries its pane lines)", () => {
+  // web 52, api 124 (two pane lines), docs 52
+  const h = [52, 124, 52];
+  it("a row passes another once dragged over half of it", () => {
+    expect(slotAtHeights(2, -61, h)).toBe(2);
+    expect(slotAtHeights(2, -62, h)).toBe(1);
+    expect(slotAtHeights(2, -130, h)).toBe(1);
+    expect(slotAtHeights(2, -150, h)).toBe(0);
+    expect(slotAtHeights(0, 62, h)).toBe(1);
+    expect(slotAtHeights(0, 900, h)).toBe(2);
+    expect(slotAtHeights(1, 0, h)).toBe(1);
+  });
+  it("the rows between slide by the dragged row's own height", () => {
+    expect([0, 1, 2].map((i) => shiftOfHeights(i, 2, 0, h))).toEqual([52, 52, 0]);
+    expect([0, 1, 2].map((i) => shiftOfHeights(i, 1, 2, h))).toEqual([0, 0, -124]);
+  });
+  it("the drag stays within the list", () => {
+    expect(dragRange(2, h)).toEqual([-176, 0]);
+    expect(dragRange(0, h)).toEqual([-0, 176]);
   });
 });
 

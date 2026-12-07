@@ -1,7 +1,7 @@
 import { useActionScope } from "@/ui/useActionScope";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { parsePairLink } from "@/pairing";
 import { addressHost, relayHost } from "@/protocol/relay";
@@ -11,6 +11,7 @@ import { Icon } from "@/ui/Icon";
 import { ErrorText, WarningText } from "@/ui/Notice";
 import { ROW_HEIGHT } from "@/ui/Rows";
 import { PageHeader, SectionTitle } from "@/ui/Screen";
+import { WaitCursor } from "@/ui/StatusMark";
 import { mono, radius, ui, makeStyles, useColors } from "@/ui/theme";
 
 type Phase = { t: "ready" } | { t: "pairing" } | { t: "failed"; message: string };
@@ -24,7 +25,7 @@ function keyGroups(key: string): string {
 function Detail({ label, children, first, monoValue }: { label: string; children: string; first?: boolean; monoValue?: boolean }) {
   const styles = useStyles();
   return (
-    <View style={[styles.detail, !first && styles.divider]} accessible accessibilityLabel={`${label}: ${children}`}>
+    <View style={[styles.detail, !first && styles.divider]} accessible accessibilityLabel={label ? `${label}: ${children}` : children}>
       <Text style={styles.dt}>{label}</Text>
       <Text style={[styles.dd, monoValue && styles.mono]}>{children}</Text>
     </View>
@@ -61,7 +62,7 @@ export default function PairScreen() {
   );
 
   // A link this app already paired with (Android re-delivers the launching link when the activity
-  // is recreated) goes to Portals, where the computer's card is, instead of asking again.
+  // is recreated) goes to the root (All tabs), where the computer's tabs are, instead of asking again.
   const spent = link !== null && fleet.pairedWith(link);
   useEffect(() => {
     if (!spent || !link) return;
@@ -100,7 +101,7 @@ export default function PairScreen() {
     if (!current()) return;
     cancelRef.current = null;
     if (r.ok) {
-      // Portals: the new computer's card, its tabs in the redesigned rows (a deep link can make
+      // the root (All tabs): the new computer's group, its tabs in the redesigned rows (a deep link can make
       // this the only screen, so dismiss to the root rather than go back)
       router.dismissTo("/");
     } else if (r.message !== "Cancelled.") {
@@ -148,7 +149,7 @@ export default function PairScreen() {
           {phase.t === "failed" ? <ErrorText>{phase.message}</ErrorText> : null}
           {phase.t === "pairing" ? (
             <View style={styles.progress} accessible accessibilityLiveRegion="polite" accessibilityLabel={`Connecting to ${link.name}`}>
-              <ActivityIndicator color={colors.accent} />
+              <WaitCursor size={14} />
               <Text style={styles.text}>Connecting to {link.name}…</Text>
             </View>
           ) : null}

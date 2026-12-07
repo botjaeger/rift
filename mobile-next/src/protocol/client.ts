@@ -9,6 +9,8 @@
 import type { ConnConfig, ConnEvent } from "../../modules/rift-term/connection";
 import { fromBase64Url, toBase64Url } from "../noise/bytes";
 import type { KeyPair, RandomBytes } from "../noise/noise";
+import { holdsTall } from "../paneView";
+import { findPane } from "../topology";
 import type { Endpoint } from "./relay";
 import { SpeedMeter } from "./speed";
 import {
@@ -149,6 +151,8 @@ export interface CoreConn {
   /** A ClientMsg; false when not open, too large, or one the core owns. */
   send(msg: object): boolean;
   follow(pane: number | null): void;
+  /** The pane whose full-screen program may be held tall on the computer, or null. */
+  tallOk(pane: number | null): void;
   attach(pane: number, viewTag: number): Promise<boolean>;
   detach(pane: number): Promise<void>;
   close(): void;
@@ -262,6 +266,10 @@ export class RiftClient {
   private pane: number | null = null;
   /** The pane whose bytes stream into an attached view (feature `stream`), or null. */
   private streamed: number | null = null;
+  /** The last topology's windows: what runs in the streamed pane. */
+  private windows: TopologyMsg["windows"] = [];
+  /** The pane the core was last told may be held tall (`holdsTall`), or null. */
+  private tallPane: number | null = null;
   /** Last `seq` applied for `pane`; null until a snapshot arrives. */
   private lastSeq: number | null = null;
   /** A re-subscribe for a gap is in flight; further gaps wait for it. */
@@ -455,7 +463,21 @@ export class RiftClient {
    */
   stream(pane: number | null): void {
     this.streamed = pane;
+    this.syncTall();
     this.core.follow(pane);
+  }
+
+  /**
+   * Tells the core whether the streamed pane's full-screen program may be held tall (a coding
+   * agent's or a pager's document, scrolled here); any other program (vim, htop) gets the phone's
+   * rows. Follows the program as the topology changes.
+   */
+  private syncTall(): void {
+    const loc = this.streamed === null ? null : findPane(this.windows, this.streamed);
+    const want = loc && holdsTall(loc.pane) ? loc.pane.id : null;
+    if (want === this.tallPane) return;
+    this.tallPane = want;
+    this.core.tallOk(want);
   }
 
   get streamedPane(): number | null {
@@ -743,11 +765,14 @@ export class RiftClient {
     return this.core.send({ t: "start", id }) ? id : null;
   }
 
-  /** Opens a new tab or split next to a pane (feature `open`); returns the `ack` id, or null when not connected. */
-  openShell(pane: number, kind: OpenKind): string | null {
+  /**
+   * Opens a new tab or split next to a pane (feature `open`), in `cwd` when given (feature
+   * `open_cwd`); returns the `ack` id, or null when not connected.
+   */
+  openShell(pane: number, kind: OpenKind, cwd?: string): string | null {
     if (!this.authed) return null;
     const id = `n${++this.idN}`;
-    return this.core.send({ t: "open", id, pane, kind }) ? id : null;
+    return this.core.send(cwd === undefined ? { t: "open", id, pane, kind } : { t: "open", id, pane, kind, cwd }) ? id : null;
   }
 
   /** Closes a pane or its whole tab (feature `close`); returns the `ack` id, or null when not connected. */
@@ -853,6 +878,8 @@ export class RiftClient {
         this.events.onWelcome?.(msg);
         return;
       case "topology":
+        this.windows = msg.windows;
+        this.syncTall();
         this.events.onTopology?.(msg);
         return;
       case "snapshot":

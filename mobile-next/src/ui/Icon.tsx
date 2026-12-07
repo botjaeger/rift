@@ -36,16 +36,7 @@ const ICONS = {
   scan: { ios: "qrcode.viewfinder", android: "qr_code_scanner", web: "qr_code_scanner" },
   // a pane's avatar and the Terminal view switch
   terminal: { ios: "apple.terminal", android: "terminal", web: "terminal" },
-  // the key row's keys (the Keys and Pane boards)
-  interrupt: { ios: "xmark.octagon", android: "dangerous", web: "dangerous" },
-  up: { ios: "arrow.up", android: "arrow_upward", web: "arrow_upward" },
-  down: { ios: "arrow.down", android: "arrow_downward", web: "arrow_downward" },
-  left: { ios: "arrow.left", android: "arrow_back", web: "arrow_back" },
-  right: { ios: "arrow.right", android: "arrow_forward", web: "arrow_forward" },
-  home: { ios: "arrow.left.to.line", android: "first_page", web: "first_page" },
-  end: { ios: "arrow.right.to.line", android: "last_page", web: "last_page" },
-  pageUp: { ios: "chevron.up.2", android: "keyboard_double_arrow_up", web: "keyboard_double_arrow_up" },
-  pageDown: { ios: "chevron.down.2", android: "keyboard_double_arrow_down", web: "keyboard_double_arrow_down" },
+  // the key row's keys (the UxKeys board)
   backspace: { ios: "delete.left", android: "backspace", web: "backspace" },
   deleteKey: { ios: "delete.right", android: "backspace", web: "backspace" },
   paste: { ios: "doc.on.clipboard", android: "content_paste", web: "content_paste" },
@@ -56,7 +47,6 @@ const ICONS = {
   newTab: { ios: "plus.rectangle", android: "add_box", web: "add_box" },
   newPane: { ios: "rectangle.split.2x1", android: "vertical_split", web: "vertical_split" },
   hideKeyboard: { ios: "keyboard.chevron.compact.down", android: "keyboard_hide", web: "keyboard_hide" },
-  editKeys: { ios: "slider.horizontal.3", android: "tune", web: "tune" },
 
   chevronDown: { ios: "chevron.down", android: "expand_more", web: "expand_more" },
   // a ⌄ whose menu or sheet is open points up
@@ -68,9 +58,13 @@ const ICONS = {
   chevronLeft: { ios: "chevron.left", android: "chevron_left", web: "chevron_left" },
   chevronRight: { ios: "chevron.right", android: "chevron_right", web: "chevron_right" },
   more: { ios: "ellipsis", android: "more_horiz", web: "more_horiz" },
+  // the dock's All tabs button
+  grid: { ios: "square.grid.2x2", android: "grid_view", web: "grid_view" },
   copy: { ios: "doc.on.doc", android: "content_copy", web: "content_copy" },
   edit: { ios: "pencil", android: "edit", web: "edit" },
   stop: { ios: "stop.fill", android: "stop", web: "stop" },
+  // a docked question (the UxAsk board)
+  warning: { ios: "exclamationmark.triangle", android: "warning", web: "warning" },
   rerun: { ios: "arrow.clockwise", android: "refresh", web: "refresh" },
   file: { ios: "doc", android: "description", web: "description" },
   check: { ios: "checkmark", android: "check", web: "check" },
@@ -82,7 +76,6 @@ const ICONS = {
   control: { ios: "control", android: "keyboard_control_key", web: "keyboard_control_key" },
   option: { ios: "option", android: "keyboard_option_key", web: "keyboard_option_key" },
   shift: { ios: "shift", android: "shift", web: "shift" },
-  remove: { ios: "minus.circle", android: "do_not_disturb_on", web: "do_not_disturb_on" },
 } as const satisfies Record<string, SymbolViewProps["name"]>;
 
 export type IconName = keyof typeof ICONS;

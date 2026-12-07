@@ -3,12 +3,13 @@ import { Pressable, TextInput, View, type StyleProp, type TextInputProps, type V
 import { Icon, type IconName } from "./Icon";
 import { CONTROL_FONT_SCALE, radius, ui, makeStyles, useColors } from "./theme";
 
-/** The field's height: the boards' 44 pt box and its 1 pt rim on each side. */
+/** The field's height: the identity's `.fbox`, 46 pt with its 1 pt line. */
 export const FIELD_HEIGHT = 46;
 
 /**
- * The one text field (the Standard board): 46 pt, radius 10, on the surface, a leading icon,
- * words in Inter (the placeholder included), its rim in the accent while it has focus, and a
+ * The one text field (the identity's `.fbox`): 46 pt, radius 11, on the surface with a line, a
+ * leading icon, words in Geist (the placeholder included), its line blue with a 3 pt ring of the
+ * blue's dark tint while it has focus, and a
  * round clear mark while it holds text. Search tabs, Search folders, Search output and the
  * pairing link use it; the command line is its own control. Every other TextInput prop passes
  * through.
@@ -44,6 +45,10 @@ export function Field({
         placeholderTextColor={colors.placeholder}
         // the 44 pt box: its text grows as far as a control's, or the placeholder was cut in half
         maxFontSizeMultiplier={CONTROL_FONT_SCALE}
+        // a search, a name, an address: no predictions over the results, nothing rewritten
+        autoCorrect={false}
+        spellCheck={false}
+        autoComplete="off"
         {...input}
         onFocus={(e) => {
           setFocused(true);
@@ -78,21 +83,21 @@ export function Field({
 }
 
 const useStyles = makeStyles((colors) => ({
-  // the boards: 12 pt before the icon, 10 between, 8 after the clear mark
+  // 12 pt before the icon, 8 between, 8 after the clear mark
   field: {
     height: FIELD_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 8,
     paddingLeft: 12,
     paddingRight: 8,
     borderRadius: radius.field,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    borderColor: colors.hairline,
     backgroundColor: colors.surface,
   },
-  focused: { borderColor: colors.accent },
-  input: { flex: 1, minWidth: 0, height: FIELD_HEIGHT - 2, paddingVertical: 0, fontFamily: ui(400), color: colors.textBright, fontSize: 16 },
+  focused: { borderColor: colors.accent, boxShadow: [{ offsetX: 0, offsetY: 0, spreadDistance: 3, color: colors.tints.accentBadge }] },
+  input: { flex: 1, minWidth: 0, height: FIELD_HEIGHT - 2, paddingVertical: 0, fontFamily: ui(400), color: colors.textBright, fontSize: 15 },
   // the 16 pt round mark in a 28 pt button at the field's end
   clear: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
   clearDot: { width: 16, height: 16, borderRadius: 8, backgroundColor: colors.textMuted, alignItems: "center", justifyContent: "center" },

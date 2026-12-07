@@ -23,7 +23,10 @@ function account() {
   return env;
 }
 
-module.exports = ({ config }) => {
+module.exports = ({ config: base }) => {
+  // A RIFT_NO_APNS build (a free personal team) has no Time Sensitive entitlement either
+  // (plugins/withoutApns.js); the app then posts its question alerts as ordinary ones.
+  const config = { ...base, extra: { ...base.extra, timeSensitive: process.env.RIFT_NO_APNS !== "1" } };
   const { EXPO_OWNER: owner, EAS_PROJECT_ID: projectId } = account();
   if (!owner || !projectId) return config;
   return {

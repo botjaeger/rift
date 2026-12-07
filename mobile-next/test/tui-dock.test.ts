@@ -1,0 +1,92 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { watchPaneShortcuts } from "../modules/rift-keys/src/hardwareKeyboard";
+
+vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
+import { paneShortcut, PANE_SHORTCUTS_HINT } from "../src/keyboard";
+
+// A full-screen program's dock (the UxTui board), the hardware keyboard's ⌘ shortcuts (the
+// UxHardware board) and the key row's edit mode (the UxKeyEdit board).
+
+const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+const pane = src("src/app/host/[key]/pane/[id].tsx");
+
+describe("a full-screen program has the dock everywhere has (UxTui)", () => {
+  it("every screen: the card, then the dock with the message box and the key row; no row in the card", () => {
+    expect(pane).toContain("{dockedFooter}\n        </>\n      ) : closed ? (");
+    expect(pane).not.toContain("bareScreen ? dockedFooter : dock(null)");
+    expect(src("src/ui/StreamTerminal.tsx")).not.toContain("<ControlRow");
+  });
+  it("a program with its own keys still types from its screen, and its message box types keys in", () => {
+    expect(pane).toContain("const ownKeys = fullScreen && !screenIsBare({ fullScreen, asking, agent, pinned, alt: !!screen?.alt });");
+    expect(pane).toContain("ownKeys={ownKeys}");
+    expect(pane).toContain("keystrokes={ownKeys}");
+    expect(src("src/ui/StreamTerminal.tsx")).toContain("const typing = operate && canType && ownKeys;");
+  });
+  it("one set of latched modifiers: the row's, the box's and the screen's typing", () => {
+    expect(pane.match(/mods=\{mods\}\n\s*onMods=\{setMods\}/g)).toHaveLength(2);
+    expect(src("src/ui/Composer.tsx")).not.toContain("useState<Mods>");
+    expect(src("src/ui/StreamTerminal.tsx")).not.toContain("useState<Mods>");
+  });
+});
+
+describe("a hardware keyboard's ⌘ shortcuts (UxHardware)", () => {
+  const press = (key: string, mods: Partial<{ ctrl: boolean; alt: boolean; shift: boolean; meta: boolean }> = {}) => ({ key, ctrl: false, alt: false, shift: false, meta: false, ...mods });
+  it("⌘T, ⌘[ and ⌘]; nothing without ⌘ or with another modifier", () => {
+    expect(paneShortcut(press("t", { meta: true }))).toBe("new-tab");
+    expect(paneShortcut(press("T", { meta: true }))).toBe("new-tab");
+    expect(paneShortcut(press("[", { meta: true }))).toBe("prev-tab");
+    expect(paneShortcut(press("]", { meta: true }))).toBe("next-tab");
+    expect(paneShortcut(press("t"))).toBeNull();
+    expect(paneShortcut(press("t", { ctrl: true }))).toBeNull();
+    expect(paneShortcut(press("t", { meta: true, shift: true }))).toBeNull();
+    expect(paneShortcut(press("[", { meta: true, alt: true }))).toBeNull();
+    expect(paneShortcut(press("w", { meta: true }))).toBeNull();
+  });
+  it("the hint says what the board says", () => {
+    expect(PANE_SHORTCUTS_HINT).toBe("⌘T new tab · ⌘[ ⌘] tabs");
+  });
+  it("the pane: ⌘T the New tab sheet (as a hold on the dock's grid), ⌘[ ⌘] the switcher's step", () => {
+    expect(pane).toContain('if (canOpenTab) openNewTab();\n    } else onStepTab(shortcut === "next-tab" ? 1 : -1);');
+    expect(pane).toContain('router.push({ pathname: "/new-tab", params: { key, pane: String(paneId) } });');
+    expect(pane).toContain("onNewTab={canOpenTab ? openNewTab : undefined}");
+    // while the pane is on top, from any field or none: the module's root key commands
+    expect(pane).toContain("if (!focused) return;\n    return watchPaneShortcuts((e) => {\n      const shortcut = paneShortcut(e);\n      if (shortcut) paneKey.current(shortcut);\n    });\n  }, [focused]);");
+    // one route only: the screen and the box leave ⌘ to it
+    expect(src("src/ui/StreamTerminal.tsx")).not.toContain("paneShortcut");
+    expect(src("src/ui/Composer.tsx")).not.toContain("paneShortcut");
+  });
+  it("the subscription: the native event when the module has it, nothing without (Android, the web)", () => {
+    const listeners: Record<string, (e: unknown) => void> = {};
+    let removed = 0;
+    const mod = { addListener: (event: string, l: (e: unknown) => void) => ((listeners[event] = l), { remove: () => void removed++ }) };
+    const got: unknown[] = [];
+    const stop = watchPaneShortcuts((e) => got.push(e), mod as never);
+    listeners.onPaneShortcut?.({ key: "]", meta: true });
+    expect(got).toEqual([{ key: "]", meta: true }]);
+    stop();
+    expect(removed).toBe(1);
+    expect(() => watchPaneShortcuts(() => {}, null)()).not.toThrow();
+    expect(() => watchPaneShortcuts(() => {}, {})()).not.toThrow();
+  });
+  it("iOS: the root view controller's key commands, so ⌘ works with nothing focused", () => {
+    const swift = src("modules/rift-keys/ios/RiftKeysModule.swift");
+    expect(swift).toContain('private static let paneCommands: [UIKeyCommand] = ["t", "[", "]"].map');
+    expect(swift).toContain("command.wantsPriorityOverSystemBehavior = true");
+    expect(swift).toContain("root.addKeyCommand(command)");
+    expect(swift).toContain("@objc func riftPaneShortcut(_ command: UIKeyCommand)");
+    expect(src("modules/rift-keys/ios/KeyCaptureView.swift")).not.toContain("paneCommands");
+  });
+});
+
+describe("the key row's edit mode (UxKeyEdit)", () => {
+  const row = src("src/ui/ControlRow.tsx");
+  it("the first key's ✕ stays off the screen's edge", () => {
+    expect(row).toContain('<View style={[styles.row, styles.editRow]} accessibilityRole="list"');
+    expect(row).toContain("editRow: { marginLeft: 6 },");
+  });
+  it("a key's label shrinks rather than lose letters (F1–12 at the largest text size)", () => {
+    expect(row).toContain("numberOfLines={1} adjustsFontSizeToFit minimumFontScale={KEY_MIN_FONT_SCALE} maxFontSizeMultiplier={CONTROL_FONT_SCALE}");
+    expect(row).toContain('def={fkeys ? { label: "F1–12" } : k}');
+  });
+});

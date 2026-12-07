@@ -1,12 +1,13 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { memo, useEffect, useState } from "react";
-import { ActivityIndicator, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { splitPath } from "@/chips";
 import type { DiffLine, DiffMsg } from "@/protocol/types";
 import { fleet, useLock } from "@/runtime";
 import { ErrorText } from "@/ui/Notice";
 import { SheetHeader } from "@/ui/SheetHeader";
+import { WaitCursor } from "@/ui/StatusMark";
 import { mono, radius, ui, makeStyles, useColors } from "@/ui/theme";
 
 const STATUS_WORD: Record<string, string> = {
@@ -45,7 +46,7 @@ const Line = memo(function Line({ line }: { line: DiffLine }) {
 
 /**
  * A changed file's diff (the DiffView board), read-only: the desktop code review panel's hunks,
- * added lines on a green wash and removed ones on a red one with a bar at the edge, scrolling
+ * added lines on a green wash and removed ones on a red one (no coloured edge bar), scrolling
  * both ways.
  */
 export default function DiffScreen() {
@@ -105,7 +106,7 @@ export default function DiffScreen() {
         {error ? <ErrorText style={styles.notice}>{error}</ErrorText> : null}
         {!diff && !error ? (
           <View style={styles.loading} accessible accessibilityLabel="Loading the diff">
-            <ActivityIndicator color={colors.accent} />
+            <WaitCursor />
           </View>
         ) : null}
         {diff?.binary ? <Text style={styles.note}>A binary file: no lines to show.</Text> : null}
@@ -131,7 +132,7 @@ export default function DiffScreen() {
 }
 
 const useStyles = makeStyles((colors) => ({
-  fill: { flex: 1, backgroundColor: colors.surface },
+  fill: { flex: 1, backgroundColor: colors.sheet },
   content: { flexGrow: 1 },
   hidden: { opacity: 0 },
   pill: {
@@ -148,9 +149,9 @@ const useStyles = makeStyles((colors) => ({
   notice: { margin: 12 },
   loading: { paddingVertical: 24 },
   note: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, padding: 12 },
-  line: { flexDirection: "row", borderLeftWidth: 3, borderLeftColor: "transparent", paddingRight: 10, paddingLeft: 4 },
-  added: { backgroundColor: colors.tints.diffAdded, borderLeftColor: colors.success },
-  removed: { backgroundColor: colors.tints.diffRemoved, borderLeftColor: colors.error },
+  line: { flexDirection: "row", paddingRight: 10, paddingLeft: 7 },
+  added: { backgroundColor: colors.tints.diffAdded },
+  removed: { backgroundColor: colors.tints.diffRemoved },
   mark: { fontFamily: mono, width: 18, textAlign: "center", color: colors.textMuted, fontSize: 12, lineHeight: 17.4 },
   code: { fontFamily: mono, color: colors.fg, fontSize: 12, lineHeight: 17.4 },
   hunk: { color: colors.textMuted, backgroundColor: colors.surface, paddingVertical: 6, paddingLeft: 25, paddingRight: 10 },

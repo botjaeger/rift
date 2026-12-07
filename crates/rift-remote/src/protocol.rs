@@ -215,10 +215,15 @@ pub enum ClientMsg {
     },
     /// Open a shell next to `pane` (feature `open`): a new tab in its
     /// window, or a new pane split from it. The ack carries the new pane.
+    /// `cwd` (feature `open_cwd`; absolute, a folder on the computer) is
+    /// where the new shell starts; without it, where a new pane from `pane`
+    /// would.
     Open {
         id: String,
         pane: u64,
         kind: OpenKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
     },
     /// Close `pane` (its shell ends) or its whole tab (feature `close`),
     /// without the desktop's running-command confirmation: the phone asks
@@ -353,9 +358,9 @@ pub enum ClientMsg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OpenKind {
-    /// A new tab in the pane's window, starting in the pane's folder.
+    /// A new tab in the pane's window.
     Tab,
-    /// A new pane split from the pane, starting in its folder.
+    /// A new pane split from the pane.
     Pane,
 }
 
@@ -1271,7 +1276,7 @@ mod tests {
     #[test]
     fn every_client_fixture_round_trips() {
         let all = fixtures("client");
-        assert_eq!(all.len(), 49, "client fixtures");
+        assert_eq!(all.len(), 50, "client fixtures");
         for (name, value) in all {
             let msg: ClientMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));

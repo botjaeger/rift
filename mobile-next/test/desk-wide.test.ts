@@ -20,7 +20,7 @@ describe("the header says when the desktop in use keeps the pane wide", () => {
     expect(src("ui/StreamTerminal.tsx")).toMatch(/setTimeout\(\(\) => onWide\(true\), WIDE_AFTER_MS\)/);
     const pane = src("app/host/[key]/pane/[id].tsx");
     expect(pane).toMatch(/onWide=\{setDeskWide\}/);
-    expect(pane).toMatch(/note=\{deskWide \? DESK_WIDE_NOTE : null\}/);
-    expect(src("ui/TabBar.tsx")).toMatch(/\{note \? <Text style=\{styles\.note\}>/);
+    expect(pane).toMatch(/note: deskWide \? DESK_WIDE_NOTE : null/);
+    expect(src("ui/TabBar.tsx")).toMatch(/\{note \? <Text style=\{styles\.note\} maxFontSizeMultiplier=\{CONTROL_FONT_SCALE\}>/);
   });
 });

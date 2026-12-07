@@ -29,16 +29,16 @@ describe("where the selection bar goes", () => {
   it("is docked over the controls, for blocks and a program's screen alike: never over the text, nothing moves", () => {
     const bar = src("src/ui/SelectionBar.tsx");
     expect(bar).not.toContain('position: "absolute"');
-    // the program's screen: over its key row, hidden in place; the program keeps its size
+    // the program's screen hands its bar to the pane whatever runs (the dock is under every screen)
     const tv = src("src/ui/StreamTerminal.tsx");
-    expect(tv).toContain("style={[styles.bar, keysUnder && styles.underBar]}");
-    expect(tv).toContain("const keysUnder = selecting && shown && !bare && operate;");
+    expect(tv).toContain("onBar?.(selectionBar);");
+    expect(tv).not.toContain("keysUnder");
     // the pane draws the bar its output or its screen hands it over its message box, hidden in place
     const pane = src("src/app/host/[key]/pane/[id].tsx");
     expect(pane).toContain("<View style={docked ? styles.underBar : null}");
     // the blocks' bar, and the screen's while it shows (it stays mounted under the blocks)
     expect(pane.match(/onBar=\{setSelBar\}/g)).toHaveLength(1);
-    expect(pane).toContain("onBar={fullScreen ? setSelBar : undefined}");
+    expect(pane).toContain("onBar={screenShown ? setSelBar : undefined}");
     expect(src("src/ui/SelectionScope.tsx")).not.toContain("<SelectionBar\n            selected={active.selected}\n            copied={active.copied}\n            onFrame");
   });
   it("a selection in another block ends the one before (else a later hold on the same word there shows no bar)", () => {

@@ -51,6 +51,7 @@ enum Cmd {
     SetProbing(bool),
     Send(String),
     Follow(Option<u64>),
+    TallOk(Option<u64>),
     Attach(u64, SharedPane),
     Detach(u64),
     Digest(u64, Sender<Option<String>>),
@@ -205,6 +206,12 @@ impl Conn {
 
     pub fn follow(&self, pane: Option<u64>) {
         self.cmd(Cmd::Follow(pane))
+    }
+
+    /// The pane whose full-screen program may be held tall (a coding
+    /// agent's, a pager's), or none.
+    pub fn tall_ok(&self, pane: Option<u64>) {
+        self.cmd(Cmd::TallOk(pane))
     }
 
     pub fn attach(&self, pane: u64, sink: SharedPane) {
@@ -527,6 +534,7 @@ impl Engine {
                 client.send(now, net, &json);
             }
             Cmd::Follow(p) => client.follow(now, net, p),
+            Cmd::TallOk(p) => client.set_tall_ok(now, net, p),
             Cmd::Attach(p, sink) => client.attach(now, net, p, sink),
             Cmd::Detach(p) => client.detach(p),
             Cmd::Digest(p, reply) => {

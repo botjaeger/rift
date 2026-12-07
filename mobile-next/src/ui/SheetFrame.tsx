@@ -106,7 +106,8 @@ export function SheetButtons({ children }: { children: ReactNode }) {
 }
 
 const useStyles = makeStyles((colors) => ({
-  fill: { backgroundColor: colors.surface },
+  // a sheet's ground (`.sheet`)
+  fill: { backgroundColor: colors.sheet },
   grow: { flex: 1 },
   hidden: { opacity: 0 },
   body: { gap: 12, paddingHorizontal: 16, maxWidth: 560, width: "100%", alignSelf: "center" },

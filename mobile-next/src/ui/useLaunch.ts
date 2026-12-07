@@ -10,12 +10,24 @@ import { openNewTab } from "./newTab";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** A tile tapped: the program, what it types (a cd first when another folder was chosen) and the folder it starts in. */
+export interface Start {
+  program: Program;
+  commands: string[];
+  /** Where the new tab or pane ends up (kept among the computer's recent folders); null: not known. */
+  folder: string | null;
+  /** Sent with the open (the computer takes the folder: `open_cwd`); null/absent: a cd is typed instead. */
+  cwd?: string | null;
+}
+
 /**
- * The New tab and New pane sheets' work: a row picked (`pick`) asks first when the program is
- * typed and Settings › Ask before running is on (`ask`, then `go`), Face ID as any Run, opens the
- * tab (or the pane beside `pane`), types the program into it, and goes to the new pane. `from`
- * is where the sheet was opened: "home" (the Portals card, one sheet to close) or a pane's own
- * sheet (Tabs, Panes: two, and the new pane takes the open one's place).
+ * The New sheet's work: a tile tapped (`pick`) asks first when it types something and Settings ›
+ * Ask before running is on (`ask`, then `go`), Face ID as any Run, opens the tab beside `pane`
+ * (else the computer's active one) or splits `pane`, types the commands into it, keeps the folder among the computer's recent ones,
+ * and goes to the new pane. `from` is where the sheet was opened: "home" (the All tabs page, one
+ * sheet to close, the pane opens over it), "sheet" (the All tabs sheet over a pane: two to close)
+ * or a pane itself (absent: its ⋯ menu, ⌘T; one to close). Over a pane the new pane takes that
+ * pane's place, so Back still leads where it led.
  */
 export function useLaunch({ host, kind, pane, from }: { host: HostView | undefined; kind: OpenKind; pane: number | null; from: string | undefined }) {
   const router = useRouter();
@@ -25,7 +37,7 @@ export function useLaunch({ host, kind, pane, from }: { host: HostView | undefin
   const scope = useActionScope(launchVisit(hostKey, kind, pane));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [ask, setAsk] = useState<Program | null>(null);
+  const [ask, setAsk] = useState<Start | null>(null);
   // the pane that opened although its program did not start: the sheet offers to go there
   const [opened, setOpened] = useState<number | null>(null);
   // one at a time: a second tap while the first is out would open two
@@ -42,15 +54,14 @@ export function useLaunch({ host, kind, pane, from }: { host: HostView | undefin
 
   const finish = (target: number | undefined) => {
     if (!scope.leave()) return;
-    router.dismiss(home ? 1 : 2);
+    router.dismiss(from === "sheet" ? 2 : 1);
     if (target === undefined) return;
     const route = { pathname: "/host/[key]/pane/[id]", params: { key: hostKey, id: String(target) } } as const;
-    // from a pane's own sheet the new pane takes that pane's place, so Back still leads where it led
     if (home) router.push(route);
     else router.replace(route);
   };
 
-  const go = async (p: Program) => {
+  const go = async (start: Start) => {
     if (!host || out.current) return;
     out.current = true;
     setBusy(true);
@@ -59,8 +70,8 @@ export function useLaunch({ host, kind, pane, from }: { host: HostView | undefin
     setAsk(null);
     const current = scope.capture();
     try {
-      if (launchAsks(p, s.settings).auth) {
-        const auth = await authenticate(`Run ${p.command} on ${host.record.name}`);
+      if (launchAsks(start.commands, s.settings).auth) {
+        const auth = await authenticate(`Run ${start.commands.join(" then ")} on ${host.record.name}`);
         if (!current()) return;
         if (!auth.ok) {
           if (auth.message !== "Cancelled.") setError(auth.message);
@@ -68,17 +79,19 @@ export function useLaunch({ host, kind, pane, from }: { host: HostView | undefin
         }
       }
       const open = async (): Promise<Opened> => {
-        if (kind === "tab") return openNewTab(host, current);
+        if (kind === "tab") return openNewTab(host, current, pane, start.cwd ?? null);
         if (pane === null) return { ok: false, message: "This pane has closed." };
-        const r = await fleet.openShell(hostKey, pane, "pane");
+        const r = await fleet.openShell(hostKey, pane, "pane", start.cwd ?? null);
         return r.ok ? { ok: true, pane: r.pane } : { ok: false, message: r.message };
       };
-      const r = await launchProgram(p, {
+      const r = await launchProgram(start.commands, {
         open,
         run: (target, command) => fleet.run(hostKey, target, command, { notify: false, fromDraft: false }),
         wait: sleep,
         current,
       });
+      // kept even when the sheet went away meanwhile: the tab did start there
+      if (r.ok && start.folder !== null) fleet.noteFolder(hostKey, start.folder);
       if (!current()) return;
       if (r.ok) {
         AccessibilityInfo.announceForAccessibility(kind === "tab" ? "New tab opened" : "New pane opened");
@@ -92,14 +105,14 @@ export function useLaunch({ host, kind, pane, from }: { host: HostView | undefin
     }
   };
 
-  const pick = (p: Program) => {
+  const pick = (start: Start) => {
     if (out.current) return;
-    if (launchAsks(p, s.settings).confirm) {
+    if (launchAsks(start.commands, s.settings).confirm) {
       setError(null);
       setOpened(null);
-      return setAsk(p);
+      return setAsk(start);
     }
-    void go(p);
+    void go(start);
   };
 
   return { error, busy, ask, setAsk, opened, pick, go, close, finish };

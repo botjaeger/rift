@@ -101,6 +101,10 @@ class RiftConnModule : Module() {
     Function("follow") { id: Int, pane: Double ->
       box(id)?.let { RiftConn.nativeFollow(it.handle, pane.toLong()) }; Unit
     }
+    /** The pane whose full-screen program may be held tall; negative: none. */
+    Function("tallOk") { id: Int, pane: Double ->
+      box(id)?.let { RiftConn.nativeTallOk(it.handle, pane.toLong()) }; Unit
+    }
     Function("digest") { id: Int, pane: Double ->
       box(id)?.let { RiftConn.nativeDigest(it.handle, pane.toLong().coerceAtLeast(0)) }
     }

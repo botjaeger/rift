@@ -144,7 +144,7 @@ export default function ConfirmScreen() {
     >
       <View style={styles.command} accessible accessibilityLabel={`Command: ${command}`}>
         <Text style={styles.commandText} selectable>
-          <Text style={{ color: colors.success }}>❯ </Text>
+          <Text style={{ color: colors.accent }}>› </Text>
           {command}
         </Text>
       </View>
@@ -165,7 +165,7 @@ export default function ConfirmScreen() {
   );
 }
 
-// The Run this? board: 16 pt in, 12 between, the command in a #050505 box 12 pt in.
+// The Run this? board: 16 pt in, 12 between, the command in an ink box 12 pt in.
 const useStyles = makeStyles((colors) => ({
   flex: { flex: 1 },
   command: {

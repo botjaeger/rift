@@ -66,11 +66,11 @@ describe("agent logos", () => {
     expect(flat(prompt.props.style)).toMatchObject({ fontFamily: "monoMedium", fontSize: 12, color: stubColors.accent });
   });
 
-  it("draws a sheet's tile 28 pt on the plain grey with a 16 pt logo", () => {
-    const sheet = tile({ agent: true, program: "opencode", size: 28, radius: 8, logoSize: 16, plain: true });
-    expect(flat(sheet.props.style)).toMatchObject({ width: 28, height: 28, borderRadius: 8, backgroundColor: stubColors.faint });
+  it("draws the New sheet's tile mark 24 pt with a 16 pt logo (the board's `.mk.lg`)", () => {
+    const sheet = tile({ agent: false, program: "opencode", size: 24, radius: 6, logoSize: 16 });
+    expect(flat(sheet.props.style)).toMatchObject({ width: 24, height: 24, borderRadius: 6 });
     expect(logos(sheet)).toEqual([["opencode", 16]]);
-    expect(src("ui/NewSheet.tsx")).toContain("size={28} radius={8} logoSize={16} plain");
+    expect(src("ui/NewSheet.tsx")).toContain("size={24} radius={6} promptSize={13} logoSize={16}");
   });
 
   it("draws Claude Code's logo in the round avatar", () => {
@@ -93,9 +93,10 @@ describe("agent logos", () => {
   });
 
   it("leaves no text mark (✳ ◆ ■) for an agent anywhere in the app", () => {
-    const files = ["ui/Avatar.tsx", "ui/NewSheet.tsx", "app/panes.tsx", "app/index.tsx", "app/host/[key]/pane/[id].tsx", "paneView.ts", "avatar.ts"];
+    const files = ["ui/Avatar.tsx", "ui/TabBar.tsx", "ui/NewSheet.tsx", "ui/AllTabs.tsx", "app/host/[key]/pane/[id].tsx", "paneView.ts", "avatar.ts"];
     for (const f of files) expect(src(f), f).not.toMatch(/\\u2733|\\u25C6|\\u25A0|[✳◆■]/);
-    expect(src("app/host/[key]/pane/[id].tsx")).toContain("<AgentLogo logo={mark.logo} size={16} />");
+    // the dock's tab switcher marks the tab with the tile (Claude Code's logo, else `>_`)
+    expect(src("ui/TabBar.tsx")).toContain("<Tile agent={agent} program={program}");
     // OpenCode's one-colour mark takes the accent; the others keep their own colours
     expect(src("ui/AgentLogo.tsx")).toContain('logo === "opencode" ? colors.accent : undefined');
   });

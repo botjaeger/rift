@@ -1,19 +1,23 @@
-// The app's colours, made from a desktop theme's tokens (a computer's `theme`, or one of the
-// builtin themes in themes.data.ts), free of React Native imports so the contrast test runs in
-// node. Mapping: bg = bg, chrome = bg_chrome, surface = surface, hairline = border, textBright =
-// text_bright, text = text_ui, textMuted = text_dim, textDim = text_muted, accent, success,
-// error, warning, fg = fg (terminal text, block output), magenta = ANSI magenta. Derived:
-// indigo (the accent mixed half with magenta, as the desktop mixes it), borderStrong / glass /
-// glassRim / rim / chipFill (text_bright at 14 / 8 / 12 / 24 / 4 %; rim outlines a secondary
-// button and an unchosen filter), placeholder (a field's empty text: text_muted), floating
-// (surface at 94 %), the raised grounds (text_bright laid over bg: faint 6 %, skeleton 12 %,
-// raised 13 % for the loading card, popover 14 % for the pane's ⋯ menu, menu 15 % for menus,
-// pickers and toasts, segmentOn 20 %), switchOff
-// (a switch's off track: text_bright at 12.5 %, over whatever it sits on), the tints
-// (a token at low alpha) and onAccent (the ground's colour as text on a filled accent, success,
-// warning or error ground). Every text colour is then held to 4.5:1 on each ground it is drawn
-// on (TEXT_ON, TINTED_TEXT): one that falls short is lifted toward the text colour (`text`,
-// then black or white), as the desktop does for its hint text. Dark Default needs no lift.
+// The app's colours, free of React Native imports so the contrast test runs in node. The app's
+// own surfaces wear the identity (the "Rift phone: identity" boards): the Night set on a dark
+// theme, the Day set on a light one (IDENTITY), whatever the theme. The theme in use (a
+// computer's `theme`, or one of the builtin themes in themes.data.ts) colours the terminal: its
+// ANSI colours, `fg` (block output), magenta (ANSI magenta), indigo (the accent mixed half with
+// magenta, as the desktop mixes it), the selection and `term` (the pane's palette for the core).
+// The identity's names, as the boards' CSS: bg and chrome = ink, surface = surf, raised = raise
+// (also the skeleton, a chosen segment, a switch that is off and a list's current row), sheet =
+// sheet (sheets, menus, the pane's ⋯ menu), hairline = line, soft = soft (the hairline between a
+// list's rows), textBright and text = txt, textSoft = txt2, textMuted, textDim and placeholder =
+// txt3, accent = blue (prompts, links, focus), warning = amber (needs you), error = coral
+// (failed), success = mint (done), bone = the cursor block's tone (the one primary button, a
+// latched key, the active tab's underline, the waiting cursor) with onBone on it, onAccent = the
+// text on a filled blue, amber, coral or mint ground, askGround = amberd, and the tinted grounds
+// (accentBadge blued, successBadge mintd, warningBadge amberd, errorBadge corald, the diffs'
+// tadd and tdel). Derived, where no board names a value: borderStrong / faint / chipFill
+// (text_bright at 14 / 6 / 4 %), floating (surface at 94 %), the running block's tint. Every
+// text colour is then held to 4.5:1 on each ground it is drawn on (TEXT_ON, TINTED_TEXT): one
+// that falls short is lifted toward the text colour (`text`, then black or white), as the
+// desktop does for its hint text. The identity's own tokens need no lift (test/contrast.test.ts).
 
 import type { Theme } from "../protocol/types";
 import { terminalPalette } from "../terminal";
@@ -53,7 +57,12 @@ export type ColorName =
   | "popover"
   | "segmentOn"
   | "skeleton"
-  | "askGround";
+  | "askGround"
+  | "textSoft"
+  | "soft"
+  | "sheet"
+  | "bone"
+  | "onBone";
 
 export type TintName =
   | "accentBadge"
@@ -92,31 +101,34 @@ export type Ground =
   | "popover"
   | "raised"
   | "askGround"
+  | "sheet"
   | "accent"
   | "warning"
   | "error"
   | "success"
+  | "bone"
   | "camera";
 
 /**
  * Every text colour the app draws, on each ground it is drawn on. test/contrast.test.ts holds
  * each pair to WCAG AA (4.5:1) in every builtin theme; paletteFrom lifts a colour that falls
- * short. One token is kept off a ground: `textDim` on surface (4.33 in Dark Default), where
- * `textMuted` is used instead. Camera pages draw on the camera's black in Dark Default whatever
- * the theme (CAMERA_TEXT).
+ * short. Camera pages draw on the camera's black in the Night set whatever the theme
+ * (CAMERA_TEXT).
  */
 export const TEXT_ON: Readonly<Record<Exclude<Ground, "camera">, readonly ColorName[]>> = {
   // the command field's placeholder too (the field is the page's ground)
-  bg: ["textBright", "text", "fg", "textMuted", "textDim", "placeholder", "accent", "success", "warning", "error", "magenta", "indigo"],
-  chrome: ["textBright", "text", "textMuted", "textDim", "accent", "success", "warning", "error", "magenta", "indigo"],
-  // a field's placeholder too (the boards' grey, lifted to read where it falls short)
-  surface: ["textBright", "text", "textMuted", "placeholder", "accent", "success", "warning", "error"],
+  bg: ["textBright", "text", "textSoft", "fg", "textMuted", "textDim", "placeholder", "accent", "success", "warning", "error", "magenta", "indigo"],
+  chrome: ["textBright", "text", "textSoft", "textMuted", "textDim", "accent", "success", "warning", "error", "magenta", "indigo"],
+  // a field's placeholder too
+  surface: ["textBright", "text", "textSoft", "textMuted", "textDim", "placeholder", "accent", "success", "warning", "error"],
   // menus and key tips (Close pane and Close tab in the destructive red)
   menu: ["textBright", "textMuted", "warning", "error"],
-  // the pane's ⋯ menu (the New Blocks board's #28282a): its titles, hints and Close in red
+  // the pane's ⋯ menu: its titles, hints and Close in red
   popover: ["textBright", "text", "textMuted", "error"],
-  // the pane's loading card
-  raised: ["textBright", "text", "textMuted", "accent", "error"],
+  // the pane's loading card, a chosen segment, a list's current row
+  raised: ["textBright", "text", "textSoft", "textMuted", "accent", "error"],
+  // a sheet's ground (the boards' --sheet)
+  sheet: ["textBright", "text", "textSoft", "textMuted", "placeholder", "accent", "success", "warning", "error"],
   // a folded question
   askGround: ["textBright", "warning"],
   // a filled button or badge's label
@@ -125,41 +137,119 @@ export const TEXT_ON: Readonly<Record<Exclude<Ground, "camera">, readonly ColorN
   warning: ["onAccent"],
   error: ["onAccent"],
   success: ["onAccent"],
+  // the one primary button, a chosen filter, a toast
+  bone: ["onBone"],
 };
 
-/** What a camera page (Pair a computer) draws on the camera's black, in the Dark Default palette. */
+/** What a camera page (Pair a computer) draws on the camera's black, in the Night set. */
 export const CAMERA_TEXT: readonly ColorName[] = ["textBright", "text", "textMuted", "warning"];
 
 /** The Search output's match colour: the boards' gold in every theme (no theme token holds it). */
 const MATCH_GOLD = "#ffd700";
 
 /**
- * The mockups' tinted grounds (a token at low alpha over a card or page): the accent pills
- * ("On screen", a running pane's time, step numbers) and the badges of the Host board. The
- * mockups' `#19aad822` puts accent text at 4.34:1 on a surface, so the accent tint is `1a`
- * (4.58:1). TINTED_TEXT lists each text drawn on one; test/contrast.test.ts checks them.
+ * The tinted grounds no identity board names, as a token at low alpha over a card or page.
+ * TINTED_TEXT lists each text drawn on one; test/contrast.test.ts checks them.
  */
-const TINT_OF: Readonly<Record<TintName, readonly [ColorName | typeof MATCH_GOLD, number]>> = {
-  accentBadge: ["accent", 0x1a],
-  successBadge: ["success", 0x14],
-  warningBadge: ["warning", 0x1f],
-  errorBadge: ["error", 0x33],
+const TINT_OF: Readonly<Record<Exclude<TintName, IdentityTint>, readonly [ColorName | typeof MATCH_GOLD, number]>> = {
   /** A prompt chip's fill (text_bright 4 %, on chrome), as the desktop's `chip_fill`. */
   chipFill: ["textBright", 0x0a],
   /** The running block's ground (on bg). */
   running: ["accent", 0x14],
-  /** A list's current row (Tabs, Panes) and Portals' needs-you row: the New Lists and New Portals boards' `#19aad80f`. */
-  selected: ["accent", 0x0f],
   /** The bell that is on (on the running block's ground). */
   bellOn: ["accent", 0x33],
-  /** A diff's added and removed lines (on the chrome reading pane), as the desktop review panel. */
-  diffAdded: ["success", 0x1f],
-  diffRemoved: ["error", 0x26],
-  /** The answer page's context diff (the P2 Reply board), on the chrome box. */
-  answerAdded: ["success", 0x1f],
-  answerRemoved: ["error", 0x1f],
   /** A Search output match in a block's command or output: the New Blocks board's `#ffd70055`, in every theme. */
   match: [MATCH_GOLD, 0x55],
+};
+
+/** The tints the identity boards name (opaque): the badges' and banners' grounds, the current row, the diffs. */
+type IdentityTint =
+  | "accentBadge"
+  | "successBadge"
+  | "warningBadge"
+  | "errorBadge"
+  | "selected"
+  | "diffAdded"
+  | "diffRemoved"
+  | "answerAdded"
+  | "answerRemoved";
+
+/** One identity set: the colours of the app's own surfaces, as the boards' CSS names them. */
+interface Identity {
+  ink: string;
+  surf: string;
+  raise: string;
+  line: string;
+  soft: string;
+  txt: string;
+  txt2: string;
+  txt3: string;
+  blue: string;
+  blued: string;
+  bone: string;
+  onbone: string;
+  amber: string;
+  amberd: string;
+  coral: string;
+  corald: string;
+  mint: string;
+  mintd: string;
+  tadd: string;
+  tdel: string;
+  sheet: string;
+  /** Text on a filled blue, amber, coral or mint ground: `.btn.blue`'s colour. */
+  onfill: string;
+}
+
+/** The identity boards' `.ph` (Night) and `.day` (Day) sets. */
+export const NIGHT: Identity = {
+  ink: "#0c0d10",
+  surf: "#14161b",
+  raise: "#1b1e24",
+  line: "#2a2e37",
+  soft: "#1d2027",
+  txt: "#e8eaf0",
+  txt2: "#a9afbb",
+  txt3: "#868c9a",
+  blue: "#5aa2e0",
+  blued: "#16263a",
+  bone: "#ebe6da",
+  onbone: "#0c0d10",
+  amber: "#f2b33d",
+  amberd: "#2a2112",
+  coral: "#f0706a",
+  corald: "#2c1717",
+  mint: "#5fd39a",
+  mintd: "#11261c",
+  tadd: "#12261b",
+  tdel: "#2b1617",
+  sheet: "#111318",
+  onfill: "#0c0d10",
+};
+
+export const DAY: Identity = {
+  ink: "#f4f3ee",
+  surf: "#ffffff",
+  raise: "#ebe9e2",
+  line: "#d9d6cc",
+  soft: "#e6e3da",
+  txt: "#15171c",
+  txt2: "#474d5a",
+  txt3: "#5f6574",
+  blue: "#2466a8",
+  blued: "#dde8f4",
+  bone: "#15171c",
+  onbone: "#f4f3ee",
+  amber: "#8a5800",
+  amberd: "#f6ead2",
+  coral: "#b3302a",
+  corald: "#f7dfdc",
+  mint: "#1c7148",
+  mintd: "#dcefe4",
+  tadd: "#dff0e5",
+  tdel: "#f6e0dd",
+  sheet: "#f8f7f3",
+  onfill: "#ffffff",
 };
 
 /** Text on a tint over a ground; `under`: a second tint between them (a mark on the running card). */
@@ -283,66 +373,87 @@ export function avatarInk(color: string, colors: Pick<Palette, "bg" | "surface" 
 const opaque = (c: string, under: string) => over(c, under);
 
 /**
- * The app's palette for `theme`: its tokens under the app's names, the derived colours and
- * tints, and every text colour lifted where a pair falls short. A token that is not a colour
- * takes Dark Default's.
+ * The app's palette for `theme`: the identity set its darkness picks (NIGHT or DAY) for the
+ * app's own surfaces, the theme's terminal colours, the derived colours and tints, and every
+ * text colour lifted where a pair falls short. A terminal token that is not a colour takes Dark
+ * Default's.
  */
 export function paletteFrom(theme: Theme): Palette {
   const base = DARK_DEFAULT;
+  const id = theme.dark ? NIGHT : DAY;
   const tok = (k: keyof Omit<Theme, "name" | "dark" | "ansi" | "cursor">) => cssColor(theme[k]) ?? cssColor(base[k])!;
   const ansi = Array.from({ length: 16 }, (_, i) => cssColor(theme.ansi[i] ?? "") ?? cssColor(base.ansi[i]!)!).map((c) =>
     c.slice(0, 7),
   );
-  const bg = opaque(tok("bg"), "#000000");
-  const chrome = opaque(tok("bg_chrome"), bg);
-  const surface = opaque(tok("surface"), bg);
-  const textBright = opaque(tok("text_bright"), bg);
-  const accent = opaque(tok("accent"), bg);
+  const bg = id.ink;
+  const textBright = id.txt;
+  const accent = id.blue;
   const magenta = ansi[5]!;
   const raw: Record<ColorName, string> = {
     bg,
-    chrome,
-    surface,
-    hairline: tok("border"),
+    // the bars sit on the page's ink (the boards draw no band under them)
+    chrome: bg,
+    surface: id.surf,
+    hairline: id.line,
+    soft: id.soft,
     textBright,
-    text: opaque(tok("text_ui"), bg),
-    textMuted: opaque(tok("text_dim"), bg),
-    textDim: opaque(tok("text_muted"), bg),
+    text: id.txt,
+    textSoft: id.txt2,
+    textMuted: id.txt3,
+    textDim: id.txt3,
     accent,
-    success: opaque(tok("success"), bg),
-    error: opaque(tok("error"), bg),
-    warning: opaque(tok("warning"), bg),
+    success: id.mint,
+    error: id.coral,
+    warning: id.amber,
     magenta,
-    // floor, as the desktop's integer mix: Dark Default's #8c9cea
+    // floor, as the desktop's integer mix
     indigo: toHex([0, 1, 2].map((i) => Math.floor((channel(accent, i) + channel(magenta, i)) / 2))),
-    fg: opaque(tok("fg"), bg),
-    onAccent: bg,
+    // block output on the page: the theme's terminal text
+    fg: opaque(tok("fg"), opaque(tok("bg"), "#000000")),
+    onAccent: id.onfill,
+    bone: id.bone,
+    onBone: id.onbone,
     borderStrong: withAlpha(textBright, 0x24),
-    glass: withAlpha(textBright, 0x14),
-    glassRim: withAlpha(textBright, 0x1f),
-    rim: withAlpha(textBright, 0x3d),
-    placeholder: opaque(tok("text_muted"), bg),
-    floating: withAlpha(surface, 0xf0),
+    // a boxed icon button (`.ib`) and its rim
+    glass: id.surf,
+    glassRim: id.line,
+    // a secondary button's and an unchosen filter's outline
+    rim: id.line,
+    placeholder: id.txt3,
+    floating: withAlpha(id.surf, 0xf0),
     // the camera is black in every theme
     camera: "#000000",
     viewfinder: "#121212",
     selection: tok("selection"),
     faint: withAlpha(textBright, 0x0f),
-    // the boards' #3a3a3c on a card (Dark Default #3a3a3a there); a veil, so it shows on a menu too
-    switchOff: withAlpha(textBright, 0x20),
-    // Dark Default: #232323, #262626, #2b2b2b, #373737 (the boards' greys)
-    skeleton: over(withAlpha(textBright, 0x1f), bg),
-    raised: over(withAlpha(textBright, 0x22), bg),
-    menu: over(withAlpha(textBright, 0x27), bg),
-    // the pane's ⋯ menu: Dark Default #282828 (the board's #28282a)
-    popover: over(withAlpha(textBright, 0x24), bg),
-    segmentOn: over(withAlpha(textBright, 0x33), bg),
-    // a question card's ground: the warning badge over the page (Dark Default #201808)
-    askGround: over(withAlpha(opaque(tok("warning"), bg), 0x1f), bg),
+    // a switch that is off (`.tog.off`)
+    switchOff: id.raise,
+    skeleton: id.raise,
+    raised: id.raise,
+    // menus and the pane's ⋯ menu (`.menu`), on the sheets' ground
+    menu: id.sheet,
+    popover: id.sheet,
+    sheet: id.sheet,
+    // a chosen segment (`.seg button.on`)
+    segmentOn: id.raise,
+    // a question card's ground (`.ans`)
+    askGround: id.amberd,
   };
-  const tints = Object.fromEntries(
-    Object.entries(TINT_OF).map(([name, [color, alpha]]) => [name, withAlpha(color === MATCH_GOLD ? color : raw[color], alpha)]),
-  ) as Record<TintName, string>;
+  const tints = {
+    ...Object.fromEntries(
+      Object.entries(TINT_OF).map(([name, [color, alpha]]) => [name, withAlpha(color === MATCH_GOLD ? color : raw[color], alpha)]),
+    ),
+    accentBadge: id.blued,
+    successBadge: id.mintd,
+    warningBadge: id.amberd,
+    errorBadge: id.corald,
+    // a list's current row (`.row.sel`)
+    selected: id.raise,
+    diffAdded: id.tadd,
+    diffRemoved: id.tdel,
+    answerAdded: id.tadd,
+    answerRemoved: id.tdel,
+  } as Record<TintName, string>;
   // every opaque ground each text colour is drawn on: plain grounds, then tints over theirs
   const grounds = new Map<ColorName, string[]>();
   const add = (fg: ColorName, g: string) => grounds.set(fg, [...(grounds.get(fg) ?? []), g]);
@@ -351,7 +462,7 @@ export function paletteFrom(theme: Theme): Palette {
   const colors = { ...raw };
   for (const [fg, gs] of grounds) {
     // the text colours themselves head straight for black or white
-    const toward = fg === "text" || fg === "textBright" || fg === "fg" || fg === "onAccent" ? raw[fg] : raw.text;
+    const toward = fg === "text" || fg === "textBright" || fg === "fg" || fg === "onAccent" || fg === "onBone" ? raw[fg] : raw.text;
     colors[fg] = lift(raw[fg], gs, toward);
   }
   return { ...colors, tints, ansi, dark: theme.dark, name: theme.name, term: terminalPalette(theme) };

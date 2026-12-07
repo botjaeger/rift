@@ -1,14 +1,13 @@
+import { spokenLabel } from "@/ui/format";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { Stack, useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
-  BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -18,47 +17,41 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { askingTitle, questionKey } from "@/answer";
-import { chipItems, timerText } from "@/promptChips";
-import { canClose, canOperate, canTunnel, draftKey, hasFeature, isAsked, wrapsLines } from "@/fleet";
-import { tunnelAvailable } from "@/tunnel";
-import { foldBlocks, paneKind, paneName, programName, swipeTarget, tabKind, tabPane, type PaneItem } from "@/now";
-import { bareScreen as screenIsBare, paneMark, runsAgent, screenView, waitingOthers } from "@/paneView";
+import { chipItems, contextParts } from "@/promptChips";
+import { canOperate, draftKey, hasFeature, isAsked, nextWaiting, wrapsLines } from "@/fleet";
+import { focusPane, foldBlocks, needTabs, programName, runningProgram, switcherLine, switcherStep, tabPane, type PaneItem } from "@/now";
+import { keySetFor, NO_MODS, type Mods } from "@/controlKeys";
+import { bareScreen as screenIsBare, runsAgent, screenView, takePaneSearch } from "@/paneView";
 import { canLoadOlder, MAX_BLOCKS } from "@/protocol/store";
 import type { Block } from "@/protocol/types";
 import { fleet, useApp } from "@/runtime";
-import { pending } from "@/pending";
 import { atEnd, screenProgram } from "@/terminal";
+import { paneShortcut, type PaneShortcut } from "@/keyboard";
+import { dismissKeyboard, watchPaneShortcuts } from "../../../../../modules/rift-keys";
 import { findPane, paneTitle, runningCommand, tabTitle } from "@/topology";
-import { AskCard } from "@/ui/AskCard";
+import { AskCard, NextRow } from "@/ui/AskCard";
 import { FailedCard, FoldRow, RunningCard } from "@/ui/BlockCards";
 import { BlockView } from "@/ui/BlockView";
 import { SelectionItem, SelectionScope, type SelectionScopeHandle } from "@/ui/SelectionScope";
 import { Composer } from "@/ui/Composer";
-import { ComputerMenu } from "@/ui/ComputerMenu";
-import { hostLine } from "@/ui/connStatus";
+import { ContextLine } from "@/ui/ContextLine";
+import { Dock } from "@/ui/Dock";
 import { hostDot } from "@/ui/hostDot";
-import { StatusMark } from "@/ui/StatusMark";
-import { usePending } from "@/ui/usePending";
 import { Button } from "@/ui/Button";
-import { Icon } from "@/ui/Icon";
 import { ErrorText } from "@/ui/Notice";
-import { useHostNotifications } from "@/ui/useHostNotifications";
-import { BlockSkeleton, PaneCard, PaneStrip } from "@/ui/PaneLoading";
-import { openingTitle, pageLoaded, paneLoad } from "@/ui/paneLoad";
-import { canNewPane, canNewTab } from "@/ui/newTab";
+import { BlockSkeleton, ReconnectBanner } from "@/ui/PaneLoading";
+import { pageLoaded, paneLoad, storedScreenView } from "@/ui/paneLoad";
+import { lastScreens, useLastScreen } from "@/ui/useLastScreen";
+import { canNewTab } from "@/ui/newTab";
 import { Field } from "@/ui/Field";
-import { AgentLogo } from "@/ui/AgentLogo";
-import { Toggle } from "@/ui/Rows";
-import { glyph, headerTop, IconButton } from "@/ui/Screen";
-import { TabBar } from "@/ui/TabBar";
+import { IconButton } from "@/ui/Screen";
 import { Toast } from "@/ui/useToast";
 import { StreamTerminal } from "@/ui/StreamTerminal";
-import { TextSizeMenu } from "@/ui/TextSizeMenu";
-import { useClose } from "@/ui/useClose";
 import { useBlockHold } from "@/ui/useBlockHold";
 import { useNow } from "@/ui/useNow";
 import { useSingleFlight } from "@/ui/useSingleFlight";
-import { CONTROL_FONT_SCALE, mono, radius, ui, makeStyles, useColors, useStacked } from "@/ui/theme";
+import { mix } from "@/ui/palette";
+import { radius, ui, makeStyles } from "@/ui/theme";
 
 /** Within this many points of the end counts as "at the bottom" (stick to new output). */
 const LIST_BOTTOM_SLOP = 48;
@@ -77,14 +70,15 @@ function matching(blocks: Block[], query: string): Block[] {
 const itemKey = (it: PaneItem) => (it.kind === "fold" ? `fold:${it.ids[0]}` : String(it.block.id));
 
 /**
- * A pane (the Pane board): the tab and its panes as two buttons that open their sheets, search and
- * the ⋯ menu; the pane picker between the tab's panes; its blocks as cards with the earlier successes
+ * A pane (the UxPane board): one read-only context line on top (computer, folder, branch, changes;
+ * a tap opens This pane); the pane in its card; one dock at the bottom with the tab switcher (swipe
+ * for the next tab, tap for all tabs), the All tabs grid with what needs you and ⋯, then the
+ * message box and its keys (ui/Dock.tsx). In the card: its blocks with the earlier successes
  * folded; an agent's question docked at the bottom (the PaneAsking board); or, while a
  * full-screen program runs (vim, htop, less: the alternate screen) or the pane runs an agent or a program no block holds,
  * the pane's screen (the FullScreen board).
  */
 export default function PaneScreen() {
-  const colors = useColors();
   const styles = useStyles();
   const { key, id, block: blockParam, restored, toast: toastParam } = useLocalSearchParams<{
     key: string;
@@ -101,26 +95,19 @@ export default function PaneScreen() {
   const atBottom = useRef(true);
   // a finger moved the list since it last scrolled itself (onScrollEnd)
   const dragged = useRef(false);
-  const [menu, setMenu] = useState(false);
   // the pane shows at the desktop's width: its window is in use (StreamTerminal onWide)
   const [deskWide, setDeskWide] = useState(false);
-  // the computer menu (the header's name)
-  const [computers, setComputers] = useState(false);
-  // the pane picker's Panes sheet is up: its ⌄ points up until this screen has focus again
-  const [picking, setPicking] = useState(false);
+  // This pane's sheet is up (from ⋯ or the context line): its ⌄ points up until this screen has focus again
+  const [sheetUp, setSheetUp] = useState(false);
   // the selection bar while text is selected in the output (SelectionScope) or on the screen (TerminalView)
   const [selBar, setSelBar] = useState<ReactNode | null>(null);
   const [barH, setBarH] = useState(0);
-  // Android's Back closes the open menu, not the pane under it
-  useEffect(() => {
-    if (!menu && !computers) return;
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      setMenu(false);
-      setComputers(false);
-      return true;
-    });
-    return () => sub.remove();
-  }, [menu, computers]);
+  // the key row's edit mode (a hold on the row, the UxKeyEdit board): Done or a tap on the terminal ends it
+  const [editingKeys, setEditingKeys] = useState(false);
+  const endKeyEdit = () => {
+    if (editingKeys) setEditingKeys(false);
+    return false;
+  };
   // a close that brought us here says so (useClose), then the toast goes as any other
   const [toast, setToast] = useState(toastParam ?? "");
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -139,10 +126,6 @@ export default function PaneScreen() {
   const [unfolded, setUnfolded] = useState(() => blockParam !== undefined);
   const [search, setSearch] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const alerts = useHostNotifications(key, (message) => {
-    setError(message);
-    if (message) setMenu(false);
-  }, (on) => say(on ? "Notifications on for this computer" : "Notifications off for this computer"));
   // this screen, as the pane's holder (the same pane may be pushed twice)
   const [holder] = useState(() => ({}));
   // the keyboard covers the bottom inset: no gap between it and the command line
@@ -185,10 +168,16 @@ export default function PaneScreen() {
   // the tab row's tab: this pane's, else (closed) the tab it was in
   const rowLoc = loc ?? closedLoc;
 
-  // A cold start's pane that has closed meanwhile: back to Portals rather than a dead page. Only
-  // once it is on top: dismissing to Portals would also close a sheet over it (What's New).
+  // A cold start's pane that has closed meanwhile: back to the root (All tabs) rather than a dead
+  // page. Only once it is on top: dismissing to the root would also close a sheet over it (What's New).
   const focused = useIsFocused();
-  useFocusEffect(useCallback(() => setPicking(false), []));
+  useFocusEffect(
+    useCallback(() => {
+      setSheetUp(false);
+      // This pane's Search this pane: the field opens once the pane is on top again
+      if (takePaneSearch(key, paneId)) setSearch("");
+    }, [key, paneId]),
+  );
   useEffect(() => {
     if (closed && restored === "1" && focused) router.dismissTo("/");
   }, [closed, restored, focused, router]);
@@ -241,13 +230,16 @@ export default function PaneScreen() {
   // Search output searches the blocks: over a full-screen program it shows them until it closes
   const fullScreen = view.tui && search === null;
   const program = (loc && programName(loc.pane)) || screenProgram(running, loc?.pane.job ?? null);
+  // the key row's set follows what runs: a coding agent, another full-screen program, else the shell (the UxKeys board)
+  const keySet = keySetFor({ agent, alt: !!screen?.alt });
   const searching = search;
   // the Search output query, marked in the blocks it shows (undefined: no search)
   const found = searching?.trim() || undefined;
 
-  // While the pane opens: the status strip, the steps card, the blocks held in memory (dimmed)
-  // the wait starts when the page opens, when Try again is pressed, and when the view switches
-  // between blocks and the screen (that one has its own thing to wait for)
+  // While the pane is not live (the UxReconnect board): the last screen stays, dimmed, with one
+  // line under it; the steps are in Connection. The wait starts when the page opens, when Try now
+  // is pressed, and when the view switches between blocks and the screen (that one has its own
+  // thing to wait for)
   const [waitingSince, setWaitingSince] = useState(() => Date.now());
   const shownScreen = useRef(fullScreen);
   useEffect(() => {
@@ -264,26 +256,30 @@ export default function PaneScreen() {
     streams: streamFeature,
   });
   const waitingForPane = !closed && !(status === "open" && loaded);
-  // ticks while the pane loads or the computer menu (its "trying again in" lines) is open
-  const now = useNow(1000, (waitingForPane || computers) && focused);
+  // ticks while the pane loads
+  const now = useNow(1000, waitingForPane && focused);
   const hostName = host?.record.name ?? "this computer";
+  // The screen this pane had when it was last left, kept on the phone (lastScreen.ts): painted
+  // first, then the live one. A shell pane whose blocks are not here yet shows it on its screen.
+  const stored = useLastScreen(key, paneId);
+  const storedView = storedScreenView({ stored: !!stored, closed, fullScreen, blocks: state !== null, screen: screen !== null });
+  const screenShown = fullScreen || storedView.paint;
   const load = host && !closed ? paneLoad({
     conn: host.conn,
     now,
     waitingSince,
     hostName,
-    view: fullScreen ? "screen" : "blocks",
-    opening: openingTitle(loc ? tabTitle(loc.tab) : cachedTitle, agent && program ? program : null),
-    paneKnown: !!loc,
+    view: screenShown ? "screen" : "blocks",
     loaded,
-    heldSince: loaded ? (host.lastSeen ?? waitingSince) : null,
+    // what shows was current when: this visit's blocks or screen (the computer last seen), else the stored screen's time
+    heldSince: loaded ? (host.lastSeen ?? waitingSince) : storedView.shown && stored ? stored.at : null,
   }) : null;
-  const details = () => router.push({ pathname: "/connection", params: { key } });
-  // Cancel stops the retrying; both ways lead to Portals
-  const leave = () => {
-    if (load?.card?.leave === "Cancel") fleet.cancelRetry(key);
-    router.dismissTo("/");
-  };
+  // a pane closed on the computer, or no longer among its tabs: its stored screen goes
+  const paneIds = host?.conn.status === "open" && host.topology ? host.windows.flatMap((w) => w.tabs.flatMap((t) => t.panes.map((p) => p.id))).join(",") : null;
+  useEffect(() => {
+    if (paneIds !== null) void lastScreens.keepPanes(key, paneIds === "" ? [] : paneIds.split(",").map(Number));
+  }, [key, paneIds]);
+  const details = () => router.push({ pathname: "/connection", params: { key, pane: String(paneId), view: screenShown ? "screen" : "blocks" } });
   const tryAgain = () => {
     setWaitingSince(Date.now());
     if (status === "open") fleet.refreshPane(key, paneId);
@@ -292,10 +288,7 @@ export default function PaneScreen() {
 
   const wrap = wrapsLines(s, key, paneId);
   const operate = host ? canOperate(host) : false;
-  const closeable = canClose(host) && !closed;
-  const canSplit = !!host && !closed && canNewPane(host, paneId);
   const canOpenTab = !!host && !closed && canNewTab(host);
-  const onClose = useClose(key, paneId, setError, say);
   const onActions = useCallback(
     // opened from Search output: the sheet keeps the words marked
     (blockId: number) => router.push({ pathname: "/block", params: { key, pane: String(paneId), block: String(blockId), ...(found ? { mark: found } : {}) } }),
@@ -339,6 +332,9 @@ export default function PaneScreen() {
   // A Finished row of Now opens the pane at its block: unfold it, then scroll it into view.
   const target = blockParam !== undefined ? Number(blockParam) : null;
   const reached = useRef<number | null>(null);
+  // cleared when the page goes, not when new output changes `items` (that would drop the second scroll)
+  const scrollTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => scrollTimers.current.forEach(clearTimeout), []);
   useEffect(() => {
     if (target === null || reached.current === target || !state) return;
     const index = items.findIndex((i) => i.kind === "block" && i.block.id === target);
@@ -346,8 +342,7 @@ export default function PaneScreen() {
     reached.current = target;
     atBottom.current = false;
     // once now, and again after the rows above it measured themselves
-    for (const ms of [50, 400])
-      setTimeout(() => list.current?.scrollToIndex({ index, viewPosition: 0.2, animated: false }), ms);
+    scrollTimers.current = [50, 400].map((ms) => setTimeout(() => list.current?.scrollToIndex({ index, viewPosition: 0.2, animated: false }), ms));
   }, [target, items, state]);
 
   // the output's selection scope: it measures the selected field again after a scroll
@@ -371,20 +366,11 @@ export default function PaneScreen() {
     list.current?.scrollToEnd({ animated: false });
   }, []);
 
-  // the tab's panes: the picker below the header switches between them
-  const tab = loc?.tab ?? null;
   // another pane takes this one's place: Back still leads where it led
   const goPane = useCallback(
     (next: number | null) => next !== null && router.replace({ pathname: "/host/[key]/pane/[id]", params: { key, id: String(next) } }),
     [router, key],
   );
-  // a screen reader's actions on the pane picker: the next and the previous pane
-  const pagerActions = tab
-    ? [
-        ...(swipeTarget(tab, paneId, 1) !== null ? [{ name: "next", label: "Next pane" }] : []),
-        ...(swipeTarget(tab, paneId, -1) !== null ? [{ name: "previous", label: "Previous pane" }] : []),
-      ]
-    : [];
 
   const recent = useMemo(() => {
     const out: string[] = [];
@@ -414,46 +400,25 @@ export default function PaneScreen() {
       <Text style={styles.capped}>Showing the most recent {Math.min(state.blocks.length, MAX_BLOCKS)} blocks</Text>
     ) : null;
 
-  // the back badge's count: this computer's other panes waiting for an answer
-  const waitingElsewhere =
-    host?.windows.reduce((n, w) => n + w.tabs.reduce((m, t) => m + t.panes.filter((p) => p.waiting && p.id !== paneId).length, 0), 0) ?? 0;
-  const back = () => (router.canGoBack() ? router.back() : router.replace("/"));
+  // the grid button's badge: the tabs that need you, on every computer
+  const need = needTabs(s.hosts);
+  // Next waiting (the UxAsk board): the question after this pane's, oldest first, on every computer
+  const nextWait = nextWaiting(s.hosts, { host: key, pane: paneId }, (h, p, w) => fleet.waitingSince(h, p, w));
   const lastBlock = blocks.at(-1);
-  const notifOn = host?.record.notifications !== false;
   // on its side the screen needs every row: one header line, no picker
   const { width: winWidth, height: winHeight } = useWindowDimensions();
-  // at the accessibility text sizes the ⋯ menu takes the screen's width
-  const stacked = useStacked();
   const compact = fullScreen && winWidth > winHeight;
-  const headerPad = compact ? Math.max(insets.top, 6) : headerTop(insets.top);
-  const paneNumber = loc ? loc.paneIndex + 1 : 0;
-  const others = tab ? waitingOthers(tab, paneId) : 0;
-  const mark = loc ? paneMark(loc.pane) : null;
-  const pickName = loc ? paneName(loc.pane, loc.paneIndex) : "";
+  // the context line sits right under the status bar (the boards' 50 pt safe area)
+  const topPad = compact ? Math.max(insets.top, 6) : Math.max(insets.top, 50);
   const waiting = loc?.pane.waiting;
   // an agent's menu is answered on the pane, from a card at the bottom
   const asking = !!waiting && waiting.kind === "choice" && waiting.choices.length > 0 && status === "open" && operate && !closed;
-  // a question to answer, a coding agent on either screen, or the TUI of a program no block holds: the
-  // screen without its own keys, the pane's message input (or the question) under it
-  const box = draftKey(key, paneId);
-  // a screen with its own keys (vim, htop) shows the message box while something pasted is in it
-  const [pastedPane, setPastedPane] = useState<number | null>(null);
-  useEffect(() => {
-    if (pastedPane === null) return;
-    // a turn later: the box takes what was handed to it and fills the draft in two steps
-    const check = () => setTimeout(() => {
-      const v = pending.view(box);
-      if (v.items.length === 0 && v.text === "" && !v.walking && !fleet.store.peek().drafts[box]) setPastedPane(null);
-    }, 0);
-    const offDrafts = fleet.store.subscribe(check);
-    const offBox = pending.subscribe(check);
-    return () => {
-      offDrafts();
-      offBox();
-    };
-  }, [pastedPane, box]);
-  const held = usePending(box);
-  const bareScreen = screenIsBare({ fullScreen, asking, agent, pinned, alt: !!screen?.alt }) || (fullScreen && (pastedPane === paneId || held.items.length > 0));
+  // Every screen has the dock under it, the message box (or the question) and the key row (the
+  // UxTui board). A program with its own keys (vim, htop) also types from its screen: a tap on it
+  // brings the keyboard, and the message box types its words in as keys, no Return after them.
+  const ownKeys = fullScreen && !screenIsBare({ fullScreen, asking, agent, pinned, alt: !!screen?.alt });
+  // the key row's latched modifiers: the row's, the message box's and the screen's typing take them
+  const [mods, setMods] = useState<Mods>(NO_MODS);
   const bottomInset = keyboard ? 0 : Math.max(0, insets.bottom - 14);
   // the tab bar over the command line: the window's tabs either side, a swipe goes to them
   const siblings = rowLoc?.window.tabs ?? [];
@@ -471,48 +436,92 @@ export default function PaneScreen() {
     },
     [router, key],
   );
-  const onPrevTab = useCallback(() => goPaneOf(prevPane, "prev"), [goPaneOf, prevPane]);
-  const onNextTab = useCallback(() => goPaneOf(nextPane, "next"), [goPaneOf, nextPane]);
-  const openSwitcher = useCallback(() => router.push({ pathname: "/tabs", params: { key, pane: String(paneId) } }), [router, key, paneId]);
-  // the tab row in the header block: on its side the screen needs every row. Its dot is grey
-  // while the pane opens and dim once the pane has closed (the New Blocks board).
-  const tabBar =
-    rowLoc && !compact ? (
-      <TabBar
-        title={tabTitle(rowLoc.tab)}
-        kind={tabKind(rowLoc.tab)}
-        dot={closed ? "textDim" : waitingForPane ? "textMuted" : undefined}
-        note={deskWide ? DESK_WIDE_NOTE : null}
-        number={rowLoc.window.tabs.indexOf(rowLoc.tab) + 1}
-        count={rowLoc.window.tabs.length}
-        prev={prevTab ? tabTitle(prevTab) : null}
-        next={nextTab ? tabTitle(nextTab) : null}
-        onPrev={onPrevTab}
-        onNext={onNextTab}
-        onOpen={openSwitcher}
-      />
-    ) : null;
+  // a swipe on the switcher: the next or previous tab, none past either end (no wrap: the bar's haptic says so)
+  const onStepTab = useCallback(
+    (dir: 1 | -1) => {
+      const to = dir === 1 ? nextPane : prevPane;
+      if (to === null) return false;
+      goPaneOf(to, dir === 1 ? "next" : "prev");
+      return true;
+    },
+    [goPaneOf, nextPane, prevPane],
+  );
+  // the New sheet on New tab, on this computer (⌘T, a hold on the dock's grid: the UxNew board)
+  const openNewTab = useCallback(() => {
+    dismissKeyboard();
+    router.push({ pathname: "/new-tab", params: { key, pane: String(paneId) } });
+  }, [router, key, paneId]);
+  // a hardware keyboard's ⌘ shortcuts (the UxHardware board): ⌘T a new tab, ⌘[ / ⌘] the
+  // switcher's step to the previous / next tab (none past either end)
+  const onPaneKey = (shortcut: PaneShortcut) => {
+    if (shortcut === "new-tab") {
+      if (canOpenTab) openNewTab();
+    } else onStepTab(shortcut === "next-tab" ? 1 : -1);
+  };
+  const paneKey = useRef(onPaneKey);
+  useEffect(() => {
+    paneKey.current = onPaneKey;
+  });
+  // only while this pane is on top: a sheet over it (New tab) leaves the pane under it alone
+  useEffect(() => {
+    if (!focused) return;
+    return watchPaneShortcuts((e) => {
+      const shortcut = paneShortcut(e);
+      if (shortcut) paneKey.current(shortcut);
+    });
+  }, [focused]);
+  // the switcher's tap and the grid: All tabs (today's Tabs list; the All tabs sheet comes in batch 5)
+  const openAllTabs = useCallback(() => {
+    dismissKeyboard();
+    router.push({ pathname: "/tabs", params: { key, pane: String(paneId) } });
+  }, [router, key, paneId]);
+  // a hold on the switcher: the tab's panes (the pane row left the pane)
+  const openPanes = useCallback(() => router.push({ pathname: "/panes", params: { key, pane: String(paneId) } }), [router, key, paneId]);
+  const tabIndex = rowLoc ? rowLoc.window.tabs.indexOf(rowLoc.tab) : -1;
+  const tabCount = rowLoc?.window.tabs.length ?? 0;
+  const switcherFocus = rowLoc ? (rowLoc.tab.panes.find((p) => p.id === paneId) ?? focusPane(rowLoc.tab)) : undefined;
+  // how long the tab's question has waited, on the switcher's line ("Needs you · 2m", the UxAsk board)
+  const askPane = rowLoc?.tab.panes.find((p) => p.waiting);
+  const askClock = useNow(30_000, focused && !!askPane);
+  const askSince = askPane?.waiting ? fleet.waitingSince(key, askPane.id, askPane.waiting) : null;
+  const switcher = rowLoc
+    ? {
+        title: tabTitle(rowLoc.tab),
+        program: switcherFocus ? runningProgram(switcherFocus) : null,
+        agent: !!switcherFocus && runsAgent(switcherFocus),
+        line: switcherLine(rowLoc.tab, tabIndex + 1, tabCount, ownKeys ? program : null, askSince === null ? null : askClock - askSince),
+        note: deskWide ? DESK_WIDE_NOTE : null,
+        onStep: onStepTab,
+        hasPrev: switcherStep(tabIndex, tabCount, -1) !== null,
+        hasNext: switcherStep(tabIndex, tabCount, 1) !== null,
+        onOpen: openAllTabs,
+        onPanes: rowLoc.tab.panes.length > 1 && !closed ? openPanes : undefined,
+      }
+    : null;
   const allChips = chipItems(loc?.pane ?? null, state, {
     git: hasFeature(host, "git"),
     menus: hasFeature(host, "chips"),
     promptChips: hasFeature(host, "prompt_chips"),
   });
-  // Time on tab leaves the row (rarely needed, always there); the ⋯ menu opens its card
-  const elapsedChip = allChips.find((c) => c.id === "elapsed") ?? null;
-  const rowChips = elapsedChip ? allChips.filter((c) => c !== elapsedChip) : allChips;
+  // the context line's folder, branch and changes; every chip (and its menu) stays a tap away in This pane
+  const context = contextParts(allChips);
+  // This pane (the UxThisPane board), from the dock's ⋯ and a tap on the context line; `screen`:
+  // the pane shows its screen (Text size there), not blocks (Wrap long lines)
+  const openThisPane = () => {
+    dismissKeyboard();
+    setSheetUp(true);
+    router.push({ pathname: "/this-pane", params: { key, pane: String(paneId), screen: fullScreen ? "1" : "0" } });
+  };
   const composer =
     closed || !host ? null : operate ? (
-      // the board's 28 pt under the command line: the home indicator's inset, less the
-      // command line's own 8 pt
-      <View style={{ paddingBottom: bottomInset, backgroundColor: colors.chrome }}>
+      // the home indicator's inset under the keys, less the message box's own 8 pt
+      <View style={{ paddingBottom: bottomInset }}>
         <Composer
           hostKey={key}
           paneId={paneId}
           running={running}
           program={program}
           online={status === "open"}
-          // while searching the results take the room, and while the pane opens nothing is known yet: no context row (the New Blocks board)
-          chips={searching !== null || waitingForPane ? [] : rowChips}
           complete={hasFeature(host, "complete") && operate}
           recent={recent}
           label={title}
@@ -521,23 +530,76 @@ export default function PaneScreen() {
           canUploadFiles={hasFeature(host, "upload_files")}
           canPaste={hasFeature(host, "paste")}
           agent={agent}
-          compact={compact}
           waiting={status !== "open"}
+          keystrokes={ownKeys}
+          keySet={keySet}
+          mods={mods}
+          onMods={setMods}
+          editing={editingKeys}
+          onEditing={setEditingKeys}
         />
       </View>
     ) : (
       <Text style={[styles.viewOnly, { paddingBottom: insets.bottom + 10 }]}>View only: this device cannot run commands here.</Text>
     );
+  // the dock's bar goes while the keyboard is up (the message box rides it), while the key row is
+  // edited in place (the UxKeyEdit board: the tray takes its room) and on its side (no room)
+  const barShown = !keyboard && !editingKeys && !compact;
+  // the dock: its bar, then what the pane takes under it (`below`); alone, it takes the home indicator's inset
+  const dock = (below: ReactNode, inset = below === null) => (
+    <Dock
+      switcher={switcher}
+      need={need}
+      onAll={openAllTabs}
+      onNewTab={canOpenTab ? openNewTab : undefined}
+      onMore={openThisPane}
+      moreExpanded={sheetUp && !focused}
+      hideBar={!barShown}
+      bottomInset={inset ? bottomInset + 6 : 0}
+    >
+      {below}
+    </Dock>
+  );
+  // Next waiting: while this pane's question is docked, and once it is answered (here or at the
+  // desk) for as long as the pane is on screen; never while the keyboard is up (the UxAsk board)
+  const [hadAsk, setHadAsk] = useState(false);
+  if (asking && !hadAsk) setHadAsk(true);
+  const goNext = () => {
+    // read again at the tap: one answered elsewhere since the last render is never opened
+    const n = nextWaiting(fleet.state.hosts, { host: key, pane: paneId }, (h, p, w) => fleet.waitingSince(h, p, w));
+    if (!n) return;
+    dismissKeyboard();
+    router.replace({ pathname: "/host/[key]/pane/[id]", params: { key: n.next.host, id: String(n.next.pane), dir: "next" } });
+  };
+  const nextRow = (asking || hadAsk) && nextWait && barShown && !closed ? <NextRow next={nextWait.next} more={nextWait.more} onPress={goNext} /> : null;
+  // the question docks in the dock, where the keys are (the UxAsk board): the bar, the question, Next
   const footer =
     asking && waiting ? (
-      <AskCard key={questionKey(waiting)} hostKey={key} paneId={paneId} waiting={waiting} program={program} where={loc ? tabTitle(loc.tab) : undefined} bottomInset={bottomInset} onSay={say} />
+      dock(
+        <>
+          <AskCard key={questionKey(waiting)} hostKey={key} paneId={paneId} waiting={waiting} program={program} onSay={say} />
+          {nextRow}
+        </>,
+        true,
+      )
     ) : (
-      composer
+      dock(
+        nextRow ? (
+          <>
+            {nextRow}
+            {composer}
+          </>
+        ) : (
+          composer
+        ),
+      )
     );
   // while text is selected its bar is docked where the controls are: drawn over them, which stay
   // in place, hidden, so the output does not move under the finger. A question card stays: it is
   // the pane's answer, not its controls.
   const docked = selBar !== null && !(asking && waiting);
+  // the one line under the screen while it is not live (the UxReconnect board): a tap, Connection
+  const banner = load?.banner ? <ReconnectBanner banner={load.banner} onPress={details} onTry={tryAgain} /> : null;
   // controls shorter than the bar (no chips row): the place grows to the bar, all of it in reach
   const dockedFooter = (
     <View style={docked ? { minHeight: barH + bottomInset } : null}>
@@ -559,122 +621,40 @@ export default function PaneScreen() {
       {/* No Back swipe while text is selected: dragging a handle sideways would take the pane
           away (iOS starts its Back pan over any touch the app handles itself) */}
       <Stack.Screen options={{ headerShown: false, gestureEnabled: selBar === null }} />
-      <View style={[styles.header, { paddingTop: headerPad }]}>
-        <View style={styles.headerRow}>
-          <IconButton
-            glass
-            icon="back"
-            label={"Back from " + hostName + (waitingElsewhere ? ", " + waitingElsewhere + " " + (waitingElsewhere === 1 ? "needs" : "need") + " you" : "")}
-            badge={waitingElsewhere || undefined}
-            onPress={back}
-          />
-          {/* the computer: its name opens the computer menu; the tab's name is on the tab row */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={host ? `${hostName}, ${hostLine(host.conn, now, null).text}. Computers` : hostName}
-            accessibilityState={{ expanded: computers }}
-            disabled={!host}
-            onPress={() => {
-              // the keys strip rides the keyboard above the page: a menu under it loses its last rows
-              Keyboard.dismiss();
-              setMenu(false);
-              setComputers((c) => !c);
-            }}
-            style={({ pressed }) => [styles.titleButton, pressed && styles.pressed]}
-          >
-            <View style={styles.titleLine}>
-              {host ? <View style={[styles.hostDot, { backgroundColor: colors[hostDot(host)] }]} /> : null}
-              <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                {hostName}
-              </Text>
-              {host ? <Icon name={computers ? "chevronUp" : "chevronDown"} size={glyph(16, 11)} color={colors.textMuted} /> : null}
-            </View>
-          </Pressable>
-          {/* ⌕ and ⋯: two round glass buttons, over a program's screen too; ⌕ is not tinted while searching */}
-          {!host ? null : (
-            <>
-              <IconButton glass icon="search" label="Search output" pressed={searching !== null} onPress={() => setSearch(searching === null ? "" : null)} />
-              <IconButton
-                glass
-                icon="more"
-                label="More"
-                expanded={menu}
-                onPress={() => {
-                  Keyboard.dismiss();
-                  setComputers(false);
-                  setMenu((m) => !m);
-                }}
-              />
-            </>
-          )}
-        </View>
-        {tabBar}
-        {/* Search output in the header block: the field, then how many blocks hold the words */}
-        {searching !== null ? (
-          <View style={styles.search}>
-            <Field
-              icon="search"
-              label="Search output"
-              value={searching}
-              onChangeText={setSearch}
-              autoFocus
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="Search commands and output"
-              returnKeyType="search"
-            />
-          </View>
-        ) : null}
-        {searching !== null && searching.trim() !== "" ? (
-          <Text style={styles.searchCount} accessibilityLiveRegion="polite">
-            {`${shownBlocks} of ${blocks.length} ${blocks.length === 1 ? "block" : "blocks"}`}
-          </Text>
-        ) : null}
+      {/* the one line on top: computer, folder, branch, changes; a tap opens This pane */}
+      <View style={{ paddingTop: topPad }}>
+        <ContextLine host={hostName} dot={host ? hostDot(host) : "textMuted"} parts={context} open={sheetUp && !focused} onPress={openThisPane} />
       </View>
-      {loc && tab && !closed && !compact && tab.panes.length > 1 ? (
-        <View style={styles.paneRow}>
-          <View style={styles.pickRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                "Pane " + paneNumber + " of " + tab.panes.length + ": " + pickName + (others ? ", " + others + " other" + (others === 1 ? "" : "s") + " need you" : "") + ". Switch pane"
-              }
-              accessibilityState={{ expanded: picking && !focused }}
-              accessibilityActions={pagerActions}
-              onAccessibilityAction={(e) => goPane(swipeTarget(tab, paneId, e.nativeEvent.actionName === "next" ? 1 : -1))}
-              hitSlop={{ top: 4, bottom: 4 }}
-              onPress={() => {
-                setPicking(true);
-                router.push({ pathname: "/panes", params: { key, pane: String(paneId) } });
-              }}
-              style={({ pressed }) => [styles.picker, pressed && styles.pressed]}
-            >
-              {mark?.logo ? <AgentLogo logo={mark.logo} size={16} /> : <Text style={styles.pickMark} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{mark?.mark}</Text>}
-              <Text style={styles.pickName} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                {pickName}
-              </Text>
-              {loc ? <StatusMark kind={paneKind(loc.pane)} /> : null}
-              {/* textMuted: the mockup's textDim is 4.3:1 on the picker's glass (palette.ts) */}
-              <Text style={styles.pickPos} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                · {paneNumber}/{tab.panes.length}
-              </Text>
-              <View style={styles.flex} />
-              {others > 0 ? (
-                <View style={styles.pickWait}>
-                  <View style={styles.pickDot} />
-                  <Text style={styles.pickWaitText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{others}</Text>
-                </View>
-              ) : null}
-              <Icon name={picking && !focused ? "chevronUp" : "chevronDown"} size={14} color={colors.textMuted} />
-            </Pressable>
+      {/* Search output (from This pane): the field, then how many blocks hold the words */}
+      {searching !== null ? (
+        <View style={styles.search}>
+          <View style={styles.searchRow}>
+            <View style={styles.flex}>
+              <Field
+                icon="search"
+                label="Search output"
+                value={searching}
+                onChangeText={setSearch}
+                autoFocus
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="Search commands and output"
+                returnKeyType="search"
+              />
+            </View>
+            <IconButton glass icon="close" label="Close search" onPress={() => setSearch(null)} />
           </View>
+          {searching.trim() !== "" ? (
+            <Text style={styles.searchCount} accessibilityLiveRegion="polite">
+              {`${shownBlocks} of ${blocks.length} ${blocks.length === 1 ? "block" : "blocks"}`}
+            </Text>
+          ) : null}
         </View>
       ) : null}
-      {load?.strip ? <PaneStrip strip={load.strip} onPress={details} onRetry={tryAgain} /> : null}
       {waiting && status === "open" && !asking ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={askingTitle(waiting, program) + ": " + waiting.prompt}
+          accessibilityLabel={spokenLabel(askingTitle(waiting, program), waiting.prompt)}
           accessibilityHint="Opens the question"
           onPress={() => router.push({ pathname: "/answer", params: { key, pane: String(paneId), from: "pane" } })}
           style={({ pressed }) => [styles.asking, pressed && styles.pressed]}
@@ -692,53 +672,59 @@ export default function PaneScreen() {
       {/* The pane's terminal, in one place whatever shows: on screen for a full-screen program,
           else under the blocks (still telling the pane what runs). Kept mounted, the switch to
           the screen draws at once. Black under the key block (the New Screen board). */}
-      {host && !closed && streamFeature ? (
+      {/* a computer not heard from this run may stream: the terminal paints the stored screen meanwhile */}
+      {host && !closed && (streamFeature || !host.welcome) ? (
         <View
           // never flattened: a background coming or going with the switch would make the native
           // tree reparent the terminal, whose Android surface then starts over empty
           collapsable={false}
-          style={fullScreen ? [styles.fill, { paddingBottom: bareScreen ? 0 : bottomInset }, !bareScreen && styles.chromeGround, load?.held && styles.held] : StyleSheet.absoluteFill}
+          style={screenShown ? [styles.fill, styles.card, load?.held && styles.held] : StyleSheet.absoluteFill}
         >
           <StreamTerminal
             onWide={setDeskWide}
             hostKey={key}
             paneId={paneId}
-            shown={fullScreen}
+            shown={screenShown}
             operate={operate}
             canType={hasFeature(host, "text")}
             online={status === "open"}
             running={running !== null}
-            bare={bareScreen}
+            ownKeys={ownKeys}
             canFit={hasFeature(host, "fit")}
             canScroll={hasFeature(host, "scroll")}
             canUpload={hasFeature(host, "upload") && operate}
             canUploadFiles={hasFeature(host, "upload_files") && operate}
-            onPasted={() => setPastedPane(paneId)}
-            onBar={fullScreen ? setSelBar : undefined}
+            onBar={screenShown ? setSelBar : undefined}
             canPaste={hasFeature(host, "paste") && operate}
             canMouse={hasFeature(host, "mouse") && operate}
             keepHeight={asking}
-            covered={menu || computers}
+            covered={sheetUp && !focused}
+            mods={mods}
+            onMods={setMods}
+            editing={editingKeys}
+            onEditing={setEditingKeys}
+            stored={stored}
           />
-          {fullScreen && load?.card ? <PaneCard card={load.card} onRetry={tryAgain} onDetails={details} onLeave={leave} /> : null}
         </View>
       ) : null}
-      {host && fullScreen && !closed ? (
+      {host && screenShown && !closed ? (
         <>
-          {streamFeature ? null : (
+          {streamFeature || !host.welcome ? null : (
             // an older Rift sends no byte stream: its screens cannot show here
-            <View style={[styles.fill, styles.update, { paddingBottom: bareScreen ? 0 : bottomInset }]}>
+            <View style={[styles.fill, styles.card, styles.update]}>
               <Text style={styles.updateTitle} accessibilityRole="header">
                 Update Rift on this computer
               </Text>
               <Text style={styles.updateText}>{`Rift on ${hostName} is too old to show this pane's screen here. Its commands still show as blocks once the program ends.`}</Text>
-              {load?.card ? <PaneCard card={load.card} onRetry={tryAgain} onDetails={details} onLeave={leave} /> : null}
             </View>
           )}
-          {bareScreen ? dockedFooter : null}
+          {banner}
+          {/* every screen has the dock under it: the message box and the key row, or the question (the UxTui board) */}
+          {dockedFooter}
         </>
       ) : closed ? (
-        // the New Blocks board: centred, what happened, the tab's other pane or Portals
+        // the New Blocks board: centred, what happened, the tab's other pane or All tabs; the dock's bar to the other tabs
+        <>
         <View style={styles.closed}>
           <Text style={styles.closedTitle} accessibilityRole="header" accessibilityLiveRegion="polite">
             This pane has closed
@@ -752,23 +738,27 @@ export default function PaneScreen() {
             {closedLoc ? (
               <Button label="Other pane" variant="primary" numberOfLines={1} style={styles.closedAction} onPress={() => goPane(closedLoc.pane.id)} />
             ) : null}
-            <Button label="Portals" variant={closedLoc ? "secondary" : "primary"} numberOfLines={1} style={styles.closedAction} onPress={() => router.dismissTo("/")} />
+            <Button label="All tabs" variant={closedLoc ? "secondary" : "primary"} numberOfLines={1} style={styles.closedAction} onPress={openAllTabs} />
           </View>
         </View>
+        {dock(null)}
+        </>
       ) : (
         <View style={styles.fill}>
-          {!host ? (
-            // a tapped alert opens this page on a cold start before the paired computers are read
-            s.ready ? <Text style={styles.empty}>This computer is not paired.</Text> : null
-          ) : !state ? null : blocks.length === 0 ? (
-            <Text style={styles.empty}>No commands in this pane yet.</Text>
-          ) : searching !== null && searching.trim() !== "" && shownBlocks === 0 ? (
-            <Text style={styles.empty}>No block holds “{searching.trim()}”.</Text>
-          ) : null}
-          <View style={[styles.fill, load?.held && styles.held]}>
+          {/* a touch on the blocks ends the key row's edit mode, and goes on to what it touched */}
+          <View style={[styles.fill, styles.card, load?.held && styles.held]} onStartShouldSetResponderCapture={endKeyEdit}>
+            {/* what the card holds when it holds no blocks: said in the card */}
+            {!host ? (
+              // a tapped alert opens this page on a cold start before the paired computers are read
+              s.ready ? <Text style={styles.empty}>This computer is not paired.</Text> : null
+            ) : !state ? null : blocks.length === 0 ? (
+              <Text style={styles.empty}>No commands in this pane yet.</Text>
+            ) : searching !== null && searching.trim() !== "" && shownBlocks === 0 ? (
+              <Text style={styles.empty}>No block holds “{searching.trim()}”.</Text>
+            ) : null}
             <SelectionScope ref={selectionScope} hostKey={key} paneId={paneId} canPrompt={operate} onBar={setSelBar}>
               {/* the opening card stands alone on the page (the New Blocks board) */}
-              {!state && host && !load?.card ? <BlockSkeleton /> : null}
+              {!state && host ? <BlockSkeleton /> : null}
               {/* Not inverted: oldest first, so the reading order (and swiping through with a
                   screen reader) ends at the newest block, which the list starts scrolled to. */}
               <FlashList
@@ -834,110 +824,15 @@ export default function PaneScreen() {
                 accessibilityLabel="Command blocks, newest at the bottom"
               />
             </SelectionScope>
-            {load?.card ? <PaneCard card={load.card} onRetry={tryAgain} onDetails={details} onLeave={leave} /> : null}
           </View>
+          {banner}
           {dockedFooter}
         </View>
       )}
       </View>
-      {menu ? (
-        <>
-          {/* the board's scrim over the whole page, the header too; a tap on it closes the menu */}
-          <Pressable accessibilityRole="button" accessibilityLabel="Close menu" onPress={() => setMenu(false)} style={[StyleSheet.absoluteFill, styles.scrim]} />
-          <View accessibilityRole="menu" accessibilityLabel="Pane options" style={[styles.menu, stacked && styles.menuWide, { top: headerPad + MENU_DROP, maxHeight: winHeight - headerPad - MENU_DROP - insets.bottom - 12 }]}>
-            {/* it never runs past the screen: at the accessibility text sizes its rows scroll in it */}
-            <ScrollView bounces={false} alwaysBounceVertical={false}>
-              {/* wrapping is the blocks'; a program's screen wraps its own lines; a closed pane has none */}
-              {fullScreen || closed ? null : (
-                <MenuSwitch
-                  icon="wrapOn"
-                  title="Wrap long lines"
-                  hint="Off: wide output scrolls sideways"
-                  on={wrap}
-                  onPress={() => {
-                    fleet.setPaneWrap(key, paneId, !wrap);
-                    say(wrap ? "Long lines scroll sideways" : "Wrapping long lines");
-                  }}
-                />
-              )}
-              <MenuSwitch
-                icon="bell"
-                title="Notifications"
-                hint="Finished, failed and questions here"
-                on={notifOn}
-                disabled={alerts.saving}
-                last={!fullScreen && !elapsedChip?.opens && !canSplit && !canOpenTab && !closeable}
-                onPress={() => alerts.change(!notifOn)}
-              />
-              {/* over a program's screen: the zoom a pinch changes, from here too (no Wrap there) */}
-              {fullScreen ? <TextSizeMenu last={!elapsedChip?.opens && !canSplit && !canOpenTab && !closeable} /> : null}
-              {/* settings above, then new things, then what closes (in red); one hairline between every row */}
-              {/* the New pane / New tab sheets (the program to run), as the Tabs page's header */}
-              {/* Time on tab: its card, from here (the chip row leaves it out) */}
-              {elapsedChip?.opens ? (
-                <MenuItem
-                  icon="hourglass"
-                  title="Time on tab"
-                  hint={`${timerText(elapsedChip).replace(/ on tab$/, "")} so far`}
-                  last={!canSplit && !canOpenTab && !closeable}
-                  onPress={() => {
-                    setMenu(false);
-                    router.push({ pathname: "/chips", params: { key, pane: String(paneId), menu: "elapsed" } });
-                  }}
-                />
-              ) : null}
-              {canSplit ? (
-                <MenuItem icon="newPane" title="Split pane" hint="Another program beside this one" last={!canOpenTab && !closeable} onPress={() => { setMenu(false); router.push({ pathname: "/new-pane", params: { key, pane: String(paneId) } }); }} />
-              ) : null}
-              {canOpenTab ? (
-                <MenuItem icon="add" title="New tab" hint={`On ${hostName}`} last={!closeable} onPress={() => { setMenu(false); router.push({ pathname: "/new-tab", params: { key } }); }} />
-              ) : null}
-              {closeable ? (
-                <>
-                  <MenuAction title="Close pane" onPress={() => { setMenu(false); onClose(paneId, "pane"); }} />
-                  <MenuAction title="Close tab" last onPress={() => { setMenu(false); onClose(paneId, "tab"); }} />
-                </>
-              ) : null}
-            </ScrollView>
-          </View>
-        </>
-      ) : null}
-      {computers && host ? (
-        <>
-          {/* the New Portals board's scrim over the whole page; a tap on it closes the menu */}
-          <Pressable accessibilityRole="button" accessibilityLabel="Close menu" onPress={() => setComputers(false)} style={[StyleSheet.absoluteFill, styles.scrim]} />
-          <ComputerMenu
-            hosts={s.hosts}
-            current={key}
-            now={now}
-            top={headerPad + 48}
-            onOpen={(h, p) => {
-              setComputers(false);
-              router.replace({ pathname: "/host/[key]/pane/[id]", params: { key: h, id: String(p) } });
-            }}
-            onConnection={() => {
-              setComputers(false);
-              details();
-            }}
-            onLocalPage={
-              canTunnel(host) && tunnelAvailable
-                ? () => {
-                    setComputers(false);
-                    router.push({ pathname: "/local-page", params: { key } });
-                  }
-                : undefined
-            }
-            onDismiss={() => setComputers(false)}
-            onPortals={() => {
-              setComputers(false);
-              router.dismissTo("/");
-            }}
-          />
-        </>
-      ) : null}
-      {/* over the tab row, under the computer's row (the New Blocks board) */}
+      {/* under the context line */}
       {toast ? (
-        <View pointerEvents="none" style={[styles.toastWrap, { top: headerPad + MENU_DROP }]}>
+        <View pointerEvents="none" style={[styles.toastWrap, { top: topPad + 34 + 8 }]}>
           <Toast text={toast} />
         </View>
       ) : null}
@@ -945,166 +840,20 @@ export default function PaneScreen() {
   );
 }
 
-/** The ⋯ menu and the toast hang this far under the header's top padding: over the tab row (the New Blocks board's 127 pt). */
-const MENU_DROP = 58;
-
-/** One of the ⋯ menu's actions: a destructive word, lined up with the titles of the rows with icons. */
-function MenuAction({ title, last, onPress }: { title: string; last?: boolean; onPress: () => void }) {
-  const styles = useStyles();
-  const stacked = useStacked();
-  return (
-    <Pressable
-      accessibilityRole="menuitem"
-      accessibilityLabel={title}
-      onPress={onPress}
-      style={({ pressed }) => [styles.menuRow, !stacked && styles.menuAction, !last && styles.menuRule, pressed && styles.pressed]}
-    >
-      <Text style={styles.menuDestructive}>{title}</Text>
-    </Pressable>
-  );
-}
-
-/** One of the ⋯ menu's actions that opens a page: an icon, the label and what it does. */
-function MenuItem({ icon, title, hint, last, onPress }: { icon: "newPane" | "add" | "hourglass"; title: string; hint: string; last?: boolean; onPress: () => void }) {
-  const colors = useColors();
-  const styles = useStyles();
-  const stacked = useStacked();
-  return (
-    <Pressable accessibilityRole="menuitem" accessibilityLabel={title} accessibilityHint={hint} onPress={onPress} style={({ pressed }) => [styles.menuRow, !last && styles.menuRule, pressed && styles.pressed]}>
-      {stacked ? null : <Icon name={icon} size={20} color={colors.text} />}
-      <View style={styles.menuText}>
-        <Text style={styles.menuTitle}>{title}</Text>
-        <Text style={styles.menuHint}>{hint}</Text>
-      </View>
-    </Pressable>
-  );
-}
-
-/** One of the ⋯ menu's switches: an icon, the label and what it does, the 51 x 31 switch. */
-function MenuSwitch({
-  icon,
-  title,
-  hint,
-  on,
-  last,
-  disabled,
-  onPress,
-}: {
-  icon: "wrapOn" | "bell";
-  title: string;
-  hint: string;
-  on: boolean;
-  last?: boolean;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  const colors = useColors();
-  const styles = useStyles();
-  // at the accessibility text sizes the switch goes under the words: beside them it broke
-  // "Notifications" mid-word
-  const stacked = useStacked();
-  return (
-    <Pressable
-      accessibilityRole="switch"
-      accessibilityLabel={title}
-      accessibilityHint={hint}
-      accessibilityState={{ checked: on, disabled: !!disabled }}
-      aria-checked={on}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [styles.menuRow, !last && styles.menuRule, pressed && styles.pressed]}
-    >
-      {stacked ? null : <Icon name={icon} size={20} color={colors.text} />}
-      <View style={styles.menuText}>
-        <Text style={styles.menuTitle}>{title}</Text>
-        <Text style={styles.menuHint}>{hint}</Text>
-        {stacked ? <Toggle on={on} under /> : null}
-      </View>
-      {stacked ? null : <Toggle on={on} />}
-    </Pressable>
-  );
-}
-
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
-  chromeGround: { backgroundColor: colors.chrome },
   // a computer whose Rift sends no byte stream, where the screen would be
   update: { alignItems: "center", justifyContent: "center", padding: 24, gap: 8 },
   updateTitle: { fontFamily: ui(600), color: colors.text, fontSize: 17, textAlign: "center" },
   updateText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, textAlign: "center" },
   flex: { flex: 1 },
   pressed: { opacity: 0.7 },
-  // the New Blocks board's header block: the computer's row, the tab row and the search field on
-  // the chrome, 14 pt gutter, 8 pt between rows, one hairline under all of it
-  header: { backgroundColor: colors.chrome, paddingHorizontal: 14, paddingBottom: 8, gap: 8, borderBottomWidth: 1, borderBottomColor: colors.hairline },
-  headerRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  titleButton: { flex: 1, minWidth: 0, minHeight: 38, justifyContent: "center" },
-  titleLine: { flexDirection: "row", alignItems: "center", gap: 8 },
-  hostDot: { width: 8, height: 8, borderRadius: 4 },
-  // the pane picker under the tab row, for a tab of several panes
   // the selection bar over the pane's controls (hidden in place under it)
   underBar: { opacity: 0 },
   dock: { position: "absolute", left: 0, right: 0, backgroundColor: colors.chrome },
   overCard: { backgroundColor: colors.chrome },
-  paneRow: { backgroundColor: colors.chrome, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.hairline },
-  title: { flexShrink: 1, fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 20 },
-  pickRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  picker: {
-    flex: 1,
-    minWidth: 0,
-    height: 36,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingLeft: 12,
-    paddingRight: 10,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.glassRim,
-    backgroundColor: colors.faint,
-  },
-  pickMark: { fontFamily: mono, fontSize: 13, color: colors.accent },
-  pickName: { flexShrink: 1, fontFamily: ui(500), color: colors.textBright, fontSize: 13 },
-  pickPos: { fontFamily: ui(500), color: colors.textMuted, fontSize: 13 },
-  pickWait: { flexDirection: "row", alignItems: "center", gap: 5 },
-  pickDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.warning },
-  pickWaitText: { fontFamily: ui(400), color: colors.warning, fontSize: 12 },
   // blocks held in memory while the pane reconnects (PaneLoading board)
   held: { opacity: 0.55 },
-  // the ⋯ menu's scrim (the New Blocks board's #00000066)
-  scrim: { backgroundColor: "#00000066" },
-  // the ⋯ menu: 270 wide, 16 pt from the right, 14 pt radius, the board's #28282a with its rim and shadow
-  menu: {
-    position: "absolute",
-    right: 16,
-    width: 270,
-    borderRadius: 14,
-    backgroundColor: colors.popover,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    overflow: "hidden",
-    shadowColor: "#000000",
-    shadowOpacity: 0.67,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 16,
-    // its rows scroll in it (maxHeight)
-    flexShrink: 1,
-  },
-  // at the accessibility text sizes: the screen's width, 16 pt in each side
-  menuWide: { width: "auto", left: 16 },
-  // a row: 48 pt and 6 pt above and below, 14 in, 10 between the icon, the words and the switch
-  menuRow: { minHeight: 60, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 6 },
-  // one hairline under every row but the last (no band between groups: the user's call)
-  menuRule: { minHeight: 61, borderBottomWidth: 1, borderBottomColor: colors.hairline },
-  // Close pane, Close tab: no icon, the words where the other rows' titles start (14 + 20 + 10);
-  // at the accessibility text sizes no row has its icon (useStacked): every title starts at 14
-  menuAction: { paddingLeft: 44 },
-  // Close pane, Close tab: the destructive red (orange is for "needs you" only)
-  menuDestructive: { fontFamily: ui(400), color: colors.error, fontSize: 15, lineHeight: 20 },
-  menuText: { flex: 1 },
-  menuTitle: { fontFamily: ui(400), color: colors.text, fontSize: 15, lineHeight: 20 },
-  menuHint: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16 },
   toastWrap: { position: "absolute", left: 0, right: 0, alignItems: "center" },
   cardGap: { paddingHorizontal: 12, paddingVertical: 4 },
   // a question the card does not answer (a password, input, a view-only device): one tap to the answer page
@@ -1145,8 +894,20 @@ const useStyles = makeStyles((colors) => ({
   closedActions: { flexDirection: "row", gap: 10 },
   closedAction: { width: 106, paddingHorizontal: 8 },
   notice: { paddingHorizontal: 16, paddingVertical: 6 },
-  // the search field in the header block, 4 pt under the tab row
-  search: { paddingTop: 4 },
+  // the search field under the context line
+  search: { paddingHorizontal: 12, paddingBottom: 8, gap: 8 },
+  searchRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  // the pane's card (`.pane.focus`): 2 pt under the context line, 6 in at the sides, radius 12,
+  // its line blended 55 % toward the blue (the pane in focus)
+  card: {
+    marginTop: 2,
+    marginHorizontal: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: mix(colors.hairline, colors.accent, 0.55),
+    backgroundColor: colors.surface,
+    overflow: "hidden",
+  },
   // "2 of 14 blocks", centred under the field
   searchCount: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16, textAlign: "center" },
   viewOnly: {

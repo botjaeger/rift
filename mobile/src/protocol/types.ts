@@ -178,6 +178,8 @@ export type Feature =
   | "stitch"
   // `dirs` with a `path`: the Change folder sheet browses before one cd
   | "dirs_path"
+  // `open` with a `cwd`: the new tab or pane starts in the folder the phone names
+  | "open_cwd"
   // a second connection carries the browser's requests to the computer's local ports (src/tunnel)
   | "tunnel"
   // a pane's output as a byte stream for a terminal on the phone (docs/remote-protocol.md, Byte stream)
@@ -308,6 +310,8 @@ export interface OpenMsg {
   id: string;
   pane: number;
   kind: OpenKind;
+  /** Where the new shell starts (feature `open_cwd`; absolute); absent: where a new pane from `pane` would. */
+  cwd?: string;
 }
 /** What `close` ends (feature `close`): one pane, or the pane's whole tab. */
 export type CloseKind = "pane" | "tab";
@@ -1439,7 +1443,12 @@ export function isClientMsg(v: unknown): v is ClientMsg {
         v.keys.every((k) => isStr(k) && isKeyName(k))
       );
     case "open":
-      return isId(v.id) && isUint(v.pane) && (v.kind === "tab" || v.kind === "pane");
+      return (
+        isId(v.id) &&
+        isUint(v.pane) &&
+        (v.kind === "tab" || v.kind === "pane") &&
+        (v.cwd === undefined || (isStr(v.cwd) && v.cwd.startsWith("/") && v.cwd.length <= 1024 && !v.cwd.includes("\0")))
+      );
     case "close":
       return isId(v.id) && isUint(v.pane) && (v.kind === "pane" || v.kind === "tab");
     case "move":

@@ -21,6 +21,7 @@ import { paneAnimation } from "@/paneAnimation";
 import { setLinkHandler } from "@/links";
 import { openLink as openLinkThroughTunnel } from "@/tunnel/open";
 import { LockGate } from "@/ui/LockGate";
+import { openOnTop } from "@/ui/openOnTop";
 import { Splash } from "@/ui/Splash";
 import { DARK_DEFAULT } from "@/ui/palette";
 import { PaletteProvider, paletteOf, type Palette } from "@/ui/theme";
@@ -33,8 +34,8 @@ LogBox.ignoreLogs(["Linking found multiple possible URI schemes"]);
 // The native splash (the ground only) stays until the animated one (ui/Splash.tsx) is on screen.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-// A link straight to a screen (a notification tap, rift://host/…/pane/…) keeps the tabs below
-// it, so Back leads to Portals instead of out of the app.
+// A link straight to a screen (a notification tap, rift://host/…/pane/…) keeps the root below
+// it, so Back leads to All tabs instead of out of the app.
 export const unstable_settings = { initialRouteName: "index" };
 
 // a tapped `localhost` link opens the computer's page through the tunnel (src/tunnel/open)
@@ -81,13 +82,13 @@ function useNotificationTaps() {
       // Handled: a later launch-response read must not open it again.
       Notifications.clearLastNotificationResponse();
       if (target.ask === undefined) {
-        router.push({ pathname: "/host/[key]/pane/[id]", params: { key: target.host, id: String(target.pane) } });
+        openOnTop(router, { pathname: "/host/[key]/pane/[id]", params: { key: target.host, id: String(target.pane) } });
         return;
       }
-      // a "Needs you" alert: Yes / No answer it, anything else opens the question
-      const question = () => router.push({ pathname: "/answer", params: { key: target.host, pane: String(target.pane) } });
-      if (target.action === "open") return question();
-      const action = target.action!;
+      // a "Needs you" alert: its choices answer it, a tap opens the question
+      const question = () => openOnTop(router, { pathname: "/answer", params: { key: target.host, pane: String(target.pane) } });
+      const choice = target.choice;
+      if (choice === undefined) return question();
       void (async () => {
         // a cold start: the settings, and with them the app lock, are read first
         if (!(await until(() => fleet.state.ready, 10_000))) return question();
@@ -95,10 +96,10 @@ function useNotificationTaps() {
         // locked: the lock screen asks by itself; the answer waits for its unlock
         if (auth === "unlock" && !(await until(() => !appLock.getSnapshot().locked, 60_000))) return question();
         if (auth === "authenticate") {
-          const r = await authenticate(`Answer ${action === "yes" ? "Yes" : "No"} on ${fleet.host(target.host)?.record.name ?? "your computer"}`);
+          const r = await authenticate(`Answer on ${fleet.host(target.host)?.record.name ?? "your computer"}`);
           if (!r.ok) return question();
         }
-        const r = await fleet.answerFromAlert(target.host, target.pane, target.ask!, action);
+        const r = await fleet.answerFromAlert(target.host, target.pane, target.ask!, choice, target.reply);
         // not sent (moved on, not connected): show what it asks now
         if (!r.ok) question();
       })();
@@ -176,8 +177,8 @@ export default function RootLayout() {
   }, []);
 
   return (
-    // the gesture handler's root: the Switcher's Arrange list and the Panes page drag their rows with
-    // its pan (ui/ReorderRow.tsx), the tab bar swipes with its fling (ui/TabBar.tsx)
+    // the gesture handler's root: the Keys lists drag their rows with its pan (ui/ReorderRow.tsx),
+    // the tab bar swipes with its fling (ui/TabBar.tsx)
     <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
     <PaletteProvider palette={colors}>
@@ -191,33 +192,78 @@ export default function RootLayout() {
               headerTitleStyle: { color: colors.textBright },
               headerShadowVisible: false,
               contentStyle: { backgroundColor: colors.bg },
+              // iOS asks the screen on top for its status bar (UIViewControllerBasedStatusBarAppearance,
+              // which the iOS 27 SDK needs): it follows the app's Night or Day, not the phone's setting
+              statusBarStyle: colors.dark ? "light" : "dark",
             }}
           >
             {/* Every page draws its own header, as the boards do (src/ui/Screen.tsx PageHeader). */}
-            <Stack.Screen name="index" options={{ headerShown: false, title: "Portals" }} />
+            <Stack.Screen name="index" options={{ headerShown: false, title: "All tabs" }} />
             <Stack.Screen name="settings" options={{ headerShown: false, title: "Settings" }} />
             <Stack.Screen name="settings-ntfy" options={{ headerShown: false, title: "While the app is closed" }} />
             <Stack.Screen name="appearance" options={{ headerShown: false, title: "Appearance" }} />
             <Stack.Screen name="computer" options={{ headerShown: false, title: "Computer" }} />
+            {/* All tabs (the UxTabs board): a sheet over the pane, as tall as the board's; the old
+                Panes route lands in it too (ui/AllTabs.tsx) */}
             <Stack.Screen
               name="tabs"
-              // the Switcher: a full page, so no sheet gesture takes a row's drag
-              options={{ title: "Switcher", presentation: "fullScreenModal", headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
-            />
-            <Stack.Screen
-              name="panes"
-              options={{ title: "Panes", presentation: "fullScreenModal", headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
-            />
-            <Stack.Screen
-              name="new-tab"
               options={{
-                title: "New tab",
+                title: "All tabs",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
                 sheetCornerRadius: 20,
                 headerShown: false,
-                contentStyle: { backgroundColor: colors.surface },
+                contentStyle: { backgroundColor: colors.sheet },
+              }}
+            />
+            <Stack.Screen
+              name="panes"
+              options={{
+                title: "All tabs",
+                presentation: "formSheet",
+                sheetAllowedDetents: "fitToContents",
+                sheetGrabberVisible: false,
+                sheetCornerRadius: 20,
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.sheet },
+              }}
+            />
+            <Stack.Screen
+              name="computers"
+              options={{
+                title: "Computers",
+                presentation: "formSheet",
+                sheetAllowedDetents: "fitToContents",
+                sheetGrabberVisible: false,
+                sheetCornerRadius: 20,
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.sheet },
+              }}
+            />
+            {/* the New sheet (the UxNew board); the old New tab and New pane routes land in it too */}
+            <Stack.Screen
+              name="new"
+              options={{
+                title: "New",
+                presentation: "formSheet",
+                sheetAllowedDetents: "fitToContents",
+                sheetGrabberVisible: false,
+                sheetCornerRadius: 20,
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.sheet },
+              }}
+            />
+            <Stack.Screen
+              name="new-tab"
+              options={{
+                title: "New",
+                presentation: "formSheet",
+                sheetAllowedDetents: "fitToContents",
+                sheetGrabberVisible: false,
+                sheetCornerRadius: 20,
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.sheet },
               }}
             />
             <Stack.Screen
@@ -229,19 +275,19 @@ export default function RootLayout() {
                 sheetGrabberVisible: false,
                 sheetCornerRadius: 20,
                 headerShown: false,
-                contentStyle: { backgroundColor: colors.surface },
+                contentStyle: { backgroundColor: colors.sheet },
               }}
             />
             <Stack.Screen
               name="new-pane"
               options={{
-                title: "New pane",
+                title: "New",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
                 sheetCornerRadius: 20,
                 headerShown: false,
-                contentStyle: { backgroundColor: colors.surface },
+                contentStyle: { backgroundColor: colors.sheet },
               }}
             />
             <Stack.Screen
@@ -253,15 +299,15 @@ export default function RootLayout() {
                 sheetGrabberVisible: false,
                 sheetCornerRadius: 20,
                 headerShown: false,
-                contentStyle: { backgroundColor: colors.surface },
+                contentStyle: { backgroundColor: colors.sheet },
               }}
             />
             <Stack.Screen name="add" options={{ headerShown: false, title: "Paste a pairing link" }} />
-            <Stack.Screen name="scan" options={{ headerShown: false, title: "Pair a computer", contentStyle: { backgroundColor: colors.camera } }} />
+            <Stack.Screen name="scan" options={{ headerShown: false, title: "Pair a computer", contentStyle: { backgroundColor: colors.camera }, statusBarStyle: "light" }} />
             <Stack.Screen name="pair" options={{ headerShown: false, title: "Pair" }} />
-            <Stack.Screen name="host/[key]/index" options={{ headerShown: false, title: "Host" }} />
-            {/* Back by the edge swipe only: iOS 26 takes a swipe anywhere as Back, which the pane's
-                swipe between panes and its sideways-scrolling blocks need. */}
+            <Stack.Screen name="host/[key]/index" options={{ headerShown: false, title: "All tabs" }} />
+            {/* Back by the edge swipe only: iOS 26 takes a swipe anywhere as Back, which the dock's
+                swipe between tabs and the pane's sideways-scrolling blocks need. */}
             {/* The tab row's ‹ and › replace the pane (pane/[id].tsx, `dir`): the previous tab
                 comes in from the left, the next from the right, as a swipe between them moves. */}
             <Stack.Screen
@@ -290,7 +336,7 @@ export default function RootLayout() {
                 sheetGrabberVisible: false,
                 sheetCornerRadius: 20,
                 headerShown: false,
-                contentStyle: { backgroundColor: colors.surface },
+                contentStyle: { backgroundColor: colors.sheet },
               }}
             />
             <Stack.Screen
@@ -302,7 +348,7 @@ export default function RootLayout() {
                 sheetGrabberVisible: false,
                 sheetCornerRadius: 20,
                 headerShown: false,
-                contentStyle: { backgroundColor: colors.surface },
+                contentStyle: { backgroundColor: colors.sheet },
               }}
             />
             <Stack.Screen
@@ -316,7 +362,21 @@ export default function RootLayout() {
                 sheetGrabberVisible: false,
                 sheetCornerRadius: 20,
                 headerShown: false,
-                contentStyle: { backgroundColor: colors.surface },
+                contentStyle: { backgroundColor: colors.sheet },
+              }}
+            />
+            {/* This pane (the UxThisPane board): the dock's ⋯ and the context line open it; the old
+                pane-chips route lands in it too */}
+            <Stack.Screen
+              name="this-pane"
+              options={{
+                title: "This pane",
+                presentation: "formSheet",
+                sheetAllowedDetents: "fitToContents",
+                sheetGrabberVisible: false,
+                sheetCornerRadius: 20,
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.sheet },
               }}
             />
             <Stack.Screen
@@ -328,7 +388,7 @@ export default function RootLayout() {
                 sheetGrabberVisible: false,
                 sheetCornerRadius: 20,
                 headerShown: false,
-                contentStyle: { backgroundColor: colors.surface },
+                contentStyle: { backgroundColor: colors.sheet },
               }}
             />
             <Stack.Screen
@@ -340,7 +400,7 @@ export default function RootLayout() {
                 sheetGrabberVisible: false,
                 sheetCornerRadius: 20,
                 headerShown: false,
-                contentStyle: { backgroundColor: colors.surface },
+                contentStyle: { backgroundColor: colors.sheet },
               }}
             />
             <Stack.Screen
@@ -352,7 +412,7 @@ export default function RootLayout() {
                 sheetGrabberVisible: false,
                 sheetCornerRadius: 20,
                 headerShown: false,
-                contentStyle: { backgroundColor: colors.surface },
+                contentStyle: { backgroundColor: colors.sheet },
               }}
             />
             <Stack.Screen
@@ -364,13 +424,13 @@ export default function RootLayout() {
                 sheetGrabberVisible: false,
                 sheetCornerRadius: 20,
                 headerShown: false,
-                contentStyle: { backgroundColor: colors.surface },
+                contentStyle: { backgroundColor: colors.sheet },
               }}
             />
           </Stack>
         </LockGate>
       </ThemeProvider>
-      {/* the splash continues the native one (app.json's #050505 ground): Dark Default always */}
+      {/* the splash continues the native one (app.json's #0c0d10 ground, the Night ink): Night always */}
       {splash ? (
         <PaletteProvider palette={paletteOf(DARK_DEFAULT)}>
           <Splash onDone={splashDone} />

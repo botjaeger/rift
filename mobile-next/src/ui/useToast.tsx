@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { ui, makeStyles } from "./theme";
 
 /**
- * The toast (the New Blocks board): a dark pill with a rim and a shadow, white Inter 500 13. The
- * pane screen places it over the tab row; the sheets get one from `useToast`.
+ * The toast (the identity's `.toast`): a 42 pt bone pill, radius 12, Geist 500 14 in the ink. The
+ * pane screen places it under its context line.
  */
 export function Toast({ text }: { text: string }) {
   const styles = useStyles();
@@ -21,42 +20,24 @@ const useStyles = makeStyles((colors) => ({
   toast: {
     alignSelf: "center",
     fontFamily: ui(500),
-    color: colors.textBright,
-    fontSize: 13,
-    lineHeight: 18,
-    paddingVertical: 8,
+    color: colors.onBone,
+    fontSize: 14,
+    lineHeight: 20,
+    paddingVertical: 11,
     paddingHorizontal: 14,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
+    borderRadius: 12,
     overflow: "hidden",
-    backgroundColor: colors.menu,
+    backgroundColor: colors.bone,
   },
   // the shadow is the wrapper's: a Text that clips its corners clips its shadow too
   shadow: {
     alignSelf: "center",
-    borderRadius: 18,
+    borderRadius: 12,
+    // 0 10 30 at .35
     shadowColor: "#000000",
-    shadowOpacity: 0.6,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.35,
+    shadowRadius: 15,
+    shadowOffset: { width: 0, height: 10 },
     elevation: 8,
   },
 }));
-
-/** A line that goes after a moment and is announced, as the pane screen's toast (for the sheets). */
-export function useToast(): { say: (text: string) => void; toast: React.ReactNode } {
-  const [text, setText] = useState("");
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const say = useCallback((next: string) => {
-    clearTimeout(timer.current);
-    setText(next);
-    AccessibilityInfo.announceForAccessibility(next);
-    timer.current = setTimeout(() => setText(""), 1600);
-  }, []);
-  return {
-    say,
-    toast: text ? <Toast text={text} /> : null,
-  };
-}

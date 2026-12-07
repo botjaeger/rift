@@ -3,13 +3,9 @@ import type { HostView } from "../src/fleet";
 import {
   agoCompact,
   EMPTY_FILTER,
-  homeChoiceLabel,
-  homeRows,
   homeSummary,
-  quickChoices,
   sameTabRow,
   sheetCounts,
-  sheetRows,
   stateText,
   tabKey,
   tabKind,
@@ -168,54 +164,19 @@ describe("tabRow", () => {
   });
 });
 
-describe("Portals summary and cards", () => {
+describe("Computers summary and filter counts", () => {
   const all = [asking, working, idleAgent, failed, quiet].map((t) => ({ kind: tabKind(t), id: t.title }));
 
   it("counts the tabs by state in words, what needs you first, none at zero", () => {
     expect(homeSummary(all).map((p) => p.text)).toEqual(["1 needs you", "1 working", "1 failed", "2 idle"]);
     expect(homeSummary(all.filter((r) => r.kind === "idle")).map((p) => p.text)).toEqual(["2 idle"]);
     expect(homeSummary([])).toEqual([]);
+    // the verb agrees with the count (the walk saw "4 needs you")
+    expect(homeSummary([0, 1, 2, 3].map(() => ({ kind: "needs" as const })))[0]!.text).toBe("4 need you");
   });
 
-  it("shows the tabs in the computer's tab order, whatever their states", () => {
-    const order = homeRows([{ id: "a", kind: "idle" }, { id: "b", kind: "working" }, { id: "c", kind: "needs" }, { id: "d", kind: "idle" }, { id: "e", kind: "failed" }] as const);
-    expect(order.map((r) => r.id)).toEqual(["a", "b", "c", "d", "e"]);
-    // a tab that starts working, or asks, keeps its place
-    const ceremo = { id: "ceremo", kind: "idle" as const };
-    const flow = { id: "flow", kind: "idle" as const };
-    expect(homeRows([ceremo, { id: "rift", kind: "idle" as const }, flow]).map((r) => r.id)).toEqual(["ceremo", "rift", "flow"]);
-    expect(homeRows([ceremo, { id: "rift", kind: "working" as const }, { ...flow, kind: "needs" as const }]).map((r) => r.id)).toEqual(["ceremo", "rift", "flow"]);
-  });
-
-  it("past five keeps the five that matter most, still in tab order", () => {
-    const thirty = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, kind: i === 20 ? ("needs" as const) : i === 25 ? ("working" as const) : ("idle" as const) }));
-    expect(homeRows(thirty).map((r) => r.id)).toEqual(["t0", "t1", "t2", "t20", "t25"]);
-  });
-});
-
-describe("Tabs sheet", () => {
-  const rows = [quiet, working, failed, asking, idleAgent].map((t) => ({ kind: tabKind(t), id: t.title }));
-
-  it("keeps the computer's tab order, whatever state each tab is in", () => {
-    expect(sheetRows(rows, "all").map((r) => r.id)).toEqual(["zsh", "q", "flow", "RIFT", "c"]);
-  });
-
-  it("filters one state and counts each", () => {
-    expect(sheetRows(rows, "failed").map((r) => r.id)).toEqual(["flow"]);
-    expect(sheetCounts(rows)).toEqual({ all: 5, needs: 1, working: 1, failed: 1, idle: 2 });
-  });
-
-  it("words the empty state", () => {
-    expect(sheetRows(rows, "needs")).toHaveLength(1);
+  it("counts each state for the filters, and words the empty state", () => {
+    expect(sheetCounts(all)).toEqual({ all: 5, needs: 1, working: 1, failed: 1, idle: 2 });
     expect(EMPTY_FILTER.needs).toEqual({ title: "Nothing needs you", line: "Agents that ask a question show here." });
-    expect(sheetRows([], "failed")).toEqual([]);
-  });
-});
-
-describe("answer pills", () => {
-  it("reads Yes, Always, No as the mockup does", () => {
-    const labels = quickChoices(menu)!.map((q) => homeChoiceLabel(q.label));
-    expect(labels).toEqual(["Yes", "Always", "No"]);
-    expect(homeChoiceLabel("Maybe")).toBe("Maybe");
   });
 });

@@ -106,6 +106,14 @@ float rift_view_row_height(RiftView *view);
 /* The screen's text (not its history): its last `max_rows` rows with text,
    one a line, trailing blanks cut. Free with rift_string_free. */
 char *rift_view_screen_text(RiftView *view, uint32_t max_rows);
+/* The last screen kept on the phone (src/snapshot.rs): the terminal as a
+   snapshot of at most `max_bytes` (null while it holds nothing from the
+   computer; free with rift_string_free), and one painted back, checked as
+   untrusted, only into a terminal nothing fed yet. */
+char *rift_view_snapshot(RiftView *view, uint32_t max_bytes);
+bool rift_view_restore(RiftView *view, const uint8_t *data, size_t len);
+/* The terminal shows a stored snapshot, nothing from the computer yet. */
+bool rift_view_restored(RiftView *view);
 
 /* ---------------------------------------------------------------------------
    Connection (src/ffi_conn.rs): the phone's link to the desktop gateway, on
@@ -148,6 +156,9 @@ void rift_conn_set_probing(RiftConn *conn, bool on);
 bool rift_conn_send(RiftConn *conn, const char *json);
 /* The pane to stream; negative stops. */
 void rift_conn_follow(RiftConn *conn, int64_t pane);
+/* The pane whose full-screen program may be held tall (a coding agent's,
+   a pager's); negative: none. Any other program gets the phone's rows. */
+void rift_conn_tall_ok(RiftConn *conn, int64_t pane);
 /* The pane's bytes go into the terminal this view draws. Call again when
    the view is rebuilt. */
 void rift_conn_attach(RiftConn *conn, uint64_t pane, RiftView *view);

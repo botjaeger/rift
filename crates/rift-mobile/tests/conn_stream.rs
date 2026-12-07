@@ -687,6 +687,8 @@ fn a_full_screen_program_is_held_tall_renewed_and_given_back() {
     let sink = Arc::new(Mutex::new(Pane::new(80, 24)));
     t.call(|c, now, net| c.attach(now, net, 12, sink.clone()));
     t.call(|c, now, net| c.follow(now, net, Some(12)));
+    // the app classes the pane's program as one to hold (an agent, a pager)
+    t.call(|c, now, net| c.set_tall_ok(now, net, Some(12)));
     t.recv(0, start(0, 40, 5, false));
     t.stream(0, Live, 12, 0, b"$ ");
     assert!(talls(&t).is_empty(), "a shell is not held");
@@ -717,9 +719,59 @@ fn a_full_screen_program_is_held_tall_renewed_and_given_back() {
 #[test]
 fn a_gateway_without_tall_is_never_asked() {
     let (mut t, _sink) = streaming(4096);
+    t.call(|c, now, net| c.set_tall_ok(now, net, Some(12)));
     t.stream(0, Live, 12, 4096, b"\x1b[?1049h");
     t.advance(TALL_RENEW_MS * 2);
     assert!(talls(&t).is_empty());
+}
+
+/// Held tall only a program the app classes as drawing a document to
+/// scroll (a coding agent, a pager): an editor or a program with a bottom
+/// bar (vim, htop) gets the phone's rows, or its last line would sit on
+/// row 1000, out of view.
+#[test]
+fn only_a_program_the_app_allows_is_held_tall() {
+    let mut t = setup(Setup::default());
+    t.start();
+    t.connect(0);
+    let mut w = welcome_stream();
+    w["features"] = json!(["stream", "tall"]);
+    t.recv(0, w);
+    let sink = Arc::new(Mutex::new(Pane::new(80, 24)));
+    t.call(|c, now, net| c.attach(now, net, 12, sink.clone()));
+    t.call(|c, now, net| c.follow(now, net, Some(12)));
+    t.recv(0, start(0, 40, 5, false));
+
+    // vim: not allowed, never held, not on renewal either
+    t.stream(0, Live, 12, 0, b"\x1b[?1049h");
+    t.advance(TALL_RENEW_MS * 2);
+    t.stream(0, Live, 12, 8, b"x");
+    assert!(talls(&t).is_empty(), "vim is not held");
+
+    // the pane's program is now an agent: held at once
+    t.call(|c, now, net| c.set_tall_ok(now, net, Some(12)));
+    assert_eq!(talls(&t), [(12, true)]);
+
+    // the app allows another pane only (vim again here): given back at once
+    t.call(|c, now, net| c.set_tall_ok(now, net, Some(13)));
+    assert_eq!(talls(&t), [(12, true), (12, false)]);
+    t.advance(TALL_RENEW_MS * 2);
+    t.stream(0, Live, 12, 9, b"y");
+    assert_eq!(talls(&t).len(), 2, "not asked again while not allowed");
+
+    // a pager: held; then none allowed: given back
+    t.call(|c, now, net| c.set_tall_ok(now, net, Some(12)));
+    assert_eq!(talls(&t).last(), Some(&(12, true)));
+    t.call(|c, now, net| c.set_tall_ok(now, net, None));
+    assert_eq!(talls(&t).last(), Some(&(12, false)));
+
+    // allowed before the program enters the alternate screen: held then
+    t.stream(0, Live, 12, 10, b"\x1b[?1049l");
+    t.call(|c, now, net| c.set_tall_ok(now, net, Some(12)));
+    let n = talls(&t).len();
+    t.stream(0, Live, 12, 18, b"\x1b[?1049h");
+    assert_eq!(talls(&t).len(), n + 1);
+    assert_eq!(talls(&t).last(), Some(&(12, true)));
 }
 
 fn pongs(t: &T) -> Vec<u64> {
@@ -912,6 +964,7 @@ fn a_view_device_never_asks_to_hold_a_program_tall() {
     let sink = Arc::new(Mutex::new(Pane::new(80, 24)));
     t.call(|c, now, net| c.attach(now, net, 12, sink.clone()));
     t.call(|c, now, net| c.follow(now, net, Some(12)));
+    t.call(|c, now, net| c.set_tall_ok(now, net, Some(12)));
     t.recv(0, start(0, 40, 5, false));
     t.stream(0, Live, 12, 0, b"\x1b[?1049h");
     t.advance(TALL_RENEW_MS * 2);

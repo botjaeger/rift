@@ -1,5 +1,5 @@
 // What the pane screen and the block output share of the terminal: the cell's proportions (the
-// fit's size), following the end, links in text, the key row, the program's name. Pure; the
+// fit's size), following the end, links in text, the program's name. Pure; the
 // screen itself is the Rust core's (modules/rift-term).
 
 import type { Theme } from "./protocol/types";
@@ -56,14 +56,6 @@ export function linkAtOffset(links: readonly TextLink[], offset: number): string
 
 /** Only web links open from the phone (the desktop's `openable_url` also takes file and mailto, which the screen never finds). */
 export const openableLink = (url: string) => /^https?:\/\/\S+$/i.test(url);
-
-/**
- * Whether the control-key row shows: always under a full-screen program (it needs the keys),
- * else as Settings › Output › Show keys above the command line says.
- */
-export function showsKeyRow(showKeys: boolean, fullScreen: boolean): boolean {
-  return fullScreen || showKeys;
-}
 
 /** What a tap on the screen does: a program at its own size (`fullScreen`) gets a click; one held tall
  *  (`altScreen`, the phone's own size) gets a click first, and the keyboard when it answers that it does not

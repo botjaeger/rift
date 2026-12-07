@@ -9,8 +9,8 @@ import { partSend, programSend } from "../src/paneView";
 // then Return as its own request; a failure keeps the failed part and what follows. Rendering is a device check.
 function harness(opts: { failAt?: string; auth?: boolean; authFail?: boolean; canPaste?: boolean; leaveAt?: string; onAct?: (what: string, type: (t: string) => void) => void } = {}) {
   const source = readFileSync(new URL("../src/ui/Composer.tsx", import.meta.url), "utf8");
-  const start = source.indexOf("const sendWithItems = async () => {");
-  const end = source.indexOf("\n  const openMenu", start);
+  const start = source.indexOf("const sendWithItems = async (enter = true) => {");
+  const end = source.indexOf("\n  const stickyName", start);
   expect(start).toBeGreaterThan(0);
   expect(end).toBeGreaterThan(start);
   const compiled = ts.transpileModule(`${source.slice(start, end)}\nexports.send = sendWithItems;`, {
@@ -185,18 +185,14 @@ describe("the full-screen view's Paste", () => {
     const end = source.indexOf("\n  const onPaste", start);
     const compiled = ts.transpileModule(`${source.slice(start, end)}\nexports.deliver = deliver;`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
     const pending = new PendingStore();
-    const onPasted = vi.fn();
     const setError = vi.fn();
     const out = { deliver: (_: unknown) => {} };
-    runInNewContext(compiled, { exports: out, pending, onPasted, setError, box: "b", running: true, canType: true, canPaste: true, programSend, PENDING_FULL: "full" });
+    runInNewContext(compiled, { exports: out, pending, setError, box: "b", running: true, canType: true, canPaste: true, programSend, PENDING_FULL: "full" });
     out.deliver({ kind: "text", text: "a\nb\nc\nd" });
     expect(pending.view("b").text).toBe("a\nb\nc\nd");
-    expect(onPasted).toHaveBeenCalledTimes(1);
     out.deliver({ kind: "item", item: image });
     expect(pending.view("b").items).toHaveLength(1);
-    expect(onPasted).toHaveBeenCalledTimes(2);
     out.deliver({ kind: "text", text: "x\n".repeat(30_000) });
     expect(setError).toHaveBeenCalledWith("That is too long to send at once.");
-    expect(onPasted).toHaveBeenCalledTimes(2);
   });
 });

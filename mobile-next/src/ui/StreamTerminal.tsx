@@ -1,12 +1,11 @@
 import * as Clipboard from "expo-clipboard";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   AppState,
   Keyboard,
   Platform,
   Pressable,
-  StyleSheet,
   Text,
   View,
   findNodeHandle,
@@ -17,6 +16,7 @@ import { clipboardFiles, KeyCaptureView, type KeyCaptureHandle, type KeyEvent } 
 import { RiftTermView, type RiftTermViewRef, type ScreenInfo, type TapCell } from "../../modules/rift-term";
 import { showsDeskWidth } from "@/deskWide";
 import { draftKey } from "@/fleet";
+import { SCREEN_MAX_BYTES, SCREEN_SAVE_EVERY_MS, type StoredScreen } from "@/lastScreen";
 import { applySticky, keyEventToAction, stickyKey, terminalInput, textToActions, type InputAction, type InputBatcher } from "@/keyboard";
 import { openLink as openTappedLink } from "@/links";
 import { SubmitAuthHold } from "@/lock";
@@ -38,15 +38,14 @@ import {
 import { pending, PENDING_FULL, readClipboard, type AttachRules, type Attached } from "@/pending";
 import { authenticate, fleet, useApp } from "@/runtime";
 import { promptText } from "@/selection";
-import { notTracking, showsKeyRow, tapAction } from "@/terminal";
-import { rowWithPaste } from "@/controlKeys";
-import { ControlRow, NO_STICKY, type Sticky } from "./ControlRow";
+import { notTracking, tapAction } from "@/terminal";
+import { anyHeld, heldMods, spendMods, type Mods } from "@/controlKeys";
 import { ErrorText, WarningText } from "./Notice";
 import { SelectionBar } from "./SelectionBar";
 import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors } from "./theme";
 import { useActionScope } from "./useActionScope";
 import { useFlash } from "./useFlash";
-import { useOpenShell } from "./useOpenShell";
+import { lastScreens } from "./useLastScreen";
 
 /** The rows' inset the fit leaves (the core draws the cells inside a padding of about this). */
 const PADDING = 8;
@@ -66,10 +65,12 @@ const ATTACH_TRIES = 50;
  * links and zooms (pinch, double tap). Mounted while the pane is followed, `shown` or not: hidden
  * under the blocks it still tells the pane what shows (`onScreen`: a full-screen program or not).
  *
- * Shown, on an operate device it takes typing (keyboard.ts, as `text` and `keys`), the key row,
- * paste into the pane's message box, mouse taps for a program that tracks the mouse, the wheel for
- * a program at its own size, and (feature `fit`) asks the computer to size the program to the
- * view. A key that submits a line asks for authentication like Run (lock.ts).
+ * Shown, on an operate device it takes typing for a program with its own keys (`ownKeys`: a tap
+ * brings the keyboard; keyboard.ts, as `text` and `keys`, with the key row's latched modifiers
+ * `mods`), paste into the pane's message box, mouse taps for a program that tracks the mouse, the
+ * wheel for a program at its own size, and (feature `fit`) asks the computer to size the program
+ * to the view. The key row and the message box are the dock's, under it (the UxTui board). A key
+ * that submits a line asks for authentication like Run (lock.ts).
  */
 export function StreamTerminal({
   hostKey,
@@ -79,7 +80,7 @@ export function StreamTerminal({
   canType,
   online,
   running,
-  bare,
+  ownKeys,
   canFit,
   canScroll,
   canUpload,
@@ -88,10 +89,16 @@ export function StreamTerminal({
   canMouse,
   keepHeight,
   covered,
-  onPasted,
   onBar,
   onWide,
+  mods,
+  onMods,
+  editing,
+  onEditing,
+  stored,
 }: {
+  /** The pane's last screen kept on the phone: painted first, until the computer's own comes (the UxReconnect board). */
+  stored?: StoredScreen | null;
   hostKey: string;
   paneId: number;
   /** On screen (else under the blocks: no keys, no fit, no touches). */
@@ -102,8 +109,8 @@ export function StreamTerminal({
   online: boolean;
   /** The pane runs a program (not at its prompt). */
   running: boolean;
-  /** The pane's command line is drawn under the screen: no keys or keyboard here. */
-  bare?: boolean;
+  /** A program with its own keys (vim, htop): a tap on the screen types into it. */
+  ownKeys: boolean;
   /** The gateway sizes programs to the view (feature `fit`). */
   canFit?: boolean;
   /** A program at its own size takes the drags as its wheel (feature `scroll`). */
@@ -117,12 +124,16 @@ export function StreamTerminal({
   keepHeight?: boolean;
   /** A menu is open over the view: the keyboard goes away. */
   covered?: boolean;
-  /** Something pasted waits in the pane's message box: show it. */
-  onPasted?: () => void;
-  /** With `bare`: the selection bar while text is selected, else null. */
+  /** The selection bar while text is selected, else null (docked over the dock). */
   onBar?: (bar: ReactNode | null) => void;
   /** The pane shows wider than the fit asked (the computer's window is in use, so it keeps its own width), or not. */
   onWide?: (wide: boolean) => void;
+  /** The key row's latched modifiers (the dock's): the next key or letter typed here takes them. */
+  mods: Mods;
+  onMods: (mods: Mods) => void;
+  /** The key row is in edit mode (a hold on it; Done or a tap on the terminal ends it). */
+  editing: boolean;
+  onEditing: (on: boolean) => void;
 }) {
   const colors = useColors();
   const styles = useStyles();
@@ -130,11 +141,9 @@ export function StreamTerminal({
   const scope = useActionScope(`${hostKey}:${paneId}`);
   const term = useRef<RiftTermViewRef>(null);
   const capture = useRef<KeyCaptureHandle>(null);
-  const [focused, setFocused] = useState(false);
   useEffect(() => {
     if (covered || !shown) capture.current?.blur();
   }, [covered, shown]);
-  const [sticky, setSticky] = useState<Sticky>(NO_STICKY);
   const [error, setError] = useState<string | null>(null);
   const [atPrompt, setAtPrompt] = useState(false);
   const [hold] = useState(() => new SubmitAuthHold());
@@ -170,6 +179,69 @@ export function StreamTerminal({
   }, [online, hostKey, paneId]);
   useEffect(() => () => void fleet.detachTerminal(hostKey, paneId), [hostKey, paneId]);
 
+  // The last screen kept on the phone: painted before the computer answers (the core paints it
+  // only into a terminal nothing fed yet, so a live screen that came first stays), and kept again
+  // from what the computer shows: at most every SCREEN_SAVE_EVERY_MS while it changes, at once
+  // when the connection drops or the app leaves the foreground. The core gives no snapshot of a
+  // painted stored screen (its time would be wrong).
+  const storedData = stored?.data ?? null;
+  useEffect(() => {
+    if (storedData === null) return;
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const paint = (tries: number) => {
+      const view = term.current;
+      if (view?.restore) return void view.restore(storedData).catch(() => undefined);
+      if (!gone && tries < ATTACH_TRIES) timer = setTimeout(() => paint(tries + 1), ATTACH_RETRY_MS);
+    };
+    paint(0);
+    return () => {
+      gone = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [storedData]);
+  const keepScreen = useCallback(() => {
+    const { hostKey: h, paneId: p } = live.current;
+    void term.current
+      ?.snapshot?.(SCREEN_MAX_BYTES)
+      .then((data) => (data ? lastScreens.save(h, p, data) : undefined))
+      .catch(() => undefined);
+  }, []);
+  const lastKept = useRef(0);
+  const keepTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const keepSoon = useCallback(() => {
+    if (keepTimer.current !== undefined) return;
+    const wait = Math.max(0, lastKept.current + SCREEN_SAVE_EVERY_MS - Date.now());
+    keepTimer.current = setTimeout(() => {
+      keepTimer.current = undefined;
+      lastKept.current = Date.now();
+      keepScreen();
+    }, wait);
+  }, [keepScreen]);
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    if (wasOnline.current && !online) keepScreen();
+    wasOnline.current = online;
+  }, [online, keepScreen]);
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active" && live.current.online) keepScreen();
+    });
+    return () => {
+      sub.remove();
+      clearTimeout(keepTimer.current);
+      keepTimer.current = undefined;
+    };
+  }, [keepScreen]);
+  // leaving the pane: kept once more while the view is still there (a layout effect's cleanup
+  // runs before the view's ref is let go)
+  useLayoutEffect(
+    () => () => {
+      if (live.current.online) keepScreen();
+    },
+    [keepScreen],
+  );
+
   const [screen, setScreen] = useState<ScreenInfo | null>(null);
   // the pane's columns as the computer has them (iOS tells them; 0 unknown)
   const [paneCols, setPaneCols] = useState(0);
@@ -179,8 +251,10 @@ export function StreamTerminal({
       setPaneCols(e.nativeEvent.cols ?? 0);
       setScreen((cur) => (cur && cur.alt === info.alt && cur.wheel === info.wheel ? cur : info));
       fleet.setScreen(hostKey, paneId, info);
+      // the computer's screen changed (a stored one sends no event): kept on the phone soon
+      if (live.current.online) keepSoon();
     },
-    [hostKey, paneId],
+    [hostKey, paneId, keepSoon],
   );
 
   // Input waits for the next frame, the gateway's rate and any authentication before a submit
@@ -241,15 +315,15 @@ export function StreamTerminal({
     };
   }, [hold]);
 
-  const takeSticky = (): Sticky => {
-    const cur = sticky;
-    if (cur.ctrl || cur.alt || cur.shift) setSticky(NO_STICKY);
-    return cur;
+  // the modifiers the next key or letter takes; a latched one lets go, a locked one stays
+  const takeSticky = () => {
+    if (anyHeld(mods)) onMods(spendMods(mods));
+    return heldMods(mods);
   };
   // One character typed with sticky ctrl / alt is that key (ctrl+r); other text goes as typed.
   const typed = (text: string) => {
-    const mods = takeSticky();
-    const key = [...text].length === 1 ? stickyKey(text, mods) : null;
+    const held = takeSticky();
+    const key = [...text].length === 1 ? stickyKey(text, held) : null;
     push(...(key ? [{ keys: [key] }] : textToActions(text)));
   };
   const onKey = (e: KeyEvent) => {
@@ -257,14 +331,13 @@ export function StreamTerminal({
     if (!action) return;
     if ("text" in action) typed(action.text);
     else {
-      const mods = takeSticky();
-      push({ keys: action.keys.map((k) => applySticky(k, mods)) });
+      const held = takeSticky();
+      push({ keys: action.keys.map((k) => applySticky(k, held)) });
     }
   };
-  const onRowKey = (id: string) => push({ keys: [applySticky(id, takeSticky())] });
 
-  // Paste: nothing reaches the program before Send. A program with its own keys (vim, htop) has
-  // no message box: what was pasted goes to the pane's, which shows under the screen.
+  // Paste: nothing reaches the program before Send: what was pasted goes to the pane's message
+  // box, under the screen.
   const box = draftKey(hostKey, paneId);
   const rules: AttachRules = { atPrompt: !running, image: !!canUpload, file: !!canUploadFiles };
   const deliver = (a: Attached) => {
@@ -280,15 +353,13 @@ export function StreamTerminal({
       pending.giveText(box, a.text);
     } else if (!pending.add(box, a.item)) return setError(PENDING_FULL);
     setError(null);
-    onPasted?.();
   };
   const onPaste = async () => {
     const current = scope.capture();
     const a = await readClipboard(Clipboard, clipboardFiles, rules);
     if (current()) deliver(a);
   };
-  const onOpen = useOpenShell(hostKey, paneId, setError);
-  const typing = operate && canType && !bare;
+  const typing = operate && canType && ownKeys;
 
   // A tap: a click for a program that tracks the mouse (at its own size), else the keyboard.
   const onTapCell = (e: { nativeEvent: TapCell }) => {
@@ -318,7 +389,7 @@ export function StreamTerminal({
   const onLink = (e: { nativeEvent: { url: string } }) => openTappedLink(e.nativeEvent.url);
 
   // Pinch to zoom, double tap to reset (the core does both); kept for the app's run and set by
-  // the ⋯ menu's Text size. The − / + controls float over the screen after a pinch.
+  // This pane's Text size. The − / + controls float over the screen after a pinch.
   const [zoom, setZoomState] = useState(keptZoom.value);
   useEffect(() => onKeptZoom(setZoomState), []);
   const [zoomShown, setZoomShown] = useState(false);
@@ -372,7 +443,8 @@ export function StreamTerminal({
     AccessibilityInfo.announceForAccessibility("Added to the command line");
     endSelection();
   }, [endSelection]);
-  const prompts = operate && !!bare;
+  // the message box is always under the screen (the UxTui board)
+  const prompts = operate;
   const selectionBar = useMemo(
     () =>
       selecting && shown ? (
@@ -385,18 +457,16 @@ export function StreamTerminal({
           onLine={() => void term.current?.widen("line")}
           onAll={() => void term.current?.selectAll()}
           onPrompt={prompts ? toPrompt : undefined}
-          promptOff={operate ? "To prompt needs the message box under the screen." : "This device cannot type here."}
+          promptOff="This device cannot type here."
           onCancel={endSelection}
         />
       ) : null,
-    [selecting, shown, selected, prompts, toPrompt, operate, endSelection],
+    [selecting, shown, selected, prompts, toPrompt, endSelection],
   );
   useEffect(() => {
-    if (bare) onBar?.(selectionBar);
-  }, [bare, selectionBar, onBar]);
+    onBar?.(selectionBar);
+  }, [selectionBar, onBar]);
   useEffect(() => () => onBar?.(null), [onBar]);
-  const keysUnder = selecting && shown && !bare && operate;
-  const [barH, setBarH] = useState(0);
 
   // Fit (feature `fit`, operate): the program sized to the view at the zoomed font, sent once the
   // size settles and again while held, released when the screen closes. Under the keyboard, a
@@ -509,7 +579,16 @@ export function StreamTerminal({
     // never flattened (nor the one under it): a change of these props at the switch would
     // reparent the terminal, whose Android surface then starts over empty
     <View collapsable={false} style={[styles.fill, { backgroundColor: colors.bg }]} pointerEvents={shown ? "auto" : "none"} accessibilityElementsHidden={!shown} importantForAccessibility={shown ? "auto" : "no-hide-descendants"}>
-      <View collapsable={false} style={styles.fill} onLayout={onArea}>
+      {/* a touch on the screen ends the key row's edit mode, and goes on to the screen */}
+      <View
+        collapsable={false}
+        style={styles.fill}
+        onLayout={onArea}
+        onStartShouldSetResponderCapture={() => {
+          if (editing) onEditing(false);
+          return false;
+        }}
+      >
         {/* Always wrapped, whether it takes keys or not: a different parent would mount a new
             terminal view, which starts empty and detached (on the main screen, not the alternate),
             and the pane would fall back to its blocks. Shortcuts mode with no field inside takes
@@ -519,7 +598,6 @@ export function StreamTerminal({
           mode={typing && shown ? "terminal" : "shortcuts"}
           onText={typing && shown ? (e) => typed(e.text) : undefined}
           onKey={typing && shown ? onKey : undefined}
-          onFocusChange={setFocused}
           onPaste={typing && shown ? () => void onPaste() : undefined}
           style={styles.fill}
         >
@@ -534,45 +612,8 @@ export function StreamTerminal({
       </View>
       {!shown ? null : (
         <>
-          {error && (bare || !operate) ? <ErrorText style={styles.bareError}>{error}</ErrorText> : null}
-          {bare ? null : operate ? (
-            <View style={keysUnder ? { minHeight: barH } : null}>
-              <View
-                style={[styles.bar, keysUnder && styles.underBar]}
-                accessibilityLabel="Keys"
-                pointerEvents={keysUnder ? "none" : "auto"}
-                accessibilityElementsHidden={keysUnder}
-                importantForAccessibility={keysUnder ? "no-hide-descendants" : "auto"}
-              >
-                {atPrompt ? <WarningText>This pane is at its prompt: typed text goes to programs only.</WarningText> : null}
-                {error ? <ErrorText>{error}</ErrorText> : null}
-                {!canType ? <Text style={styles.oldRift}>This computer's Rift takes keys from the row only; update it to type here.</Text> : null}
-                {showsKeyRow(s.settings.showKeys, true) ? (
-                  <ControlRow
-                    ids={rowWithPaste(s.settings.controlKeys, !!canUpload)}
-                    sticky={sticky}
-                    disabled={!online}
-                    onSticky={setSticky}
-                    onKey={onRowKey}
-                    onOpen={onOpen}
-                    onPaste={canType || canUpload ? () => void onPaste() : undefined}
-                    onHideKeyboard={typing && focused ? () => capture.current?.blur() : undefined}
-                    onShowKeyboard={typing && !focused ? () => capture.current?.focus() : undefined}
-                  />
-                ) : null}
-              </View>
-              {keysUnder ? (
-                <View style={styles.dock} onLayout={(e) => setBarH(e.nativeEvent.layout.height)}>
-                  {selectionBar}
-                </View>
-              ) : null}
-            </View>
-          ) : (
-            <>
-              {selectionBar}
-              <Text style={styles.viewOnly}>View only: this device cannot type here.</Text>
-            </>
-          )}
+          {atPrompt && typing ? <WarningText style={styles.bareError}>This pane is at its prompt: typed text goes to programs only.</WarningText> : null}
+          {error ? <ErrorText style={styles.bareError}>{error}</ErrorText> : null}
         </>
       )}
     </View>
@@ -581,32 +622,10 @@ export function StreamTerminal({
 
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1 },
-  viewOnly: {
-    fontFamily: ui(400),
-    color: colors.textDim,
-    fontSize: 13,
-    textAlign: "center",
-    paddingVertical: 10,
-    backgroundColor: colors.chrome,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.hairline,
-  },
-  underBar: { opacity: 0 },
-  dock: { position: "absolute", left: 0, right: 0, bottom: 0, backgroundColor: colors.chrome },
-  bar: {
-    backgroundColor: colors.chrome,
-    borderTopWidth: 1,
-    borderTopColor: colors.hairline,
-    paddingHorizontal: 12,
-    paddingTop: 8,
-    paddingBottom: 8,
-    gap: 8,
-  },
   zoomRow: { position: "absolute", top: 8, right: 8, flexDirection: "row", alignItems: "center", gap: 8, padding: 6, borderRadius: 22, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.glassRim, elevation: 8 },
   zoomButton: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, borderColor: colors.borderStrong, alignItems: "center", justifyContent: "center" },
   zoomGlyph: { fontFamily: ui(400), color: colors.text, fontSize: 16 },
   zoomValue: { fontFamily: mono, color: colors.text, fontSize: 12, minWidth: 44, textAlign: "center" },
-  oldRift: { fontFamily: ui(400), color: colors.textDim, fontSize: 12 },
   copiedText: { fontFamily: ui(500), color: colors.text, fontSize: 14 },
   copiedBar: { position: "absolute", top: 8, alignSelf: "center", paddingHorizontal: 14, height: 36, justifyContent: "center", borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.glassRim, elevation: 8 },
   bareError: { paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.chrome },

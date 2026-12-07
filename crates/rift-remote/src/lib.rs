@@ -486,6 +486,24 @@ pub struct DiffPage {
 /// bound).
 pub const MAX_DIR_ENTRIES: usize = 5000;
 
+/// An `open`'s `cwd` ([`MAX_DIFF_PATH`] bytes at most, absolute) as the
+/// folder the new shell starts in, kept as asked (the shell's logical
+/// path); `Err` says why not in words (`no folder …`: deleted since the
+/// phone kept it).
+pub fn start_folder(path: &str) -> Result<&std::path::Path, String> {
+    if path.is_empty() || path.len() > MAX_DIFF_PATH || path.contains('\0') {
+        return Err(format!("cwd is 1 to {MAX_DIFF_PATH} bytes"));
+    }
+    let dir = std::path::Path::new(path);
+    if !dir.is_absolute() {
+        return Err("cwd is absolute".into());
+    }
+    if !dir.is_dir() {
+        return Err(format!("no folder {path}"));
+    }
+    Ok(dir)
+}
+
 /// A folder's menu for `dirs` with a `path` ([`MAX_DIFF_PATH`] bytes at
 /// most, absolute): the folder as asked (the shell's logical path, so it
 /// matches the pane's own `cwd` through a symlink such as macOS's `/tmp`),
@@ -1197,9 +1215,17 @@ pub trait Source: Send + Sync + 'static {
         Err(OutputError::NoPane)
     }
     /// Open a new tab or split next to `pane` for the device named `device`
-    /// (feature `open`); the new pane's id. Defaults to `Unavailable`.
-    fn open(&self, pane: u64, device: &str, kind: OpenKind) -> Result<u64, InputError> {
-        let _ = (pane, device, kind);
+    /// (feature `open`), starting in `cwd` when given (feature `open_cwd`,
+    /// checked by [`start_folder`]), else where a new pane from `pane`
+    /// would; the new pane's id. Defaults to `Unavailable`.
+    fn open(
+        &self,
+        pane: u64,
+        device: &str,
+        kind: OpenKind,
+        cwd: Option<&str>,
+    ) -> Result<u64, InputError> {
+        let _ = (pane, device, kind, cwd);
         Err(InputError::Unavailable(
             "this computer cannot open shells".into(),
         ))

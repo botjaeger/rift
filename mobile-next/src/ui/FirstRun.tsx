@@ -3,7 +3,7 @@ import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
-import { headerTop } from "./Screen";
+import { ChevronTitle, headerTop } from "./Screen";
 import { CONTROL_FONT_SCALE, ui, makeStyles, useColors } from "./theme";
 
 const STEPS = [
@@ -13,8 +13,8 @@ const STEPS = [
 ];
 
 /**
- * First run (the New Portals board, no computer yet): the large title on the header's chrome,
- * then how to connect as a plain list of steps, then Scan the code and Paste a pairing link.
+ * First run (the New Portals board, no computer yet): the app's name as the identity titles a
+ * page ("› rift") on the header's chrome, then how to connect as a plain list of steps, then Scan the code and Paste a pairing link.
  */
 export function FirstRun() {
   const colors = useColors();
@@ -24,9 +24,7 @@ export function FirstRun() {
   return (
     <View style={styles.firstRun}>
       <View style={[styles.header, { paddingTop: headerTop(insets.top) }]}>
-        <Text style={styles.firstTitle} accessibilityRole="header">
-          Portals
-        </Text>
+        <ChevronTitle title="rift" />
       </View>
       {/* scrolls on a short phone (320 × 568), where the steps would run under the buttons */}
       <ScrollView style={styles.flex} contentContainerStyle={styles.firstBody}>
@@ -46,19 +44,18 @@ export function FirstRun() {
       </ScrollView>
       {/* the board's 28 pt under Paste a pairing link, clear of the home indicator */}
       <View style={[styles.firstActions, { paddingBottom: Math.max(28, insets.bottom - 6) }]}>
-        <Button label="Scan the code" variant="primary" icon={<Icon name="scan" color={colors.onAccent} />} onPress={() => router.push("/scan")} />
+        <Button label="Scan the code" variant="pairing" icon={<Icon name="scan" color={colors.onAccent} />} onPress={() => router.push("/scan")} />
         <Button label="Paste a pairing link" variant="text" onPress={() => router.push("/add")} />
       </View>
     </View>
   );
 }
 
-// The board: a hairline under the header, the #050505 page, 20 pt in, 22 pt between the parts.
+// The board: a hairline under the header, the ink page, 20 pt in, 22 pt between the parts.
 const useStyles = makeStyles((colors) => ({
   flex: { flex: 1, minWidth: 0 },
   firstRun: { flex: 1, backgroundColor: colors.bg },
   header: { paddingHorizontal: 14, paddingBottom: 12, backgroundColor: colors.chrome, borderBottomWidth: 1, borderBottomColor: colors.hairline },
-  firstTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 30, lineHeight: 36, letterSpacing: -0.5 },
   firstBody: { paddingTop: 24, paddingHorizontal: 20, gap: 22 },
   h2: { fontFamily: ui(600), color: colors.textBright, fontSize: 22, lineHeight: 28 },
   steps: { gap: 22 },

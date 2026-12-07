@@ -274,12 +274,15 @@ pub enum Request {
     },
     /// A paired phone's `open`, sent by the remote gateway: a new tab in
     /// this window, or a new pane split right from `pane`, starting in
-    /// `pane`'s folder; answers the new pane. Accepted only while
-    /// `remote_access` is on, like `remote-input`.
+    /// `cwd` when the phone named one, else where a new pane from `pane`
+    /// would; answers the new pane. Accepted only while `remote_access` is
+    /// on, like `remote-input`.
     RemoteOpen {
         pane: u64,
         device: String,
         kind: rift_remote::protocol::OpenKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
     },
     /// A paired phone's `close`, sent by the remote gateway: `pane` ends
     /// (as ⌘W), or the whole tab holding it, without the desktop's

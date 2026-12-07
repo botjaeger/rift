@@ -19,28 +19,29 @@ describe("the class: a bar's title grows past its row with the system's text siz
   const capped = /maxFontSizeMultiplier=\{CONTROL_FONT_SCALE\}/;
 
   it("every one-line header is capped", () => {
-    // a one-line header is a bar's: the page's, a sheet's, Portals'
+    // a one-line header is a bar's: the page's and a sheet's (ChevronTitle; All tabs, the root, draws one too)
     const headers = tags.filter((t) => t.tag.includes('accessibilityRole="header"') && t.tag.includes("numberOfLines={1}"));
-    expect(headers.length).toBeGreaterThanOrEqual(3);
+    expect(headers.length).toBeGreaterThanOrEqual(1);
     for (const h of headers) expect(h.tag, h.f).toMatch(capped);
   });
 
-  it("the pane's header and its tab row are capped", () => {
-    const bar = (file: string) => tags.filter((t) => t.f.endsWith(file) && /styles\.(title|metaText)\b/.test(t.tag));
-    const pane = bar("pane/[id].tsx").filter((t) => /styles\.title\b/.test(t.tag));
-    const tabRow = bar("ui/TabBar.tsx");
-    expect(pane.length).toBe(1);
-    expect(tabRow.length).toBe(2);
-    for (const t of [...pane, ...tabRow]) expect(t.tag, t.f).toMatch(capped);
+  it("the pane's context line and its tab switcher are capped", () => {
+    const line = tags.filter((t) => t.f.endsWith("ui/ContextLine.tsx"));
+    const switcher = tags.filter((t) => t.f.endsWith("ui/TabBar.tsx"));
+    expect(line.length).toBeGreaterThanOrEqual(5);
+    expect(switcher.length).toBe(4);
+    for (const t of [...line, ...switcher]) expect(t.tag, t.f).toMatch(capped);
   });
 
-  it("a fixed-height list row's text is capped: past it the title and its line did not fit 62 pt", () => {
-    const row = tags.filter((t) => t.f.endsWith("ui/ListRow.tsx"));
-    expect(row.length).toBe(3);
-    for (const t of row) expect(t.tag, t.f).toMatch(capped);
-    const count = tags.filter((t) => t.f.endsWith("app/tabs.tsx") && t.tag.includes("styles.panesText"));
-    expect(count.length).toBe(1);
-    expect(count[0]!.tag).toMatch(capped);
+  it("All tabs: a row's name and line take a second line at the accessibility sizes; its time, a pane's name and a header's action are capped", () => {
+    const at = (style: string) => tags.filter((t) => t.f.endsWith("ui/AllTabs.tsx") && t.tag.includes(`style={styles.${style}}`));
+    for (const style of ["title", "line"]) {
+      expect(at(style), style).toHaveLength(1);
+      expect(at(style)[0]!.tag, style).toContain("numberOfLines={stacked ? 2 : 1}");
+    }
+    const capped1 = [...at("when"), ...at("groupAction"), ...tags.filter((t) => t.f.endsWith("ui/AllTabs.tsx") && t.tag.includes("styles.paneName"))];
+    expect(capped1).toHaveLength(3);
+    for (const t of capped1) expect(t.tag, t.f).toMatch(capped);
   });
 
   it("a menu never runs past the screen: it has a most height and its rows scroll", () => {
@@ -48,8 +49,9 @@ describe("the class: a bar's title grows past its row with the system's text siz
       const src = readFileSync(f, "utf8");
       return [...src.matchAll(/<View accessibilityRole="menu"[^>]*>\s*(?:\{\/\*[^]*?\*\/\}\s*)?(<\w+)/g)].map((m) => ({ f, tag: m[0], first: m[1] }));
     });
-    // the computer menu and the pane's ⋯ menu
-    expect(menus.length).toBe(2);
+    // none left (the computer menu and the pane's ⋯ menu became the All tabs and This pane
+    // sheets); a menu added later is held to it
+    expect(menus.length).toBe(0);
     for (const m of menus) {
       expect(m.tag, m.f).toContain("maxHeight");
       expect(m.tag, m.f).toContain("styles.menuWide");
@@ -59,18 +61,9 @@ describe("the class: a bar's title grows past its row with the system's text siz
 
   it("a switch goes under its row's words at the accessibility sizes: beside them it broke them mid-word", () => {
     const uses = files.flatMap((f) => (readFileSync(f, "utf8").match(/.*<Toggle on=.*/g) ?? []).map((line) => ({ f, line })));
-    // the settings row's and the ⋯ menu's, each beside and under
-    expect(uses.length).toBe(4);
+    // the settings row's (This pane's switches are settings rows), beside and under
+    expect(uses.length).toBe(2);
     for (const u of uses) expect(u.line, u.f).toMatch(/\{stacked \? (<Toggle on=\{\w+\} under \/> : null|null : <Toggle on=\{\w+\} \/>)\}/);
-  });
-
-  it("the ⋯ menu's rows drop their icons at the accessibility sizes: the words take the width", () => {
-    const icons = files
-      .filter((f) => /pane\/\[id\]\.tsx$|ui\/TextSizeMenu\.tsx$/.test(f))
-      .flatMap((f) => (readFileSync(f, "utf8").match(/.*<Icon name=\S+ size=\{20\} color=\{colors\.text\} \/>.*/g) ?? []).map((line) => ({ f, line })));
-    // MenuItem's, MenuSwitch's, Text size's
-    expect(icons.length).toBe(3);
-    for (const i of icons) expect(i.line, i.f).toMatch(/\{stacked \? null : <Icon/);
   });
 
   it("the class: text in a fixed-height control is capped, or it is cut in half at the accessibility sizes", () => {
@@ -120,8 +113,8 @@ describe("the class: a bar's title grows past its row with the system's text siz
 
   it("a name in a card or menu wraps at the accessibility sizes instead of being cut to a few letters", () => {
     const at = (file: string, style: RegExp) => tags.filter((t) => t.f.endsWith(file) && style.test(t.tag));
-    const names = [...at("app/index.tsx", /styles\.(name|title)\}/), ...at("ui/HostTree.tsx", /styles\.tabTitle\}/), ...at("ui/ComputerMenu.tsx", /styles\.(title|hint)\}.*numberOfLines/)];
-    expect(names.length).toBe(7);
-    for (const t of names) expect(t.tag, t.f).toMatch(/numberOfLines=\{(stacked \? undefined : 1|lines)\}/);
+    const names = at("ui/AllTabs.tsx", /styles\.groupText\}/);
+    expect(names.length).toBe(1);
+    for (const t of names) expect(t.tag, t.f).toMatch(/numberOfLines=\{(stacked \? undefined : [12]|lines)\}/);
   });
 });

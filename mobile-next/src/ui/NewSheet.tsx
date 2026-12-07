@@ -1,53 +1,181 @@
-import { Text, View } from "react-native";
-import { programLine, PROGRAMS, type Program } from "@/launch";
-import type { OpenKind } from "@/protocol/types";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { tildePath } from "@/chips";
+import { canOperate, opensIn } from "@/fleet";
+import { folderChips, launchCommands, PROGRAMS, tileLine, type Program } from "@/launch";
+import { useApp } from "@/runtime";
+import { findPane, tabTitle } from "@/topology";
 import { Tile } from "./Avatar";
+import { newFootnote } from "./sheetCopy";
 import { Button } from "./Button";
+import { FilterChip } from "./FilterChip";
+import { basePane, canNewPane } from "./newTab";
 import { ErrorText } from "./Notice";
-import { CardBox, NavRow } from "./Rows";
-import { SheetButtons } from "./SheetFrame";
-import { mono, radius, ui, makeStyles, useColors } from "./theme";
+import { Group, Segmented } from "./Rows";
+import { SheetButtons, SheetFrame } from "./SheetFrame";
+import { canStartTab, StartTab } from "./StartTab";
+import { mono, radius, ui, makeStyles, useColors, useStacked } from "./theme";
+import { useLaunch, type Start } from "./useLaunch";
+
+export type NewMode = "tab" | "split";
+
+const MODES = [
+  { value: "tab", label: "New tab" },
+  { value: "split", label: "Split this tab" },
+] as const;
+
+/**
+ * The New sheet (the UxNew board): a new tab, or this tab split, started in one tap. Route
+ * params: `key` the computer; `pane` the pane it was opened from (a tab opens beside its tab, a
+ * split splits it; without one the switch is absent and the tab opens beside the computer's
+ * active one); `mode` "split" to open on Split this tab; `from` where it was opened (useLaunch).
+ *
+ * Folder: the chips are where the new one starts (the pane's own folder, first and chosen), then
+ * the computer's recent folders; another chip types a cd first. Other… opens Change folder for the
+ * pane, whose cd moves the start too. Start: the tile is the button: it opens and runs the
+ * program, through Run this? first when Settings › Ask before running is on. With Rift closed on
+ * the computer it is the Open a tab step instead (a shell only). View-only devices get no start.
+ */
+export function NewSheet({ initial }: { initial?: NewMode }) {
+  const params = useLocalSearchParams<{ key: string; pane?: string; mode?: string; from?: string }>();
+  const key = params.key;
+  const router = useRouter();
+  const styles = useStyles();
+  const s = useApp();
+  const host = s.hosts.find((h) => h.record.key === key);
+  const fromId = params.pane === undefined ? NaN : Number(params.pane);
+  const from = host && Number.isSafeInteger(fromId) ? findPane(host.windows, fromId) : null;
+  // Split this tab only from a pane that can split (its Rift opens panes, the pane is in a window)
+  const splittable = !!host && !!from && canNewPane(host, fromId);
+  const [chosenMode, setMode] = useState<NewMode>(initial ?? (params.mode === "split" ? "split" : "tab"));
+  // a folder chip tapped; null: the start's own folder
+  const [chosen, setChosen] = useState<string | null>(null);
+  const mode: NewMode = chosenMode === "split" && splittable ? "split" : "tab";
+  // the pane the new one starts from: the split pane, else the pane opened from, else the active one
+  const startPane = from ? fromId : host ? basePane(host) : null;
+  const launch = useLaunch({ host, kind: mode === "split" ? "pane" : "tab", pane: from ? fromId : null, from: params.from });
+  const online = host?.conn.status === "open";
+  const name = host?.record.name ?? "";
+  const loc = host && startPane !== null ? findPane(host.windows, startPane) : null;
+  const own = loc?.pane.cwd ?? null;
+  const inFolder = opensIn(host);
+  const chips = folderChips(own, s.recentFolders[key] ?? [], inFolder);
+  // a chosen folder its chip no longer shows (gone from the computer) falls back to the pane's own
+  const folder = chosen !== null && chips.includes(chosen) ? chosen : own;
+  const closed = !!host && canStartTab(host);
+
+  const start = (p: Program) =>
+    launch.pick({ program: p, commands: launchCommands(p, own, folder, inFolder), folder, cwd: inFolder ? folder : null } satisfies Start);
+  const other = () => {
+    if (startPane === null) return;
+    setChosen(null);
+    router.push({ pathname: "/chips", params: { key, pane: String(startPane), menu: "dirs" } });
+  };
+
+  let body;
+  let footer = null;
+  if (!host) body = <SheetNote error>Computer not found.</SheetNote>;
+  else if (!online) body = <SheetNote>{`${name} is offline. Open this again when it is back.`}</SheetNote>;
+  else if (!canOperate(host)) body = <SheetNote>This device can only view; it cannot open tabs.</SheetNote>;
+  else if (closed) body = <StartTab host={host} onOpened={launch.finish} />;
+  else if (startPane === null) body = <SheetNote error>{`${name} has no tab to open one beside.`}</SheetNote>;
+  else if (launch.ask) {
+    body = <ConfirmProgram start={launch.ask} host={name} />;
+    footer = <ConfirmProgramButtons busy={launch.busy} onRun={() => void launch.go(launch.ask!)} onCancel={() => launch.setAsk(null)} />;
+  } else
+    body = (
+      <>
+        {splittable ? <Segmented label="Open" options={MODES} value={mode} onChange={(m) => !launch.busy && setMode(m)} /> : null}
+        <Group title="Folder">
+          <View style={styles.chips}>
+            {chips.map((c) => (
+              <FilterChip
+                key={c}
+                label={tildePath(c)}
+                middle
+                spokenLabel={c === own ? `${tildePath(c)}, this pane's folder` : tildePath(c)}
+                icon={c === own ? "folder" : undefined}
+                selected={c === folder}
+                disabled={launch.busy}
+                onPress={() => setChosen(c === own ? null : c)}
+              />
+            ))}
+            <FilterChip label="Other…" spokenLabel="Other folder" selected={false} disabled={launch.busy} onPress={other} />
+          </View>
+        </Group>
+        <Group title="Start">
+          <View style={styles.tiles}>
+            {PROGRAMS.map((p) => (
+              <ProgramTile key={p.id} program={p} folder={folder} kind={mode} disabled={launch.busy} onPress={() => start(p)} />
+            ))}
+          </View>
+        </Group>
+        <Footnote>{launch.busy ? "Opening…" : newFootnote(mode, name, loc ? tabTitle(loc.tab) : null)}</Footnote>
+      </>
+    );
+  if (launch.opened !== null) footer = <Button label="Go to the new pane" onPress={() => launch.finish(launch.opened ?? undefined)} />;
+
+  return (
+    <SheetFrame board="new" title="New" subtitle={name ? `${name}${online ? "" : " · offline"}` : "Computer not found"} onClose={launch.close} footer={footer}>
+      {body}
+      {launch.error ? <ErrorText>{launch.error}</ErrorText> : null}
+    </SheetFrame>
+  );
+}
+
+/** One Start tile (`.tile`): the program's mark over its name and where it starts; the tile is the button. */
+function ProgramTile({ program, folder, kind, disabled, onPress }: { program: Program; folder: string | null; kind: NewMode; disabled: boolean; onPress: () => void }) {
+  const styles = useStyles();
+  // the accessibility sizes: one tile a row, its name and line wrap (two to a row cut them to "Ope…")
+  const stacked = useStacked();
+  const line = tileLine(program, folder);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${program.title}, ${line}`}
+      accessibilityHint={kind === "split" ? "Splits this tab and starts it" : "Opens a new tab and starts it"}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [styles.tile, stacked && styles.tileStacked, pressed && styles.pressed, disabled && styles.disabled]}
+    >
+      <Tile agent={program.id === "claude"} program={program.command} size={24} radius={6} promptSize={13} logoSize={16} />
+      <View style={styles.tileText}>
+        <Text style={styles.tileTitle} numberOfLines={stacked ? 2 : 1}>
+          {program.title}
+        </Text>
+        <Text style={styles.tileLine} numberOfLines={stacked ? 3 : 1}>
+          {line}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
 
 export function Footnote({ children }: { children: string }) {
   const styles = useStyles();
   return <Text style={styles.foot}>{children}</Text>;
 }
 
-/** The four starts, as one card of rows: the program's mark, its name, what it does. */
-export function ProgramRows({ kind, disabled, onPick }: { kind: OpenKind; disabled: boolean; onPick: (p: Program) => void }) {
-  return (
-    <CardBox>
-      {PROGRAMS.map((p, i) => (
-        <NavRow
-          key={p.id}
-          first={i === 0}
-          label={p.title}
-          detail={programLine(p, kind)}
-          accessibilityLabel={`${p.title}. ${programLine(p, kind)}`}
-          disabled={disabled}
-          leading={<Tile agent={p.id === "claude"} program={p.command} size={28} radius={8} logoSize={16} plain />}
-          onPress={() => onPick(p)}
-        />
-      ))}
-    </CardBox>
-  );
-}
-
 /**
- * Ask before running (Settings): the program's name is shown before it is typed, as the Confirm
+ * Ask before running (Settings): what a tile types is shown before it is typed, as the Confirm
  * sheet shows a command. Its Cancel / Run are `ConfirmProgramButtons`, in the sheet's foot.
  */
-export function ConfirmProgram({ program, host }: { program: Program; host: string }) {
+export function ConfirmProgram({ start, host }: { start: Start; host: string }) {
   const colors = useColors();
   const styles = useStyles();
+  const what = start.program.command ?? start.commands[start.commands.length - 1] ?? start.program.title;
   return (
     <View style={styles.confirm}>
-      <Text style={styles.confirmTitle} accessibilityRole="header">{`Run ${program.command} on ${host}?`}</Text>
-      <View style={styles.command} accessible accessibilityLabel={`Command: ${program.command}`}>
-        <Text style={styles.commandText}>
-          <Text style={{ color: colors.success }}>❯ </Text>
-          {program.command}
-        </Text>
+      <Text style={styles.confirmTitle} accessibilityRole="header">{`Run ${what} on ${host}?`}</Text>
+      <View style={styles.command} accessible accessibilityLabel={`Command: ${start.commands.join(", then ")}`}>
+        {start.commands.map((c) => (
+          <Text key={c} style={styles.commandText}>
+            <Text style={{ color: colors.accent }}>› </Text>
+            {c}
+          </Text>
+        ))}
       </View>
       <Text style={styles.foot}>Shown because Settings › Ask before running is on. It is typed in the new shell.</Text>
     </View>
@@ -73,9 +201,31 @@ export function SheetNote({ children, error }: { children: string; error?: boole
 
 const useStyles = makeStyles((colors) => ({
   flex: { flex: 1 },
+  pressed: { opacity: 0.75 },
+  disabled: { opacity: 0.4 },
   foot: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18, paddingHorizontal: 4 },
+  // the folder chips wrap, 6 apart
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  // `.tile`s two to a row, 8 apart: 92 pt, 12 in, the mark over the name and its line
+  tiles: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  tile: {
+    flexBasis: "47%",
+    flexGrow: 1,
+    minHeight: 92,
+    padding: 12,
+    justifyContent: "space-between",
+    gap: 8,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: radius.card,
+  },
+  tileStacked: { flexBasis: "100%" },
+  tileText: { gap: 2 },
+  tileTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 14.5, lineHeight: 19 },
+  tileLine: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16 },
   confirm: { gap: 12 },
   confirmTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 17 },
-  command: { borderRadius: radius.field, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.hairline, padding: 14 },
+  command: { gap: 4, borderRadius: radius.field, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.hairline, padding: 14 },
   commandText: { fontFamily: mono, color: colors.textBright, fontSize: 14 },
 }));

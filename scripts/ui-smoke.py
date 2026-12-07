@@ -28,6 +28,14 @@ for inherited in ("ZDOTDIR", "RIFT_ORIG_ZDOTDIR", "RIFT_INTEGRATION_BASH",
 # the cards sections run without it.
 os.environ["RIFT_SCRIPT_CLASSIC"] = "1"
 
+# A program a section starts and then sends input to is waited for by a file
+# it writes once ready (`wait_file`), never by a fixed pause: under the full
+# gate's load a 1.5 s pause was too short (2026-12-07, sideways wheel)
+_src = Path(__file__).read_text()
+for _m in re.finditer(r'type python3 [^"\n]*\.py[^"\n]*\\\\n",\s*([^,]+),', _src):
+    assert "wait_file" in _m.group(1), \
+        f"ui-smoke.py:{_src.count(chr(10), 0, _m.start()) + 1}: wait_file for the program it starts, not a fixed pause"
+
 # --list, --only NAME[,NAME] and --shard K/N run the sections below in groups
 # (scripts/ui_smoke_sections.py); without them the file runs top to bottom
 if len(sys.argv) > 2:
@@ -2311,7 +2319,10 @@ for sub in ("cfg/rift", "data"):
     "finally:\n"
     "    sys.stdout.write('\\x1b[?1000l\\x1b[?1006l\\x1b[?1049l'); termios.tcsetattr(0, termios.TCSADRAIN, old)\n")
 (sw / "t.rift").write_text("\n".join([
-    "wait_prompt", f"type python3 {sw}/track.py\\n", "wait 1500", "move 300 300",
+    # read.bin appears once the tracker's mouse modes are out (a fixed pause
+    # was too short for a loaded machine), then the screen takes them
+    "wait_prompt", f"type python3 {sw}/track.py\\n", f"wait_file {sw}/read.bin 20000", "wait 300",
+    "move 300 300",
     # `scroll 0 N` is N/3 sideways notches: two left, then one right
     "scroll 0 6", "wait 150", "scroll 0 -3", "wait 300", "type q", "wait 500", "quit"]) + "\n")
 with (sw / "app.log").open("w") as log:
@@ -3064,11 +3075,14 @@ assert 0 < mid_start < n - rows
 # list to the matching lines
 tips = (sbar / "bottom.txt").read_text()
 cx, cy, cw, ch = map(int, re.search(r'"Collapse output@(\d+),(\d+),(\d+),(\d+)"', tips).groups())
-sbar_run("collapsed", [f"click {cx + cw // 2} {cy + ch // 2}", "wait 300",
-                       f"dump {sbar}/collapsed.txt", "scroll 1000", "wait 200",
+sbar_run("collapsed", [f"dump {sbar}/uncollapsed.txt", f"click {cx + cw // 2} {cy + ch // 2}",
+                       "wait 300", f"dump {sbar}/collapsed.txt", "scroll 1000", "wait 200",
                        f"dump {sbar}/collapsed-top.txt"])
+# against this run's own length: a loaded machine can add a line (the probe
+# run once had 407, this one 408)
+u_n, *_ = sbar_state("uncollapsed")
 c_n, *_ = sbar_state("collapsed")
-assert c_n <= n - 200, (c_n, n)
+assert c_n <= u_n - 200, (c_n, u_n)
 assert sbar_state("collapsed-top")[2] == 0
 sbar_run("filtered", ["key cmd+up", "wait 200", "key alt+shift+f", "wait 200", "type 19",
                       "wait 400", f"dump {sbar}/filtered.txt"])
@@ -4579,8 +4593,8 @@ for sub in ("cfg/rift", "data"):
     "import os, select, sys, termios, tty\n"
     "out, stop = sys.argv[1], sys.argv[2]\n"
     "fd = sys.stdin.fileno(); old = termios.tcgetattr(fd); tty.setraw(fd)\n"
-    "open(out, 'wb').close()\n"
     "sys.stdout.write('\\033[?2004hagent ready\\r\\n> '); sys.stdout.flush()\n"
+    "open(out, 'wb').close()\n"
     "while not os.path.exists(stop):\n"
     "    if select.select([fd], [], [], 0.1)[0]:\n"
     "        data = os.read(fd, 4096)\n"
@@ -4588,7 +4602,8 @@ for sub in ("cfg/rift", "data"):
     "sys.stdout.write('\\033[?2004l'); termios.tcsetattr(fd, termios.TCSADRAIN, old)\n")
 (ri / "ri.rift").write_text("\n".join([
     "resize 1000 600", "wait_prompt",
-    f"type python3 {ri}/agent.py {ri}/got.bin {ri}/stop\\n", "wait 1500",
+    # got.bin appears once the agent is raw and asked for bracketed paste
+    f"type python3 {ri}/agent.py {ri}/got.bin {ri}/stop\\n", f"wait_file {ri}/got.bin 20000", "wait 300",
     "key ctrl+shift+g", "wait 200", "type line1", "key shift+enter", "type line2",
     "wait 200", f"dump {ri}/open.txt", "key enter", "wait 700", f"dump {ri}/sent.txt",
     "key ctrl+shift+g", "wait 200", "type kept draft", "key escape", "wait 200",
@@ -4632,7 +4647,7 @@ else:
         f'shell_widgets = "auto"\nworking_directory = {json.dumps(str(work))}\n')
     (ri / "ctrlr.rift").write_text("\n".join([
         "wait_prompt", "wait 500",
-        f"type python3 {ri}/agent.py {ri}/got-r.bin {ri}/stop-r\\n", "wait 1500",
+        f"type python3 {ri}/agent.py {ri}/got-r.bin {ri}/stop-r\\n", f"wait_file {ri}/got-r.bin 20000", "wait 300",
         "key ctrl+shift+g", "wait 200", "type hello", "key ctrl+r", "wait 800",
         "type zz", f"dump {ri}/ctrlr.txt", "key enter", "wait 700",
         f"sh touch {ri}/stop-r", "wait 800", "quit"]) + "\n")
@@ -7151,7 +7166,10 @@ short = subprocess.run(["git", "-C", str(repo), "diff", "--shortstat"], capture_
 added, removed = re.search(r"(\d+) insertions?\(\+\), (\d+) deletions?", short).groups()
 (tg / "cfg/rift/config.toml").write_text(
     tg_config.replace("restore_session = true", "restore_session = false")
-    + 'tab_layout = "vertical"\nmask_secrets = true\n')
+    + 'tab_layout = "vertical"\nmask_secrets = true\n'
+    # the panes view has no button in the rail since its fold (the palette's
+    # toggle_rail_panes): a chord here, as a user would bind it
+    + '[keybindings]\ntoggle_rail_panes = "ctrl+alt+shift+y"\n')
 tg_run("rail", [
     "wait_prompt", f"type cd {shlex.quote(str(repo))}\\n", "wait 1200",
     "key cmd+t", "wait_prompt", "type echo zebra-needle\\n", "wait 400",
@@ -7163,20 +7181,20 @@ tg_run("rail", [
     *["key backspace"] * 5, "type qqqxx", "wait 200", f"dump {tg}/rail-none.txt",
     "key escape", "wait 200", f"dump {tg}/rail-clear.txt",
     "click 80 55", "key enter", "wait 200", f"dump {tg}/rail-empty-enter.txt",
-    "click 199 55", "wait 300", f"dump {tg}/rail-panes.txt",
+    "key ctrl+alt+shift+y", "wait 300", f"dump {tg}/rail-panes.txt",
     "click 100 196", "wait 200", f"dump {tg}/rail-pane-click.txt",
     "click 80 55", "type 0123FAKE", "wait 200", f"dump {tg}/rail-secret.txt", "quit"])
 rail_line = lambda name: re.search(r"^rail (.*)$", tg_state(name), re.M).group(1)
-assert rail_line("rail-match") == 'query="zebra" focused=true panes=false rows=["tab:1"]', \
+assert rail_line("rail-match") == 'query="zebra" focused=true panes=false folded=false rows=["tab:1"]', \
     rail_line("rail-match")
 assert rail_line("rail-none").endswith('rows=["nomatch"]'), rail_line("rail-none")
-assert rail_line("rail-clear") == 'query="" focused=false panes=false rows=["tab:0", "tab:1"]', \
+assert rail_line("rail-clear") == 'query="" focused=false panes=false folded=false rows=["tab:0", "tab:1"]', \
     rail_line("rail-clear")
 assert rail_line("rail-panes").endswith(
     f'rows=["tab:0", "tab:1", "pane:2:+{added}-{removed}", "pane:3:active"]'), rail_line("rail-panes")
 assert re.search(r"^tab 1 .* active_pane=2 ", tg_state("rail-pane-click"), re.M), \
     tg_state("rail-pane-click")
-assert rail_line("rail-empty-enter") == 'query="" focused=false panes=false rows=["tab:0", "tab:1"]' \
+assert rail_line("rail-empty-enter") == 'query="" focused=false panes=false folded=false rows=["tab:0", "tab:1"]' \
     and re.search(r"^window 0: tabs=2 active=1 ", tg_state("rail-empty-enter"), re.M), \
     tg_state("rail-empty-enter")[:1500]
 def tg_tablist(name):
@@ -7187,7 +7205,8 @@ assert len(tg_tablist("rail-match")) == 1 and 'SearchInput "Search tabs" value="
 assert '[focus]' not in tg_state("rail-match").split('TextInput "Command"', 1)[-1].split("\n", 1)[0]
 assert len(tg_tablist("rail-clear")) == 2, tg_tablist("rail-clear")
 rp = tg_state("rail-panes")
-assert re.search(r'Button "Show panes under their tabs" toggled=True', rp), rp[-4000:]
+# the rail's own control is its fold button (the panes view has no button)
+assert 'Button "Fold sidebar"' in rp and "Show panes" not in rp, rp[-4000:]
 assert re.search(rf'ListItem ".*, pane, {added} lines added, {removed} removed"', rp), rp[-4000:]
 assert re.search(r'ListItem "GH=[^"]*, pane, active" selected', rp), rp[-4000:]
 # the tab is named for the focused pane's folder, never the program's title

@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { Animated, type AccessibilityActionEvent } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { dragLift } from "@/haptics";
-import { shiftOf, slotAt, stepTo } from "@/reorder";
+import { dragRange, shiftOf, shiftOfHeights, slotAt, slotAtHeights, stepTo } from "@/reorder";
 import { useColors } from "./theme";
 
 /** How long a press holds before the row lifts (the platform's long press). */
@@ -50,19 +50,22 @@ function makeRow(first: Props) {
     const p = latest();
     p.setDrag({ active: p.index, slot: p.index });
   }
-  function onUpdate(e: { translationY: number }) {
+  // the drag along the list: down a column, or across a row (`horizontal`)
+  const along = (e: { translationX: number; translationY: number }) => (latest().horizontal ? e.translationX : e.translationY);
+  // rows of one height (`rowH`), or each its own (`heightsOf`)
+  const slotOf = (p: Props, d: number) => (p.heightsOf ? slotAtHeights(p.index, d, p.heightsOf()) : slotAt(p.index, d, p.rowH, p.count));
+  function onUpdate(e: { translationX: number; translationY: number }) {
     if (!box.lifted) return;
     const p = latest();
-    const lo = -p.index * p.rowH;
-    const hi = (p.count - 1 - p.index) * p.rowH;
-    dy.setValue(Math.min(hi, Math.max(lo, e.translationY)));
-    const slot = slotAt(p.index, e.translationY, p.rowH, p.count);
+    const [lo, hi] = p.heightsOf ? dragRange(p.index, p.heightsOf()) : [-p.index * p.rowH, (p.count - 1 - p.index) * p.rowH];
+    dy.setValue(Math.min(hi, Math.max(lo, along(e))));
+    const slot = slotOf(p, along(e));
     if (slot !== p.drag.slot) p.setDrag({ active: p.index, slot });
   }
-  function onEnd(e: { translationY: number }) {
+  function onEnd(e: { translationX: number; translationY: number }) {
     if (!box.lifted) return;
     const p = latest();
-    const slot = slotAt(p.index, e.translationY, p.rowH, p.count);
+    const slot = slotOf(p, along(e));
     reset();
     if (slot !== p.index) p.onMove(p.index, slot);
   }
@@ -72,17 +75,25 @@ function makeRow(first: Props) {
   }
   // a grip lifts the row on its first movement; a whole row lifts after a long press, so a swipe
   // over it still scrolls the list
-  const gesture = (enabled: boolean, grip: boolean) => {
-    const pan = Gesture.Pan().runOnJS(true).enabled(enabled);
-    return (grip ? pan.minDistance(1) : pan.activateAfterLongPress(LIFT_MS)).onStart(onStart).onUpdate(onUpdate).onEnd(onEnd).onFinalize(onFinalize);
-  };
+  const gesture = (enabled: boolean, grip: boolean) => ({
+    runOnJS: true,
+    enabled,
+    ...(grip ? { minDistance: 1 } : { activateAfterLongPress: LIFT_MS }),
+    onActivate: onStart,
+    onUpdate,
+    onDeactivate: onEnd,
+    onFinalize,
+  });
   const handle = (p: Props, grip: (node: ReactNode) => ReactNode): RowHandle => {
     const up = stepTo(p.index, -1, p.count);
     const down = stepTo(p.index, 1, p.count);
     return {
       grip,
       accessibilityActions: p.enabled
-        ? [...(up === null ? [] : [{ name: "moveUp", label: "Move up" }]), ...(down === null ? [] : [{ name: "moveDown", label: "Move down" }])]
+        ? [
+            ...(up === null ? [] : [{ name: "moveUp", label: p.horizontal ? "Move left" : "Move up" }]),
+            ...(down === null ? [] : [{ name: "moveDown", label: p.horizontal ? "Move right" : "Move down" }]),
+          ]
         : [],
       onAccessibilityAction: (e) => {
         const name = e.nativeEvent.actionName;
@@ -99,8 +110,10 @@ function makeRow(first: Props) {
 interface Props {
   index: number;
   count: number;
-  /** The distance between this row's top and the next one's (its height and the list's gap). */
+  /** The distance between this row's top and the next one's (its height and the list's gap); across a `horizontal` row, between lefts. */
   rowH: number;
+  /** The items sit side by side (the key row's edit mode): dragged left and right, Move left / Move right. */
+  horizontal?: boolean;
   /** Whether the row can be dragged at all. */
   enabled: boolean;
   drag: Dragging;
@@ -109,6 +122,10 @@ interface Props {
   onMove: (from: number, to: number) => void;
   /** The row drags by its grip (`handle.grip`), at once, rather than by a long press on all of it. */
   grip?: boolean;
+  /** The row lifts after a long press on the part `handle.grip` wraps only (a tab, not the pane lines under it, which reorder on their own). */
+  holdGrip?: boolean;
+  /** Rows of different heights (in order, this list's): read when dragging, in place of `rowH`. */
+  heightsOf?: () => readonly number[];
   /** Called with the pressable's props. */
   children: (handle: RowHandle) => ReactNode;
 }
@@ -130,19 +147,27 @@ export function ReorderRow(props: Props) {
   });
   const { index, rowH, drag, enabled } = props;
   const grip = !!props.grip;
-  const pan = useMemo(() => row.gesture(enabled, grip), [row, enabled, grip]);
+  // the part that lifts it: a grip (at once) or `holdGrip`'s part (after the long press)
+  const part = grip || !!props.holdGrip;
+  const pan = usePanGesture(useMemo(() => row.gesture(enabled, grip), [row, enabled, grip]));
   const lifted = drag.active === index;
-  const shift = drag.active === null ? 0 : shiftOf(index, drag.active, drag.slot, rowH);
-  const wrapGrip = (node: ReactNode) => (grip ? <GestureDetector gesture={pan}>{node}</GestureDetector> : node);
+  const shift =
+    drag.active === null ? 0 : props.heightsOf ? shiftOfHeights(index, drag.active, drag.slot, props.heightsOf()) : shiftOf(index, drag.active, drag.slot, rowH);
+  const wrapGrip = (node: ReactNode) => (part ? <GestureDetector gesture={pan}>{node}</GestureDetector> : node);
+  const move = (by: Animated.Value | number) => (props.horizontal ? { translateX: by } : { translateY: by });
   // zIndex on both sides: a row that got one only when lifted remounted under the finger (iOS ended the drag)
   const body = (
     <Animated.View
       style={[
-        lifted ? { zIndex: 2, elevation: 6, shadowColor: colors.bg, shadowOpacity: 0.5, shadowRadius: 8, transform: [{ translateY: row.dy }] } : { zIndex: 0, transform: [{ translateY: shift }] },
+        props.horizontal && styleFlex,
+        lifted ? { zIndex: 2, elevation: 6, shadowColor: colors.bg, shadowOpacity: 0.5, shadowRadius: 8, transform: [move(row.dy)] } : { zIndex: 0, transform: [move(shift)] },
       ]}
     >
       {props.children(row.handle(props, wrapGrip))}
     </Animated.View>
   );
-  return grip ? body : <GestureDetector gesture={pan}>{body}</GestureDetector>;
+  return part ? body : <GestureDetector gesture={pan}>{body}</GestureDetector>;
 }
+
+/** Side by side, each item takes an equal share of the row. */
+const styleFlex = { flex: 1, minWidth: 0 };

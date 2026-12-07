@@ -159,8 +159,11 @@ print -r -- "${load//NAME/.zlogin}"'unset HISTFILE
 export RIFT_COMPLETE_ZDOTDIR=${ZDOTDIR-} ZDOTDIR=$setup_dir
 
 # HIST_IGNORE_SPACE too, for a shell that skips the rc files (-f, the remote
-# `rift-complete`): the line that loads the setup has a leading space
-RIFT_COMPLETE_SHELL=1 zpty rift ${(q)prog} -o histignorespace ${(q)args[@]} -i || exit 1
+# `rift-complete`): the line that loads the setup has a leading space. `exec`:
+# the pty's child becomes the inner shell itself; without it the child is a
+# copy of this server (it keeps the EXIT trap, so it forks again rather than
+# exec), and that copy could outlive us
+RIFT_COMPLETE_SHELL=1 zpty rift exec ${(q)prog} -o histignorespace ${(q)args[@]} -i || exit 1
 integer pty=$REPLY
 # Wait until the inner shell wrote something; false once the parent that
 # asks is gone (Rift quit or crashed while a completion function hangs).

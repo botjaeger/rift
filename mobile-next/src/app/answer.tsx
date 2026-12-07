@@ -3,7 +3,6 @@ import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import {
   AccessibilityInfo,
-  Keyboard,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -11,20 +10,23 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { dismissKeyboard } from "../../modules/rift-keys";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { askingTitle, contextLine, keepAsked, primaryChoice, replyChoice, sameQuestion, type Pick } from "@/answer";
 import { programName } from "@/now";
+import { answerLabel, askContext } from "@/paneView";
 import { canOperate } from "@/fleet";
 import { needsAuthBeforeRun } from "@/lock";
 import type { Waiting } from "@/protocol/types";
 import { authenticate, fleet, useApp } from "@/runtime";
 import { findPane, tabTitle } from "@/topology";
+import { AskKeys } from "@/ui/AskCard";
 import { Icon } from "@/ui/Icon";
 import { Button } from "@/ui/Button";
 import { ErrorText } from "@/ui/Notice";
 import { PromptText } from "@/ui/PromptText";
 import { PageHeader } from "@/ui/Screen";
-import { mono, ui, makeStyles, useColors } from "@/ui/theme";
+import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors } from "@/ui/theme";
 
 /** The agent's lines above its question, a diff drawn as the desktop's review panel draws one. */
 function Context({ lines }: { lines: string[] }) {
@@ -56,7 +58,8 @@ function Context({ lines }: { lines: string[] }) {
 
 /**
  * Answering a pane that waits for the user (the P2 Reply board): an agent's menu as buttons,
- * with "No, and tell it what to do" as a field; a password or other question as a field.
+ * the answers named as the docked question names them (answerLabel), "No, say why" as a field
+ * ("What should it do instead?"); a password or other question as a field.
  */
 export default function AnswerScreen() {
   const colors = useColors();
@@ -115,7 +118,7 @@ export default function AnswerScreen() {
       return;
     }
     setText("");
-    Keyboard.dismiss();
+    dismissKeyboard();
     AccessibilityInfo.announceForAccessibility("Answer sent");
     back();
   };
@@ -123,7 +126,8 @@ export default function AnswerScreen() {
   const replyAt = w ? replyChoice(w) : null;
   const primary = w ? primaryChoice(w) : 0;
   const numbered = w?.kind === "choice" && w.numbered;
-  const label = (i: number) => (numbered ? `${i + 1} · ${w!.choices[i]}` : w!.choices[i]!);
+  // the answers as the question docked in the pane names them (answerLabel: "No, say why")
+  const label = (i: number) => (numbered ? `${i + 1} · ${answerLabel(w!, i)}` : answerLabel(w!, i));
   const name = program ?? "the program";
 
   return (
@@ -133,7 +137,7 @@ export default function AnswerScreen() {
         title={w ? askingTitle(w, program) : "Nothing is waiting"}
         subtitle={where}
         back={back}
-        backLabel={from === "pane" ? "Back to the pane" : "Back to Portals"}
+        backLabel={from === "pane" ? "Back to the pane" : "Back to All tabs"}
         right={<Button label="Open pane" variant="text" size="small" onPress={openPane} />}
       />
       <ScrollView style={styles.fill} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
@@ -141,6 +145,17 @@ export default function AnswerScreen() {
           <>
             <PromptText text={w.prompt} style={styles.prompt} monoSize={14} />
             {w.context.length > 0 ? <Context lines={w.context} /> : null}
+            {/* a change it asks about, in full (A change in full); the docked question links here */}
+            {askContext(w.context).rows.length > 0 ? (
+              <Button
+                label="Full diff"
+                variant="text"
+                size="small"
+                accessibilityHint="Opens the change in full"
+                onPress={() => router.push({ pathname: "/change", params: { key, pane: String(paneId), program: program ?? "" } })}
+                style={styles.fullDiff}
+              />
+            ) : null}
             <Text style={styles.note}>
               {w.kind === "password"
                 ? `Typed into ${name} on ${host?.record.name ?? "the computer"}. This phone keeps no copy.`
@@ -159,7 +174,7 @@ export default function AnswerScreen() {
         ) : null}
       </ScrollView>
       {w && !gone ? (
-        <View style={[styles.answer, { paddingBottom: Math.max(16, insets.bottom + 0) }]} accessibilityLabel="Answer">
+        <View style={[styles.answer, { paddingBottom: Math.max(16, insets.bottom + 0) }]}>
           {error ? <ErrorText>{error}</ErrorText> : null}
           {!operate ? (
             <Text style={styles.viewOnly}>View only: this device cannot answer here.</Text>
@@ -184,7 +199,8 @@ export default function AnswerScreen() {
                     value={text}
                     onChangeText={setText}
                     autoFocus={reply === "1"}
-                    placeholder={`${numbered ? `${replyAt + 1} · ` : ""}No, and tell ${name} what to do…`}
+                    placeholder={`${numbered ? `${replyAt + 1} · ` : ""}What should it do instead?`}
+                    maxFontSizeMultiplier={CONTROL_FONT_SCALE}
                     placeholderTextColor={colors.textMuted}
                     accessibilityLabel={`Tell ${name} what to do instead`}
                     accessibilityHint={`Sends ${numbered ? replyAt + 1 : "No"}, then what you typed`}
@@ -195,7 +211,7 @@ export default function AnswerScreen() {
                   />
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={text.trim() ? "Send No and the reply" : `Send ${w.choices[replyAt]}`}
+                    accessibilityLabel={text.trim() ? "Send No and the reply" : `Send ${answerLabel(w, replyAt)}`}
                     accessibilityState={{ disabled: busy }}
                     disabled={busy}
                     onPress={() => void send({ choice: replyAt, reply: text })}
@@ -205,6 +221,8 @@ export default function AnswerScreen() {
                   </Pressable>
                 </View>
               ) : null}
+              {/* the menu's keys (Esc leaves it): the question docked in the pane has its answers only */}
+              <AskKeys hostKey={key} paneId={paneId} onError={setError} />
             </>
           ) : (
             <View style={styles.replyRow}>
@@ -214,6 +232,7 @@ export default function AnswerScreen() {
                 onChangeText={setText}
                 autoFocus
                 secureTextEntry={w.kind === "password"}
+                maxFontSizeMultiplier={CONTROL_FONT_SCALE}
                 autoCapitalize="none"
                 autoCorrect={false}
                 spellCheck={false}
@@ -260,6 +279,7 @@ const useStyles = makeStyles((colors) => ({
   ctxAdded: { backgroundColor: colors.tints.answerAdded, color: colors.textBright },
   ctxRemoved: { backgroundColor: colors.tints.answerRemoved, color: colors.textBright },
   note: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18.9 },
+  fullDiff: { alignSelf: "flex-start", paddingHorizontal: 0 },
   // news, not a call for attention: orange is for "needs you" only
   gone: { fontFamily: ui(400), color: colors.textBright, fontSize: 14 },
   answer: {

@@ -1,94 +1,43 @@
-// The Live Activity of a command running on a Rift computer (the P6 Lock board): the command,
-// where it runs, a clock the system ticks on its own (Text(timerInterval:)), its latest line;
-// once it finished, its result.
+// The lock screen's one Live Activity of what waits (the UxLock board): "2 need you · 1 working",
+// the newest question (else the newest working command), and Answer, which opens its pane.
+// Colours from the identity kit (src/ui/palette.ts NIGHT).
 import ActivityKit
 import SwiftUI
 import WidgetKit
 
-private let accent = Color(red: 0x19 / 255, green: 0xaa / 255, blue: 0xd8 / 255)
-private let success = Color(red: 0x1c / 255, green: 0xa0 / 255, blue: 0x5a / 255)
-private let bright = Color(red: 0xff / 255, green: 0xff / 255, blue: 0xff / 255)
-private let muted = Color(red: 0x9b / 255, green: 0x9b / 255, blue: 0x9b / 255)
-private let ground = Color(red: 0x05 / 255, green: 0x05 / 255, blue: 0x05 / 255)
-
-private let danger = Color(red: 0xff / 255, green: 0x82 / 255, blue: 0x72 / 255)
-
-/// "113ms", "8.4s", "12s", "2m 5s", "1h 2m": the words mobile/src/notifyText.ts `durationText` and
-/// crates/rift-remote/src/push.rs `duration_text` use.
-private func durationText(_ interval: TimeInterval) -> String {
-  let ms = Int((max(0, interval) * 1000).rounded())
-  if ms < 1000 { return "\(ms)ms" }
-  let tenths = ms / 100
-  if tenths < 100 { return "\(tenths / 10).\(tenths % 10)s" }
-  let s = ms / 1000
-  let h = s / 3600
-  let m = s / 60 % 60
-  if h > 0 { return "\(h)h \(m)m" }
-  if m > 0 { return "\(m)m \(s % 60)s" }
-  return "\(s)s"
+private func rgb(_ hex: UInt32) -> Color {
+  Color(red: Double(hex >> 16 & 0xff) / 255, green: Double(hex >> 8 & 0xff) / 255, blue: Double(hex & 0xff) / 255)
 }
 
-/// The clock while it runs ("4:12", ticked by the system); once it finished, a status badge:
-/// "✓ 0" (green), "✕ 101" (red), "stopped" (muted: it ended without an exit status, the wait was
-/// dropped or a later launch ended it).
-private struct Clock: View {
-  let attributes: RiftLiveAttributes
-  let state: RiftLiveAttributes.ContentState
-  var size: CGFloat = 20
-  /// No update for its stale hour: the app is closed or suspended, so the result cannot come in
-  /// until it is opened. A clock ticking on would say the command still runs.
-  var stale = false
+private let ink = rgb(0x0c0d10)
+private let txt = rgb(0xe8eaf0)
+private let blue = rgb(0x5aa2e0)
+private let bone = rgb(0xebe6da)
+private let onbone = rgb(0x0c0d10)
+private let amber = rgb(0xf2b33d)
+/// The board's card ground, rgba(14,16,20,.92).
+private let ground = Color(red: 14 / 255, green: 16 / 255, blue: 20 / 255).opacity(0.92)
 
-  var body: some View {
-    if state.finishedAt != nil {
-      Badge(exit: state.exit, size: size)
-    } else if stale {
-      Text("Open Rift")
-        .font(.system(size: size * 0.7, weight: .medium))
-        .foregroundColor(muted)
-        .lineLimit(1)
-    } else {
-      Text(timerInterval: attributes.startedAt...Date.distantFuture, countsDown: false)
-        .font(.system(size: size, design: .monospaced))
-        .monospacedDigit()
-        .foregroundColor(accent)
-        .multilineTextAlignment(.trailing)
-        .frame(maxWidth: size * 4.2, alignment: .trailing)
-    }
-  }
+/// "1 needs you", "2 need you": as the app says it (src/ui/needYou.ts).
+private func needYou(_ n: Int) -> String {
+  n == 1 ? "1 needs you" : "\(n) need you"
 }
 
-private struct Badge: View {
-  let exit: Int?
-  var size: CGFloat = 14
-
-  var body: some View {
-    let tint: Color = exit == nil ? muted : exit == 0 ? success : danger
-    Text(exit == nil ? "stopped" : exit == 0 ? "✓ 0" : "✕ \(exit!)")
-      .font(.system(size: size * 0.8, weight: .semibold, design: .monospaced))
-      .foregroundColor(tint)
-      .lineLimit(1)
-      .padding(.horizontal, size * 0.55)
-      .padding(.vertical, size * 0.25)
-      .background(Capsule().fill(tint.opacity(0.16)))
-  }
+/// "2 need you · 1 working" with the need part bold; "2 need you" / "1 working" alone.
+private func counts(_ s: RiftLiveAttributes.ContentState) -> Text {
+  let need = Text(needYou(s.need)).fontWeight(.semibold)
+  let working = Text("\(s.working) working")
+  if s.need > 0 && s.working > 0 { return need + Text(" · ") + working }
+  return s.need > 0 ? need : working
 }
 
-/// "Finished in 113ms" / "Failed after 8.4s" (nil while it runs or when it has no end).
-private func resultText(_ attributes: RiftLiveAttributes, _ state: RiftLiveAttributes.ContentState) -> String? {
-  guard let end = state.finishedAt else { return nil }
-  // finished while the phone was away: how long it took is not known
-  if state.timed == false {
-    guard let exit = state.exit else { return "Stopped" }
-    return exit == 0 ? "Finished" : "Failed"
-  }
-  let took = durationText(end.timeIntervalSince(attributes.startedAt))
-  guard let exit = state.exit else { return "Stopped after \(took)" }
-  return exit == 0 ? "Finished in \(took)" : "Failed after \(took)"
+/// The line under the counts; once stale (no update for its hour: the app is closed or
+/// suspended), what it said may be over, so it says to open Rift instead.
+private func line(_ s: RiftLiveAttributes.ContentState, stale: Bool) -> String {
+  stale ? "Open Rift to see what waits now" : s.line
 }
 
-/// The Rift mark (mobile/assets/icon.png, 1024 units): a blue rounded chevron and a light
-/// rounded cursor on #232326, drawn here with the same geometry.
+/// The Rift mark (IdIcon): a blue rounded chevron and a bone cursor on the ink ground.
 private struct Mark: View {
   var size: CGFloat = 34
   var radius: CGFloat = 8
@@ -96,112 +45,103 @@ private struct Mark: View {
   var body: some View {
     Canvas { ctx, canvas in
       let k = canvas.width / 1024
-      ctx.fill(Path(CGRect(origin: .zero, size: canvas)), with: .color(Color(red: 0x23 / 255, green: 0x23 / 255, blue: 0x26 / 255)))
+      ctx.fill(Path(CGRect(origin: .zero, size: canvas)), with: .color(ink))
       var chevron = Path()
-      chevron.move(to: CGPoint(x: 293 * k, y: 324 * k))
-      chevron.addLine(to: CGPoint(x: 503 * k, y: 511 * k))
-      chevron.addLine(to: CGPoint(x: 293 * k, y: 700 * k))
-      ctx.stroke(chevron, with: .color(accent), style: StrokeStyle(lineWidth: 124 * k, lineCap: .round, lineJoin: .round))
+      chevron.move(to: CGPoint(x: 292 * k, y: 322 * k))
+      chevron.addLine(to: CGPoint(x: 490 * k, y: 512 * k))
+      chevron.addLine(to: CGPoint(x: 292 * k, y: 700 * k))
+      ctx.stroke(chevron, with: .color(blue), style: StrokeStyle(lineWidth: 118 * k, lineCap: .round, lineJoin: .round))
       let cursor = CGRect(x: 616 * k, y: 338 * k, width: 174 * k, height: 348 * k)
-      ctx.fill(Path(roundedRect: cursor, cornerRadius: 20 * k), with: .color(Color(red: 0xd4 / 255, green: 0xd4 / 255, blue: 0xd4 / 255)))
+      ctx.fill(Path(roundedRect: cursor, cornerRadius: 22 * k), with: .color(bone))
     }
     .frame(width: size, height: size)
     .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+  }
+}
+
+/// The one button: opens the newest question's pane.
+private struct AnswerButton: View {
+  let link: URL?
+  var height: CGFloat = 34
+
+  var body: some View {
+    let label = Text("Answer")
+      .font(.system(size: 13.5, weight: .semibold))
+      .foregroundColor(onbone)
+      .padding(.horizontal, 14)
+      .frame(height: height)
+      .background(Capsule().fill(bone))
+    if let link { Link(destination: link) { label } } else { label }
   }
 }
 
 private struct LockScreen: View {
-  let attributes: RiftLiveAttributes
   let state: RiftLiveAttributes.ContentState
   var stale = false
 
   var body: some View {
-    let result = resultText(attributes, state)
-    let failed = (state.exit ?? 0) != 0
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 10) {
-        Mark()
-        VStack(alignment: .leading, spacing: 2) {
-          Text(attributes.command)
-            .font(.system(size: 14, design: .monospaced))
-            .foregroundColor(bright)
-            .lineLimit(1)
-          Text(attributes.place)
-            .font(.system(size: 12))
-            .foregroundColor(muted)
-            .lineLimit(1)
-        }
-        Spacer(minLength: 8)
-        Clock(attributes: attributes, state: state, stale: stale)
+    HStack(spacing: 10) {
+      // amber: something needs you (the identity's needs-you mark)
+      if state.need > 0 {
+        Circle().fill(amber).frame(width: 10, height: 10)
       }
-      if let result {
-        Text(result)
-          .font(.system(size: 12, weight: .medium))
-          .foregroundColor(state.exit == nil ? muted : failed ? danger : success)
+      VStack(alignment: .leading, spacing: 1) {
+        counts(state)
+          .font(.system(size: 14))
+          .foregroundColor(txt)
+          .lineLimit(1)
+        Text(line(state, stale: stale))
+          .font(.system(size: 12.5))
+          .foregroundColor(txt.opacity(0.7))
           .lineLimit(1)
       }
-      if !state.line.isEmpty {
-        Text(state.line)
-          .font(.system(size: 12, design: .monospaced))
-          .foregroundColor(muted)
-          .lineLimit(1)
-      }
+      Spacer(minLength: 8)
+      if state.need > 0 { AnswerButton(link: URL(string: state.link)) }
     }
     .padding(.vertical, 14)
     .padding(.horizontal, 16)
-    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
   }
-}
-
-/// The pane's screen in the app (nil: an activity started before links, which opens the app).
-private func paneURL(_ attributes: RiftLiveAttributes) -> URL? {
-  attributes.link.flatMap { URL(string: $0) }
 }
 
 struct RiftLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: RiftLiveAttributes.self) { context in
-      LockScreen(attributes: context.attributes, state: context.state, stale: context.isStale)
-        .activityBackgroundTint(ground.opacity(0.95))
-        .activitySystemActionForegroundColor(bright)
-        // a tap opens the pane it is about (where its bell turns the wait off)
-        .widgetURL(paneURL(context.attributes))
+      LockScreen(state: context.state, stale: context.isStale)
+        .activityBackgroundTint(ground)
+        .activitySystemActionForegroundColor(txt)
+        // a tap opens the pane it shows
+        .widgetURL(URL(string: context.state.link))
     } dynamicIsland: { context in
       DynamicIsland {
         DynamicIslandExpandedRegion(.leading) { Mark(size: 28, radius: 7) }
         DynamicIslandExpandedRegion(.trailing) {
-          Clock(attributes: context.attributes, state: context.state, size: 18, stale: context.isStale)
+          if context.state.need > 0 { AnswerButton(link: URL(string: context.state.link), height: 30) }
         }
         DynamicIslandExpandedRegion(.center) {
-          VStack(spacing: 2) {
-            Text(context.attributes.command)
-              .font(.system(size: 14, design: .monospaced))
-              .foregroundColor(bright)
-              .lineLimit(1)
-            // which computer, tab and pane it runs in
-            Text(context.attributes.place)
-              .font(.system(size: 12))
-              .foregroundColor(muted)
-              .lineLimit(1)
-          }
+          counts(context.state)
+            .font(.system(size: 14))
+            .foregroundColor(txt)
+            .lineLimit(1)
         }
         DynamicIslandExpandedRegion(.bottom) {
-          if let text = resultText(context.attributes, context.state) ?? (context.state.line.isEmpty ? nil : context.state.line) {
-            Text(text)
-              .font(.system(size: 12, design: .monospaced))
-              .foregroundColor(muted)
-              .lineLimit(1)
-          }
+          Text(line(context.state, stale: context.isStale))
+            .font(.system(size: 12.5))
+            .foregroundColor(txt.opacity(0.7))
+            .lineLimit(1)
         }
       } compactLeading: {
         Mark(size: 20, radius: 5)
       } compactTrailing: {
-        Clock(attributes: context.attributes, state: context.state, size: 13, stale: context.isStale)
+        // how many need you (amber), else how many work
+        Text("\(context.state.need > 0 ? context.state.need : context.state.working)")
+          .font(.system(size: 13, weight: .semibold))
+          .monospacedDigit()
+          .foregroundColor(context.state.need > 0 ? amber : txt)
       } minimal: {
         Mark(size: 20, radius: 5)
       }
-      .widgetURL(paneURL(context.attributes))
+      .widgetURL(URL(string: context.state.link))
     }
   }
 }

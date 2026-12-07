@@ -22,18 +22,17 @@ export function canNewPane(host: HostView, pane: number): boolean {
   return host.conn.status === "open" && canOperate(host) && hasFeature(host, "open") && !!loc && !loc.window.background;
 }
 
-/** The folder a new tab starts in: the one `basePane` is in; null when it is not known. */
-export function newTabCwd(host: HostView): string | null {
-  const base = basePane(host);
-  return (base === null ? null : findPane(host.windows, base)?.pane.cwd) ?? null;
-}
-
 /**
  * Opens a tab on `host`: with Rift closed, Face ID first and a shell the computer keeps (as
- * StartTab); else a tab in its window. `pane`: the new pane to go to; `message`: why not (null:
- * the user cancelled).
+ * StartTab); else a tab in its window, beside `beside` (the pane the sheet was opened from) or
+ * else `basePane`. `pane`: the new pane to go to; `message`: why not (null: the user cancelled).
  */
-export async function openNewTab(host: HostView, current: () => boolean = () => true): Promise<{ ok: true; pane: number | undefined } | { ok: false; message: string | null }> {
+export async function openNewTab(
+  host: HostView,
+  current: () => boolean = () => true,
+  beside: number | null = null,
+  cwd: string | null = null,
+): Promise<{ ok: true; pane: number | undefined } | { ok: false; message: string | null }> {
   const key = host.record.key;
   if (canStartTab(host)) {
     const auth = await authenticate(`Open a tab on ${host.record.name}`);
@@ -42,8 +41,8 @@ export async function openNewTab(host: HostView, current: () => boolean = () => 
     const r = await fleet.startShell(key);
     return r.ok ? { ok: true, pane: r.pane } : { ok: false, message: r.message };
   }
-  const base = basePane(host);
+  const base = beside ?? basePane(host);
   if (base === null) return { ok: false, message: `${host.record.name} has no tab to open one beside.` };
-  const r = await fleet.openShell(key, base, "tab");
+  const r = await fleet.openShell(key, base, "tab", cwd);
   return r.ok ? { ok: true, pane: r.pane } : { ok: false, message: r.message };
 }

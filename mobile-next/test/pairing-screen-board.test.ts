@@ -1,10 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import * as paneView from "../src/paneView";
-import * as answer from "../src/answer";
 import * as terminal from "../src/terminal";
 import * as topology from "../src/topology";
-import type { Waiting } from "../src/protocol/types";
 import { stubColors, themeStub } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
@@ -24,6 +22,7 @@ const pageDeps = (extra: Record<string, unknown>) =>
     "@/ui/Button": { Button: "Button" },
     "@/ui/Icon": { Icon: "Icon" },
     "@/ui/Notice": { ErrorText: "ErrorText", WarningText: "WarningText" },
+    "@/ui/StatusMark": { WaitCursor: "WaitCursor" },
     "@/ui/Screen": { PageHeader: "PageHeader", SectionTitle: "SectionTitle" },
     "@/ui/theme": themeStub,
     ...extra,
@@ -194,103 +193,11 @@ describe("App lock", () => {
   });
 });
 
-describe("Agent question (the New Screen board)", () => {
-  const w = {
-    kind: "choice",
-    prompt: "Make this edit to notes.txt?",
-    choices: ["Yes", "Yes, allow all edits", "No"],
-    context: ["Update(notes.txt)", " 1  # Notes", " 2 -TODO: ship it", " 2 +Done: shipped 6 Nov"],
-    numbered: true,
-  } as unknown as Waiting;
-  const push = vi.fn();
-  const card = (state: "open" | "folded" | "reply" = "open") => {
-    const deps = uiDeps("ios", {
-      "@/ui/useActionScope": { useActionScope: () => ({ capture: () => () => true }) },
-      "@/answer": answer,
-      "@/lock": { needsAuthBeforeRun: () => false },
-      "@/paneView": paneView,
-      "@/runtime": { authenticate: vi.fn(), fleet: { answer: vi.fn(), sendKeys: vi.fn(), waitingSince: () => null }, useApp: () => ({ settings: {} }) },
-      "./useNow": { useNow: () => 0 },
-      "./PromptText": { PromptText: "PromptText" },
-      "./Button": { Button: "Button" },
-      "expo-router": { useRouter: () => ({ ...router(), push }) },
-      "react-native": rn({ AccessibilityInfo: {}, Keyboard: { dismiss() {} } }),
-    });
-    const edit = (s: string) =>
-      state === "folded"
-        ? s.replace("const [min, setMin] = useState(false);", "const [min, setMin] = useState(true);")
-        : state === "reply"
-          ? s.replace("const [replying, setReplying] = useState(false);", "const [replying, setReplying] = useState(true);")
-          : s;
-    const { AskCard } = load("ui/AskCard.tsx", deps, edit) as { AskCard: (p: object) => unknown };
-    return render({ type: AskCard, props: { hostKey: "A", paneId: 31, waiting: w, program: "claude", where: "project4", bottomInset: 20, onSay: vi.fn(), children: [] } });
-  };
-  const open = card();
-  const root = (tree: unknown) => (Array.isArray(tree) ? tree[0] : tree) as Node;
-
-  it("has a neutral top edge, the board's height, the standard header", () => {
-    expect(style(root(open))).toMatchObject({ borderTopColor: stubColors.borderStrong, borderTopLeftRadius: 20, minHeight: 598, paddingBottom: 28 });
-    expect(textOf(open)).toContain("Claude Code asks");
-  });
-  it("asks in 19/25, 12 apart from the diff and the answers", () => {
-    const prompt = findAll(open, (n) => n.type === "PromptText")[0]!;
-    expect(style(prompt)).toMatchObject({ fontSize: 19, lineHeight: 25 });
-  });
-  it("heads the diff with the file in mono 12, +N green, −N red, no file icon", () => {
-    const file = byText(open, "notes.txt")!;
-    expect(style(file)).toMatchObject({ fontFamily: "mono", fontSize: 12, color: stubColors.text });
-    expect(style(byText(open, "+1"))).toMatchObject({ color: stubColors.success });
-    expect(style(byText(open, "−1"))).toMatchObject({ color: stubColors.error });
-    expect(findAll(open, (n) => n.type === "Icon" && n.props.name === "file")).toHaveLength(0);
-    const box = findAll(open, (n) => style(n).backgroundColor === stubColors.bg && style(n).borderColor === stubColors.hairline)[0]!;
-    expect(style(box)).toMatchObject({ borderRadius: 10, borderWidth: 1 });
-  });
-  it("draws the changed lines as 30 pt rows on their tints, the number in an 18 pt column", () => {
-    const removed = byText(open, "− TODO: ship it")!;
-    const added = byText(open, "+ Done: shipped 6 Nov")!;
-    expect(style(removed)).toMatchObject({ fontFamily: "mono", fontSize: 12, lineHeight: 18 });
-    const rowOf = (t: Node) => findAll(open, (n) => n.type === "View" && (n.props.children as unknown[]).includes(t))[0]!;
-    expect(style(rowOf(removed))).toMatchObject({ paddingVertical: 6, backgroundColor: stubColors.tints.answerRemoved });
-    expect(style(rowOf(added))).toMatchObject({ paddingVertical: 6, backgroundColor: stubColors.tints.answerAdded });
-    const num = findAll(rowOf(removed), (n) => n.type === "Text" && textOf(n) === "2")[0]!;
-    expect(style(num)).toMatchObject({ width: 18 });
-    // the kept line waits for A change in full
-    expect(textOf(open)).not.toContain("# Notes");
-  });
-  it("opens A change in full from Full diff, a page of its own", () => {
-    const full = findAll(open, (n) => n.props.accessibilityLabel === "Full diff")[0]!;
-    expect(textOf(full)).toBe("Full diff");
-    expect(textOf(open)).not.toContain("Less");
-    (full.props.onPress as () => void)();
-    expect(push).toHaveBeenCalledWith({ pathname: "/change", params: { key: "A", pane: "31", program: "claude" } });
+describe("Agent question: the whole question (the docked one is in next-waiting.test.ts)", () => {
+  it("links a change it asks about to A change in full, a page of its own", () => {
+    const page = src("app/answer.tsx");
+    expect(page).toContain('onPress={() => router.push({ pathname: "/change", params: { key, pane: String(paneId), program: program ?? "" } })}');
     expect(src("app/_layout.tsx")).toContain('<Stack.Screen name="change" options={{ headerShown: false');
-  });
-  it("puts Yes full width over the other answers in equal halves", () => {
-    expect(button(open, "Yes")!.props.variant).toBe("primary");
-    const others = ["Yes, always", "No, explain"].map((l) => button(open, l)!);
-    for (const o of others) expect(style(o)).toMatchObject({ flexGrow: 1, flexBasis: "45%" });
-  });
-  it("keeps the Keys row (pre-0.8.0): 30 pt keys with 8 pt corners in mono 12", () => {
-    const esc = findAll(open, (n) => n.props.accessibilityLabel === "Escape")[0]!;
-    expect(style(esc)).toMatchObject({ height: 30, borderRadius: 8, backgroundColor: stubColors.surface, borderColor: stubColors.borderStrong });
-    expect(style(byText(esc, "Esc"))).toMatchObject({ fontFamily: "monoMedium", fontSize: 12 });
-  });
-  it("folds to a 48 pt bar, radius 12, in a black strip under a hairline", () => {
-    const folded = root(card("folded"));
-    expect(style(folded)).toMatchObject({ backgroundColor: stubColors.chrome, borderTopWidth: 1, borderTopColor: stubColors.hairline, paddingTop: 10, paddingBottom: 28 });
-    const bar = findAll(folded, (n) => n.props.accessibilityHint === "Opens the question")[0]!;
-    expect(style(bar)).toMatchObject({ minHeight: 48, borderRadius: 12 });
-    expect(style(byText(bar, "Answer"))).toMatchObject({ color: stubColors.warning });
-  });
-  it("Tell it why: a 120 pt reply box with the accent rim and a full-width Send", () => {
-    const reply = card("reply");
-    const box = findAll(reply, (n) => n.type === "TextInput")[0]!;
-    expect(box.props.multiline).toBe(true);
-    expect(style(box)).toMatchObject({ height: 120, borderColor: stubColors.accent, fontSize: 16, lineHeight: 22 });
-    const send = button(reply, "Send")!;
-    expect(send.props.variant).toBe("primary");
-    expect(send.props.size).toBeUndefined();
-    expect(style(root(reply))).toMatchObject({ borderTopColor: stubColors.borderStrong });
   });
 });
 

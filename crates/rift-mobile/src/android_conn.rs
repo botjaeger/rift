@@ -157,6 +157,18 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftConn_nativeFollow(
     with(handle, |c| c.follow(u64::try_from(pane).ok()))
 }
 
+/// The pane whose full-screen program may be held tall; a negative pane:
+/// none.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftConn_nativeTallOk(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    pane: jlong,
+) {
+    with(handle, |c| c.tall_ok(u64::try_from(pane).ok()))
+}
+
 /// `pane`'s bytes go into the terminal `view` (a `RiftCore.nativeNew`
 /// handle) draws. Call on the UI thread; again
 /// whenever the view was rebuilt. False when the view was not found.

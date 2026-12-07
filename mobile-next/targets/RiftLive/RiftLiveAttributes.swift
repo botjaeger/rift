@@ -4,38 +4,25 @@
 import ActivityKit
 import Foundation
 
+/// The one activity of what waits (the UxLock board): nothing fixed, all of it in the state.
 public struct RiftLiveAttributes: ActivityAttributes {
   public struct ContentState: Codable, Hashable {
-    /// The command's latest output line ("" when unknown).
+    /// Questions that need you ("2 need you").
+    public var need: Int
+    /// "Notify me" waits still working ("1 working").
+    public var working: Int
+    /// The newest question, else the newest working command ("project2: Create file docs/json.md?").
     public var line: String
-    /// Set once it finished: its exit status (nil: unknown) and when.
-    public var exit: Int?
-    public var finishedAt: Date?
-    /// false: it finished while the phone was away, at an unknown time (`finishedAt` is when the
-    /// app learnt it), so no duration is shown. nil counts as true.
-    public var timed: Bool?
+    /// The pane Answer (and a tap) opens ("rift://host/<key>/pane/<id>").
+    public var link: String
 
-    public init(line: String, exit: Int? = nil, finishedAt: Date? = nil, timed: Bool? = nil) {
+    public init(need: Int, working: Int, line: String, link: String) {
+      self.need = need
+      self.working = working
       self.line = line
-      self.exit = exit
-      self.finishedAt = finishedAt
-      self.timed = timed
+      self.link = link
     }
   }
 
-  /// "cargo test --workspace"
-  public var command: String
-  /// "studio-mac · rift"
-  public var place: String
-  /// When it started (the computer's clock, or when this phone asked).
-  public var startedAt: Date
-  /// The pane's screen in the app, opened by a tap ("rift://host/<key>/pane/<id>"; nil: the app).
-  public var link: String?
-
-  public init(command: String, place: String, startedAt: Date, link: String? = nil) {
-    self.command = command
-    self.place = place
-    self.startedAt = startedAt
-    self.link = link
-  }
+  public init() {}
 }

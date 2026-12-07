@@ -1,41 +1,80 @@
 import { describe, expect, it, vi } from "vitest";
-import { launchAsks, launchProgram, launchVisit, programLine, PROGRAMS, READY_TRIES, runWhenReady } from "../src/launch";
+import { folderChips, folderName, launchAsks, launchCommands, launchProgram, launchVisit, PROGRAMS, READY_TRIES, runWhenReady } from "../src/launch";
 import { DEFAULT_SETTINGS } from "../src/stores";
 import type { ActionResult } from "../src/fleet";
 
-const shell = PROGRAMS[0]!;
-const claude = PROGRAMS[1]!;
+const claude = PROGRAMS.find((p) => p.id === "claude")!;
+const shell = PROGRAMS.find((p) => p.id === "shell")!;
 const busy: ActionResult = { ok: false, code: "busy", message: "a command is running" };
 
-describe("the New tab and New pane rows", () => {
-  it("lists a shell, Claude Code, Codex and OpenCode, in that order", () => {
+describe("the New sheet's tiles", () => {
+  it("are Claude Code, Codex, OpenCode and Shell, in the board's order", () => {
     expect(PROGRAMS.map((p) => [p.title, p.command])).toEqual([
-      ["Shell", null],
       ["Claude Code", "claude"],
       ["Codex", "codex"],
       ["OpenCode", "opencode"],
+      ["Shell", null],
     ]);
   });
-  it("words each row as the boards do", () => {
-    expect(programLine(shell, "tab")).toBe("A plain shell");
-    expect(programLine(shell, "pane")).toBe("A plain shell");
-    expect(programLine(PROGRAMS[2]!, "pane")).toBe("Opens a shell, then runs codex");
+  it("name a folder by its last part", () => {
+    expect(folderName("/Users/me/code/project1")).toBe("project1");
+    expect(folderName("/Users/me/code/project1/")).toBe("project1");
+    expect(folderName("/")).toBe("/");
+  });
+});
+
+describe("the folder chips", () => {
+  const recent = ["/r/api", "/r/project2", "/r/project1"];
+  it("lead with the pane's own folder, then the recent ones, each once", () => {
+    expect(folderChips("/r/project1", recent)).toEqual(["/r/project1", "/r/api", "/r/project2"]);
+  });
+  it("keep at most five", () => {
+    expect(folderChips("/own", ["/a", "/b", "/c", "/d", "/e"])).toEqual(["/own", "/a", "/b", "/c", "/d"]);
+  });
+  it("are the recent ones alone when the pane's folder is unknown, and none before any start", () => {
+    expect(folderChips(null, recent)).toEqual(recent);
+    expect(folderChips(null, [])).toEqual([]);
+    expect(folderChips("/own", [])).toEqual(["/own"]);
+  });
+  it("leave out what a typed cd cannot carry in every shell, unless the open takes the folder", () => {
+    // a ' (PowerShell) or \ (fish) in a quoted word, a control character: untrusted names from the computer
+    const odd = ["/r/it's", "/r/a\\b", "/r/line\nbreak", "/r/esc\u001b[2J", "/r/ok dir"];
+    expect(folderChips("/own", odd)).toEqual(["/own", "/r/ok dir"]);
+    expect(folderChips("/own", odd, true)).toEqual(["/own", ...odd.slice(0, 4)]);
+  });
+});
+
+describe("what a tile types", () => {
+  it("in the pane's own folder: the program alone, and nothing for a shell", () => {
+    expect(launchCommands(claude, "/r/p1", "/r/p1")).toEqual(["claude"]);
+    expect(launchCommands(shell, "/r/p1", "/r/p1")).toEqual([]);
+    expect(launchCommands(claude, null, null)).toEqual(["claude"]);
+  });
+  it("in another folder: a cd there first (quoted), the program only once it got there", () => {
+    // a split or tab whose folder was deleted since: the agent never starts in the tab's folder
+    expect(launchCommands(claude, "/r/p1", "/r/my api")).toEqual(["cd '/r/my api' && claude"]);
+    expect(launchCommands(shell, "/r/p1", "/r/api")).toEqual(["cd /r/api"]);
+  });
+  it("with a computer whose open takes the folder: never a cd, whatever the folder's name", () => {
+    expect(launchCommands(claude, "/r/p1", "/r/x'; rm -rf ~; '", true)).toEqual(["claude"]);
+    expect(launchCommands(shell, "/r/p1", "/r/api", true)).toEqual([]);
   });
 });
 
 describe("what starting a program asks first", () => {
   const lockOn = { ...DEFAULT_SETTINGS, biometricLock: true, authBeforeRun: true };
-  it("a shell types nothing, so it never asks", () => {
-    expect(launchAsks(shell, { ...lockOn, askBeforeRun: true })).toEqual({ confirm: false, auth: false });
+  it("typing nothing (a shell in its own folder) never asks", () => {
+    expect(launchAsks([], { ...lockOn, askBeforeRun: true })).toEqual({ confirm: false, auth: false });
   });
-  it("a program shows its name only with Ask before running", () => {
-    expect(launchAsks(claude, { ...DEFAULT_SETTINGS, askBeforeRun: false }).confirm).toBe(false);
-    expect(launchAsks(claude, { ...DEFAULT_SETTINGS, askBeforeRun: true }).confirm).toBe(true);
+  it("what is typed is shown only with Ask before running, a cd as well", () => {
+    expect(launchAsks(["claude"], { ...DEFAULT_SETTINGS, askBeforeRun: false }).confirm).toBe(false);
+    expect(launchAsks(["claude"], { ...DEFAULT_SETTINGS, askBeforeRun: true }).confirm).toBe(true);
+    expect(launchAsks(["cd /r/api"], { ...DEFAULT_SETTINGS, askBeforeRun: true }).confirm).toBe(true);
   });
   it("Face ID follows Run's own rule: lock, auth before run and Ask before running all on", () => {
-    expect(launchAsks(claude, { ...lockOn, askBeforeRun: true }).auth).toBe(true);
-    expect(launchAsks(claude, { ...lockOn, askBeforeRun: false }).auth).toBe(false);
-    expect(launchAsks(claude, { ...DEFAULT_SETTINGS, askBeforeRun: true }).auth).toBe(false);
+    expect(launchAsks(["claude"], { ...lockOn, askBeforeRun: true }).auth).toBe(true);
+    expect(launchAsks(["claude"], { ...lockOn, askBeforeRun: false }).auth).toBe(false);
+    expect(launchAsks(["claude"], { ...DEFAULT_SETTINGS, askBeforeRun: true }).auth).toBe(false);
   });
 });
 
@@ -72,34 +111,46 @@ describe("open, then run", () => {
   };
   it("a shell is just the open", async () => {
     const { d, runFn } = deps({ ok: true, pane: 7 });
-    expect(await launchProgram(shell, d)).toEqual({ ok: true, pane: 7 });
+    expect(await launchProgram([], d)).toEqual({ ok: true, pane: 7 });
     expect(runFn).not.toHaveBeenCalled();
   });
   it("a program is typed into the new pane by its name", async () => {
     const { d, runFn } = deps({ ok: true, pane: 7 });
-    expect(await launchProgram(claude, d)).toEqual({ ok: true, pane: 7 });
+    expect(await launchProgram(["claude"], d)).toEqual({ ok: true, pane: 7 });
     expect(runFn).toHaveBeenCalledExactlyOnceWith(7, "claude");
+  });
+  it("another folder: the cd, then the program, in that order", async () => {
+    const { d, runFn } = deps({ ok: true, pane: 7 });
+    expect(await launchProgram(["cd /r/api", "claude"], d)).toEqual({ ok: true, pane: 7 });
+    expect(runFn.mock.calls).toEqual([[7, "cd /r/api"], [7, "claude"]]);
   });
   it("types nothing when the open failed or was cancelled", async () => {
     const failed = deps({ ok: false, message: "no" });
-    expect(await launchProgram(claude, failed.d)).toEqual({ ok: false, message: "no" });
+    expect(await launchProgram(["claude"], failed.d)).toEqual({ ok: false, message: "no" });
     const cancelled = deps({ ok: false, message: null });
-    expect(await launchProgram(claude, cancelled.d)).toEqual({ ok: false, message: null });
+    expect(await launchProgram(["claude"], cancelled.d)).toEqual({ ok: false, message: null });
     expect(failed.runFn).not.toHaveBeenCalled();
     expect(cancelled.runFn).not.toHaveBeenCalled();
   });
   it("does not guess the pane when the computer named none", async () => {
     const { d, runFn } = deps({ ok: true, pane: undefined });
-    const r = await launchProgram(claude, d);
+    const r = await launchProgram(["claude"], d);
     expect(r.ok).toBe(false);
     expect(runFn).not.toHaveBeenCalled();
   });
   it("keeps the opened pane when the program does not start, and says why", async () => {
     const { d } = deps({ ok: true, pane: 7 }, { ok: false, code: "forbidden", message: "view only" });
-    const r = await launchProgram(claude, d);
+    const r = await launchProgram(["claude"], d);
     expect(r).toMatchObject({ ok: false, opened: 7 });
     expect((r as { message: string }).message).toContain("claude did not start");
     expect((r as { message: string }).message).toContain("view only");
+  });
+  it("a cd that fails stops there: the program is not typed in the wrong folder", async () => {
+    const { d, runFn } = deps({ ok: true, pane: 7 }, { ok: false, code: "forbidden", message: "view only" });
+    const r = await launchProgram(["cd /r/api", "claude"], d);
+    expect(r).toMatchObject({ ok: false, opened: 7 });
+    expect((r as { message: string }).message).toContain("cd /r/api did not start");
+    expect(runFn).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -132,6 +132,19 @@ impl View {
         Arc::clone(&self.pane)
     }
 
+    /// The terminal as a stored snapshot (snapshot.rs) of at most
+    /// `max_bytes`; None while it holds nothing from the computer.
+    pub fn snapshot(&self, max_bytes: usize) -> Option<String> {
+        self.pane().snapshot(max_bytes)
+    }
+
+    /// Paints a stored snapshot until the computer's repaint replaces it:
+    /// only into a terminal nothing fed yet (never over live output), and
+    /// only a snapshot this version wrote. Whether it was painted.
+    pub fn restore(&mut self, data: &[u8]) -> bool {
+        crate::snapshot::restore(&mut self.pane(), data)
+    }
+
     pub fn set_scroll(&mut self, y: f32) {
         self.scroll_y = y;
     }

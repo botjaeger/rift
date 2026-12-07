@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,7 +12,7 @@ import {
   chipCommand,
   childPath,
   parentPath,
-  chipRowMode,
+  suggesting,
   chipsSpoken,
   completionRows,
   completionSource,
@@ -22,7 +25,7 @@ import {
   tildePath,
 } from "../src/chips";
 import { decodeServer, type Block, type TopologyMsg } from "../src/protocol/types";
-import { screenProgram, showsKeyRow } from "../src/terminal";
+import { screenProgram } from "../src/terminal";
 
 const topology = decodeServer(
   JSON.parse(readFileSync(fileURLToPath(new URL("../../crates/rift-remote/fixtures/server/topology.json", import.meta.url)), "utf8")),
@@ -118,6 +121,41 @@ describe("chip menu commands (as the desktop's chip_menu.rs builds them)", () =>
     expect(shellQuote("$(rm -rf ~)")).toBe("'$(rm -rf ~)'");
     expect(shellQuote("a;b")).toBe("'a;b'");
     expect(shellQuote("")).toBe("''");
+    // fish reads \\ and \' inside single quotes as escapes: both go outside
+    expect(shellQuote("a\\b")).toBe("'a'\\\\'b'");
+    expect(shellQuote("x\\'y")).toBe("'x'\\\\''\\''y'");
+  });
+
+  // Untrusted names (folders, branches) reach a typed command only through shellQuote: each shell
+  // the desktop may run reads the word back unchanged, and nothing in it runs.
+  const SHELLS = ["/bin/sh", "/bin/bash", "/bin/zsh", "/opt/homebrew/bin/fish", "/usr/bin/fish", "/usr/local/bin/fish"].filter((s) => existsSync(s));
+  const NASTY = [
+    "/Users/me/my project",
+    "/tmp/it's",
+    "/tmp/$(touch pwned)",
+    "/tmp/`touch pwned`",
+    "/tmp/$HOME;touch pwned",
+    "/tmp/end\\",
+    "/tmp/a\\'; touch pwned; echo \\'",
+    "/tmp/a\\\\b",
+    "/tmp/line\nbreak",
+    "-rf",
+    "/tmp/*",
+    "/tmp/{a,b}",
+    "/tmp/~x",
+    "/tmp/%1",
+  ];
+  it.each(SHELLS)("%s reads every quoted name back unchanged", (shell) => {
+    const cwd = mkdtempSync(join(tmpdir(), "rift-quote-"));
+    try {
+      for (const name of NASTY) {
+        const out = execFileSync(shell, ["-c", `printf '%s' ${shellQuote(name)}`], { encoding: "utf8", cwd });
+        expect(out, name).toBe(name);
+      }
+      expect(readdirSync(cwd)).toEqual([]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   it("cd, checkout and create, with untrusted names quoted", () => {
@@ -160,22 +198,17 @@ describe("chip menu commands (as the desktop's chip_menu.rs builds them)", () =>
   });
 });
 
-describe("the key row", () => {
-  it("shows under a full-screen program whatever the setting; elsewhere as the setting says", () => {
-    expect(showsKeyRow(false, true)).toBe(true);
-    expect(showsKeyRow(true, true)).toBe(true);
-    expect(showsKeyRow(true, false)).toBe(true);
-    expect(showsKeyRow(false, false)).toBe(false);
-  });
-});
-
-describe("the chip row: prompt chips while the field is empty, completions while typing", () => {
-  it("switches on whether anything is typed", () => {
-    expect(chipRowMode("")).toBe("chips");
-    expect(chipRowMode("g")).toBe("completions");
-    expect(chipRowMode(" ")).toBe("completions");
-    // and back as the field empties
-    expect(["", "git", ""].map(chipRowMode)).toEqual(["chips", "completions", "chips"]);
+describe("suggestions: only while typing (text in the field, the field focused)", () => {
+  it("needs both text and focus", () => {
+    expect(suggesting("", false)).toBe(false);
+    // focus without text: none
+    expect(suggesting("", true)).toBe(false);
+    // text without focus (the keyboard put away): none
+    expect(suggesting("g", false)).toBe(false);
+    expect(suggesting("g", true)).toBe(true);
+    expect(suggesting(" ", true)).toBe(true);
+    // and gone again as the field empties
+    expect(["", "git", ""].map((d) => suggesting(d, true))).toEqual([false, true, false]);
   });
 
   it("the changed-files chip: the count with +adds −dels", () => {

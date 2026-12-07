@@ -307,6 +307,12 @@ export class FakeCore implements CoreConn {
     this.followed.push(pane);
   }
 
+  /** Panes the core was told may be held tall (`tallOk`), in order. */
+  tallOks: (number | null)[] = [];
+  tallOk(pane: number | null) {
+    this.tallOks.push(pane);
+  }
+
   attach(pane: number, viewTag: number): Promise<boolean> {
     this.attached.set(pane, viewTag);
     return Promise.resolve(true);

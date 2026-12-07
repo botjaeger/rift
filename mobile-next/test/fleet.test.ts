@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { questionKey } from "../src/answer";
 import { toBase64Url } from "../src/noise/bytes";
-import { ACK_TIMEOUT_MS, ASKED_TTL_MS, Fleet, describeCode, MAX_ACTIVITY, STREAM_RETRY_MS, canClose, canMove, canOperate, hasFeature, isAsked, ntfyUnsupported, wrapsLines, type Notifier } from "../src/fleet";
+import { ACK_TIMEOUT_MS, ANSWER_SETTLE_MS, ASKED_TTL_MS, Fleet, describeCode, MAX_ACTIVITY, STREAM_RETRY_MS, canClose, canMove, canOperate, hasFeature, isAsked, ntfyUnsupported, wrapsLines, type Notifier } from "../src/fleet";
 import { routingId } from "../src/protocol/relay";
-import { LONG_COMMAND_MS } from "../src/notify";
+import { ASK_QUIET_MS, LONG_COMMAND_MS, askCategory } from "../src/notify";
 import { parsePairLink, type PairLink } from "../src/pairing";
 import { FRAME_MS, PUBLISH_INTERVAL_MS } from "../src/protocol/batch";
 import { ANSWER_WINDOW_MS } from "../src/protocol/speed";
@@ -56,7 +58,7 @@ function setup() {
   let now = 1_000_000;
   const cores = fakeCores(() => now);
   const sockets: FakeSession[] = cores.sessions;
-  const notified: { title: string; subtitle?: string; body: string; data: unknown }[] = [];
+  const notified: Parameters<Notifier["notify"]>[0][] = [];
   const dismissed: { host: string; pane: number; ask: string }[] = [];
   let permissionAsks = 0;
   let grant = true;
@@ -309,6 +311,45 @@ describe("Fleet operate", () => {
     expect(r.ok ? "" : r.message).toBe("studio-mac could not open it. Try again.");
   });
 
+  it("shutdown frees every connection (a Fleet replaced by Fast Refresh leaves no socket behind)", async () => {
+    const t = await withHost();
+    const socket = t.last();
+    expect(socket.closed).toBe(false);
+    t.fleet.shutdown();
+    expect(socket.closed).toBe(true);
+    // nothing reconnects it
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.last()).toBe(socket);
+    // the app's Fleet is shut down before a Fast Refresh replaces it
+    const runtime = readFileSync(fileURLToPath(new URL("../src/runtime.ts", import.meta.url)), "utf8");
+    expect(runtime).toMatch(/\.hot\?\.dispose\(\(\) => fleet\.shutdown\(\)\)/);
+  });
+
+  it("open names the folder only to a Rift with open_cwd; a folder it no longer has leaves the recent ones", async () => {
+    const t = await withHost();
+    t.fleet.noteFolder(GW_KEY, "/code/gone");
+    t.fleet.noteFolder(GW_KEY, "/code/api");
+    // `open` without `open_cwd`: the folder stays on the phone (the sheet types a cd instead)
+    t.last().recv(welcome("operate", ["open"]));
+    const p = t.fleet.openShell(GW_KEY, 12, "tab", "/code/api");
+    const plain = t.last().sent.at(-1) as { id: string };
+    expect(plain).toEqual({ t: "open", id: plain.id, pane: 12, kind: "tab" });
+    t.last().recv({ t: "ack", id: plain.id, ok: true, pane: 14 });
+    expect(await p).toEqual({ ok: true, pane: 14 });
+    t.last().recv(welcome("operate", ["open", "open_cwd"]));
+    const q = t.fleet.openShell(GW_KEY, 12, "pane", "/code/api");
+    const named = t.last().sent.at(-1) as { id: string };
+    expect(named).toEqual({ t: "open", id: named.id, pane: 12, kind: "pane", cwd: "/code/api" });
+    t.last().recv({ t: "ack", id: named.id, ok: true, pane: 15 });
+    expect(await q).toEqual({ ok: true, pane: 15 });
+    const g = t.fleet.openShell(GW_KEY, 12, "tab", "/code/gone");
+    const gone = (t.last().sent.at(-1) as { id: string }).id;
+    t.last().recv({ t: "ack", id: gone, ok: false, error: "bad_request", message: "no folder /code/gone" });
+    const r = await g;
+    expect(r.ok ? "" : r.message).toBe("gone is no longer on studio-mac, so nothing opened.");
+    expect(t.fleet.state.recentFolders[GW_KEY]).toEqual(["/code/api"]);
+  });
+
   it("close ends a pane or its tab; offered and sent only by a gateway with `close` that this device may operate", async () => {
     const t = await withHost();
     // no `close` feature: not offered, nothing goes out
@@ -504,6 +545,7 @@ describe("Fleet done → activity and notifications", () => {
     expect(t.fleet.state.activity[0]).toMatchObject({ block: MAX_ACTIVITY + 4, hostName: "studio-mac", pane: 12, tab: "rift" });
   });
 
+  // the exact alerts: a finished command is neither urgent (Time Sensitive) nor delayed
   it("notifies only when enabled, long, and not watched; the command only with the setting", async () => {
     const t = await withHost();
     t.last().recv(done());
@@ -2041,7 +2083,7 @@ describe("Fleet answering a pane that waits (phone-first)", () => {
     expect(JSON.stringify([...t.kv.data.values()])).not.toContain("hunter2");
   });
 
-  it("alerts once for a new question, with Yes / No / Open, never for one already there when it connected", async () => {
+  it("alerts once for a new question, with its own choices, Time Sensitive and 5 s late, never for one already there when it connected", async () => {
     const t = setup();
     await new HostsStore(t.kv).save(record());
     await t.fleet.init();
@@ -2059,13 +2101,17 @@ describe("Fleet answering a pane that waits (phone-first)", () => {
         subtitle: "studio-mac · rift · pane 2",
         body: menu.prompt,
         data: { host: GW_KEY, pane: 13, ask: questionKey(menu) },
-        category: "rift-ask",
+        category: askCategory(menu),
+        urgent: true,
+        delayMs: ASK_QUIET_MS,
       },
     ]);
-    // a password has no Yes and No: Open only
+    expect(ASK_QUIET_MS).toBe(5_000);
+    // a password is no menu: no actions (a tap opens it)
     t.last().recv(asking({ kind: "password", prompt: "Password:", choices: [], selected: 0, numbered: false, context: [] }));
     await vi.advanceTimersByTimeAsync(0);
-    expect(t.notified.at(-1)).toMatchObject({ title: "claude needs a password", category: "rift-ask-open" });
+    expect(t.notified.at(-1)).toMatchObject({ title: "claude needs a password", urgent: true });
+    expect(t.notified.at(-1)).not.toHaveProperty("category");
     // the pane on screen: no alert
     t.fleet.setViewing({ host: GW_KEY, pane: 13 });
     t.last().recv(asking({ ...menu, prompt: "On screen?" }));
@@ -2073,37 +2119,103 @@ describe("Fleet answering a pane that waits (phone-first)", () => {
     expect(t.notified).toHaveLength(2);
   });
 
-  it("an alert's No picks the menu's No once the pane still asks it", async () => {
+  it("a question answered here and asked again word for word alerts again, though the topology never changed", async () => {
     const t = await connected();
     t.last().recv(asking(menu));
-    const p = t.fleet.answerFromAlert(GW_KEY, 13, questionKey(menu), "no");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.notified).toHaveLength(1);
+    const first = t.fleet.waitingSince(GW_KEY, 13, menu);
+    t.advanceNow(10_000);
+    const p = t.fleet.answer(GW_KEY, 13, menu, { choice: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    t.last().recv({ t: "ack", id: (t.last().sent.at(-1) as { id: string }).id, ok: true });
+    expect(await p).toEqual({ ok: true });
+    // the agent asks the same again at once: the desktop's topology is unchanged, so none is sent
+    t.advanceNow(ANSWER_SETTLE_MS);
+    await vi.advanceTimersByTimeAsync(ANSWER_SETTLE_MS);
+    expect(t.notified).toHaveLength(2);
+    expect(t.notified.at(-1)).toMatchObject({ data: { host: GW_KEY, pane: 13, ask: questionKey(menu) }, delayMs: ASK_QUIET_MS });
+    // a new ask: its age starts again
+    expect(t.fleet.waitingSince(GW_KEY, 13, menu)).toBeGreaterThan(first!);
+  });
+
+  it("a question answered here that goes within the settle time alerts nothing more", async () => {
+    const t = await connected();
+    t.last().recv(asking(menu));
+    await vi.advanceTimersByTimeAsync(0);
+    const p = t.fleet.answer(GW_KEY, 13, menu, { choice: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    t.last().recv({ t: "ack", id: (t.last().sent.at(-1) as { id: string }).id, ok: true });
+    await p;
+    // a topology from before the answer landed still shows it, then the one without it
+    t.last().recv(asking(menu));
+    t.advanceNow(500);
+    await vi.advanceTimersByTimeAsync(500);
+    t.last().recv(topology());
+    t.advanceNow(ANSWER_SETTLE_MS * 2);
+    await vi.advanceTimersByTimeAsync(ANSWER_SETTLE_MS * 2);
+    expect(t.notified).toHaveLength(1);
+  });
+
+  it("an alert's choice picks that entry once the pane still asks it", async () => {
+    const t = await connected();
+    t.last().recv(asking(menu));
+    const p = t.fleet.answerFromAlert(GW_KEY, 13, questionKey(menu), 2);
     await vi.advanceTimersByTimeAsync(0);
     expect(t.last().sent.at(-1)).toEqual({ t: "keys", id: "k1", pane: 13, keys: ["down", "down", "enter"] });
     t.last().recv({ t: "ack", id: "k1", ok: true });
     expect(await p).toEqual({ ok: true });
     // moved on meanwhile: nothing sent, after the wait
     const sent = t.last().sent.length;
-    const q = t.fleet.answerFromAlert(GW_KEY, 13, "Another question?", "yes", 1000);
+    const q = t.fleet.answerFromAlert(GW_KEY, 13, "Another question?", 0, undefined, 1000);
     await vi.advanceTimersByTimeAsync(1500);
     expect(await q).toMatchObject({ ok: false, code: "answered" });
     expect(t.last().sent.length).toBe(sent);
   });
 
-  it("an alert's Yes answers only the question it showed: the same wording about other lines is another", async () => {
+  it("an alert's explain choice sends the reply typed into the alert after it; an empty one sends the choice alone", async () => {
+    const t = await connected();
+    t.last().recv(asking(menu));
+    const p = t.fleet.answerFromAlert(GW_KEY, 13, questionKey(menu), 2, "use lowercase");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.last().sent.at(-1)).toEqual({ t: "keys", id: "k1", pane: 13, keys: ["down", "down", "enter"] });
+    t.last().recv({ t: "ack", id: "k1", ok: true });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(t.last().sent.at(-1)).toEqual({ t: "text", id: "x2", pane: 13, text: "use lowercase" });
+    t.last().recv({ t: "ack", id: "x2", ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.last().sent.at(-1)).toEqual({ t: "keys", id: "k3", pane: 13, keys: ["enter"] });
+    t.last().recv({ t: "ack", id: "k3", ok: true });
+    expect(await p).toEqual({ ok: true });
+
+    const e = await connected();
+    e.last().recv(asking(menu));
+    const q = e.fleet.answerFromAlert(GW_KEY, 13, questionKey(menu), 2, "");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(e.last().sent.at(-1)).toEqual({ t: "keys", id: "k1", pane: 13, keys: ["down", "down", "enter"] });
+    e.last().recv({ t: "ack", id: "k1", ok: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await q).toEqual({ ok: true });
+    expect(e.last().sent.filter((m) => (m as { t: string }).t === "text")).toEqual([]);
+  });
+
+  it("an alert's choice answers only the question it showed: the same wording about other lines is another", async () => {
     const t = await connected();
     t.last().recv(asking({ ...menu, context: ["Edit file", " 1 -two", " 1 +TWO"] }));
     const sent = t.last().sent.length;
-    const p = t.fleet.answerFromAlert(GW_KEY, 13, questionKey(menu), "yes", 1000);
+    const p = t.fleet.answerFromAlert(GW_KEY, 13, questionKey(menu), 0, undefined, 1000);
     await vi.advanceTimersByTimeAsync(1500);
     expect(await p).toMatchObject({ ok: false, code: "answered" });
     expect(t.last().sent.length).toBe(sent);
   });
 
-  it("removes a delivered alert once its question went, and gives a view-only device Open only", async () => {
+  it("takes an alert back once its question went (answered at the desk within the quiet 5 s), and gives a view-only device no actions", async () => {
     const t = await connected();
     t.last().recv(asking(menu));
     await vi.advanceTimersByTimeAsync(0);
     expect(t.notified).toHaveLength(1);
+    expect(t.dismissed).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2_000);
     t.last().recv(topology());
     await vi.advanceTimersByTimeAsync(0);
     expect(t.dismissed).toEqual([{ host: GW_KEY, pane: 13, ask: questionKey(menu) }]);
@@ -2111,7 +2223,8 @@ describe("Fleet answering a pane that waits (phone-first)", () => {
     const v = await connected("view");
     v.last().recv(asking(menu));
     await vi.advanceTimersByTimeAsync(0);
-    expect(v.notified.at(-1)).toMatchObject({ category: "rift-ask-open" });
+    expect(v.notified.at(-1)).toMatchObject({ urgent: true, delayMs: ASK_QUIET_MS });
+    expect(v.notified.at(-1)).not.toHaveProperty("category");
   });
 
   it("plans from the menu as it is now: an unnumbered menu whose selection moved", async () => {

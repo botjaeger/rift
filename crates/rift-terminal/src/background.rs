@@ -90,6 +90,11 @@ impl Background {
     /// the computer refuses (`remote_access` or `durable_sessions` off, not macOS,
     /// too many shells) or the service cannot start one.
     pub fn start(&self) -> Result<u64, InputError> {
+        self.start_in(None)
+    }
+
+    /// [`Self::start`] in `dir` (home when `None`).
+    fn start_in(&self, dir: Option<PathBuf>) -> Result<u64, InputError> {
         let config = rift_core::Config::try_load()
             .ok()
             .flatten()
@@ -125,7 +130,7 @@ impl Background {
             cell_size: (8, 16),
             shell: config.shell.clone(),
             args: Vec::new(),
-            working_directory: rift_core::sys::home_os().map(PathBuf::from),
+            working_directory: dir.or_else(|| rift_core::sys::home_os().map(PathBuf::from)),
             env: vec![],
             scrollback: config.scrollback_lines(),
             observer,
@@ -323,8 +328,9 @@ impl Background {
         Ok(())
     }
 
-    /// `open` next to a background shell: another background tab.
-    pub fn open(&self, id: u64, kind: OpenKind) -> Result<u64, InputError> {
+    /// `open` next to a background shell: another background tab, in `cwd`
+    /// when the phone named one.
+    pub fn open(&self, id: u64, kind: OpenKind, cwd: Option<&str>) -> Result<u64, InputError> {
         if self.with(id, |_| ()).is_none() {
             return Err(InputError::NoPane);
         }
@@ -333,7 +339,8 @@ impl Background {
                 "split panes need Rift open; this opens a tab".into(),
             ));
         }
-        self.start()
+        let dir = crate::remote::open_dir(cwd, || None).map_err(InputError::Unavailable)?;
+        self.start_in(dir)
     }
 }
 

@@ -129,9 +129,6 @@ const TONES: Record<string, ColorName> = {
   indigo: "indigo",
 };
 
-/** The chips that tell the time: the command line shows one as plain text after the chips, not as a chip. */
-const TIMERS = new Set(["elapsed", "time12", "time24", "date"]);
-export const isTimer = (kind: string): boolean => TIMERS.has(kind);
 
 /**
  * A timer's words after the chips: Time on tab as "2m on tab" (the New Blocks board's "last 2m"
@@ -275,71 +272,6 @@ export function chipItems(pane: Pane | null, state: PaneState | null, features: 
   return out;
 }
 
-// --- fitting the row ----------------------------------------------------------------------------
-
-/** The gap between chips, and a dot's size and the gap before it in the "+N" chip. */
-export const CHIP_GAP = 6;
-export const DOT_SIZE = 6;
-export const DOT_GAP = 4;
-
-/** The "+N" chip's width: its measured base (the digits and padding) plus a dot for each folded chip that needs attention. */
-export const moreWidth = (base: number, dots: number): number => base + dots * (DOT_SIZE + DOT_GAP);
-
-export interface Fit {
-  /** The chips shown, from the start; the rest fold into "+N". */
-  count: number;
-  /** The last shown chip is cut (with …) to this width; otherwise null. */
-  clamp: number | null;
-}
-
-/** The least room a chip cut short is worth showing in; below it the chip folds into "+N". */
-export const MIN_CUT = 60;
-
-/**
- * How many of the chips (`widths` as measured, `attention` per chip) fit one row of `avail` points:
- * all of them when they fit, else as many as leave room for the "+N" chip (`moreBase` wide, plus a
- * dot per folded chip that needs attention). The row never wraps and never scrolls, so a first
- * chip wider than all the room is cut to it rather than dropped. `mins`: per chip, the least room
- * it may be cut to (a chip with a tight form: that form's width); MIN_CUT for the others.
- */
-export function fitChips(
-  widths: readonly number[],
-  attention: readonly boolean[],
-  avail: number,
-  moreBase: number,
-  mins: readonly (number | undefined)[] = [],
-): Fit {
-  const n = widths.length;
-  if (n === 0) return { count: 0, clamp: null };
-  const gaps = (k: number) => CHIP_GAP * Math.max(k - 1, 0);
-  const sum = (k: number) => widths.slice(0, k).reduce((a, b) => a + b, 0);
-  if (sum(n) + gaps(n) <= avail) return { count: n, clamp: null };
-  // the chips that fit whole, leaving room for "+N"
-  let k = 0;
-  for (let j = n - 1; j >= 1; j--) {
-    const dots = attention.slice(j).filter(Boolean).length;
-    if (sum(j) + gaps(j) + CHIP_GAP + moreWidth(moreBase, dots) <= avail) {
-      k = j;
-      break;
-    }
-  }
-  // the order stays: the next chip, cut with …, uses the room left when it is worth showing; else it folds
-  const lead = sum(k) + (k > 0 ? gaps(k) + CHIP_GAP : 0);
-  const rest = n - k - 1;
-  const room = Math.floor(
-    avail - lead - (rest > 0 ? CHIP_GAP + moreWidth(moreBase, attention.slice(k + 1).filter(Boolean).length) : 0),
-  );
-  if (room >= (mins[k] ?? MIN_CUT)) return { count: k + 1, clamp: room };
-  if (k === 0) return { count: 1, clamp: Math.max(room, 48) };
-  return { count: k, clamp: null };
-}
-
-/** What a screen reader says for "+N": how many, which, and which need attention. */
-export function moreSpoken(hidden: readonly ChipItem[]): string {
-  const names = hidden.map((c) => (c.attention ? `${c.name} (needs attention)` : c.name)).join(", ");
-  return `${hidden.length} more: ${names}. Shows every chip`;
-}
-
 // --- the menus of the new chips -----------------------------------------------------------------
 
 export interface VersionRow {
@@ -395,4 +327,54 @@ export function dockerTitle(project: string | null, containers: readonly Compose
 /** The Time on tab card's body: the desktop's line, and for a running count what it counts. */
 export function elapsedBody(line: string): string {
   return line.startsWith("Counted") ? `${line}. Counts only while a command runs in this tab.` : line;
+}
+
+/** The pane's context line (the UxPane board): its folder, branch (with ↑/↓, no dirty mark) and changed lines, each null when the pane has none. */
+export interface ContextParts {
+  folder: string | null;
+  branch: string | null;
+  added: string | null;
+  removed: string | null;
+}
+
+/** The context line's parts from the pane's chips: only folder, branch and changes; every other chip stays in This pane. */
+export function contextParts(items: readonly ChipItem[]): ContextParts {
+  const text = (id: string) => items.find((c) => c.id === id)?.full ?? null;
+  const folder = text("cwd");
+  const branch = text("git_branch");
+  const diff = text("git_diff");
+  const branchWords = branch
+    ?.map((t) => t.text.replace(/•/g, "").trim())
+    .filter((t) => t !== "")
+    .join(" ");
+  return {
+    folder: folder ? folder.map((t) => t.text).join("") || null : null,
+    branch: branchWords || null,
+    added: diff?.find((t) => /^\+\d/.test(t.text))?.text ?? null,
+    removed: diff?.find((t) => /^[−-]\d/.test(t.text))?.text.replace(/^-/, "−") ?? null,
+  };
+}
+
+/** What This pane's caption says after the chip's name, for the three rows the UxThisPane board draws. */
+const ROW_VERBS: Partial<Record<ChipOpen, string>> = { dirs: "tap to change", branches: "tap to switch", changes: "review the diff" };
+
+/**
+ * A chip as a row of This pane (the UxThisPane board): its value, read as the context line reads
+ * it ("~/code/project1", "main ↑1", "2 files · +14 −2"), and its caption ("Branch · tap to switch").
+ */
+export function paneRow(c: ChipItem): { value: string; caption: string } {
+  const parts = contextParts([c]);
+  const plain = c.full.map((t) => t.text).join(" ");
+  const files = c.full[0]?.text ?? "";
+  const lines = [parts.added, parts.removed].filter((t) => t !== null).join(" ");
+  const value =
+    c.id === "cwd"
+      ? (parts.folder ?? plain)
+      : c.id === "git_branch"
+        ? (parts.branch ?? plain)
+        : c.id === "git_diff" && /^\d+$/.test(files)
+          ? `${files} ${files === "1" ? "file" : "files"}${lines ? ` · ${lines}` : ""}`
+          : plain;
+  const verb = c.opens ? ROW_VERBS[c.opens] : undefined;
+  return { value, caption: verb ? `${c.name} · ${verb}` : c.name };
 }

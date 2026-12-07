@@ -160,6 +160,30 @@ describe("RiftClient stream", () => {
     expect(t.client.streamedPane).toBeNull();
   });
 
+  it("lets the core hold the streamed pane tall only while an agent or a pager runs in it", () => {
+    const t = connected();
+    const topology = (job: string | null, last_command: string | null) => ({
+      t: "topology",
+      windows: [{ pid: 1, tabs: [{ index: 0, title: "t", active: true, panes: [{ id: 12, active: true, cwd: null, job, last_command, last_exit: null }] }] }],
+    });
+    t.client.stream(12);
+    t.last().recv(topology("vim", "vim notes.md"));
+    expect(t.core().tallOks).toEqual([]);
+    t.last().recv(topology("claude", "claude"));
+    expect(t.core().tallOks).toEqual([12]);
+    // the same again: not told twice
+    t.last().recv(topology("claude", "claude"));
+    expect(t.core().tallOks).toEqual([12]);
+    // the agent quits and vim runs: the hold is given back
+    t.last().recv(topology("vim", "vim notes.md"));
+    expect(t.core().tallOks).toEqual([12, null]);
+    t.last().recv(topology("less", "less big.log"));
+    expect(t.core().tallOks).toEqual([12, null, 12]);
+    // another pane, not in the topology: none
+    t.client.stream(13);
+    expect(t.core().tallOks).toEqual([12, null, 12, null]);
+  });
+
   it("a gateway without streams says so; a stream's end is passed on", () => {
     const t = setup();
     t.client.start();

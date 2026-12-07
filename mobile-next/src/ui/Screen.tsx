@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Platform, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "./Icon";
-import { CONTROL_FONT_SCALE, TOUCH, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, TOUCH, mono, monoBold, monoSemibold, ui, makeStyles, useColors } from "./theme";
 import { toggleA11y } from "./toggle";
 
 /** The mockups' top inset for a header (the large Portals title too): 54 pt on a 47 pt status bar. */
@@ -16,8 +16,8 @@ export const tabBottom = (inset: number) => inset + 24;
  */
 export const glyph = (material: number, sf: number): number => (Platform.OS === "ios" ? sf : material);
 
-/** A round glass header button's size (back, +, ⚙, ⌕, ⋯): the boards' 38 pt. */
-export const GLASS = 38;
+/** A boxed header button's size (back, +, ⚙, ⌕, ⋯): the identity's `.ib`, 40 pt. */
+export const GLASS = 40;
 
 /**
  * The glyph sizes in a glass button that the boards draw smaller than the 18 pt default: their +
@@ -25,13 +25,32 @@ export const GLASS = 38;
  */
 export const GLASS_ICON: Partial<Record<IconName, number>> = { add: 12, settings: 16, more: 19 };
 
-/** An uppercase group title (TABS, RUNNING COMMANDS): the Standard board's caption. */
+/** An uppercase group title (TABS, RUNNING COMMANDS): the identity's `.lab`, JetBrains Mono 11, tracked. */
 export function SectionTitle({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
   const styles = useStyles();
   return (
     <View style={style}>
       <Text style={styles.sectionTitle} accessibilityRole="header">
         {children}
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * A title as the identity sets it (`.ttl`, a sheet's `h2`): JetBrains Mono 600 17, led by the
+ * blue "›" 8 pt before it. Only the words are read (the › is drawn, not said); `head` cuts a
+ * long one at its start (a command, a path).
+ */
+export function ChevronTitle({ title, head }: { title: string; head?: boolean }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.chevronTitle}>
+      <Text style={styles.chevron} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityElementsHidden importantForAccessibility="no">
+        ›
+      </Text>
+      <Text style={styles.title} numberOfLines={1} ellipsizeMode={head ? "head" : "tail"} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header">
+        {title}
       </Text>
     </View>
   );
@@ -48,6 +67,7 @@ export function IconButton({
   hint,
   disabled,
   glass,
+  bare,
   badge,
   expanded,
 }: {
@@ -61,15 +81,17 @@ export function IconButton({
   pressed?: boolean;
   hint?: string;
   disabled?: boolean;
-  /** The boards' round glass badge (38 pt, reaching 44 with its slop): back, close, header actions. */
+  /** The identity's boxed `.ib` (40 pt, reaching 44 with its slop): back with a count, header actions. */
   glass?: boolean;
+  /** The `.ib.bare` of a bar (40 pt, no box): Back without a count. */
+  bare?: boolean;
   /** A count on the badge's corner (the panes that need you), in the caution colour. */
   badge?: number;
   /** It opens a menu: reported as expanded while that is open (the pane's ⋯). */
   expanded?: boolean;
 }) {
   const colors = useColors();
-  const color = colorProp ?? colors.text;
+  const color = colorProp ?? colors.textSoft;
   const styles = useStyles();
   return (
     <Pressable
@@ -80,15 +102,15 @@ export function IconButton({
       accessibilityHint={hint}
       disabled={disabled}
       onPress={onPress}
-      hitSlop={glass ? 3 : undefined}
+      hitSlop={glass || bare ? 2 : undefined}
       style={({ pressed }) => [
-        glass ? styles.glassButton : styles.iconButton,
+        glass ? styles.glassButton : bare ? styles.bareButton : styles.iconButton,
         active && styles.iconButtonActive,
         pressed && styles.pressed,
         disabled && styles.disabled,
       ]}
     >
-      <Icon name={icon} size={glass ? GLASS_ICON[icon] : undefined} color={active ? colors.accent : color} />
+      <Icon name={icon} size={glass || bare ? GLASS_ICON[icon] : undefined} color={active ? colors.accent : color} />
       {badge ? (
         <View style={styles.badge} importantForAccessibility="no">
           <Text style={styles.badgeText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{badge > 99 ? "99+" : badge}</Text>
@@ -99,9 +121,9 @@ export function IconButton({
 }
 
 /**
- * The one page header (the Standard board): ‹ Back (✕ only on a camera or a lock page), the
- * title, an optional subtitle under it, and at most two actions on the right, on the chrome
- * ground with a hairline under it. Portals keeps its large title: it is the root page.
+ * The one page header (the identity's `.top`): ‹ Back (✕ only on a camera or a lock page), the
+ * "›" title, an optional subtitle under it, and at most two actions on the right, on the page's
+ * ink with no rule under it. Portals keeps its large title: it is the root page.
  */
 export function PageHeader({
   title,
@@ -136,7 +158,8 @@ export function PageHeader({
     <View style={[styles.pageHeader, { paddingTop: headerTop(insets.top) }]}>
       {back ? (
         <IconButton
-          glass
+          glass={!!backBadge}
+          bare={!backBadge}
           icon="back"
           label={backLabel ?? "Back"}
           badge={backBadge}
@@ -144,11 +167,7 @@ export function PageHeader({
         />
       ) : null}
       <View style={styles.headerText}>
-        {title ? (
-          <Text style={styles.pageTitle} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header">
-            {title}
-          </Text>
-        ) : null}
+        {title ? <ChevronTitle title={title} /> : null}
         {subtitle ? (
           <View style={styles.subtitleRow} accessible accessibilityLiveRegion="polite">
             {dot ? <View style={[styles.dot, { backgroundColor: dot }]} /> : null}
@@ -164,57 +183,63 @@ export function PageHeader({
 }
 
 const useStyles = makeStyles((colors) => ({
+  // `.lab`: JetBrains Mono 11, .08em apart, uppercase, txt3
   sectionTitle: {
-    fontFamily: ui(500),
+    fontFamily: mono,
     color: colors.textMuted,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 11,
+    lineHeight: 15,
     textTransform: "uppercase",
-    letterSpacing: 0.5,
+    letterSpacing: 0.88,
     paddingHorizontal: 4,
   },
   iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, alignItems: "center", justifyContent: "center" },
-  iconButtonActive: { backgroundColor: `${colors.accent}22` },
+  iconButtonActive: { backgroundColor: colors.tints.accentBadge },
+  // `.ib`: 40 pt, radius 10, the card's ground and its line
   glassButton: {
     width: GLASS,
     height: GLASS,
-    borderRadius: GLASS / 2,
+    borderRadius: 10,
     backgroundColor: colors.glass,
     borderWidth: 1,
     borderColor: colors.glassRim,
     alignItems: "center",
     justifyContent: "center",
   },
+  bareButton: { width: GLASS, height: GLASS, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  // `.badge`: 17 pt, amber, JetBrains Mono 700 10.5, 5 pt over the corner
   badge: {
     position: "absolute",
-    top: -4,
-    right: -4,
-    minWidth: 18,
-    height: 18,
+    top: -5,
+    right: -5,
+    minWidth: 17,
+    height: 17,
     paddingHorizontal: 4,
     borderRadius: 9,
     backgroundColor: colors.warning,
     alignItems: "center",
     justifyContent: "center",
   },
-  badgeText: { fontFamily: ui(600), color: colors.onAccent, fontSize: 11 },
+  badgeText: { fontFamily: monoBold, color: colors.onAccent, fontSize: 10.5 },
   pressed: { opacity: 0.6 },
   disabled: { opacity: 0.45 },
-  // the Standard board's header: 38 pt glass back 14 pt in, 12 pt before the title, a hairline under
+  // `.top`: 12 pt in, 8 between, on the page's ink, no rule
   pageHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingBottom: 12,
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingBottom: 4,
     backgroundColor: colors.chrome,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.hairline,
   },
   headerText: { flex: 1, minWidth: 0 },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
-  pageTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 20, lineHeight: 24 },
+  // `.ttl`: JetBrains Mono 600 17, the "›" blue 700, 8 pt apart
+  chevronTitle: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
+  chevron: { fontFamily: monoBold, color: colors.accent, fontSize: 17, lineHeight: 22 },
+  title: { flexShrink: 1, fontFamily: monoSemibold, color: colors.textBright, fontSize: 17, lineHeight: 22 },
   subtitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  headerSubtitle: { fontFamily: ui(400), fontSize: 13, lineHeight: 17, flexShrink: 1 },
+  // `.ttl small`: Geist 12.5, txt3
+  headerSubtitle: { fontFamily: ui(400), fontSize: 12.5, lineHeight: 16, flexShrink: 1 },
 }));

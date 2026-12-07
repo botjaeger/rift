@@ -453,6 +453,41 @@ pub extern "C" fn rift_view_screen_text(view: *mut View, max_rows: u32) -> *mut 
     c_string(t)
 }
 
+/// The terminal as a stored snapshot (snapshot.rs) of at most `max_bytes`;
+/// null while it holds nothing from the computer. Free with
+/// rift_string_free.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_snapshot(view: *mut View, max_bytes: u32) -> *mut std::ffi::c_char {
+    let mut t = None;
+    with(view, |v| t = v.snapshot(max_bytes as usize));
+    c_string(t)
+}
+
+/// Paints a stored snapshot (untrusted: checked, and only into a terminal
+/// nothing fed yet); whether it was painted.
+///
+/// # Safety
+/// `data` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_restore(view: *mut View, data: *const u8, len: usize) -> bool {
+    if data.is_null() {
+        return false;
+    }
+    // SAFETY: the caller passes len readable bytes
+    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+    let mut ok = false;
+    with(view, |v| ok = v.restore(bytes));
+    ok
+}
+
+/// The terminal shows a stored snapshot, nothing from the computer yet.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_restored(view: *mut View) -> bool {
+    let mut r = false;
+    with(view, |v| r = v.pane().restored);
+    r
+}
+
 /// A document row's top in view points, and the row height.
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_row_top(view: *mut View, row: u32) -> f32 {

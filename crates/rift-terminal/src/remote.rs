@@ -675,9 +675,15 @@ impl Source for ControlSource {
         self.act(pane, &req).map(|_| ())
     }
 
-    fn open(&self, pane: u64, device: &str, kind: OpenKind) -> Result<u64, InputError> {
+    fn open(
+        &self,
+        pane: u64,
+        device: &str,
+        kind: OpenKind,
+        cwd: Option<&str>,
+    ) -> Result<u64, InputError> {
         if is_background(pane) {
-            let id = self.background.open(pane, kind)?;
+            let id = self.background.open(pane, kind, cwd)?;
             started_notice(device);
             return Ok(id);
         }
@@ -685,6 +691,7 @@ impl Source for ControlSource {
             pane: local_pane(pane),
             device: device.to_string(),
             kind,
+            cwd: cwd.map(str::to_string),
         };
         let r = self.act(pane, &req)?;
         // the new pane is in the same window as `pane`
@@ -922,7 +929,7 @@ impl Source for ControlSource {
             .and_then(|t| t.panes.iter().find(|p| p.active).or(t.panes.first()))
             .map(|p| p.id);
         if let Some(pane) = in_window {
-            return self.open(pane, device, OpenKind::Tab);
+            return self.open(pane, device, OpenKind::Tab, None);
         }
         let id = self.background.start()?;
         started_notice(device);
@@ -1947,6 +1954,19 @@ pub fn sent_toast(device: &str, keys: &[rift_remote::Key]) -> String {
     )
 }
 
+/// Where a phone's `open` starts: the folder it named (`cwd`, which must be
+/// a folder here: `Err` says why not), else `default` (the desktop's own
+/// choice for a new pane).
+pub fn open_dir(
+    cwd: Option<&str>,
+    default: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    match cwd {
+        Some(c) => rift_remote::start_folder(c).map(|p| Some(p.to_path_buf())),
+        None => Ok(default()),
+    }
+}
+
 /// The desktop's toast for a phone's `open`: `<device> opened a tab`.
 pub fn opened_toast(device: &str, kind: OpenKind) -> String {
     let what = match kind {
@@ -2004,6 +2024,43 @@ pub fn spawn_managed(dir: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// The folder a phone's `open` names wins over the desktop's
+    /// `working_directory` (the phone said "starts in <folder>"); without
+    /// one the desktop's choice stays; a folder gone since is refused, never
+    /// swapped for another.
+    #[test]
+    fn a_folder_the_phone_names_wins_over_the_configured_start() {
+        let dir = std::env::temp_dir().join(format!("rift-open-dir-{}", std::process::id()));
+        let named = dir.join("project 1");
+        let configured = dir.join("configured");
+        std::fs::create_dir_all(&named).unwrap();
+        std::fs::create_dir_all(&configured).unwrap();
+        let mut config = rift_core::Config {
+            working_directory: configured.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let named_s = named.to_string_lossy().into_owned();
+        assert_eq!(
+            super::open_dir(Some(&named_s), || config.start_dir(Some("/"))),
+            Ok(Some(named.clone()))
+        );
+        assert_eq!(
+            super::open_dir(None, || config.start_dir(Some("/"))),
+            Ok(Some(configured.clone()))
+        );
+        config.working_directory = "previous".into();
+        assert_eq!(
+            super::open_dir(Some(&named_s), || config.start_dir(Some("/"))),
+            Ok(Some(named.clone()))
+        );
+        let gone = dir.join("gone").to_string_lossy().into_owned();
+        assert_eq!(
+            super::open_dir(Some(&gone), || config.start_dir(Some("/"))),
+            Err(format!("no folder {gone}"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_window_is_in_use_only_with_focus_and_a_recent_touch() {
         use std::time::Duration;

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { alertAnswers, answerPlan, askingTitle, contextLine, keepAsked, primaryChoice, replyChoice, sameQuestion } from "../src/answer";
+import { answerPlan, askingTitle, contextLine, keepAsked, primaryChoice, replyChoice, sameQuestion } from "../src/answer";
 import type { ActivityItem, AskedView, HostView } from "../src/fleet";
-import { livePlan, liveKey } from "../src/live";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -9,7 +8,6 @@ import {
   foldBlocks,
   nowSections,
   programName,
-  quickChoices,
   swipeTarget,
   trackIdle,
   tabLast,
@@ -154,24 +152,6 @@ describe("Now", () => {
     expect(bad({ started: 1, line: "", title: "x", idle: false })).not.toBeNull();
   });
 
-  it("gives an agent's menu short buttons; No opens the reply; more than three: none", () => {
-    expect(quickChoices(menu)).toEqual([
-      { label: "Yes", index: 0, opens: false },
-      { label: "Yes, always", index: 1, opens: false },
-      { label: "No…", index: 2, opens: true },
-    ]);
-    // "No, exit" is an answer of its own, not "No, and tell it what to do"
-    expect(quickChoices(trust)).toEqual([
-      { label: "No", index: 0, opens: false },
-      { label: "Yes", index: 1, opens: false },
-    ]);
-    expect(quickChoices({ ...menu, choices: ["a", "b", "c", "d"] })).toBeNull();
-    expect(quickChoices(password)).toBeNull();
-    // two buttons that would read the same: the card opens the answer page instead
-    expect(quickChoices({ ...menu, choices: ["Yes, for this file", "Yes, for this folder", "No"] })).toBeNull();
-    expect(quickChoices({ ...menu, choices: ["Continue with the plan", "Continue with changes", "No"] })).toBeNull();
-  });
-
   it("names the program: its job, else (a version, or none) the command", () => {
     expect(programName({ job: "sudo", last_command: "sudo apt upgrade" })).toBe("sudo");
     expect(programName({ job: "2.1.296", last_command: "cd x && git pull; claude --resume" })).toBe("claude");
@@ -273,15 +253,9 @@ describe("answering", () => {
     expect(answerPlan(menu, { choice: -1 })).toBeNull();
   });
 
-  it("finds the reply, primary, and alert answers", () => {
+  it("finds the reply and primary answers", () => {
     expect([replyChoice(menu), replyChoice(trust), replyChoice(password)]).toEqual([2, null, null]);
     expect([primaryChoice(menu), primaryChoice(trust), primaryChoice({ ...menu, choices: ["a", "b"] })]).toEqual([0, 1, 0]);
-    expect([alertAnswers(menu), alertAnswers(trust), alertAnswers(password), alertAnswers({ ...menu, choices: ["Yes", "Skip"] })]).toEqual([
-      { yes: 0, no: 2 },
-      { yes: 1, no: 0 },
-      null,
-      null,
-    ]);
   });
 
   it("reads the context's diff lines and titles the question", () => {
@@ -323,75 +297,30 @@ describe("answering", () => {
     expect(alertAuth({ ...DEFAULT_SETTINGS, biometricLock: true }, true)).toBe("unlock");
   });
 
-  it("reads an alert's action and its question", () => {
-    const r = (actionIdentifier: string | undefined, data: unknown, id = "n1") => ({
+  it("reads an alert's chosen action, its reply and its question", () => {
+    const r = (actionIdentifier: string | undefined, data: unknown, userText?: string, id = "n1") => ({
       actionIdentifier,
+      ...(userText !== undefined ? { userText } : {}),
       notification: { request: { identifier: id, content: { data } } },
     });
-    expect(tapTarget(r("yes", { host: "H", pane: 1, ask: "Q?" }), new Set())).toEqual({ host: "H", pane: 1, ask: "Q?", action: "yes" });
-    expect(tapTarget(r("no", { host: "H", pane: 1, ask: "Q?" }), new Set())).toMatchObject({ action: "no" });
-    expect(tapTarget(r("com.apple.UNNotificationDefaultActionIdentifier", { host: "H", pane: 1, ask: "Q?" }), new Set())).toMatchObject({
-      action: "open",
+    expect(tapTarget(r("choice-1", { host: "H", pane: 1, ask: "Q?" }), new Set())).toEqual({ host: "H", pane: 1, ask: "Q?", choice: 1 });
+    // the explain choice with what was typed; nothing typed: the choice alone
+    expect(tapTarget(r("choice-2", { host: "H", pane: 1, ask: "Q?" }, "use lowercase"), new Set())).toEqual({
+      host: "H",
+      pane: 1,
+      ask: "Q?",
+      choice: 2,
+      reply: "use lowercase",
     });
+    expect(tapTarget(r("choice-2", { host: "H", pane: 1, ask: "Q?" }, ""), new Set())).toEqual({ host: "H", pane: 1, ask: "Q?", choice: 2 });
+    // a tap (and an old build's yes / no / open) opens the question
+    expect(tapTarget(r("com.apple.UNNotificationDefaultActionIdentifier", { host: "H", pane: 1, ask: "Q?" }), new Set())).toEqual({
+      host: "H",
+      pane: 1,
+      ask: "Q?",
+    });
+    expect(tapTarget(r("yes", { host: "H", pane: 1, ask: "Q?" }), new Set())).not.toHaveProperty("choice");
     // a finish alert has no question: it opens the pane as before
-    expect(tapTarget(r("yes", { host: "H", pane: 1 }), new Set())).toEqual({ host: "H", pane: 1 });
-  });
-});
-
-describe("Live Activities", () => {
-  const a: AskedView = { host: "A", pane: 2, command: "cargo test", at: 5_000 };
-  const hosts = [host("A", [pane(2, { job: "cargo", last_command: "cargo test", running: { started: 4, line: "test a ... ok" } })])];
-
-  it("starts one per wait, with the computer's start time and place", () => {
-    const plan = livePlan(new Map(), [a], hosts, []);
-    expect(plan).toEqual({
-      start: [
-        {
-          key: liveKey(a),
-          wait: a,
-          command: "cargo test",
-          place: "host-A · rift",
-          link: "rift://host/A/pane/2",
-          startedAt: 4_000,
-          line: "test a ... ok",
-        },
-      ],
-      update: [],
-      end: [],
-    });
-  });
-
-  it("names the pane when its tab has more than one, and links a key that needs escaping", () => {
-    const two = [host("a/b+c", [pane(2), pane(3)])];
-    const w: AskedView = { ...a, host: "a/b+c", pane: 3 };
-    expect(livePlan(new Map(), [w], two, []).start[0]).toMatchObject({
-      place: "host-a/b+c · rift · pane 2",
-      link: "rift://host/a%2Fb%2Bc/pane/3",
-    });
-  });
-
-  it("ends one that finished while away with the pane's last exit status, else none", () => {
-    const shown = new Map([[liveKey(a), { wait: a, id: "act1", line: "x" }]]);
-    const atPrompt = (last: string) => [host("A", [pane(2, { last_command: last, last_exit: 3 })])];
-    // when it ended is not known: no duration
-    expect(livePlan(shown, [], atPrompt("cargo test"), []).end[0]).toMatchObject({ exit: 3, timed: false });
-    expect(livePlan(shown, [], atPrompt("make"), []).end[0]!.exit).toBeNull();
-    // still running (a later command): its last exit is not this one's
-    expect(livePlan(shown, [], hosts, []).end[0]!.exit).toBeNull();
-  });
-
-  it("updates a changed line, and ends a finished wait with its exit status", () => {
-    const shown = new Map([[liveKey(a), { wait: a, id: "act1", line: "old" }]]);
-    expect(livePlan(shown, [a], hosts, []).update).toEqual([{ key: liveKey(a), id: "act1", line: "test a ... ok" }]);
-    expect(livePlan(new Map([[liveKey(a), { wait: a, id: "act1", line: "test a ... ok" }]]), [a], hosts, []).update).toEqual([]);
-    const end = livePlan(shown, [], hosts, [done("cargo test", 101, 9, { pane: 2 })]).end;
-    expect(end).toEqual([{ key: liveKey(a), id: "act1", exit: 101, line: "old", timed: true }]);
-  });
-
-  it("ends a multi-line command's activity with its exit status", () => {
-    const multi: AskedView = { ...a, command: "for i in 1 2; do\n  make\ndone" };
-    const shown = new Map([[liveKey(multi), { wait: multi, id: "act2", line: "" }]]);
-    const end = livePlan(shown, [], hosts, [done(multi.command, 2, 9, { pane: 2, command: multi.command })]).end;
-    expect(end).toEqual([{ key: liveKey(multi), id: "act2", exit: 2, line: "", timed: true }]);
+    expect(tapTarget(r("choice-1", { host: "H", pane: 1 }), new Set())).toEqual({ host: "H", pane: 1 });
   });
 });

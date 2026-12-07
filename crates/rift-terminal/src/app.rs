@@ -20484,8 +20484,16 @@ impl App {
                 }
             }
             Step::WaitPrompt => {
-                // re-arm until the active pane shows its first prompt (or 15s)
-                if !self.win.editor_active
+                // re-arm until the active pane shows its first prompt (or 15s).
+                // `editor_active` alone is not enough: it also holds while a
+                // shell starts (typed-ahead text waits in the command line),
+                // and right after ⌘T it is still the last frame's pane's
+                let prompted = self.active_pane_id().is_some_and(|id| {
+                    self.find_tab_of_pane(id)
+                        .and_then(|(_, tab)| tab.pane(id))
+                        .is_some_and(|pane| pane.session.blocks.lock().unwrap().last().is_some())
+                });
+                if !(self.win.editor_active && prompted)
                     && let Some(s) = self.script.as_mut()
                 {
                     let _ = s.rearm_wait(Duration::from_millis(50), Duration::from_secs(15));
@@ -21180,7 +21188,12 @@ impl App {
                 name,
                 check,
             } => self.remote_upload(pane, &device, &name, check),
-            Request::RemoteOpen { pane, device, kind } => self.remote_open(pane, &device, kind),
+            Request::RemoteOpen {
+                pane,
+                device,
+                kind,
+                cwd,
+            } => self.remote_open(pane, &device, kind, cwd.as_deref()),
             Request::RemoteMove { pane, kind, to, .. } => self.remote_move(pane, kind, to),
             // needs the event loop (closing the last tab quits): answered in `user_event`
             Request::RemoteClose { .. } => Response::error("remote-close needs the event loop"),
@@ -24349,13 +24362,16 @@ impl App {
     }
 
     /// A phone's `open` next to `pane`: a new tab, or a split to its right,
-    /// starting where a new pane from `pane` would. The desktop shows it, as
-    /// for `rift-terminal ctl open` / `split`.
+    /// starting in the folder the phone named (`cwd`, whatever
+    /// `working_directory` says: the phone showed it), else where a new pane
+    /// from `pane` would. The desktop shows it, as for `rift-terminal ctl
+    /// open` / `split`.
     fn remote_open(
         &mut self,
         pane: u64,
         device: &str,
         kind: rift_remote::protocol::OpenKind,
+        cwd: Option<&str>,
     ) -> crate::control::Response {
         use crate::control::Response;
         use rift_remote::protocol::OpenKind;
@@ -24366,7 +24382,11 @@ impl App {
             return Response::error("no such pane");
         };
         let previous = tab.pane(pane).and_then(|p| p.session.local_cwd());
-        let cwd = self.config.start_dir(previous.as_deref());
+        let cwd = match crate::remote::open_dir(cwd, || self.config.start_dir(previous.as_deref()))
+        {
+            Ok(dir) => dir,
+            Err(why) => return Response::error(why),
+        };
         let id = match kind {
             OpenKind::Tab => {
                 self.spawn_profile_tab(None, cwd);

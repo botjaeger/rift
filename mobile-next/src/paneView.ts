@@ -1,11 +1,10 @@
-// The pane screen's pure helpers (the Pane and PaneAsking boards): the picker and the Panes
-// sheet's rows, what a block card says, the wide-table detector, the agent question's card,
+// The pane screen's pure helpers (the Pane and PaneAsking boards): the program marks,
+// what a block card says, the wide-table detector, the agent question's card,
 // and the terminal view's zoom. No React, no native modules.
 
 import { replyChoice } from "./answer";
-import { agoShort, paneName, programName } from "./now";
-import { pasteProblem, textProblem, type Block, type Pane, type Tab, type Waiting } from "./protocol/types";
-import { tildePath } from "./chips";
+import { agoShort, isAgentPane, programName } from "./now";
+import { pasteProblem, textProblem, type Block, type Pane, type Waiting } from "./protocol/types";
 import { CELL_RATIO, LINE_RATIO } from "./terminal";
 import { formatClock } from "./ui/format";
 
@@ -57,6 +56,23 @@ export function setKeptZoom(zoom: number): number {
 export function onKeptZoom(fn: (zoom: number) => void): () => void {
   zoomListeners.add(fn);
   return () => void zoomListeners.delete(fn);
+}
+
+// --- Search this pane: asked from This pane, opened by the pane once it is on top again --------
+
+/** The pane This pane's "Search this pane" was tapped for (`key:pane`), until that pane takes it. */
+let searchAsked: string | null = null;
+
+/** This pane's "Search this pane": the pane opens its search field when it is on top again. */
+export function askPaneSearch(key: string, pane: number): void {
+  searchAsked = `${key}:${pane}`;
+}
+
+/** Whether a search was asked for this pane (once: the ask is spent). */
+export function takePaneSearch(key: string, pane: number): boolean {
+  if (searchAsked !== `${key}:${pane}`) return false;
+  searchAsked = null;
+  return true;
 }
 
 // --- Search output: the matches marked ------------------------------------------------------
@@ -189,14 +205,52 @@ export function fitSize(width: number, height: number, fontSize: number): { cols
  */
 export function runsAgent(p: Pane): boolean {
   if (!p.running && !p.job) return false;
-  return p.running?.agent === true || p.running?.title !== undefined || programName(p) === "claude";
+  return isAgentPane(p);
 }
 
 /**
- * Whether the pane's screen shows without its own key bar and keyboard, the pane's message input
- * (or the question to answer) under it: a question to answer; a coding agent, on either screen
- * (it is talked to in messages; the message input's ⌃ still opens the key row); and the Terminal
- * view at a shell's prompt. Any other full-screen program (vim, less, htop) keeps the key bar.
+ * Pagers: the desktop's `job` is the foreground process group's leader, so man's pager shows as
+ * `man`, git's as `git` (`GIT_PAGED`), and `… | less` by the command's last stage.
+ */
+const PAGERS = new Set(["less", "more", "most", "man", "bat", "delta", "journalctl"]);
+
+/** git subcommands whose full screen is its pager; any other (commit, rebase -i) opens an editor. */
+const GIT_PAGED = new Set(["log", "show", "diff", "blame", "reflog", "shortlog", "grep", "whatchanged", "help", "branch", "stash"]);
+
+/** The git subcommand of `git -C dir log -p` ("log"), or null. */
+function gitSubcommand(words: string[]): string | null {
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i] ?? "";
+    if (w === "-C" || w === "-c") i++;
+    else if (!w.startsWith("-")) return w;
+  }
+  return null;
+}
+
+/**
+ * Whether the pane's full-screen program may be held tall on the computer (feature `tall`, a
+ * thousand rows scrolled here): only one that draws a document to scroll, a coding agent
+ * (`runsAgent`, the Agent key set's rule) or a pager. An editor or any program with a bottom bar
+ * (vim, nano, htop, lazygit) gets the phone's rows, or its last line would sit a thousand rows down.
+ */
+export function holdsTall(p: Pane): boolean {
+  if (!p.running && !p.job) return false;
+  if (runsAgent(p)) return true;
+  const program = programName(p);
+  if (program !== null && PAGERS.has(program)) return true;
+  const stages = p.last_command?.split(/;|&&|\|\||\|/).map((s) => s.trim().split(/\s+/)) ?? [];
+  const last = stages.at(-1) ?? [];
+  if (PAGERS.has(last[0]?.split("/").at(-1) ?? "")) return true;
+  if (program !== "git") return false;
+  const git = stages.find((w) => w[0]?.split("/").at(-1) === "git");
+  return !!git && GIT_PAGED.has(gitSubcommand(git) ?? "");
+}
+
+/**
+ * Whether the pane's screen takes no typing of its own: a question to answer; a coding agent, on
+ * either screen (it is talked to in messages); and the Terminal view at a shell's prompt. Any other
+ * full-screen program (vim, less, htop) is also typed into from its screen (a tap brings the
+ * keyboard). Every screen has the dock's message box (or the question) and key row under it.
  */
 export function bareScreen(o: { fullScreen: boolean; asking: boolean; agent: boolean; pinned: boolean; alt: boolean }): boolean {
   return o.fullScreen && (o.asking || o.agent || (o.pinned && !o.alt));
@@ -301,20 +355,10 @@ export const isOneLineRefusal = (message: string) => message.includes("one line 
 /** A clipboard text longer than this (or over three lines) waits in the box as a token rather than as text. */
 export const MAX_FIELD_PASTE_BYTES = 4096;
 
-// --- the picker and the Panes sheet ---------------------------------------------------------
+// --- the picker and the program marks ---------------------------------------------------------
 
 /** Claude Code's mark colour (the boards' `#d97757`); other panes use the accent's prompt mark. */
 export const CLAUDE_COLOR = "#d97757";
-
-export type StateTone = "running" | "needs" | "failed" | "idle";
-
-/** What a pane is doing, as the Panes sheet says it: Running, Needs you, ✕ N, Idle. */
-export function paneState(p: Pane): { text: string; tone: StateTone } {
-  if (p.waiting) return { text: "Needs you", tone: "needs" };
-  if (p.running || p.job) return { text: "Running", tone: "running" };
-  if (p.last_exit !== null && p.last_exit !== 0) return { text: `✕ ${p.last_exit}`, tone: "failed" };
-  return { text: "Idle", tone: "idle" };
-}
 
 /** A coding agent drawn with its own logo (Lobe Icons, MIT: mobile/assets/agents). */
 export type AgentLogo = "claude" | "codex" | "opencode";
@@ -328,55 +372,6 @@ export function programMark(program: string | null): { mark: ">_" | null; logo: 
   const logo = AGENT_LOGOS.find((l) => l === program) ?? null;
   return { mark: logo ? null : ">_", logo, claude: logo === "claude" };
 }
-
-/** The pane's mark. */
-export const paneMark = (p: Pane) => programMark(programName(p));
-
-/** The pane's last line in the Panes sheet: the question, the latest output line, the folder, or the last command. */
-export function paneLine(p: Pane): string {
-  if (p.waiting) return p.waiting.prompt;
-  const state = paneState(p);
-  if (state.tone === "running") return p.running?.line || p.last_command || p.job || "";
-  if (state.tone === "failed") return p.last_command || "";
-  return p.cwd ? tildePath(p.cwd) : (p.last_command ?? "");
-}
-
-export interface PaneRow {
-  id: number;
-  /** 1-based. */
-  number: number;
-  name: string;
-  mark: ">_" | null;
-  logo: AgentLogo | null;
-  claude: boolean;
-  line: string;
-  state: string;
-  tone: StateTone;
-  waiting: boolean;
-}
-
-/** The tab's panes as the Panes sheet lists them. */
-export function paneRows(tab: Tab): PaneRow[] {
-  return tab.panes.map((p, i) => {
-    const s = paneState(p);
-    return {
-      id: p.id,
-      number: i + 1,
-      name: paneName(p, i),
-      ...paneMark(p),
-      line: paneLine(p),
-      state: s.text,
-      tone: s.tone,
-      waiting: !!p.waiting,
-    };
-  });
-}
-
-/** The tab's other panes that wait for an answer (the picker's count). */
-export const waitingOthers = (tab: Tab, paneId: number) => tab.panes.filter((p) => p.waiting && p.id !== paneId).length;
-
-/** "3 panes", "1 pane". */
-export const panesText = (n: number) => `${n} ${n === 1 ? "pane" : "panes"}`;
 
 // --- block cards ----------------------------------------------------------------------------
 
@@ -550,14 +545,14 @@ export function askerName(program: string | null): string {
 }
 
 /**
- * An answer button's label, saying what happens: "No, explain" for the reply entry (it opens the
+ * An answer button's label, saying what happens: "No, say why" for the reply entry (it opens the
  * field for why), "Yes, this session" and "Yes, always"
  * for the Yes entries that extend the permission, else the entry up to its first comma or
  * bracket, cut at 24 characters.
  */
 export function answerLabel(w: Waiting, i: number): string {
   const c = w.choices[i]!.trim();
-  if (i === replyChoice(w)) return "No, explain";
+  if (i === replyChoice(w)) return "No, say why";
   if (/^yes\b/i.test(c)) {
     if (/\bsession\b/i.test(c)) return "Yes, this session";
     if (/\b(always|don't ask|do not ask|accept edits|all edits)\b/i.test(c)) return "Yes, always";

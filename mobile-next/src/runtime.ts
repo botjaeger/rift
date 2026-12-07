@@ -20,8 +20,8 @@ import { Connectivity, type NetworkSnapshot } from "./connectivity";
 import { Fleet, type AppState, type Notifier } from "./fleet";
 import { AppLock, authOutcome, biometricLabel, type AuthResult, type BiometricKind, type LockSnapshot } from "./lock";
 import { liveActivities } from "../modules/rift-live";
-import { livePlan, type LiveShown } from "./live";
-import { ASK_CATEGORY, ASK_OPEN_CATEGORY, pushTokenProblem } from "./notify";
+import { livePlan, liveState, type LiveState } from "./live";
+import { interruptionLevel, pushTokenProblem } from "./notify";
 import { OTA_CHECK_INTERVAL_MS, OtaChecks, otaChecker, type OtaStatus } from "./ota";
 import { Connection } from "../modules/rift-term/connection";
 import type { CoreFactory } from "./protocol/client";
@@ -98,18 +98,23 @@ async function refreshPushToken(): Promise<void> {
   }
 }
 
-if (notificationsSupported) {
-  // "Needs you" alerts (the P6 Lock board): Yes and No answer from the lock screen once the
-  // phone is unlocked (Face ID), and open the app, which sends the answer (and asks for Face ID
-  // itself first with Ask before running on); Open shows the question.
-  const open = { identifier: "open", buttonTitle: "Open", options: { opensAppToForeground: true } };
-  const answer = (identifier: string, buttonTitle: string) => ({
-    identifier,
-    buttonTitle,
-    options: { opensAppToForeground: true, isAuthenticationRequired: true },
-  });
-  void Notifications.setNotificationCategoryAsync(ASK_CATEGORY, [answer("yes", "Yes"), answer("no", "No"), open]).catch(() => undefined);
-  void Notifications.setNotificationCategoryAsync(ASK_OPEN_CATEGORY, [open]).catch(() => undefined);
+/**
+ * The build carries the Time Sensitive entitlement (app.config.js `extra.timeSensitive`: not in a
+ * RIFT_NO_APNS build, which a free personal team signs and which cannot have it).
+ */
+const timeSensitive = (Constants.expoConfig?.extra as { timeSensitive?: boolean } | undefined)?.timeSensitive === true;
+
+/** The alert categories registered this run (notify.ts `askCategory`: one per set of actions). */
+const categories = new Set<string>();
+
+/** A question's alert being posted, by `host`, `pane` and `ask`: `dismissAsk` waits for it. */
+const posting = new Map<string, Promise<unknown>>();
+const askAlertKey = (host: string, pane: number, ask: string) => `${host}\n${pane}\n${ask}`;
+
+/** Whether a notification's data is about `ask` in `host`'s `pane`. */
+function aboutAsk(content: { data?: unknown }, host: string, pane: number, ask: string): boolean {
+  const data = content.data as { host?: unknown; pane?: unknown; ask?: unknown } | undefined;
+  return data?.host === host && data.pane === pane && data.ask === ask;
 }
 
 const notifier: Notifier = {
@@ -122,21 +127,49 @@ const notifier: Notifier = {
     if (granted) void refreshPushToken();
     return granted;
   },
-  async notify({ title, subtitle, body, data, category }) {
+  async notify({ title, subtitle, body, data, category, urgent, delayMs }) {
     if (!notificationsSupported) return;
-    if (!(await Notifications.getPermissionsAsync()).granted) return;
-    // Posted on this device (alerts while the app is closed come through push instead).
-    await Notifications.scheduleNotificationAsync({
-      content: { title, subtitle: subtitle || undefined, body: body || undefined, data, ...(category ? { categoryIdentifier: category } : {}) },
-      trigger: null,
-    });
+    const post = (async () => {
+      if (!(await Notifications.getPermissionsAsync()).granted) return;
+      // a question's own choices: its category is registered before the alert that names it
+      if (category && !categories.has(category.id)) {
+        await Notifications.setNotificationCategoryAsync(category.id, category.actions);
+        categories.add(category.id);
+      }
+      // Posted on this device (alerts while the app is closed come through push instead). A
+      // delayed one is the system's to show, so it comes even if the app is suspended meanwhile.
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title,
+          subtitle: subtitle || undefined,
+          body: body || undefined,
+          data,
+          interruptionLevel: interruptionLevel(urgent === true, timeSensitive),
+          ...(category ? { categoryIdentifier: category.id } : {}),
+        },
+        trigger: delayMs
+          ? { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: Math.max(1, Math.round(delayMs / 1000)) }
+          : null,
+      });
+    })();
+    if (data.ask === undefined) return post;
+    const key = askAlertKey(data.host, data.pane, data.ask);
+    posting.set(key, post);
+    try {
+      await post;
+    } finally {
+      if (posting.get(key) === post) posting.delete(key);
+    }
   },
   async dismissAsk(host, pane, ask) {
     if (!notificationsSupported) return;
-    for (const n of await Notifications.getPresentedNotificationsAsync()) {
-      const data = n.request.content.data as { host?: unknown; pane?: unknown; ask?: unknown } | undefined;
-      if (data?.host === host && data.pane === pane && data.ask === ask) await Notifications.dismissNotificationAsync(n.request.identifier);
-    }
+    // one still being posted: take it back once it is scheduled
+    await posting.get(askAlertKey(host, pane, ask))?.catch(() => undefined);
+    // still delayed (answered at the desk within ASK_QUIET_MS): it never shows
+    for (const r of await Notifications.getAllScheduledNotificationsAsync())
+      if (aboutAsk(r.content, host, pane, ask)) await Notifications.cancelScheduledNotificationAsync(r.identifier);
+    for (const n of await Notifications.getPresentedNotificationsAsync())
+      if (aboutAsk(n.request.content, host, pane, ask)) await Notifications.dismissNotificationAsync(n.request.identifier);
   },
 };
 
@@ -155,6 +188,11 @@ export const fleet = new Fleet({
   notifier,
   clipboard: (text) => Clipboard.setStringAsync(text),
 });
+
+// A development Fast Refresh runs this module again with a new Fleet while the native
+// connections stay: the old Fleet's must end, or each edit adds sockets per computer until the
+// gateway's MAX_CONNECTIONS are taken ("too many connections").
+(module as { hot?: { dispose(f: () => void): void } }).hot?.dispose(() => fleet.shutdown());
 
 // what waits in a message box goes with its pane or its computer
 fleet.store.subscribe(() => {
@@ -293,7 +331,7 @@ export function startPlatformWatchers(): () => void {
   // an activity goes stale an hour after its last update (RiftLiveModule `staleDate`): while
   // this app runs it keeps them current, so stale means it no longer can (closed or suspended)
   const liveTimer = setInterval(() => {
-    for (const shown of liveShown.values()) if (shown.id) void liveActivities.update(shown.id, shown.line);
+    if (live?.id) void liveActivities.update(live.id, live.state);
   }, LIVE_REFRESH_MS);
 
   return () => {
@@ -310,40 +348,49 @@ export function startPlatformWatchers(): () => void {
   };
 }
 
-/** How often the shown Live Activities are refreshed while the app runs (well within their stale hour). */
+/** How often the shown Live Activity is refreshed while the app runs (well within its stale hour). */
 const LIVE_REFRESH_MS = 20 * 60_000;
 
-/** The Live Activities shown, by `liveKey` (live.ts). */
-const liveShown = new Map<string, LiveShown>();
+/** The one Live Activity shown: its id (null while its start is in flight) and what it shows. */
+let live: { id: string | null; state: LiveState } | null = null;
 
-/** Starts, updates and ends the lock screen's Live Activities as the "Notify me" waits change (live.ts). */
+/**
+ * Starts, updates and ends the lock screen's one Live Activity as what waits changes (live.ts):
+ * the questions that need you and the "Notify me" waits still working.
+ */
 function syncLive(): void {
   if (Platform.OS !== "ios" || !liveActivities.supported() || !liveListed) return;
   const s = fleet.store.getSnapshot();
-  const plan = livePlan(liveShown, s.asked, s.hosts, s.activity);
-  for (const st of plan.start) {
-    const shown: LiveShown = { wait: st.wait, id: null, line: st.line };
-    liveShown.set(st.key, shown);
-    void liveActivities.start(st.command, st.place, st.link, st.startedAt, st.line).then((id) => {
-      shown.id = id;
-      // the wait ended while it started: end it now, with how it ended
-      if (id && shown.ended) void liveActivities.end(id, shown.ended.exit, shown.line, shown.ended.timed);
+  const next = liveState(s.asked, s.hosts, (host, pane, w) => fleet.waitingSince(host, pane, w));
+  const step = livePlan(live?.state ?? null, next);
+  if (step === "start" && next) {
+    const cur: { id: string | null; state: LiveState } = { id: null, state: next };
+    live = cur;
+    void liveActivities.start(next).then((id) => {
+      cur.id = id;
+      // it could not start: the next change tries again
+      if (!id) {
+        if (live === cur) live = null;
+        return;
+      }
+      // it went while it started: end it; it changed meanwhile: show what it is now
+      if (live !== cur) void liveActivities.end(id);
+      else if (cur.state !== next) void liveActivities.update(id, cur.state);
     });
-  }
-  for (const u of plan.update) {
-    liveShown.get(u.key)!.line = u.line;
-    void liveActivities.update(u.id, u.line);
-  }
-  for (const e of plan.end) {
-    liveShown.get(e.key)!.ended = { exit: e.exit, timed: e.timed };
-    liveShown.delete(e.key);
-    if (e.id) void liveActivities.end(e.id, e.exit, e.line, e.timed);
+  } else if (step === "update" && live && next) {
+    live.state = next;
+    // one still starting shows it once started
+    if (live.id) void liveActivities.update(live.id, next);
+  } else if (step === "end" && live) {
+    const id = live.id;
+    live = null;
+    if (id) void liveActivities.end(id);
   }
 }
 
 /**
  * Ends the activities a previous run of the app left on the lock screen (it was closed or
- * killed before their command finished): nothing would ever update or end them.
+ * killed while something waited): nothing would ever update or end them.
  */
 function endLeftoverLive(): void {
   // once per run of the JavaScript (the watchers restart with a remounted root)
@@ -351,7 +398,7 @@ function endLeftoverLive(): void {
   liveListing = true;
   // this run starts none until they are listed, so every one listed is left over
   void liveActivities.ids().then((ids) => {
-    for (const id of ids) void liveActivities.end(id, null, "");
+    for (const id of ids) void liveActivities.end(id);
     liveListed = true;
     syncLive();
   });

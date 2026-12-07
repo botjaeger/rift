@@ -36,7 +36,7 @@ type NameField = TextInputInstance;
 const NAME_MAX = 150;
 
 /**
- * This phone's Name (the Settings board: the value in Inter 15 and a ›): the field sits
+ * This phone's Name (the Settings board: the value in Geist 15 and a ›): the field sits
  * right-aligned, as wide as the name; a tap anywhere in the row edits it. Saved when it loses
  * focus or on done.
  */
@@ -328,7 +328,7 @@ export default function SettingsScreen() {
               label={h.record.name}
               detail={hostMeta({ conn: h.conn, viewOnly: !canOperate(h) })}
               hint="Opens its settings"
-              // the Portals card's dot
+              // the computer's dot, as on its All tabs header
               leading={<View style={[styles.dot, { backgroundColor: colors[hostDot(h)] }]} />}
               onPress={() => router.push({ pathname: "/computer", params: { key: h.record.key } })}
             />
@@ -390,7 +390,7 @@ export default function SettingsScreen() {
           <SwitchRow
             first
             label="Ask before running"
-            detail="Shows the command first. ^C always sends at once."
+            detail="Shows the command first. ⌃C always sends at once."
             value={st.askBeforeRun}
             onChange={(v) => void fleet.updateSettings({ askBeforeRun: v })}
           />
@@ -407,16 +407,10 @@ export default function SettingsScreen() {
             value={st.wrapLines}
             onChange={(v) => void fleet.updateSettings({ wrapLines: v })}
           />
-          <SwitchRow
-            label="Keys under the command line"
-            detail="Off: only under a program"
-            value={st.showKeys}
-            onChange={(v) => void fleet.updateSettings({ showKeys: v })}
-          />
           <NavRow
             label="Keys"
-            value={st.controlKeys.map((id) => controlKey(id)?.label ?? id).join(" ") || "None"}
-            hint="Choose and order the keys in the key block"
+            value={st.keySets.shell.map((id) => controlKey(id)?.label ?? id).join(" ") || "None"}
+            hint="Choose and order the keys of each key set: Shell, Agent, Full screen"
             onPress={() => router.push("/control-keys")}
           />
         </CardBox>
@@ -436,7 +430,7 @@ const useStyles = makeStyles((colors) => ({
   fresh: { color: colors.success },
   reason: { fontFamily: ui(400), flex: 1, color: colors.textMuted, fontSize: 13, lineHeight: 19 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  // the row's value (Rows.tsx `value`): Inter 15, muted
+  // the row's value (Rows.tsx `value`): Geist 15, muted
   nameInput: {
     fontFamily: ui(400),
     minHeight: 44,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { dismissKeyboard } from "../../modules/rift-keys";
 import { appLock, authenticate, biometricSupport, useLock } from "@/runtime";
 import { Button } from "./Button";
 import { ErrorText } from "./Notice";
@@ -22,8 +23,9 @@ export function LockGate({ children }: { children: ReactNode }) {
   // it afterwards. While locked, no keyboard stays up.
   useEffect(() => {
     if (!locked) return;
-    Keyboard.dismiss();
-    const sub = Keyboard.addListener("keyboardDidShow", () => Keyboard.dismiss());
+    // the terminal's own raw keyboard too (a native responder React Native's own dismiss never reaches)
+    dismissKeyboard();
+    const sub = Keyboard.addListener("keyboardDidShow", () => dismissKeyboard());
     return () => sub.remove();
   }, [locked]);
   return (

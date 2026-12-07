@@ -143,6 +143,9 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   /// Benches only: every frame sleeps this long (the counters' negative
   /// control).
   var debugStallMs: Int = 0 { didSet { rift_view_set_stall(core, UInt32(max(0, debugStallMs))) } }
+  /// A stored last screen (src/snapshot.rs) to paint until the computer's repaint replaces it:
+  /// kept while the core is not up yet or may be built again, dropped once live output came.
+  private var restoreData: Data?
   /// Spike only: a full-screen program's screen over the demo.
   var demoFullScreen = false {
     didSet {
@@ -245,6 +248,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     if demoFullScreen {
       rift_view_feed_demo_full_screen(core, true)
     }
+    if let data = restoreData { paint(data) }
     rift_view_set_stall(core, UInt32(max(0, debugStallMs)))
     zoom = min(max(zoomProp, 0.6), 2)
     rift_view_set_fps(core, Float(window?.screen.maximumFramesPerSecond ?? 60))
@@ -450,6 +454,40 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     guard on != selecting else { return }
     selecting = on
     onSelection(["on": on])
+  }
+
+  // MARK: - The last screen kept on the phone (src/snapshot.rs)
+
+  /// The terminal as a snapshot of at most `maxBytes`; nil while it holds nothing from the
+  /// computer (empty, or itself a stored screen).
+  func snapshot(_ maxBytes: Int) -> String? {
+    guard let core = core, let s = rift_view_snapshot(core, UInt32(max(0, min(maxBytes, 256 * 1024)))) else { return nil }
+    defer { rift_string_free(s) }
+    return String(cString: s)
+  }
+
+  /// Paints a stored snapshot until the live repaint replaces it (only into a terminal nothing
+  /// fed yet; the core checks it as untrusted). Before the core is up it waits for it.
+  func restore(_ text: String) -> Bool {
+    let data = Data(text.utf8)
+    guard let core = core else {
+      restoreData = data
+      return true
+    }
+    guard rift_view_generation(core) == 0 else { return false }
+    restoreData = data
+    return paint(data)
+  }
+
+  @discardableResult
+  private func paint(_ data: Data) -> Bool {
+    let ok = data.withUnsafeBytes { buf -> Bool in
+      guard let base = buf.bindMemory(to: UInt8.self).baseAddress else { return false }
+      return rift_view_restore(core, base, buf.count)
+    }
+    if !ok { restoreData = nil }
+    dirty = true
+    return ok
   }
 
   /// The rows on screen, as a screen reader's "Copy the screen" gives them.
@@ -671,6 +709,8 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   /// program comes or goes, else at most every `screenEvery`.
   private func tellScreen(_ core: OpaquePointer, at now: CFTimeInterval) {
     guard generation != screenGen else { return }
+    // a stored screen is not what the pane shows now: the page waits for the live one
+    if rift_view_restored(core) { return }
     let cols = rift_view_pane_cols(core)
     let switched = altScreen != screenAlt || wheelMode != screenWheel || cols != screenCols || screenGen == .max
     guard switched || now - lastScreen >= Self.screenEvery else { return }
@@ -692,6 +732,8 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     let gen = rift_view_generation(core)
     if gen != generation {
       generation = gen
+      // live output replaced the stored screen: a core built again waits for the stream, not it
+      if restoreData != nil && !rift_view_restored(core) { restoreData = nil }
       // the pane's columns may have changed
       fit()
       let alt = rift_view_alt_screen(core)

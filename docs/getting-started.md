@@ -199,9 +199,21 @@ send-text.
    camera). The code works once, for 2 minutes; *Cancel* withdraws it. Tick
    *The new phone can only watch* first for a phone that should not run
    commands.
-3. On the phone, pick a host, a tab and a pane: its blocks follow live. Type a
-   command and confirm to run it at the prompt, or use the key row (^C, esc,
-   tab, arrows) to talk to a running program.
+3. On the phone, *All tabs* lists every tab of every paired computer, what
+   needs you first: tap one and its pane follows live. A pane has a line on top
+   (computer, folder, branch) and a dock at the bottom: swipe the tab switcher
+   for the next or previous tab, tap it for *All tabs*, tap ⋯ for *This pane*
+   (search, text size, split, close). Type in the message box and tap *Run* to
+   run a command at the prompt (or *Send* to a program), or use the key row
+   under it (⌃C, Esc, Tab, `|`, an arrow nub you hold and slide) to talk to a
+   running program; the row changes with what runs (shell, coding agent, full
+   screen program) and a hold on it edits its keys. A coding agent's question
+   is docked where the keys are, with its answers; *Next* goes to the next
+   question that waits. A hardware keyboard hides the row: ⌘T opens a new tab,
+   ⌘[ and ⌘] step through the tabs. *+ New tab* on a computer's header in
+   *All tabs* starts a shell, Claude Code, Codex or OpenCode in a recent
+   folder. If the connection drops, the pane keeps its last screen, dimmed, and
+   a message typed to a running program sends when the computer is back.
 
 On the same network the phone connects directly. Away from it, it connects
 through Rift's relay, with nothing to set up. To use your own relay instead,
@@ -214,7 +226,7 @@ private network such as Tailscale works too. A relay never sees your
 terminal: it only forwards encrypted traffic. While a phone is connected, the tab bar
 shows a *Remote* chip. Set a phone to *View only*, check *Recent
 connections*, or revoke a phone under *Paired phones*; turning remote
-access off disconnects every phone. In the app, Settings › Security can
+access off disconnects every phone. In the app, Settings › This phone › *App lock* can
 require Face ID or a fingerprint.
 
 ## Troubleshooting

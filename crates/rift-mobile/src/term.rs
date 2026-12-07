@@ -50,6 +50,10 @@ pub struct Pane {
     /// Output that arrived while a selection was up, applied in order when
     /// it ends: what the program draws meanwhile waits.
     held: Vec<u8>,
+    /// Painted from a stored snapshot (snapshot.rs), not the computer's
+    /// bytes: shown until the stream's repaint replaces it, and never
+    /// stored again as if it were current.
+    pub restored: bool,
 }
 
 impl Size {
@@ -82,6 +86,7 @@ impl Pane {
             parser: Processor::new(),
             generation: 0,
             held: Vec::new(),
+            restored: false,
         }
     }
 

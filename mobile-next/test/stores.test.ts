@@ -162,7 +162,7 @@ describe("settings", () => {
   it("defaults, saves and loads; ignores bad fields", async () => {
     const kv = new MemoryStore();
     expect(await loadSettings(kv)).toEqual(DEFAULT_SETTINGS);
-    expect(DEFAULT_SETTINGS).toMatchObject({ askBeforeRun: false, notifyMyCommands: true, wrapLines: true, showKeys: false });
+    expect(DEFAULT_SETTINGS).toMatchObject({ askBeforeRun: false, notifyMyCommands: true, wrapLines: true });
     expect(DEFAULT_SETTINGS.showCommandInNotification).toBe(false);
     await saveSettings(kv, { ...DEFAULT_SETTINGS, deviceName: "Pixel", notifyPolicy: "failures" });
     expect(await loadSettings(kv)).toEqual({ ...DEFAULT_SETTINGS, deviceName: "Pixel", notifyPolicy: "failures" });
@@ -199,14 +199,17 @@ describe("settings", () => {
       expect(s.askBeforeRun).toBe(false);
       expect(s).not.toHaveProperty("confirmEveryCommand");
       // the switches that did not exist before take their defaults
-      expect(s).toMatchObject({ notifyMyCommands: true, wrapLines: true, showKeys: false });
+      expect(s).toMatchObject({ notifyMyCommands: true, wrapLines: true });
     }
     // once saved under the new name, the choice is kept
-    await saveSettings(kv, { ...DEFAULT_SETTINGS, askBeforeRun: true, notifyMyCommands: false, wrapLines: false, showKeys: true });
-    expect(await loadSettings(kv)).toMatchObject({ askBeforeRun: true, notifyMyCommands: false, wrapLines: false, showKeys: true });
+    await saveSettings(kv, { ...DEFAULT_SETTINGS, askBeforeRun: true, notifyMyCommands: false, wrapLines: false });
+    expect(await loadSettings(kv)).toMatchObject({ askBeforeRun: true, notifyMyCommands: false, wrapLines: false });
     // a stored value of the wrong type is the default
-    kv.data.set("rift.settings", JSON.stringify({ showKeys: "yes" }));
-    expect((await loadSettings(kv)).showKeys).toBe(false);
+    kv.data.set("rift.settings", JSON.stringify({ wrapLines: "yes" }));
+    expect((await loadSettings(kv)).wrapLines).toBe(true);
+    // the dropped "Keys under the command line" switch is not carried (the row always shows)
+    kv.data.set("rift.settings", JSON.stringify({ showKeys: true }));
+    expect(await loadSettings(kv)).not.toHaveProperty("showKeys");
   });
 
   it("migrates the Phase 2 notifyDone switch: on is every long command, off is none", async () => {
@@ -235,23 +238,28 @@ describe("settings", () => {
     }
   });
 
-  it("control keys: the board's row by default; unknown and repeated ids dropped, order kept", async () => {
+  it("key sets: the UxKeys board's three by default; the one list before them moves into Shell when customised", async () => {
     const kv = new MemoryStore();
-    expect(DEFAULT_SETTINGS.controlKeys).toEqual(["esc", "tab", "ctrl", "enter", "paste"]);
-    // a row stored as an old default moves to the key block's
+    expect(DEFAULT_SETTINGS.keySets).toEqual({ shell: ["tab", "ctrl+c", "ctrl+r", "|", "~", "-"], agent: ["esc", "shift+tab", "enter", "/", "@", "ctrl+c"], screen: ["esc", ":", "ctrl", "tab", "q", "ctrl+c"] });
+    // a list stored as an old default: never customised, every set its default
     kv.data.set("rift.settings", JSON.stringify({ controlKeys: ["ctrl+c", "esc", "tab", "ctrl", "up", "down"] }));
-    expect((await loadSettings(kv)).controlKeys).toEqual(DEFAULT_SETTINGS.controlKeys);
-    kv.data.set("rift.settings", JSON.stringify({ controlKeys: ["esc", "tab", "ctrl+c", "ctrl", "up", "down", "enter"] }));
-    expect((await loadSettings(kv)).controlKeys).toEqual(DEFAULT_SETTINGS.controlKeys);
-    // a chosen row keeps its keys; its arrows are on the pad
+    expect((await loadSettings(kv)).keySets).toEqual(DEFAULT_SETTINGS.keySets);
+    kv.data.set("rift.settings", JSON.stringify({ controlKeys: ["esc", "tab", "ctrl", "enter", "paste"] }));
+    expect((await loadSettings(kv)).keySets).toEqual(DEFAULT_SETTINGS.keySets);
+    // a chosen list is the Shell set, its arrows on the nub; the others their defaults
     kv.data.set("rift.settings", JSON.stringify({ controlKeys: ["f5", "left", "ctrl+r", "up"] }));
-    expect((await loadSettings(kv)).controlKeys).toEqual(["f5", "ctrl+r"]);
+    expect((await loadSettings(kv)).keySets).toEqual({ ...DEFAULT_SETTINGS.keySets, shell: ["f5", "ctrl+r"] });
     kv.data.set("rift.settings", JSON.stringify({ controlKeys: ["f5", "alt", "rm -rf", "f5", 7, "ctrl+z"] }));
-    expect((await loadSettings(kv)).controlKeys).toEqual(["f5", "alt", "ctrl+z"]);
+    expect((await loadSettings(kv)).keySets.shell).toEqual(["f5", "alt", "ctrl+z"]);
     kv.data.set("rift.settings", JSON.stringify({ controlKeys: [] }));
-    expect((await loadSettings(kv)).controlKeys).toEqual([]);
+    expect((await loadSettings(kv)).keySets.shell).toEqual([]);
     kv.data.set("rift.settings", JSON.stringify({ controlKeys: "esc" }));
-    expect((await loadSettings(kv)).controlKeys).toEqual(DEFAULT_SETTINGS.controlKeys);
+    expect((await loadSettings(kv)).keySets).toEqual(DEFAULT_SETTINGS.keySets);
+    // saved once, the sets are kept as they are, and the old list is gone
+    const mine = { shell: ["esc"], agent: [], screen: ["q"] };
+    await saveSettings(kv, { ...DEFAULT_SETTINGS, keySets: mine });
+    expect((await loadSettings(kv)).keySets).toEqual(mine);
+    expect(JSON.parse(kv.data.get("rift.settings")!)).not.toHaveProperty("controlKeys");
   });
 
   it("ntfy: off on ntfy.sh before it existed; a saved topic and server kept, bad ones dropped", async () => {

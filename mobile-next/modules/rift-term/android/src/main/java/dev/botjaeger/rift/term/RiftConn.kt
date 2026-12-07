@@ -22,6 +22,8 @@ object RiftConn {
   @JvmStatic external fun nativeSend(handle: Long, json: String): Boolean
   /** A negative pane stops following. */
   @JvmStatic external fun nativeFollow(handle: Long, pane: Long)
+  /** The pane whose full-screen program may be held tall; negative: none. */
+  @JvmStatic external fun nativeTallOk(handle: Long, pane: Long)
   /** `view` is a RiftCore.nativeNew handle; on the UI thread. */
   @JvmStatic external fun nativeAttach(handle: Long, pane: Long, view: Long): Boolean
   @JvmStatic external fun nativeDetach(handle: Long, pane: Long)

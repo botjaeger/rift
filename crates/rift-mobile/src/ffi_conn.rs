@@ -124,6 +124,13 @@ pub extern "C" fn rift_conn_follow(conn: *const Conn, pane: i64) {
     with(conn, |c| c.follow(u64::try_from(pane).ok()))
 }
 
+/// The pane whose full-screen program may be held tall (a coding agent's,
+/// a pager's); a negative pane: none.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_conn_tall_ok(conn: *const Conn, pane: i64) {
+    with(conn, |c| c.tall_ok(u64::try_from(pane).ok()))
+}
+
 /// `pane`'s bytes go into the terminal `view` draws. Call on the view's
 /// thread; again whenever the view was rebuilt.
 ///

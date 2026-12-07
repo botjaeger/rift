@@ -67,9 +67,10 @@ describe("the pane's terminal view stays one native view", () => {
 
 describe("the question card", () => {
   it("its age is the fleet's, which forgets answered questions (the same question asked later is new)", () => {
-    const card = source("src/ui/AskCard.tsx");
-    expect(card).toMatch(/fleet\.waitingSince\(hostKey, paneId, w\)/);
-    expect(card).not.toMatch(/const seenAt = new Map/);
+    // the docked question says no time of its own: the switcher's "Needs you · 2m" does (UxAsk)
+    const pane = source("src/app/host/[key]/pane/[id].tsx");
+    expect(pane).toMatch(/fleet\.waitingSince\(key, askPane\.id, askPane\.waiting\)/);
+    expect(source("src/ui/AskCard.tsx")).not.toMatch(/const seenAt = new Map/);
   });
 });
 

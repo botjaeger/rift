@@ -3,9 +3,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { returnTakes } from "../src/chips";
-import * as promptChips from "../src/promptChips";
-import type { ChipItem } from "../src/promptChips";
-import { findAll, flat, load, render, textOf, uiDeps } from "./helpers/render";
+import { anyHeld, heldMods, NO_MODS, spendMods, type Mods } from "../src/controlKeys";
 
 // The command line redesign board: one line with one job each side, context you can tap, the
 // completions closest to the keyboard with the first one taken by Return, a running program's Stop.
@@ -27,7 +25,7 @@ describe("Return takes the first completion", () => {
   });
 
   // the field's own handler, from the screen's source: Return at a prompt puts the completion in
-  const onChange = (running: string | null, sticky = { ctrl: false, alt: false, shift: false }) => {
+  const onChange = (running: string | null, sticky: Mods = NO_MODS) => {
     const start = source.indexOf("const onChange = (typed: string) => {");
     const end = source.indexOf("\n  const onOpen", start);
     expect(start).toBeGreaterThan(0);
@@ -48,7 +46,9 @@ describe("Return takes the first completion", () => {
       plainPunctuation: (t: string) => t,
       setError: () => {},
       setSticky: () => {},
-      NO_STICKY: {},
+      anyHeld,
+      heldMods,
+      spendMods,
       insertedChar: (a: string, b: string) => b.slice(a.length) || null,
       stickyKey: (ch: string) => `ctrl+${ch === "\n" ? "j" : ch}`,
       sendKeys,
@@ -73,7 +73,7 @@ describe("Return takes the first completion", () => {
     expect(program.setDraft).toHaveBeenCalledExactlyOnceWith("host", 3, "git pu\n");
   });
   it("a held ⌃ makes Return a key, not a completion", () => {
-    const held = onChange(null, { ctrl: true, alt: false, shift: false });
+    const held = onChange(null, { ctrl: "once", alt: "off", shift: "off" });
     held.on("git pu\n");
     expect(held.sendKeys).toHaveBeenCalledWith(["ctrl+j"]);
     expect(held.setDraft).not.toHaveBeenCalled();
@@ -81,41 +81,36 @@ describe("Return takes the first completion", () => {
 });
 
 describe("the command line's order", () => {
-  const at = (s: string) => {
-    const i = source.indexOf(s);
-    expect(i, s).toBeGreaterThan(0);
-    return i;
-  };
   const view = source.slice(source.indexOf("  return (\n    <KeyCaptureView"));
   const pos = (s: string) => {
     const i = view.indexOf(s);
     expect(i, s).toBeGreaterThan(0);
     return i;
   };
-  it("context, then the completions, then +, ⌃ and the field on one line, then the keys (the New Blocks board)", () => {
-    expect(pos("<ChipRow")).toBeLessThan(pos("{completions}"));
+  it("the completions, then + and the field on one line, then the key row; no chip row (the UxPane and UxKeys boards)", () => {
+    // the chips left the message box: their values are on the pane's context line
+    expect(view).not.toContain("<ChipRow");
     expect(pos("{completions}")).toBeLessThan(pos("styles.inputRow"));
-    expect(pos('accessibilityLabel="Attach"')).toBeLessThan(pos('accessibilityLabel="Control keys"'));
-    expect(pos('accessibilityLabel="Control keys"')).toBeLessThan(pos("<TextInput"));
+    expect(pos('accessibilityLabel="Attach"')).toBeLessThan(pos("<TextInput"));
     expect(pos("<TextInput")).toBeLessThan(pos("<ControlRow"));
   });
-  it("draws the board's metrics: 44 pt glass rounds, the 46 pt field, mono 15/20, the 34 pt run button", () => {
-    expect(source).toMatch(/round: \{\s*width: TOUCH,\s*height: TOUCH,[\s\S]*?borderColor: colors\.borderStrong,\s*backgroundColor: colors\.glass,/);
-    expect(source).toMatch(/field: \{[\s\S]*?minHeight: TOUCH \+ 2,[\s\S]*?paddingLeft: 14,\s*paddingRight: 5,[\s\S]*?backgroundColor: colors\.bg,/);
-    expect(source).toContain("fontFamily: mono, fontSize: 15, lineHeight: 20");
+  it("draws the board's metrics: 46 pt boxed +, the 46 pt field led by the blue ›, mono 13.5/20, the 34 pt run button", () => {
+    expect(source).toMatch(/round: \{\s*width: TOUCH \+ 2,\s*height: TOUCH \+ 2,\s*borderRadius: 12,[\s\S]*?borderColor: colors\.hairline,\s*backgroundColor: colors\.surface,/);
+    expect(source).toMatch(/field: \{[\s\S]*?minHeight: TOUCH \+ 2,[\s\S]*?paddingLeft: 12,\s*paddingRight: 5,\s*borderRadius: 12,[\s\S]*?backgroundColor: colors\.surface,/);
+    expect(source).toContain("fieldOn: { borderColor: colors.accent }");
+    expect(source).toContain("fontFamily: mono, fontSize: 13.5, lineHeight: 20");
     expect(source).toContain("send: { width: 34, height: 34,");
     // the first completion bright, the others in the text colour, whole (no typed / rest split)
     expect(source).toContain("<Text style={[styles.chipText, first && styles.firstText]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>");
   });
-  it("the keys button shows the keys and says whether they show; no second keys button", () => {
-    const keys = source.slice(at('accessibilityLabel="Control keys"') - 100, at('<Icon name="keyboard"'));
-    expect(keys).toContain("accessibilityState={{ expanded: keys, disabled: waiting }}");
-    expect(keys).toContain("onPress={() => setKeys((k) => !k)}");
-    expect(view).not.toContain('accessibilityLabel="Keys"');
-    expect(view.split('<Icon name="keyboard"').length).toBe(2);
-  });
-  it("the keys button is a keyboard, in the accent while the keys show", () => {
-    expect(source).toContain('<Icon name="keyboard" size={glyph(20, 17)} weight="medium" color={keys ? colors.accent : colors.text} />');
+  it("the key row always shows, the pane's set, with no button to hide it; only a hardware keyboard hides it", () => {
+    expect(view).not.toContain('accessibilityLabel="Control keys"');
+    expect(view).not.toContain('<Icon name="keyboard"');
+    expect(source).toContain("const hardware = useHardwareKeyboard();");
+    expect(view.slice(pos("{hardware ? ("), pos("<ControlRow"))).toContain("{editing ? (");
+    expect(view).toContain("ids={s.settings.keySets[keySet]}");
+    // nothing reads the dropped "Keys under the command line" switch
+    expect(source).not.toContain("showKeys");
   });
   it("no Stop button on the command line, running or not", () => {
     expect(source).not.toContain("Stop ⌃C");
@@ -131,41 +126,3 @@ describe("the command line's order", () => {
   });
 });
 
-describe("context you can tap", () => {
-  const chip = (id: string, text: string, opens: ChipItem["opens"]): ChipItem => ({
-    id,
-    name: id,
-    icon: "folder",
-    iconColor: "accent",
-    full: [{ text, color: "text" }],
-    short: [{ text, color: "text" }],
-    attention: false,
-    opens,
-    spoken: `${id}: ${text}`,
-  });
-  const draw = (items: ChipItem[], onOpen = vi.fn()) => {
-    const { ChipRow } = load("ui/ChipRow.tsx", uiDeps("ios", { "@/promptChips": promptChips })) as { ChipRow: (p: object) => unknown };
-    return { tree: render({ type: ChipRow, props: { items, onOpen, onMore: () => {}, children: [] } }), onOpen };
-  };
-  it("the timer is plain text after the chips, still opening its card", () => {
-    const { tree, onOpen } = draw([chip("cwd", "project1", "dirs"), chip("elapsed", "2m", "elapsed"), chip("git_branch", "main", "branches")]);
-    const timer = findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityLabel === "elapsed: 2m")[0]!;
-    // Time on tab reads "2m on tab" (not "last 2m": no command ran 2 minutes ago); the clock and the date as they are
-    expect(textOf(timer)).toBe("· 2m on tab");
-    expect(promptChips.timerText(chip("time24", "09:41", null))).toBe("09:41");
-    // no chip's border or fill
-    expect(flat(timer.props.style).borderWidth).toBeUndefined();
-    (timer.props.onPress as () => void)();
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "elapsed" }));
-    // the measuring copy holds the chips only
-    const probe = findAll(tree, (n) => n.type === "View" && flat(n.props.style).opacity === 0)[0]!;
-    expect(textOf(probe)).not.toContain("2m");
-    expect(textOf(probe)).toContain("project1");
-  });
-  it("chips are 28 pt pills", () => {
-    const { tree } = draw([chip("cwd", "project1", "dirs")]);
-    const probe = findAll(tree, (n) => n.type === "View" && flat(n.props.style).opacity === 0)[0]!;
-    const c = findAll(probe, (n) => n.type === "View" && flat(n.props.style).height === 28)[0]!;
-    expect(flat(c.props.style).borderRadius).toBe(14);
-  });
-});

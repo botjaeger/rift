@@ -19,11 +19,14 @@
     },
     "orientation": "default",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#050505",
+    "backgroundColor": "#0c0d10",
     "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "dev.botjaeger.rift.next",
       "supportsTablet": true,
+      "entitlements": {
+        "com.apple.developer.usernotifications.time-sensitive": true
+      },
       "infoPlist": {
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
@@ -35,7 +38,7 @@
       "package": "dev.botjaeger.rift.next",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#232326"
+        "backgroundColor": "#0c0d10"
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
@@ -75,11 +78,12 @@
         "expo-font",
         {
           "fonts": [
-            "./assets/fonts/Inter-Regular.ttf",
-            "./assets/fonts/Inter-Medium.ttf",
-            "./assets/fonts/Inter-SemiBold.ttf",
+            "./assets/fonts/Geist-Regular.ttf",
+            "./assets/fonts/Geist-Medium.ttf",
+            "./assets/fonts/Geist-SemiBold.ttf",
             "./assets/fonts/JetBrainsMono-Regular.ttf",
             "./assets/fonts/JetBrainsMono-Medium.ttf",
+            "./assets/fonts/JetBrainsMono-SemiBold.ttf",
             "./assets/fonts/JetBrainsMono-Bold.ttf"
           ]
         }
@@ -96,7 +100,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#000000",
+          "backgroundColor": "#0c0d10",
           "image": "./assets/splash-blank.png",
           "imageWidth": 1
         }

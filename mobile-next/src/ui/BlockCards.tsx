@@ -10,7 +10,7 @@ import { Icon } from "./Icon";
 import { Marked } from "./Marked";
 import { glyph } from "./Screen";
 import { SelectableText } from "./SelectableText";
-import { Spinner } from "./StatusMark";
+import { WaitCursor } from "./StatusMark";
 import { CONTROL_FONT_SCALE, mono, monoMedium, ui, makeStyles, useColors } from "./theme";
 import { useFlash } from "./useFlash";
 import { useNow } from "./useNow";
@@ -185,7 +185,7 @@ export const FailedCard = memo(function FailedCard({
   );
 });
 
-/** The running command: a spinner, its clock, the latest line, Stop (control C; not for a view-only device: no `onStop`) and the bell. */
+/** The running command: the waiting cursor, its clock, the latest line, Stop (control C; not for a view-only device: no `onStop`) and the bell. */
 export const RunningCard = memo(function RunningCard({
   block,
   onActions,
@@ -214,7 +214,7 @@ export const RunningCard = memo(function RunningCard({
       head={
         <>
           <View style={styles.runLine}>
-            <Spinner size={15} style={styles.spinner} />
+            <WaitCursor size={13} />
             <Text style={styles.command} numberOfLines={1}>
               <Marked text={block.command || " "} query={mark} />
             </Text>
@@ -290,9 +290,8 @@ const useStyles = makeStyles((colors) => ({
   head: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
   // Run again / Copy error (Stop / Notify when done): 8 pt apart, 4 pt more above them
   pills: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 4 },
-  // the running card's spinner, 6 pt before its command
+  // the running card's waiting cursor, 6 pt before its command
   runLine: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 },
-  spinner: { borderWidth: 2 },
   command: { flex: 1, minWidth: 0, fontFamily: mono, color: colors.textBright, fontSize: 13, lineHeight: 18 },
   status: { fontFamily: monoMedium, fontSize: 11, lineHeight: 18, fontVariant: ["tabular-nums"] },
   // output lines: JetBrains Mono 12/17 in the text colour

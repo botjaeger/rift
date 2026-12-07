@@ -56,10 +56,17 @@ In development, not released: a rewrite in `mobile-next/` (plan:
 the terminal with Rift's own Rust core (`crates/rift-mobile`), so a
 full-screen program scrolls on the phone as fast as on the desktop. The phone
 follows a pane's output as bytes (feature `stream`) into its own terminal and
-holds a full-screen program 1000 rows tall while the window is not in use
+holds a coding agent's or a pager's full screen 1000 rows tall while the window is not in use
 (feature `tall`); see [remote-protocol.md](remote-protocol.md) § Byte stream.
 The released app (`mobile/`) keeps the screen and stitched pages and ignores
-the byte stream.
+the byte stream. The rewrite also has the phone UX redesign: a new identity
+(Geist and JetBrains Mono, Night and Day), a bottom dock with a tab switcher,
+the message box and one key row (three key sets, an arrow nub), one *All tabs*
+sheet in place of the Portals, Tabs and Panes pages and the computer menu, one
+*New* sheet, one *This pane* sheet, a docked question with *Next waiting*, one
+Live Activity, and a last screen kept across a reconnect or a launch (plan:
+`docs/workstreams/phone-ux-plan.md`; behaviour in
+[features.md](features.md), Remote access).
 
 ## Why Expo
 

@@ -16,7 +16,8 @@ Outputs (all under assets/icon/):
   rift-menubar.png                36 px menu bar template icon embedded in the binary (macOS)
   variants/<name>.png             512 px app icon choices (`app_icon`), embedded in the
                                   binary and the macOS Dock tile plugin
-and {mobile,mobile-next}/assets/icon.png (iOS, opaque) and adaptive-icon.png (Android foreground).
+and {mobile,mobile-next}/assets/icon.png (iOS, opaque) and adaptive-icon.png (Android foreground);
+mobile-next's in the phone identity's Night colours (`PHONE_COLORS`).
 """
 
 from __future__ import annotations
@@ -54,6 +55,15 @@ COLORS = {
     "surface": (0x23, 0x23, 0x26),
     "accent": (0x56, 0x9C, 0xD6),
     "cursor": (0xD4, 0xD4, 0xD4),
+}
+
+# The phone app's icon (mobile-next): the same mark recoloured to the phone
+# identity's Night set (the IdIcon board: the ink #0c0d10 ground, the blue
+# #5aa2e0 chevron, the bone #ebe6da cursor).
+PHONE_COLORS = {
+    "surface": (0x0C, 0x0D, 0x10),
+    "accent": (0x5A, 0xA2, 0xE0),
+    "cursor": (0xEB, 0xE6, 0xDA),
 }
 
 # The app icon choices (`app_icon`, Settings › Appearance › App icon): the
@@ -237,11 +247,11 @@ def main() -> int:
     # the phone companion: iOS draws the whole square under its own mask; Android keeps
     # adaptive-icon foregrounds inside the central 2/3 (the safe zone)
     # (the Expo app and its native rewrite carry the same two files)
-    for app in ("mobile", "mobile-next"):
+    for app, app_colors in (("mobile", colors), ("mobile-next", PHONE_COLORS)):
         mobile = ROOT / app / "assets"
         mobile.mkdir(parents=True, exist_ok=True)
-        render_mobile(colors, 1.0, opaque=True).save(mobile / "icon.png")
-        render_mobile(colors, 0.62, opaque=False).save(mobile / "adaptive-icon.png")
+        render_mobile(app_colors, 1.0, opaque=True).save(mobile / "icon.png")
+        render_mobile(app_colors, 0.62, opaque=False).save(mobile / "adaptive-icon.png")
         print(f"wrote {app}/assets/icon.png, adaptive-icon.png")
 
     variants = OUT / "variants"

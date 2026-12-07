@@ -444,6 +444,11 @@ pub struct Client {
     /// The pane held tall (feature `tall`) and when the hold is renewed.
     tall: Option<(u64, u64)>,
     tall_n: u64,
+    /// The pane the app lets be held tall ([`Client::set_tall_ok`]): one
+    /// whose program draws a document to scroll (a coding agent, a pager).
+    /// An editor or a program with a bottom bar (vim, htop) is never held:
+    /// its last row would sit a thousand rows down.
+    tall_ok: Option<u64>,
     /// The welcome's permission is `operate` (a `view` device is refused
     /// `tall`: it never asks).
     operate: bool,
@@ -528,6 +533,7 @@ impl Client {
             last_input_at: None,
             tall: None,
             tall_n: 0,
+            tall_ok: None,
             operate: false,
             stream_sent: VecDeque::new(),
             stream_due: None,
@@ -872,16 +878,27 @@ impl Client {
         self.authed && self.features.iter().any(|f| f == "stream")
     }
 
-    /// The followed pane shows a full-screen program: hold it
-    /// [`rift_remote::TALL_ROWS`] tall (feature `tall`), so the attached
-    /// terminal holds a thousand rows of its document to scroll locally; a
-    /// lease renewed every [`TALL_RENEW_MS`]. Given back once the program
-    /// leaves the alternate screen or another pane is followed. The
+    /// The pane whose full-screen program may be held tall (the app's
+    /// classification: a coding agent or a pager), or none. A hold on a
+    /// pane no longer allowed is given back at once.
+    pub fn set_tall_ok(&mut self, now: u64, net: &mut dyn Net, pane: Option<u64>) {
+        self.now = now;
+        self.tall_ok = pane;
+        self.sync_tall(net);
+    }
+
+    /// The followed pane shows a full-screen program the app lets be held
+    /// ([`Client::set_tall_ok`]): hold it [`rift_remote::TALL_ROWS`] tall
+    /// (feature `tall`), so the attached terminal holds a thousand rows of
+    /// its document to scroll locally; a lease renewed every
+    /// [`TALL_RENEW_MS`]. Given back once the program leaves the alternate
+    /// screen, is no longer allowed, or another pane is followed. The
     /// desktop refuses while its window is in use (the renewal asks again).
     fn sync_tall(&mut self, net: &mut dyn Net) {
         let want = self
             .follow
             .as_ref()
+            .filter(|f| self.tall_ok == Some(f.pane))
             .filter(|_| self.authed && self.operate && self.features.iter().any(|f| f == "tall"))
             .and_then(|f| self.sinks.get(&f.pane).map(|s| (f.pane, s)))
             .filter(|(_, s)| s.lock().unwrap_or_else(|e| e.into_inner()).alt_screen())

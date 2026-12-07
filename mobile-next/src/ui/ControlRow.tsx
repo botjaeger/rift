@@ -1,16 +1,43 @@
-import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, AppState, Platform, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
-import { ARROW_KEYS, blockColumns, controlKey, KeyRepeat, keyTipTitle, PressGate, type ControlKey } from "@/controlKeys";
+import { useRef, useState } from "react";
+import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
+import {
+  addChoices,
+  controlKey,
+  editKeys,
+  FKEYS_CHIP,
+  KEY_SET_NAMES,
+  KEY_SET_TITLES,
+  keyName,
+  keyTipTitle,
+  latchTap,
+  modOf,
+  PressGate,
+  type ControlKey,
+  type KeyEditAction,
+  type KeySetName,
+  type KeySets,
+  type Latch,
+  type Mods,
+} from "@/controlKeys";
+import { latch as latchTick } from "@/haptics";
+import { isDoubleTap } from "@/paneView";
 import type { OpenKind } from "@/protocol/types";
+import { ArrowNub } from "./ArrowNub";
+import { Button } from "./Button";
+import { FilterChip } from "./FilterChip";
 import { Icon, type IconName } from "./Icon";
-import { CONTROL_FONT_SCALE, monoBold, ui, makeStyles, useColors } from "./theme";
+import { ReorderRow, useReorder } from "./ReorderRow";
+import { CONTROL_FONT_SCALE, mono, monoSemibold, ui, makeStyles, useColors } from "./theme";
 import { toggleA11y } from "./toggle";
 
-/** The key block's key height: two rows and their 6 pt gap are the 88 pt of the arrow pad. */
-export const KEY_H = 41;
-/** The arrow pad: 132 x 88 pt, three columns and two rows 4 pt apart (the Keys redesign board). */
-export const PAD_W = 132;
-export const BLOCK_H = 88;
+/** The row's key height (`.kr2 .k`: 42 pt, 5 pt apart). */
+export const KEY_H = 42;
+const GAP = 5;
+/** A tray key's height (`.k` at 38 pt in the tray's grid of seven). */
+const TRAY_KEY_H = 38;
+const TRAY_COLUMNS = 7;
+/** A key's label shrinks to fit its key, down to this much of its size, rather than lose letters ("F1–12" in a tray cell at the largest text size). */
+export const KEY_MIN_FONT_SCALE = 0.6;
 
 /**
  * A key's icon size: SF Symbols draw larger than the boards' Material glyphs at 18, so 14 (⌃,
@@ -18,58 +45,52 @@ export const BLOCK_H = 88;
  */
 export const keyIconSize = (icon: IconName): number => (Platform.OS !== "ios" ? 18 : icon === "control" ? 12 : 14);
 
-/** Sticky modifiers from the block, applied to the next key or letter. */
-export interface Sticky {
-  ctrl: boolean;
-  alt: boolean;
-  shift: boolean;
-}
-
-export const NO_STICKY: Sticky = { ctrl: false, alt: false, shift: false };
-
-/** A sticky key's modifier ("ctrl", "alt", "shift"). */
-const modOf = (id: string): keyof Sticky => (id === "alt" ? "alt" : id === "shift" ? "shift" : "ctrl");
+/** A key wider than one character (`.k.wide`: Tab, ⌃C, Esc) takes a larger share of the row. */
+const wide = (k: Pick<ControlKey, "label" | "icon">) => !k.icon && [...k.label].length > 1;
 
 /**
- * A key's face (the Keys redesign board): the surface ground, a glass rim and 8 pt corners; an
- * 18 pt icon from the one set (arrows, ⌃ ⌥ ⇧, Return, the keyboard), its label in JetBrains Mono
- * Bold 14 ("Esc", "⌃D", "F5"), the paste icon too. A modifier before a word (⇧Tab) is its
- * icon at 13 pt. Colour means a state only: a held modifier is lit, the accent with dark ink.
- * `style` sizes it (the block's cells fill their place; Settings › Keys' list draws 44 x 34).
+ * A key's face (the UxKeys board's `.k`): the surface ground with the line, 9 pt corners, its
+ * label in JetBrains Mono SemiBold 13 or its icon. Colour means a state only: a latched modifier is
+ * filled bone with dark ink, a locked one (a double tap) also underlined. `style` sizes it.
  */
 export function KeyCap({
   def,
   color: colorProp,
-  active,
+  latch = "off",
   ground: groundProp,
+  dashed,
   style,
 }: {
   def: Pick<ControlKey, "label" | "icon" | "lead" | "paste">;
   color?: string;
-  active?: boolean;
+  latch?: Latch;
   /** The key's ground (Settings › Keys draws its list's keys on the page). */
   ground?: string;
+  /** Edit mode's keys: a dashed rim (they move and go). */
+  dashed?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const colors = useColors();
   const styles = useStyles();
   const color = colorProp ?? colors.text;
   const ground = groundProp ?? colors.surface;
-  const fg = active ? colors.onAccent : color;
+  const on = latch !== "off";
+  const fg = on ? colors.onBone : color;
   // the lead icon stands for the label's first character (the ⇧ of ⇧Tab)
   const text = def.lead ? [...def.label].slice(1).join("") : def.label;
   return (
-    <View style={[styles.key, { backgroundColor: ground }, style, active && styles.keyActive]}>
+    <View style={[styles.key, { backgroundColor: ground }, style, dashed && styles.dashed, on && styles.keyLatched]}>
       {def.icon ? (
         <Icon name={def.icon} size={keyIconSize(def.icon)} weight="medium" color={fg} />
       ) : (
         <>
           {def.lead ? <Icon name={def.lead} size={13} weight="medium" color={fg} /> : null}
-          <Text style={[styles.label, { color: fg }]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          <Text style={[styles.label, { color: fg }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={KEY_MIN_FONT_SCALE} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
             {text}
           </Text>
         </>
       )}
+      {latch === "locked" ? <View style={styles.lockBar} /> : null}
     </View>
   );
 }
@@ -80,14 +101,14 @@ export interface Tip {
   text: string;
 }
 
-/** Hold a key this long (milliseconds) and the tip shows instead of the key being sent. */
+/** Hold a key this long (milliseconds) and its tip shows, or (in a pane) the row turns editable, instead of the key being sent. */
 export const TIP_DELAY_MS = 450;
 
 export const tipOf = (k: ControlKey): Tip => ({ title: keyTipTitle(k), text: k.tip });
 const HIDE_TIP: Tip = { title: "Hide keyboard", text: "Closes the keyboard; tap the command field to bring it back" };
 const SHOW_TIP: Tip = { title: "Show keyboard", text: "Opens the keyboard for this pane" };
 
-/** The tip card: the key's name in bold, what it sends under it. Not touchable; the block positions it above itself. */
+/** The tip card: the key's name in bold, what it sends under it. Not touchable; the row positions it above itself. */
 export function KeyTip({ tip, below }: { tip: Tip; below?: boolean }) {
   const styles = useStyles();
   return (
@@ -98,51 +119,63 @@ export function KeyTip({ tip, below }: { tip: Tip; below?: boolean }) {
   );
 }
 
+/** The screen reader's way into edit mode, on every key of a pane's row. */
+const EDIT_ACTION = { name: "editKeys", label: "Edit keys" };
+
 /**
- * A key of the block: a tap sends it; holding it for 450 ms shows its tip (`onTip`) and lifting the
- * finger hides the tip without sending anything. The tip is also the screen reader's hint. A held
- * modifier (`active` given) is a toggle, announced as selected while it is lit.
+ * A key of the row: a tap sends it. Held for 450 ms it turns the row editable (`onEdit`, in a pane)
+ * or shows its tip (`onTip`, Settings › Keys' preview), and lifting the finger sends nothing. The
+ * tip is also the screen reader's hint. A modifier (`latch` given) is a toggle, announced as
+ * selected while it is latched or locked.
  */
-export function Key({
+function Key({
   def,
   spoken,
   onPress,
-  active,
+  latch,
   disabled,
-  color,
   hint,
   tip,
   onTip,
+  onEdit,
+  color,
 }: {
   def: Pick<ControlKey, "label" | "icon" | "lead" | "paste">;
   spoken: string;
   onPress: () => void;
-  active?: boolean;
-  disabled: boolean;
+  latch?: Latch;
+  /** The face's ink (the keyboard key's is muted). */
   color?: string;
+  disabled: boolean;
   hint?: string;
   tip?: Tip;
   onTip?: (tip: Tip | null) => void;
+  onEdit?: () => void;
 }) {
+  const colors = useColors();
   const styles = useStyles();
   const [gate] = useState(() => new PressGate());
-  const toggle = active === undefined ? null : toggleA11y(active, disabled);
+  const on = latch !== undefined && latch !== "off";
+  const toggle = latch === undefined ? null : toggleA11y(on, disabled);
+  const held = onEdit ?? (tip && onTip ? () => onTip(tip) : undefined);
   return (
     <Pressable
-      // the modifiers stay on for the next key: toggle buttons, announced as selected while lit
+      // the modifiers stay on for the next key: toggle buttons, announced as selected while on
       {...(toggle
-        ? { ...toggle, accessibilityState: { ...toggle.accessibilityState, selected: active } }
+        ? { ...toggle, accessibilityState: { ...toggle.accessibilityState, selected: on } }
         : { accessibilityRole: "button" as const, accessibilityState: { disabled } })}
-      accessibilityLabel={spoken}
+      accessibilityLabel={latch === "locked" ? `${spoken}, locked` : spoken}
       accessibilityHint={hint ?? tip?.text}
+      accessibilityActions={onEdit ? [EDIT_ACTION] : undefined}
+      onAccessibilityAction={onEdit ? (e) => e.nativeEvent.actionName === EDIT_ACTION.name && onEdit() : undefined}
       disabled={disabled}
       onPressIn={() => gate.begin()}
       delayLongPress={TIP_DELAY_MS}
       onLongPress={
-        tip && onTip
+        held
           ? () => {
               gate.longPress();
-              onTip(tip);
+              held();
             }
           : undefined
       }
@@ -150,54 +183,9 @@ export function Key({
       onPress={() => {
         if (gate.release() === "send") onPress();
       }}
-      style={({ pressed }) => [styles.cell, disabled && styles.disabled, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.cell, wide(def) && styles.wide, disabled && styles.disabled, pressed && styles.pressed]}
     >
-      <KeyCap def={def} color={color} active={active} style={styles.fill} />
-    </Pressable>
-  );
-}
-
-/**
- * An arrow of the pad: it goes when the finger goes down and repeats while held (controlKeys.ts
- * `KeyRepeat`); lifting, a cancelled touch, disabling it, leaving the view or the app leaving the
- * foreground stops it. A screen reader's activation sends it once.
- */
-function ArrowKey({ id, disabled, onKey }: { id: string; disabled: boolean; onKey: (id: string) => void }) {
-  const colors = useColors();
-  const styles = useStyles();
-  const def = controlKey(id)!;
-  const [repeat] = useState(() => new KeyRepeat());
-  // the latest handler: a repeat calls the render's after a held modifier was used up
-  const send = useRef(onKey);
-  useEffect(() => {
-    send.current = onKey;
-  });
-  useEffect(() => {
-    if (disabled) repeat.stop();
-  }, [disabled, repeat]);
-  useEffect(() => {
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state !== "active") repeat.stop();
-    });
-    return () => {
-      sub.remove();
-      repeat.stop();
-    };
-  }, [repeat]);
-  const fire = () => send.current(id);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={def.spoken}
-      accessibilityHint={`${def.tip}. Hold to repeat`}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPressIn={() => repeat.start(fire)}
-      onPressOut={() => repeat.stop()}
-      onPress={() => repeat.tap(fire)}
-      style={({ pressed }) => [styles.arrow, disabled && styles.disabled, pressed && styles.pressed]}
-    >
-      <KeyCap def={def} color={colors.text} style={styles.fill} />
+      <KeyCap def={def} color={color ?? colors.text} latch={latch} style={styles.fill} />
     </Pressable>
   );
 }
@@ -205,64 +193,69 @@ function ArrowKey({ id, disabled, onKey }: { id: string; disabled: boolean; onKe
 const icon = (name: IconName, label: string) => ({ icon: name, label });
 
 /**
- * The keys (the Keys redesign board), one strip for the command line and a full-screen program
- * alike: the key block (Settings › Keys, `ids`, in two rows; the keyboard key always last) beside
- * the arrow pad (↑ above ← ↓ →; a held arrow repeats), 88 pt high, so the screen above keeps its
- * size. `onKey` gets a key's protocol name, the sticky ctrl / alt / shift toggle `sticky` (lit
- * until the next key), the new tab / new pane keys `onOpen` (disabled without it: the computer's
- * Rift cannot open them), Paste `onPaste` (disabled without it: the computer's Rift takes no
- * text). The keyboard key hides the keyboard (`onHideKeyboard`) or opens it (`onShowKeyboard`).
+ * The key row (the UxKeys board), one line for the message box and a full-screen program alike:
+ * the arrow nub, the set's keys (`ids`), the keyboard key. `onKey` gets a key's protocol name, a
+ * character key `onChar` (its text), a modifier `onMods` (latched for the next key, locked by a
+ * double tap, with a tick), the new tab / new pane keys `onOpen` (disabled without it: the
+ * computer's Rift cannot open them), Paste `onPaste` (disabled without it). The keyboard key hides
+ * the keyboard (`onHideKeyboard`) or opens it (`onShowKeyboard`). `onEdit`: a held key turns the
+ * row editable (in a pane); without it a held key shows its tip (Settings › Keys' preview).
  */
 export function ControlRow({
   ids,
-  sticky,
+  mods,
   disabled,
-  onSticky,
+  onMods,
   onKey,
+  onChar,
   onOpen,
   onPaste,
   onHideKeyboard,
   onShowKeyboard,
+  onEdit,
   tipBelow,
 }: {
   ids: readonly string[];
-  sticky: Sticky;
+  mods: Mods;
   disabled: boolean;
-  onSticky: (next: Sticky) => void;
+  onMods: (next: Mods) => void;
   onKey: (key: string) => void;
+  onChar: (text: string) => void;
   onOpen?: (kind: OpenKind) => void;
   onPaste?: () => void;
   onHideKeyboard?: () => void;
   /** The keyboard is down: the keyboard key opens it. */
   onShowKeyboard?: () => void;
+  onEdit?: () => void;
   /** The tip card under the keys (Settings › Keys, under its header). */
   tipBelow?: boolean;
 }) {
   const colors = useColors();
   const styles = useStyles();
   const [tip, setTip] = useState<Tip | null>(null);
+  // when each modifier was last tapped: a second tap soon after locks it
+  const tapped = useRef<Record<string, number>>({});
+  const onTip = onEdit ? undefined : setTip;
   const keys = ids.flatMap((id) => {
     const def: ControlKey | undefined = controlKey(id);
-    // the arrows are the pad's
-    if (!def || ARROW_KEYS.includes(id)) return [];
-    // Interrupt ends a program: the destructive red (palette.ts holds it to 4.5:1 on a surface)
-    const color = def.danger ? colors.error : colors.text;
+    if (!def) return [];
+    const common = { def, spoken: def.spoken, tip: tipOf(def), onTip, onEdit };
     if (def.sticky) {
       const mod = modOf(id);
       return [
         <Key
           key={id}
-          tip={tipOf(def)}
-          onTip={setTip}
-          def={def}
-          spoken={def.spoken}
-          color={color}
+          {...common}
           disabled={disabled}
-          active={sticky[mod]}
+          latch={mods[mod]}
           onPress={() => {
-            const on = !sticky[mod];
-            onSticky({ ...sticky, [mod]: on });
-            AccessibilityInfo.announceForAccessibility(on ? `${def.short ?? def.spoken} held for the next key` : `${def.short ?? def.spoken} let go`);
+            const now = Date.now();
+            const next = latchTap(mods[mod], isDoubleTap(tapped.current[mod] ?? null, now));
+            tapped.current[mod] = now;
+            onMods({ ...mods, [mod]: next });
+            if (next !== "off") latchTick();
+            const name = def.short ?? def.spoken;
+            AccessibilityInfo.announceForAccessibility(next === "once" ? `${name} held for the next key` : next === "locked" ? `${name} locked on` : `${name} let go`);
           }}
         />,
       ];
@@ -272,12 +265,8 @@ export function ControlRow({
       return [
         <Key
           key={id}
-          tip={tipOf(def)}
-          onTip={setTip}
-          def={def}
-          spoken={def.spoken}
+          {...common}
           hint={onOpen ? undefined : "Update Rift on the computer to open tabs and panes from here"}
-          color={color}
           disabled={disabled || !onOpen}
           onPress={() => onOpen?.(kind)}
         />,
@@ -287,85 +276,173 @@ export function ControlRow({
       return [
         <Key
           key={id}
-          tip={tipOf(def)}
-          onTip={setTip}
-          def={def}
-          spoken={def.spoken}
+          {...common}
           hint={onPaste ? "Pastes the clipboard into the program" : "Update Rift on the computer to paste here"}
-          color={color}
           disabled={disabled || !onPaste}
           onPress={() => onPaste?.()}
         />,
       ];
     }
-    return [<Key key={id} def={def} spoken={def.spoken} tip={tipOf(def)} onTip={setTip} color={color} disabled={disabled} onPress={() => onKey(id)} />];
+    const text = def.char;
+    return [<Key key={id} {...common} disabled={disabled} onPress={() => (text !== undefined ? onChar(text) : onKey(id))} />];
   });
-  // the keyboard key, always the block's last
-  keys.push(
-    onHideKeyboard ? (
-      <Key key="keyboard" def={icon("hideKeyboard", "⌨")} spoken="Hide keyboard" tip={HIDE_TIP} onTip={setTip} disabled={false} onPress={onHideKeyboard} />
-    ) : (
-      <Key
-        key="keyboard"
-        def={icon("keyboard", "⌨")}
-        spoken="Show keyboard"
-        hint={onShowKeyboard ? undefined : "This computer's Rift takes keys only; update it to type here"}
-        tip={SHOW_TIP}
-        onTip={setTip}
-        disabled={disabled || !onShowKeyboard}
-        onPress={() => onShowKeyboard?.()}
-      />
-    ),
-  );
-  // two rows, as many columns as the keys need (three for the default six); a short last row keeps the columns
-  const cols = blockColumns(keys.length);
-  const rows = [keys.slice(0, cols), keys.slice(cols)].map((row, r) => (
-    <View key={r} style={styles.row}>
-      {row}
-      {Array.from({ length: cols - row.length }, (_, i) => (
-        <View key={`gap${i}`} style={styles.cell} />
-      ))}
-    </View>
-  ));
-  const arrow = (id: string) => <ArrowKey key={id} id={id} disabled={disabled} onKey={onKey} />;
   return (
     <View style={styles.host}>
       {tip ? <KeyTip tip={tip} below={tipBelow} /> : null}
-      <View style={styles.block}>
-        <View style={styles.keys} accessibilityRole="toolbar" accessibilityLabel="Keys">
-          {rows}
-        </View>
-        <View style={styles.pad} accessibilityRole="toolbar" accessibilityLabel="Arrow keys">
-          <View style={styles.padRow}>
-            <View style={styles.arrowGap} />
-            {arrow("up")}
-            <View style={styles.arrowGap} />
-          </View>
-          <View style={styles.padRow}>
-            {arrow("left")}
-            {arrow("down")}
-            {arrow("right")}
-          </View>
-        </View>
+      <View style={styles.row} accessibilityRole="toolbar" accessibilityLabel="Keys">
+        <ArrowNub disabled={disabled} onKey={onKey} style={styles.nub} />
+        {keys}
+        {/* the keyboard key (`.k.kbk`, its icon muted), always the row's last */}
+        {onHideKeyboard ? (
+          <Key def={icon("hideKeyboard", "⌨")} color={colors.textMuted} spoken="Hide keyboard" tip={HIDE_TIP} onTip={onTip} onEdit={onEdit} disabled={false} onPress={onHideKeyboard} />
+        ) : (
+          <Key
+            def={icon("keyboard", "⌨")}
+            color={colors.textMuted}
+            spoken="Show keyboard"
+            hint={onShowKeyboard ? undefined : "This computer's Rift takes keys only; update it to type here"}
+            tip={SHOW_TIP}
+            onTip={onTip}
+            onEdit={onEdit}
+            disabled={disabled || !onShowKeyboard}
+            onPress={() => onShowKeyboard?.()}
+          />
+        )}
       </View>
     </View>
   );
 }
 
-// The Keys redesign board: the key block (3 columns, 41 pt keys 6 pt apart) and, 10 pt beside it,
-// the 132 x 88 arrow pad (4 pt gaps); every key 8 pt corners on the surface with a glass rim, a lit
-// modifier the accent with dark ink.
+/**
+ * The row in edit mode (the UxKeyEdit board), in its place: "› Shell keys · drag to move, ✕ to
+ * remove" and Done; the chosen set's keys, each with ✕ and dragged to a new place; under them the
+ * tray: the set chips (Shell, Agent, Full screen; the one in use chosen first) and every other key,
+ * a tap adding it at the end. Every change is saved at once (`onSets`), the same data as Settings ›
+ * Keys. Done (or a tap on the terminal, the pane's) ends it.
+ */
+export function KeyEditor({ sets, inUse, onSets, onDone }: { sets: KeySets; inUse: KeySetName; onSets: (sets: KeySets) => void; onDone: () => void }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const [set, setSet] = useState<KeySetName>(inUse);
+  const [everyFKey, setEveryFKey] = useState(false);
+  const reorder = useReorder();
+  const [rowW, setRowW] = useState(0);
+  const [trayW, setTrayW] = useState(0);
+  const trayKeyW = trayW > 0 ? (trayW - GAP * (TRAY_COLUMNS - 1)) / TRAY_COLUMNS : 0;
+  // known keys only (loading already drops unknown ids: validKeySets); never a crash on one
+  const ids = sets[set].filter((id) => controlKey(id) !== undefined);
+  const apply = (a: KeyEditAction) => {
+    const next = editKeys({ set, sets }, a);
+    if (next.sets !== sets) onSets(next.sets);
+  };
+  const tray = addChoices(ids, "", everyFKey);
+  // the distance between two keys' lefts: the row's width shared out, and the gap
+  const step = ids.length > 0 && rowW > 0 ? (rowW - GAP * (ids.length - 1)) / ids.length + GAP : 0;
+  const title = KEY_SET_TITLES[set];
+  return (
+    <View style={styles.editor}>
+      <View style={styles.editHead}>
+        <Text style={styles.editTitle} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header">
+          {`› ${title} keys`}
+        </Text>
+        <Text style={styles.editHint} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          · drag to move, ✕ to remove
+        </Text>
+        <View style={styles.flex} />
+        <Button label="Done" variant="primary" size="small" accessibilityHint="Ends editing the keys" onPress={onDone} />
+      </View>
+      <View style={[styles.row, styles.editRow]} accessibilityRole="list" accessibilityLabel={`${title} keys`} onLayout={(e: LayoutChangeEvent) => setRowW(e.nativeEvent.layout.width)}>
+        {ids.length === 0 ? (
+          <Text style={styles.empty} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            No keys: add one from below.
+          </Text>
+        ) : null}
+        {ids.map((id, i) => {
+          const k = controlKey(id)!;
+          return (
+            <ReorderRow
+              key={id}
+              horizontal
+              grip
+              index={i}
+              count={ids.length}
+              rowH={step}
+              enabled={ids.length > 1 && step > 0}
+              drag={reorder.drag}
+              setDrag={reorder.setDrag}
+              onMove={(from, to) => apply({ type: "move", from, to })}
+            >
+              {(handle) => (
+                <View
+                  style={styles.editCell}
+                  accessible
+                  accessibilityLabel={`${keyName(k)}, ${i + 1} of ${ids.length}`}
+                  accessibilityActions={[...handle.accessibilityActions, { name: "remove", label: `Remove ${keyName(k)}` }]}
+                  onAccessibilityAction={(e) => (e.nativeEvent.actionName === "remove" ? apply({ type: "remove", id }) : handle.onAccessibilityAction(e))}
+                >
+                  {/* the drag's native view: never flattened away (gesture handler) */}
+                  {handle.grip(
+                    <View collapsable={false} style={styles.fill}>
+                      <KeyCap def={k} dashed style={styles.fill} />
+                    </View>,
+                  )}
+                  {/* the cell's Remove action says it: the ✕ is for the finger only */}
+                  <Pressable
+                    accessibilityElementsHidden
+                    importantForAccessibility="no-hide-descendants"
+                    onPress={() => apply({ type: "remove", id })}
+                    hitSlop={12}
+                    style={({ pressed }) => [styles.remove, pressed && styles.pressed]}
+                  >
+                    <Icon name="close" size={8} weight="medium" color={colors.textSoft} />
+                  </Pressable>
+                </View>
+              )}
+            </ReorderRow>
+          );
+        })}
+      </View>
+      <View style={styles.tray}>
+        <View style={styles.chips} accessibilityRole="tablist">
+          {KEY_SET_NAMES.map((name) => (
+            <FilterChip key={name} label={KEY_SET_TITLES[name]} selected={set === name} onPress={() => setSet(name)} />
+          ))}
+        </View>
+        <ScrollView style={styles.trayScroll} contentContainerStyle={styles.trayGrid} accessibilityLabel="Other keys" onLayout={(e: LayoutChangeEvent) => setTrayW(e.nativeEvent.layout.width)}>
+          {tray.map((c) => {
+            const k = controlKey(c.ids[0]!)!;
+            const fkeys = c.label === FKEYS_CHIP;
+            return (
+              <Pressable
+                key={c.label}
+                accessibilityRole="button"
+                accessibilityLabel={fkeys ? "Function keys, F1 to F12" : `Add ${k.spoken}`}
+                accessibilityHint={fkeys ? "Shows each one to add" : undefined}
+                onPress={() => (fkeys ? setEveryFKey(true) : apply({ type: "add", id: k.id }))}
+                style={({ pressed }) => [styles.trayCell, { width: trayKeyW }, pressed && styles.pressed]}
+              >
+                {/* the twelve in one 38 pt cell: "F1–12" (the whole "F1–F12" is cut there) */}
+                <KeyCap def={fkeys ? { label: "F1–12" } : k} color={colors.text} style={styles.fill} />
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+    </View>
+  );
+}
+
+// The UxKeys board's `.kr2`: one 42 pt line, 5 pt gaps; `.k` 9 pt corners on the surface with the
+// line, JetBrains Mono SemiBold 13; `.wide` keys take 1.35 shares, the nub 1.2. The UxKeyEdit
+// board's edit mode: the dashed keys with a 16 pt ✕ over their corner, the tray on the sheet ground.
 const useStyles = makeStyles((colors) => ({
   host: { zIndex: 2 },
-  block: { flexDirection: "row", gap: 10, height: BLOCK_H },
-  keys: { flex: 1, minWidth: 0, gap: 6 },
-  row: { flex: 1, flexDirection: "row", gap: 6 },
-  cell: { flex: 1, minWidth: 0, height: KEY_H },
-  pad: { width: PAD_W, height: BLOCK_H, gap: 4 },
-  padRow: { flex: 1, flexDirection: "row", gap: 4 },
-  arrow: { flex: 1 },
-  arrowGap: { flex: 1 },
+  row: { flexDirection: "row", gap: GAP, height: KEY_H },
+  cell: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, height: KEY_H },
+  wide: { flexGrow: 1.35 },
+  nub: { flexGrow: 1.2, flexShrink: 1, flexBasis: 0, minWidth: 0 },
   fill: { flex: 1, width: "100%" },
+  flex: { flex: 1 },
   // the tip floats above the keys, over what is there: a card on the raised ground
   tip: {
     position: "absolute",
@@ -388,17 +465,47 @@ const useStyles = makeStyles((colors) => ({
   tipTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 14 },
   tipText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 17 },
   key: {
-    borderRadius: 8,
+    borderRadius: 9,
     flexDirection: "row",
     gap: 3,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    borderColor: colors.hairline,
   },
-  // a held modifier: lit, the accent ground and rim, its icon in the accent's ink
-  keyActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  label: { fontFamily: monoBold, fontSize: 14 },
-  disabled: { opacity: 0.45 },
+  // `.k.latch`: filled bone, its ink dark; `.k.lock` adds a 12 x 2 bar 5 pt over the bottom
+  keyLatched: { backgroundColor: colors.bone, borderColor: colors.bone },
+  lockBar: { position: "absolute", bottom: 5, alignSelf: "center", width: 12, height: 2, borderRadius: 1, backgroundColor: colors.onBone },
+  dashed: { borderStyle: "dashed" },
+  label: { fontFamily: monoSemibold, fontSize: 13 },
+  disabled: { opacity: 0.4 },
   pressed: { opacity: 0.7 },
+  editor: { gap: 8 },
+  editHead: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 2 },
+  editTitle: { fontFamily: mono, color: colors.accent, fontSize: 12.5 },
+  editHint: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, flexShrink: 1 },
+  editCell: { flex: 1, height: KEY_H },
+  // the first key's ✕ sits 6 pt over its corner: the row starts 6 pt in, so the ✕ never meets the screen's edge
+  editRow: { marginLeft: 6 },
+  empty: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, alignSelf: "center", flex: 1, textAlign: "center" },
+  remove: {
+    position: "absolute",
+    top: -6,
+    left: -6,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    backgroundColor: colors.raised,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  // the tray: 12 pt corners on the sheet ground, 10 pt in; the chips 8 over a grid of seven
+  tray: { borderWidth: 1, borderColor: colors.hairline, borderRadius: 12, backgroundColor: colors.sheet, padding: 10, gap: 8 },
+  chips: { flexDirection: "row", gap: 6 },
+  // two rows of the grid show; the rest scroll
+  trayScroll: { maxHeight: TRAY_KEY_H * 2 + GAP },
+  trayGrid: { flexDirection: "row", flexWrap: "wrap", gap: GAP },
+  trayCell: { height: TRAY_KEY_H },
 }));

@@ -260,7 +260,7 @@ windows_test_list() {
 gate_windows() {
     have x86_64-w64-mingw32-gcc || { echo "mingw-w64 not installed (brew install mingw-w64)"; return 1; }
     have docker || { echo "docker not installed"; return 1; }
-    rustup target list --installed | grep -qx "$WIN_TARGET" ||
+    grep -qx "$WIN_TARGET" <<<"$(rustup target list --installed)" ||
         { echo "rust target missing: rustup target add $WIN_TARGET"; return 1; }
     phase "clippy ($WIN_TARGET)" \
         cargo clippy --workspace --exclude rift-mobile --all-targets --locked --target "$WIN_TARGET" -- -D warnings || return 1

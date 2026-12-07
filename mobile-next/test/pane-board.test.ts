@@ -5,111 +5,201 @@ import type { Block } from "../src/protocol/types";
 import { stubColors } from "./helpers/themeStub";
 import { findAll, flat, load, react, render, textOf, uiDeps, type Node } from "./helpers/render";
 
-// The pane against the planned New Blocks board (batches 3 and 4 of the pixel plan): the header
-// block, the tab row, the toast, the ⋯ menu, a closed pane, the block cards, the opening card,
-// the command line's keys. Layout and pixels stay device checks (the sim captures).
+// The pane against the UxPane board (batch 2 of the phone UX plan): one context line on top, the
+// pane in its card, one dock at the bottom (the tab switcher, the All tabs grid with its need
+// badge, ⋯, then the message box); the toast, the ⋯ menu, a closed pane, the block cards, the
+// opening card. Layout and pixels stay device checks (the sim captures).
 
 const src = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
 const pane = src("app/host/[key]/pane/[id].tsx");
 
-describe("the header block", () => {
-  it("holds the computer's row, the tab row and the search field, with one hairline under all of it", () => {
-    const header = pane.slice(pane.indexOf("<View style={[styles.header, { paddingTop: headerPad }]}>"), pane.indexOf("{loc && tab && !closed && !compact && tab.panes.length > 1"));
-    expect(header).toContain("{tabBar}");
-    expect(header).toContain('label="Search output"');
-    expect(header).toContain("{`${shownBlocks} of ${blocks.length} ${blocks.length === 1 ? \"block\" : \"blocks\"}`}");
-    expect(pane).toContain(
-      'header: { backgroundColor: colors.chrome, paddingHorizontal: 14, paddingBottom: 8, gap: 8, borderBottomWidth: 1, borderBottomColor: colors.hairline },',
-    );
-    expect(pane).toContain("const headerPad = compact ? Math.max(insets.top, 6) : headerTop(insets.top);");
-    expect(pane).toContain('title: { flexShrink: 1, fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 20 },');
-    // the TabBar draws no ground or hairline of its own
-    expect(src("ui/TabBar.tsx")).toContain('bar: { flexDirection: "row", alignItems: "center", gap: 8 },');
+describe("the context line", () => {
+  const { ContextLine } = load("ui/ContextLine.tsx", uiDeps("ios")) as { ContextLine: (p: object) => unknown };
+  const parts = { folder: "~/code/project1", branch: "main ↑1", added: "+14", removed: "−2" };
+  const draw = (p: object = {}) => render({ type: ContextLine, props: { host: "MacBook Pro", dot: "success", parts, open: false, onPress: vi.fn(), children: [], ...p } }) as Node;
+  it("the words clip in their own run; the ⌄ stays outside it, never clipped away (AX5 walk)", () => {
+    const tree = draw();
+    const words = findAll(tree, (n) => n.type === "View" && flat(n.props.style).overflow === "hidden")[0]!;
+    expect(flat(words.props.style)).toMatchObject({ flex: 1, minWidth: 0 });
+    expect(findAll(words, (n) => n.type === "Icon")).toEqual([]);
+    expect(findAll(tree, (n) => n.type === "Icon").length).toBe(1);
   });
-  it("⌕ and ⋯ are two round glass buttons, over a program too, ⌕ untinted while searching", () => {
-    expect(pane).toContain('<IconButton glass icon="search" label="Search output" pressed={searching !== null} onPress={() => setSearch(searching === null ? "" : null)} />');
-    expect(pane).not.toContain("GlassGroup");
-    expect(src("ui/Screen.tsx")).not.toContain("GlassGroup");
-    // searching shows the blocks, over a full-screen program as well, until the search closes
-    expect(pane).toContain("const fullScreen = view.tui && search === null;");
-    expect(pane).toMatch(/<IconButton\s+glass\s+icon="more"\s+label="More"\s+expanded=\{menu\}/);
+  it("says the computer, folder, branch and changes in one line, the folder and branch in mono", () => {
+    const tree = draw();
+    expect(tree.props.accessibilityLabel).toBe("This pane: MacBook Pro, ~/code/project1, main ↑1, +14 −2");
+    const texts = findAll(tree, (n) => n.type === "Text");
+    const by = (t: string) => texts.find((n) => textOf(n) === t)!;
+    expect(flat(by("MacBook Pro").props.style)).toMatchObject({ fontFamily: "ui", fontSize: 12.5, color: stubColors.textSoft });
+    expect(flat(by("~/code/project1").props.style)).toMatchObject({ fontFamily: "mono", fontSize: 11.5, color: stubColors.accent, minWidth: 90 });
+    expect(flat(by("main ↑1").props.style)).toMatchObject({ fontFamily: "mono", fontSize: 11.5, color: stubColors.textMuted });
+    expect(flat(by("+14").props.style).color).toBe(stubColors.success);
+    expect(flat(by("−2").props.style).color).toBe(stubColors.error);
+    expect(flat(tree.props.style)).toMatchObject({ height: 34, paddingHorizontal: 12 });
   });
-  it("the count sits centred under the field, 12/16", () => {
-    expect(pane).toContain('searchCount: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16, textAlign: "center" },');
-    expect(pane).toContain("search: { paddingTop: 4 },");
+  it("no git repo: the computer and the folder only; nothing to say: the computer alone", () => {
+    const plain = draw({ parts: { folder: "~/notes", branch: null, added: null, removed: null } });
+    expect(plain.props.accessibilityLabel).toBe("This pane: MacBook Pro, ~/notes");
+    expect(textOf(plain)).not.toContain("main");
+    const bare = draw({ parts: { folder: null, branch: null, added: null, removed: null } });
+    expect(bare.props.accessibilityLabel).toBe("This pane: MacBook Pro");
+  });
+  it("a tap opens This pane; its ⌄ points up while that is open", () => {
+    const onPress = vi.fn();
+    const tree = draw({ onPress });
+    (tree.props.onPress as () => void)();
+    expect(onPress).toHaveBeenCalledOnce();
+    expect(findAll(tree, (n) => n.type === "Icon")[0]!.props.name).toBe("chevronDown");
+    expect(findAll(draw({ open: true }), (n) => n.type === "Icon")[0]!.props.name).toBe("chevronUp");
+  });
+  it("the pane opens This pane from the line through one named handler, and has no header, tab row or pane row", () => {
+    expect(pane).toContain("<ContextLine host={hostName} dot={host ? hostDot(host) : \"textMuted\"} parts={context} open={sheetUp && !focused} onPress={openThisPane} />");
+    expect(pane.match(/const openThisPane = /g)?.length).toBe(1);
+    expect(pane).not.toContain("styles.header");
+    expect(pane).not.toContain("<TabBar");
+    expect(pane).not.toContain("styles.picker");
+    expect(pane).not.toContain('icon="back"');
   });
 });
 
-describe("the tab row", () => {
-  const Gesture = { Race: () => ({}), Fling: () => { const f: Record<string, unknown> = {}; for (const k of ["runOnJS", "direction", "enabled", "onEnd"]) f[k] = () => f; return f; } };
+describe("the dock", () => {
   const deps = uiDeps("ios", {
-    "react-native-gesture-handler": { Directions: { LEFT: 1, RIGHT: 2 }, Gesture, GestureDetector: "GestureDetector" },
-    "./StatusMark": { KIND_COLOR: { needs: "warning", working: "accent", failed: "error", idle: "success" } },
+    "./palette": { mix: (a: string, b: string, t: number) => `mix(${a},${b},${t})` },
+    "./TabBar": { TabBar: "TabBar" },
+    "./Screen": { glyph: (_m: number, sf: number) => sf },
+  });
+  const { Dock } = load("ui/Dock.tsx", deps) as { Dock: (p: object) => unknown };
+  const switcher = { title: "project1" };
+  const draw = (p: object = {}) =>
+    render({ type: Dock, props: { switcher, need: 0, onAll: vi.fn(), onMore: vi.fn(), moreExpanded: false, hideBar: false, children: [], ...p } }) as Node;
+  const grid = (tree: Node) => findAll(tree, (n) => n.type === "Pressable" && String(n.props.accessibilityLabel).startsWith("All tabs"))[0]!;
+  it("the grid, the switcher and ⋯ in one 52 pt row; the grid opens All tabs, ⋯ This pane", () => {
+    const onAll = vi.fn();
+    const onMore = vi.fn();
+    const tree = draw({ onAll, onMore });
+    const row = findAll(tree, (n) => n.type === "View" && flat(n.props.style).height === 52)[0]!;
+    const kids = (row.props.children as Node[]).filter(Boolean);
+    expect(kids.map((k) => (k.type === "TabBar" ? "switcher" : k.props.accessibilityLabel))).toEqual(["All tabs", "switcher", "This pane"]);
+    for (const sq of [kids[0]!, kids[2]!]) expect(flat(sq.props.style)).toMatchObject({ width: 52, height: 52, borderRadius: 14 });
+    (grid(tree).props.onPress as () => void)();
+    (kids[2]!.props.onPress as () => void)();
+    expect(onAll).toHaveBeenCalledOnce();
+    expect(onMore).toHaveBeenCalledOnce();
+  });
+  it("counts the tabs that need you on the grid in amber: none, 1, 12, past 99", () => {
+    expect(grid(draw()).props.accessibilityLabel).toBe("All tabs");
+    expect(findAll(grid(draw()), (n) => n.type === "Text")).toEqual([]);
+    for (const [need, shown] of [[1, "1"], [12, "12"], [140, "99+"]] as const) {
+      const g = grid(draw({ need }));
+      expect(g.props.accessibilityLabel).toBe(`All tabs, ${need} ${need === 1 ? "needs" : "need"} you`);
+      expect(textOf(g)).toBe(shown);
+      expect(findAll(g, (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.warning);
+    }
+  });
+  it("keyboard up: the bar goes, the message box stays; nothing under it and no bar: no dock", () => {
+    const up = draw({ hideBar: true, children: ["box"] });
+    expect(findAll(up, (n) => n.type === "TabBar")).toEqual([]);
+    expect(grid(up)).toBeUndefined();
+    expect(textOf(up)).toBe("box");
+    expect(draw({ hideBar: true })).toBeNull();
+  });
+  it("the pane hides the bar while the keyboard is up, while the key row is edited or on its side, and counts needs on every computer", () => {
+    expect(pane).toContain("const barShown = !keyboard && !editingKeys && !compact;");
+    expect(pane).toContain("hideBar={!barShown}");
+    expect(pane).toContain("const need = needTabs(s.hosts);");
+  });
+});
+
+describe("the tab switcher", () => {
+  const flings: { dir: number; end: () => void }[] = [];
+  // react-native-gesture-handler 3's hooks: each fling's direction and what its end does
+  const useFlingGesture = (c: { direction: number; onDeactivate: (e: { canceled: boolean }) => void }) => {
+    const f = { dir: c.direction, end: () => void c.onDeactivate({ canceled: false }) };
+    flings.push(f);
+    return f;
+  };
+  const useCompetingGestures = (...g: unknown[]) => g;
+  const tabEdge = vi.fn();
+  const deps = uiDeps("ios", {
+    "react-native-gesture-handler": { Directions: { LEFT: 1, RIGHT: 2 }, useFlingGesture, useCompetingGestures, GestureDetector: "GestureDetector" },
+    "@/haptics": { tabEdge },
+    "./Avatar": { Tile: "Tile" },
   });
   const { TabBar } = load("ui/TabBar.tsx", deps) as { TabBar: (p: object) => unknown };
-  const draw = (p: object = {}) =>
-    render({ type: TabBar, props: { title: "project1", kind: "idle", number: 2, count: 30, prev: "notes", next: null, onPrev: vi.fn(), onNext: vi.fn(), onOpen: vi.fn(), children: [], ...p } }) as Node;
-  it("‹ › are plain grey chevrons on 32 pt, no round ground (Back is the only round ‹); the dot comes before the name, the place under it", () => {
-    const tree = draw();
-    const prev = findAll(tree, (n) => n.props.accessibilityLabel === "Previous tab: notes")[0]!;
-    const box = flat(prev.props.style);
-    expect(box).toMatchObject({ width: 32, height: 32 });
-    expect(box.backgroundColor).toBeUndefined();
-    expect(box.borderWidth).toBeUndefined();
-    expect(box.borderRadius).toBeUndefined();
-    expect(prev.props.hitSlop).toBe(6);
-    expect(findAll(prev, (n) => n.props.color === stubColors.textMuted).length).toBeGreaterThan(0);
-    const middle = findAll(tree, (n) => n.props.accessibilityLabel === "project1, tab 2 of 30. Open the tabs")[0]!;
-    const line = (middle.props.children as Node[])[0]!;
-    const [dot, name] = line.props.children as Node[];
-    expect(flat(dot!.props.style)).toMatchObject({ width: 7, height: 7, backgroundColor: stubColors.success });
-    expect(textOf(name)).toBe("project1");
-    expect(flat(name!.props.style)).toMatchObject({ fontSize: 14, lineHeight: 18 });
-    expect(textOf(middle)).toBe("project1tab 2 of 30");
+  const base = { title: "project1", program: "claude", agent: true, line: "Working · 3 of 7 · 2 panes", hasPrev: true, hasNext: true, onOpen: vi.fn() };
+  const draw = (p: object = {}) => render({ type: TabBar, props: { ...base, onStep: vi.fn(() => true), children: [], ...p } }) as Node;
+  const bar = (tree: Node) => findAll(tree, (n) => n.type === "Pressable")[0]!;
+  it("the tab's mark, name and second line; a tap opens All tabs", () => {
+    const onOpen = vi.fn();
+    const tree = draw({ onOpen });
+    expect(bar(tree).props.accessibilityLabel).toBe("Tab project1, Working, 3 of 7, 2 panes");
+    expect(bar(tree).props.accessibilityHint).toBe("Swipe for the next tab, tap for all tabs");
+    expect(findAll(tree, (n) => n.type === "Tile")[0]!.props).toMatchObject({ agent: true, program: "claude", size: 24, radius: 6 });
+    expect(flat(bar(tree).props.style)).toMatchObject({ height: 52, borderRadius: 14 });
+    (bar(tree).props.onPress as () => void)();
+    expect(onOpen).toHaveBeenCalledOnce();
   });
-  it("a dot, never a spinner: working is the accent; the dot can be grey while the pane opens", () => {
-    const working = findAll(draw({ kind: "working" }), (n) => n.type === "View" && flat(n.props.style).width === 7)[0]!;
-    expect(flat(working.props.style).backgroundColor).toBe(stubColors.accent);
-    const opening = findAll(draw({ kind: "failed", dot: "textMuted" }), (n) => n.type === "View" && flat(n.props.style).width === 7)[0]!;
-    expect(flat(opening.props.style).backgroundColor).toBe(stubColors.textMuted);
-    expect(pane).toContain('dot={closed ? "textDim" : waitingForPane ? "textMuted" : undefined}');
+  it("a swipe left is the next tab, right the previous; past either end only a light haptic (no wrap)", () => {
+    flings.length = 0;
+    const onStep = vi.fn((dir: number) => dir === 1);
+    draw({ onStep });
+    const left = flings.find((f) => f.dir === 1)!;
+    const right = flings.find((f) => f.dir === 2)!;
+    left.end();
+    expect(onStep).toHaveBeenLastCalledWith(1);
+    expect(tabEdge).not.toHaveBeenCalled();
+    right.end();
+    expect(onStep).toHaveBeenLastCalledWith(-1);
+    expect(tabEdge).toHaveBeenCalledOnce();
+  });
+  it("VoiceOver: Next tab and Previous tab as actions where there is one, Panes for a tab of several", () => {
+    const names = (p: object) => (bar(draw(p)).props.accessibilityActions as { label: string }[]).map((a) => a.label);
+    expect(names({})).toEqual(["Next tab", "Previous tab"]);
+    expect(names({ hasPrev: false })).toEqual(["Next tab"]);
+    expect(names({ hasNext: false, hasPrev: false, onPanes: vi.fn() })).toEqual(["Panes of this tab"]);
+    const onStep = vi.fn(() => true);
+    const act = bar(draw({ onStep })).props.onAccessibilityAction as (e: object) => void;
+    act({ nativeEvent: { actionName: "previous" } });
+    expect(onStep).toHaveBeenCalledWith(-1);
+  });
+  it("the pane goes to the neighbouring tab's pane, none past the ends", () => {
+    expect(pane).toContain("hasPrev: switcherStep(tabIndex, tabCount, -1) !== null,");
+    expect(pane).toContain("line: switcherLine(rowLoc.tab, tabIndex + 1, tabCount, ownKeys ? program : null, askSince === null ? null : askClock - askSince),");
+    expect(pane).toMatch(/const to = dir === 1 \? nextPane : prevPane;\s*if \(to === null\) return false;/);
   });
 });
 
-describe("the toast", () => {
+describe("the toast and the ⋯ menu", () => {
   const { Toast } = load("ui/useToast.tsx", uiDeps("ios")) as { Toast: (p: object) => unknown };
-  it("is a dark pill with a rim and a shadow, white 500 13 (not a white pill)", () => {
+  it("is the bone pill (`.toast`): 42 pt, radius 12, Geist 500 14 in the ink, a soft shadow", () => {
     const tree = render({ type: Toast, props: { text: "Notifications off for this computer", children: [] } }) as Node;
     const text = findAll(tree, (n) => n.type === "Text")[0]!;
     expect(flat(text.props.style)).toMatchObject({
-      color: stubColors.textBright,
-      fontSize: 13,
-      lineHeight: 18,
-      paddingVertical: 8,
+      color: stubColors.onBone,
+      fontSize: 14,
+      lineHeight: 20,
+      paddingVertical: 11,
       paddingHorizontal: 14,
-      borderRadius: 18,
-      borderWidth: 1,
-      borderColor: stubColors.borderStrong,
-      backgroundColor: stubColors.menu,
+      borderRadius: 12,
+      backgroundColor: stubColors.bone,
     });
-    expect(flat(tree.props.style)).toMatchObject({ shadowOpacity: 0.6, shadowOffset: { width: 0, height: 8 } });
+    expect(flat(tree.props.style)).toMatchObject({ shadowOpacity: 0.35, shadowOffset: { width: 0, height: 10 } });
   });
-  it("hangs over the tab row, as the ⋯ menu does", () => {
-    expect(pane).toContain("const MENU_DROP = 58;");
-    expect(pane).toContain("style={[styles.toastWrap, { top: headerPad + MENU_DROP }]}");
-    expect(pane).toContain("style={[styles.menu, stacked && styles.menuWide, { top: headerPad + MENU_DROP, maxHeight: winHeight - headerPad - MENU_DROP - insets.bottom - 12 }]}");
+  it("the toast hangs under the context line; This pane's Search this pane opens the search once the pane is on top", () => {
+    expect(pane).toContain("style={[styles.toastWrap, { top: topPad + 34 + 8 }]}");
+    expect(pane).toContain('if (takePaneSearch(key, paneId)) setSearch("");');
     expect(pane).toContain("<Toast text={toast} />");
   });
 });
 
 describe("a pane that closed", () => {
-  it("keeps the tab row of its tab and offers the tab's other pane, or Portals", () => {
+  it("keeps the tab row of its tab and offers the tab's other pane, or All tabs", () => {
     expect(pane).toContain("const rowLoc = loc ?? closedLoc;");
     expect(pane).toContain("This pane has closed\n");
     expect(pane).toContain("Its tab has ${closedLoc.tab.panes.length === 1 ? \"one other pane\"");
     expect(pane).toContain('<Button label="Other pane" variant="primary" numberOfLines={1} style={styles.closedAction} onPress={() => goPane(closedLoc.pane.id)} />');
     expect(pane).toContain('closedAction: { width: 106, paddingHorizontal: 8 },');
-    expect(pane).toContain('<Button label="Portals" variant={closedLoc ? "secondary" : "primary"}');
+    expect(pane).toContain('<Button label="All tabs" variant={closedLoc ? "secondary" : "primary"} numberOfLines={1} style={styles.closedAction} onPress={openAllTabs} />');
+    expect(pane).not.toContain('label="Portals"');
     expect(pane).toContain('closed: { flex: 1, backgroundColor: colors.bg, alignItems: "center", justifyContent: "center", gap: 14, padding: 24 },');
     expect(pane).toContain('closedTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 18, lineHeight: 24, textAlign: "center" },');
   });
@@ -137,7 +227,7 @@ describe("the block cards", () => {
     "./format": { formatClock: (ms: number) => `0:${String(Math.round(ms / 1000)).padStart(2, "0")}` },
     "./Marked": { Marked: "Marked" },
     "./SelectableText": { SelectableText: "SelectableText" },
-    "./StatusMark": { Spinner: "Spinner" },
+    "./StatusMark": { WaitCursor: "WaitCursor" },
   });
   const { FailedCard, RunningCard } = load("ui/BlockCards.tsx", deps) as Record<string, { type: (p: object) => unknown }>;
   // memo() in the stand-in React is the component itself
@@ -175,61 +265,84 @@ describe("the block cards", () => {
     const tree = draw(FailedCard, { block: block({ output: out }), mark: "error" });
     expect(findAll(tree, (n) => n.type === "SelectableText").map((n) => n.props.text)).toEqual(["error in App.test.tsx"]);
   });
-  it("while searching the command line has no context row", () => {
-    expect(pane).toContain("chips={searching !== null || waitingForPane ? [] : rowChips}");
-    // Time on tab is not one of the row's chips: the ⋯ menu opens its card
-    expect(pane).toContain("const rowChips = elapsedChip ? allChips.filter((c) => c !== elapsedChip) : allChips;");
-    // and the opening card stands alone, no skeleton blocks under it
-    expect(pane).toContain("{!state && host && !load?.card ? <BlockSkeleton /> : null}");
+  it("the message box has no chip row: folder, branch and changes are on the context line", () => {
+    expect(pane).not.toContain("chips={");
+    expect(pane).toContain("const context = contextParts(allChips);");
+    // every chip, Time on tab's too, is a row of This pane (test/this-pane.test.ts)
+    expect(pane).not.toContain("elapsedChip");
+    // no steps card any more (they are in Connection): the skeleton holds the place of blocks not here yet
+    expect(pane).toContain("{!state && host ? <BlockSkeleton /> : null}");
+    expect(pane).not.toMatch(/PaneCard|PaneStrip/);
   });
-  it("the running card: one latest line, the spinner 6 pt before its command", () => {
+  it("the running card: one latest line, the waiting cursor 6 pt before its command", () => {
     const tree = draw(RunningCard, { block: block({ state: "running", exit: null, command: "deploy", output: "a\nDone. notes.txt is the only file.\n" }), notify: false, onBell: () => {} });
     expect(findAll(tree, (n) => n.type === "SelectableText").map((n) => n.props.text)).toEqual(["Done. notes.txt is the only file."]);
     expect(flat(tree.props.style).borderColor).toBe(`${stubColors.accent}66`);
-    const spinner = findAll(tree, (n) => n.type === "Spinner")[0]!;
-    expect(spinner.props.size).toBe(15);
+    const cursor = findAll(tree, (n) => n.type === "WaitCursor")[0]!;
+    expect(cursor.props.size).toBe(13);
   });
 });
 
-describe("the opening card", () => {
-  const deps = uiDeps("ios", { "./Button": { Button: "Button" } });
-  const { PaneCard } = load("ui/PaneLoading.tsx", { ...deps, "react-native": { ...(deps["react-native"] as object), ActivityIndicator: "ActivityIndicator", Animated: { View: "Animated.View" }, AccessibilityInfo: {}, Easing: {} } }) as { PaneCard: (p: object) => unknown };
-  const card = {
-    title: "Opening project1",
-    hint: null,
-    actions: false,
-    steps: [
-      { tone: "done", mark: "✓", label: "Reached studio-mac on this network", note: "" },
-      { tone: "now", mark: "◌", label: "Loading the pane’s blocks…", note: "" },
-      { tone: "todo", mark: "○", label: "The screen", note: "" },
-    ],
+describe("the reconnect line (UxReconnect)", () => {
+  const deps = uiDeps("ios", { "./Button": { Button: "Button" }, "./StatusMark": { WaitCursor: "WaitCursor" } });
+  const { ReconnectBanner, PaneSteps } = load("ui/PaneLoading.tsx", { ...deps, "react-native": { ...(deps["react-native"] as object), Animated: { View: "Animated.View" }, AccessibilityInfo: { announceForAccessibility: () => {} }, Easing: {} } }) as {
+    ReconnectBanner: (p: object) => unknown;
+    PaneSteps: (p: object) => unknown;
   };
-  const draw = (c: object) => render({ type: PaneCard, props: { card: c, onRetry: () => {}, onDetails: vi.fn(), onLeave: () => {}, children: [] } }) as Node;
-  it("on the surface with a hairline rim and no shadow; the steps as glyphs; Details while it waits", () => {
-    const tree = draw(card);
-    const box = findAll(tree, (n) => n.props.accessibilityLabel === "Opening project1")[0]!;
-    expect(flat(box.props.style)).toMatchObject({ backgroundColor: stubColors.surface, borderColor: stubColors.hairline, padding: 16, gap: 12 });
-    expect(flat(box.props.style).shadowOpacity).toBeUndefined();
-    expect(textOf(box)).toBe("Opening project1✓Reached studio-mac on this network◌Loading the pane’s blocks…○The screen");
-    expect(findAll(tree, (n) => n.type === "Button").map((b) => [b.props.label, b.props.size])).toEqual([["Details", "small"]]);
-    // a card with its own actions keeps them, without a second Details
-    expect(findAll(draw({ ...card, actions: true, leave: "Back to Portals" }), (n) => n.type === "Button" && n.props.label === "Details")).toHaveLength(1);
+  const banner = { title: "Reconnecting to MacBook Pro", suffix: "try 2 of 5", detail: "Your programs keep running there. This is the screen from 9:38.", tone: "busy", action: "Try now" };
+  const draw = (b: object, onPress = vi.fn(), onTry = vi.fn()) => render({ type: ReconnectBanner, props: { banner: b, onPress, onTry, children: [] } }) as Node;
+  it("one line in amber: ↻, the title bold with its try, what is known, and Try now beside the words", () => {
+    const onPress = vi.fn();
+    const onTry = vi.fn();
+    const tree = draw(banner, onPress, onTry);
+    expect(textOf(tree)).toBe("Reconnecting to MacBook Pro · try 2 of 5Your programs keep running there. This is the screen from 9:38.Try now");
+    expect(flat(tree.props.style)).toMatchObject({ borderColor: `${stubColors.warning}66`, marginHorizontal: 6 });
+    const buttons = findAll(tree, (n) => n.props.accessibilityRole === "button");
+    expect(buttons.map((b) => b.props.accessibilityLabel)).toEqual([
+      "Reconnecting to MacBook Pro, try 2 of 5. Your programs keep running there. This is the screen from 9:38.",
+      "Try now",
+    ]);
+    (buttons[0]!.props.onPress as () => void)();
+    (buttons[1]!.props.onPress as () => void)();
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(onTry).toHaveBeenCalledTimes(1);
+  });
+  it("no Try now where another try cannot help", () => {
+    const tree = draw({ ...banner, action: null, tone: "quiet", title: "Offline · this phone has no network", suffix: "" });
+    expect(findAll(tree, (n) => n.props.accessibilityLabel === "Try now")).toHaveLength(0);
+  });
+  it("the steps in Connection wait with the shared cursor, never a static ◌ (b1 carried defect)", () => {
+    const tree = render({
+      type: PaneSteps,
+      props: {
+        steps: [
+          { tone: "done", mark: "✓", label: "Reached studio-mac on this network", note: "" },
+          { tone: "now", mark: "◌", label: "Loading the screen…", note: "" },
+          { tone: "todo", mark: "○", label: "Get the screen", note: "" },
+        ],
+        hint: null,
+        children: [],
+      },
+    }) as Node;
+    expect(findAll(tree, (n) => n.type === "WaitCursor")).toHaveLength(1);
+    expect(textOf(tree)).not.toContain("◌");
+    expect(textOf(tree)).toBe("✓Reached studio-mac on this networkLoading the screen…○Get the screen");
   });
 });
 
 describe("the keys", () => {
   const row = src("ui/ControlRow.tsx");
-  it("labels in JetBrains Mono Bold 14 on the surface with the #ffffff24 rim", () => {
-    expect(row).toMatch(/key: \{[\s\S]*?borderWidth: 1,\s*borderColor: colors\.borderStrong,/);
-    expect(row).toContain("label: { fontFamily: monoBold, fontSize: 14 },");
+  it("labels in JetBrains Mono SemiBold 13 on the surface with the line (`.k`)", () => {
+    expect(row).toMatch(/key: \{\s*borderRadius: 9,[\s\S]*?borderWidth: 1,\s*borderColor: colors\.hairline,/);
+    expect(row).toContain("label: { fontFamily: monoSemibold, fontSize: 13 },");
   });
-  it("black under the key block of a full-screen program (not the page ground)", () => {
-    expect(pane).toContain("!bareScreen && styles.chromeGround");
-    expect(pane).toContain("chromeGround: { backgroundColor: colors.chrome },");
+  it("a full-screen program's screen, the blocks and the update notice sit in the pane's card (`.pane.focus`)", () => {
+    expect(pane.match(/styles\.card\b/g)?.length).toBe(3);
+    expect(pane).toMatch(/card: \{\s*marginTop: 2,\s*marginHorizontal: 6,\s*borderRadius: 12,\s*borderWidth: 1,\s*borderColor: mix\(colors\.hairline, colors\.accent, 0\.55\),/);
   });
   it("sit 10 pt under the field, the completions above it", () => {
     const composer = src("ui/Composer.tsx");
     expect(composer).toContain("keys: { marginTop: 2, zIndex: 2 },");
-    expect(composer.indexOf("{completions}")).toBeLessThan(composer.indexOf("<View style={[styles.inputRow, waiting && styles.waiting]}>"));
+    expect(composer.indexOf("{completions}")).toBeLessThan(composer.indexOf("<View style={[styles.inputRow, waiting && !offlineBox && styles.waiting]}>"));
   });
 });

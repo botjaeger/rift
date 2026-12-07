@@ -39,17 +39,6 @@ export function replyChoice(w: Waiting): number | null {
   return last >= 1 && /^no\b/i.test(w.choices[last]!.trim()) ? last : null;
 }
 
-/**
- * The entries an alert's Yes and No buttons pick (the P6 Lock board): the first "Yes…" and the
- * first "No…" of a menu; null when it has not both (the alert then only opens the question).
- */
-export function alertAnswers(w: Waiting): { yes: number; no: number } | null {
-  if (w.kind !== "choice") return null;
-  const yes = w.choices.findIndex((c) => /^yes\b/i.test(c.trim()));
-  const no = w.choices.findIndex((c) => /^no\b/i.test(c.trim()));
-  return yes === -1 || no === -1 ? null : { yes, no };
-}
-
 /** The entry drawn as the primary answer: the first "Yes", else the first. */
 export function primaryChoice(w: Waiting): number {
   const i = w.choices.findIndex((c) => /^yes\b/i.test(c.trim()));

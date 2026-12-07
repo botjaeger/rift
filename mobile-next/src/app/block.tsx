@@ -318,7 +318,7 @@ export default function BlockActionsScreen() {
 /** "2.4 s", "120 ms", "3m 4s": the board's duration, a space before a lone unit. */
 const spacedDuration = (ms: number) => formatDuration(ms).replace(/^([\d.]+)(m?s)$/, (_, n: string, unit: string) => `${n} ${unit}`);
 
-// The Block board: a 10 pt gap down the body, the command and the output in #050505 boxes with a
+// The Block board: a 10 pt gap down the body, the command and the output in ink boxes with a
 // neutral hairline, mono 13/18 and 12/18, the output box 150 pt of lines (172 with its padding).
 /**
  * More output than a fitted sheet holds under the board's 690 pt (about 20 rows of 18 pt, wrapped

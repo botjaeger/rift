@@ -94,6 +94,7 @@ type Native = {
   setProbing(id: number, on: boolean): void;
   send(id: number, json: string): boolean;
   follow(id: number, pane: number): void;
+  tallOk(id: number, pane: number): void;
   digest(id: number, pane: number): string | null;
   attach(id: number, pane: number, viewTag: number): Promise<boolean>;
   detach(id: number, pane: number): Promise<void>;
@@ -164,6 +165,10 @@ export class Connection {
   /** The pane whose bytes stream into its attached view; null stops. */
   follow(pane: number | null) {
     native.follow(this.id, pane ?? -1);
+  }
+  /** The pane whose full-screen program may be held tall on the computer (an agent's, a pager's); null: none. */
+  tallOk(pane: number | null) {
+    native.tallOk(this.id, pane ?? -1);
   }
   /** The pane's bytes go into the RiftTermView with this tag (findNodeHandle). */
   attach(pane: number, viewTag: number): Promise<boolean> {

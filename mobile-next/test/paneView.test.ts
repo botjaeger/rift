@@ -16,21 +16,18 @@ import {
   lastLines,
   otherChoices,
   outputLines,
-  paneLine,
-  paneRows,
-  paneState,
   parseTable,
   cardMore,
   pinchZoom,
   sheetChip,
   liveBlock,
   visibleRows,
-  waitingOthers,
   zoomStep,
   fitFontSize,
   fitSize,
   programSend,
   runsAgent,
+  holdsTall,
   screenView,
   boxImages,
   partSend,
@@ -38,10 +35,9 @@ import {
   matchCount,
   rowsBeforeMatch,
 } from "../src/paneView";
-import type { Block, Pane, Tab, Waiting } from "../src/protocol/types";
+import type { Block, Pane, Waiting } from "../src/protocol/types";
 
 const pane = (id: number, extra: Partial<Pane> = {}): Pane => ({ id, active: false, cwd: null, job: null, last_command: null, last_exit: null, ...extra });
-const tab = (panes: Pane[]): Tab => ({ index: 0, title: "flow", active: true, panes });
 const block = (extra: Partial<Block> = {}): Block => ({
   id: 1,
   command: "ls",
@@ -89,33 +85,6 @@ describe("zoom", () => {
     expect(isDoubleTap(1000, 1250)).toBe(true);
     expect(isDoubleTap(1000, 1400)).toBe(false);
     expect(isDoubleTap(null, 1000)).toBe(false);
-  });
-});
-
-describe("the picker and the Panes sheet", () => {
-  it("names a pane's state", () => {
-    expect(paneState(pane(1, { waiting: waiting(["Yes"]) }))).toEqual({ text: "Needs you", tone: "needs" });
-    expect(paneState(pane(1, { job: "vim" }))).toEqual({ text: "Running", tone: "running" });
-    expect(paneState(pane(1, { last_exit: 1 }))).toEqual({ text: "✕ 1", tone: "failed" });
-    expect(paneState(pane(1, { last_exit: 0 }))).toEqual({ text: "Idle", tone: "idle" });
-  });
-  it("shows the question, the latest line, the failed command, or the folder", () => {
-    expect(paneLine(pane(1, { waiting: waiting(["Yes"], { prompt: "Edit x?" }) }))).toBe("Edit x?");
-    expect(paneLine(pane(1, { job: "docker", running: { started: 1, line: "GET /health 200" } }))).toBe("GET /health 200");
-    expect(paneLine(pane(1, { last_exit: 2, last_command: "phpunit" }))).toBe("phpunit");
-    expect(paneLine(pane(1, { cwd: "/Users/me/flow", last_command: "ls" }))).toBe("~/flow");
-  });
-  it("lists the tab's panes with their marks", () => {
-    const rows = paneRows(tab([pane(7, { job: "claude", waiting: waiting(["Yes"]) }), pane(9, { last_command: "psql" })]));
-    expect(rows.map((r) => [r.id, r.number, r.name, r.mark, r.logo, r.claude, r.tone])).toEqual([
-      [7, 1, "claude", null, "claude", true, "needs"],
-      [9, 2, "psql", ">_", null, false, "idle"],
-    ]);
-  });
-  it("counts the other panes that wait, not the open one", () => {
-    const t = tab([pane(1, { waiting: waiting(["Yes"]) }), pane(2, { waiting: waiting(["Yes"]) }), pane(3)]);
-    expect(waitingOthers(t, 1)).toBe(1);
-    expect(waitingOthers(t, 3)).toBe(2);
   });
 });
 
@@ -243,7 +212,7 @@ describe("the block sheet", () => {
 describe("the agent's question card", () => {
   const w = waiting(["Yes", "Yes, allow all edits during this session (shift+tab)", "No, and tell Claude what to do differently (esc)"]);
   it("labels the answers as the board does", () => {
-    expect(w.choices.map((_, i) => answerLabel(w, i))).toEqual(["Yes", "Yes, this session", "No, explain"]);
+    expect(w.choices.map((_, i) => answerLabel(w, i))).toEqual(["Yes", "Yes, this session", "No, say why"]);
     expect(answerLabel(waiting(["Allow once", "Yes, and don't ask again for npm", "No"]), 1)).toBe("Yes, always");
     expect(answerLabel(waiting(["Bash(aws:*)", "Bash(curl:*)"]), 1)).toBe("Bash(curl:*)");
     expect(answerLabel(waiting(["Apply the migration to the production database now"]), 0)).toBe("Apply the migration to…");
@@ -305,11 +274,45 @@ describe("the Terminal view's default", () => {
     expect(runsAgent(pane(1, { job: "claude" }))).toBe(true);
     expect(runsAgent(pane(1, { last_command: "claude", ...running }))).toBe(true);
     expect(runsAgent(pane(1, { last_command: "codex", running: { started: null, line: "", title: "Fix tests" } }))).toBe(true);
+    // one rule for "an agent" everywhere (the key set, the held-tall hold, All tabs, the Computers line)
+    expect(runsAgent(pane(1, { job: "codex" }))).toBe(true);
+    expect(runsAgent(pane(1, { job: "opencode" }))).toBe(true);
+  });
+  it("names agents in one place: isAgentProgram is read only by isAgentPane", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const walk = (d: string): string[] =>
+      readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : /\.tsx?$/.test(e.name) ? [join(d, e.name)] : []));
+    const uses = walk(join(__dirname, "../src")).flatMap((f) => (readFileSync(f, "utf8").match(/isAgentProgram\(/g) ?? []).map(() => f.split("/src/")[1]));
+    expect(uses).toEqual(["now.ts"]);
   });
   it("a shell, a plain program and an agent that quit are not", () => {
     expect(runsAgent(pane(1))).toBe(false);
     expect(runsAgent(pane(1, { job: "htop" }))).toBe(false);
     expect(runsAgent(pane(1, { last_command: "claude" }))).toBe(false);
+  });
+  it("held tall: an agent and a pager draw a document to scroll; an editor or a bottom bar never", () => {
+    const run = (job: string, last_command: string) => holdsTall(pane(1, { job, last_command, ...running }));
+    // agents, the Agent key set's rule
+    expect(run("claude", "claude")).toBe(true);
+    expect(holdsTall(pane(1, { job: "node", last_command: "codex", running: { started: null, line: "", agent: true } }))).toBe(true);
+    // pagers: by name, git's and man's (the job is the process group's leader), a pipe into less
+    expect(run("less", "less big.log")).toBe(true);
+    expect(run("man", "man ls")).toBe(true);
+    expect(run("git", "git log -p")).toBe(true);
+    expect(run("git", "git -C ~/code diff")).toBe(true);
+    expect(run("cat", "cat big.log | less -R")).toBe(true);
+    // editors and bottom bars: the phone's rows
+    expect(run("vim", "vim notes.md")).toBe(false);
+    expect(run("nano", "nano x")).toBe(false);
+    expect(run("htop", "htop")).toBe(false);
+    expect(run("lazygit", "lazygit")).toBe(false);
+    expect(run("tig", "tig")).toBe(false);
+    // git opening an editor (commit, rebase -i) is not its pager
+    expect(run("git", "git commit")).toBe(false);
+    expect(run("git", "git rebase -i HEAD~3")).toBe(false);
+    // a shell at its prompt after `less`: nothing runs
+    expect(holdsTall(pane(1, { last_command: "less big.log" }))).toBe(false);
   });
   it("TUI for the alternate screen, an agent, or a program no block holds; no switch to choose", () => {
     const running = { running: { started: null, line: "" } };
