@@ -714,8 +714,11 @@ Rift app, so it works in builds without an Apple Developer Program account.
 - The request is a POST of JSON to `https://exp.host/--/api/v2/push/send`
   (with `curl`, https only): `title` `✓ 0 · <command>` or
   `✕ N · <command>` (the command cut at 40 characters with `…`; `A command`
-  unless `show_command`), `subtitle` `Finished in 113ms · <host>` or
-  `Failed after 8.4s · <host>`, `data` `{"host":"<gateway key>","pane":N}` (a tap opens
+  unless `show_command`), `subtitle` `Finished in 113ms · <host> · <tab>` or
+  `Failed after 8.4s · <host> · <tab>` (the pane's tab as the phone names it:
+  its title without an agent's leading status marks, cut at 40 characters,
+  `Tab N` when empty; left out when the pane is gone; kept when the command is
+  hidden), `data` `{"host":"<gateway key>","pane":N}` (a tap opens
   the pane), `priority` `high`, `sound` `default`. Output never goes out.
 - A token the service answers with `DeviceNotRegistered` is removed (an
   ntfy URL next to it stays).
@@ -726,7 +729,7 @@ Rift app, so it works in builds without an Apple Developer Program account.
   behind it, at most 12 (the per-minute rate; more are dropped and
   logged), and the same thread posts them next, so one dead server costs at
   most one thread and a few queued alerts. The body is the
-  Expo subtitle (`Finished in 113ms · <host>`); at most 4096 bytes (ntfy turns longer ones into attachments).
+  Expo subtitle (`Finished in 113ms · <host> · <tab>`); at most 4096 bytes (ntfy turns longer ones into attachments).
   Headers: `Title` the same words as the Expo title (as an RFC 2047
   `=?UTF-8?B?…?=` word when it is not printable ASCII, e.g. a host named
   `Jo’s Mac`), `Priority` `high` for a failed command else `default`, `Tags`

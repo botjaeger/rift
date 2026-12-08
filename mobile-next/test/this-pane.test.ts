@@ -5,11 +5,11 @@ import * as now from "../src/now";
 import * as paneView from "../src/paneView";
 import * as promptChips from "../src/promptChips";
 import * as topology from "../src/topology";
-import { themeStub } from "./helpers/themeStub";
-import { findAll, load, render, textOf, uiDeps, type Node } from "./helpers/render";
+import { stubColors, themeStub } from "./helpers/themeStub";
+import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
 // This pane (the UxThisPane board): the ⋯ menu, the chip sheets, Search output, Text size and the
-// computer menu in one sheet, opened by the dock's ⋯ and a tap on the context line. Run as the
+// computer menu in one sheet, opened by the pane header's ⋯. Run as the
 // app's own module: rows present or absent by what the pane has, the switches, the actions, and
 // Close… asking once.
 
@@ -72,6 +72,7 @@ function sheet({
     "@/ui/Button": { Button: "Button" },
     "@/ui/confirm": { confirmChoice },
     "@/ui/Icon": { Icon: "Icon" },
+    "@/ui/hostDot": { hostDot: (h: typeof host) => (h.conn.status === "open" ? "success" : "textDim") },
     "@/ui/newTab": { canNewPane: () => features.includes("new_shell"), canNewTab: () => features.includes("new_shell") },
     "@/ui/Notice": { ErrorText: "ErrorText" },
     "@/ui/Rows": { CardBox: "CardBox", NavRow: "NavRow", RowIcon: "RowIcon", SwitchRow: "SwitchRow" },
@@ -108,9 +109,16 @@ describe("This pane: the header and the pane's context on top", () => {
     expect(t.rows.slice(0, 3).map((n) => (n.props.leading as Node).props.name)).toEqual(["folder", "branch", "diff"]);
     // the folder on one line, cut at its start (a long path keeps its last folders)
     expect(t.rows.slice(0, 3).map((n) => !!n.props.labelPath)).toEqual([true, false, false]);
+    // the board's chip values in JetBrains Mono, the branch in green (the success token)
+    expect(t.rows.slice(0, 3).map((n) => !!n.props.monoLabel)).toEqual([true, true, true]);
+    expect(t.rows.slice(0, 3).map((n) => n.props.labelColor)).toEqual([undefined, stubColors.success, undefined]);
+    // the computer's row: its state's dot before the ›
+    const dot = t.nav("MacBook Pro")!.props.trailing as Node;
+    expect(flat(dot.props.style)).toMatchObject({ width: 8, height: 8, borderRadius: 4, backgroundColor: stubColors.success });
     for (const [i, menu] of ["dirs", "branches", "changes"].entries()) {
       (t.rows[i]!.props.onPress as () => void)();
-      expect(t.router.replace).toHaveBeenLastCalledWith({ pathname: "/chips", params: { key: "mbp", pane: "7", menu } });
+      // over This pane (pushed, as New): closing the menu leads back to it, not to the pane
+      expect(t.router.push).toHaveBeenLastCalledWith({ pathname: "/chips", params: { key: "mbp", pane: "7", menu } });
     }
   });
 
@@ -192,7 +200,8 @@ describe("This pane: Close… asks once", () => {
     expect(t.confirmChoice).toHaveBeenCalledOnce();
     const [title, message, actions] = t.confirmChoice.mock.calls[0]!;
     expect(title).toBe("Close this pane of “project1”?");
-    expect(message).toBe("Running: 1 in this pane, 1 in the tab. They end on your computer.");
+    // the ClosePane board names what runs (this pane's, then the tab's other panes')
+    expect(message).toBe("Running: claude in this pane. It ends on your computer.");
     expect(actions.map((a) => a.text)).toEqual(["Close pane", "Close tab"]);
     expect(t.close).not.toHaveBeenCalled();
   });
@@ -259,13 +268,13 @@ describe("every action the ⋯ menu had is reachable in This pane", () => {
     };
     expect(reach).toEqual({ search: 1, connection: "Connection · how it is reached", localPage: true, allTabs: true, wrap: true, notify: true, textSize: 1, timeOnTab: "12m", split: true, newTab: true });
     (blocks.nav("MacBook Pro")!.props.onPress as () => void)();
-    expect(blocks.router.replace).toHaveBeenLastCalledWith({ pathname: "/connection", params: { key: "mbp", pane: "7", view: "blocks" } });
+    expect(blocks.router.push).toHaveBeenLastCalledWith({ pathname: "/connection", params: { key: "mbp", pane: "7", view: "blocks" } });
     (blocks.nav("Open a local page")!.props.onPress as () => void)();
-    expect(blocks.router.replace).toHaveBeenLastCalledWith({ pathname: "/local-page", params: { key: "mbp" } });
+    expect(blocks.router.push).toHaveBeenLastCalledWith({ pathname: "/local-page", params: { key: "mbp" } });
     (blocks.nav("All tabs")!.props.onPress as () => void)();
     expect(blocks.router.replace).toHaveBeenLastCalledWith({ pathname: "/tabs", params: { key: "mbp", pane: "7" } });
     (blocks.rows.find((n) => n.props.detail === "Time on tab")!.props.onPress as () => void)();
-    expect(blocks.router.replace).toHaveBeenLastCalledWith({ pathname: "/chips", params: { key: "mbp", pane: "7", menu: "elapsed" } });
+    expect(blocks.router.push).toHaveBeenLastCalledWith({ pathname: "/chips", params: { key: "mbp", pane: "7", menu: "elapsed" } });
     (blocks.buttons.at(-1)!.props.onPress as () => void)();
     await new Promise<void>((r) => setTimeout(r, 0));
     expect(blocks.confirmChoice.mock.calls[0]![2].map((a: { text: string }) => a.text)).toEqual(["Close pane", "Close tab"]);
@@ -288,10 +297,10 @@ describe("every action the ⋯ menu had is reachable in This pane", () => {
   });
 });
 
-describe("the pane opens This pane from ⋯ and the context line", () => {
+describe("the pane opens This pane from the header's ⋯", () => {
   const pane = read("app/host/[key]/pane/[id].tsx");
-  it("both through openThisPane, which pushes /this-pane with what the pane shows", () => {
-    expect(pane).toContain("onPress={openThisPane} />");
+  it("through openThisPane, which pushes /this-pane with what the pane shows", () => {
+    expect(pane.match(/const openThisPane = /g)).toHaveLength(1);
     expect(pane).toContain("onMore={openThisPane}");
     expect(pane).toMatch(/router\.push\(\{ pathname: "\/this-pane", params: \{ key, pane: String\(paneId\), screen: fullScreen \? "1" : "0" \} \}\);/);
   });
@@ -300,45 +309,22 @@ describe("the pane opens This pane from ⋯ and the context line", () => {
   });
 });
 
-describe("the dock: ⋯ is This pane; a hold on the grid is New tab", () => {
+describe("the header's ⋯ is More, This pane's sheet", () => {
   const deps = uiDeps("ios", {
-    "./palette": { mix: (a: string, b: string) => `${a}${b}` },
-    "./TabBar": { TabBar: "TabBar" },
-    "./Screen": { glyph: (_m: number, sf: number) => sf },
+    "react-native-gesture-handler": { Directions: {}, useFlingGesture: () => ({}), useCompetingGestures: () => ({}), GestureDetector: "GestureDetector" },
+    "@/haptics": { tabEdge: () => {} },
+    "./Avatar": { Tile: "Tile" },
   });
-  const { Dock } = load("ui/Dock.tsx", deps) as { Dock: (p: object) => unknown };
-  const draw = (p: object = {}) => render({ type: Dock, props: { switcher: { title: "project1" }, need: 0, onAll: vi.fn(), onMore: vi.fn(), moreExpanded: false, hideBar: false, children: [], ...p } }) as Node;
-  const grid = (tree: Node) => findAll(tree, (n) => n.type === "Pressable" && String(n.props.accessibilityLabel).startsWith("All tabs"))[0]!;
-
-  it("⋯ is labelled This pane", () => {
-    const more = findAll(draw(), (n) => n.props.accessibilityLabel === "This pane");
+  const { PaneHeader } = load("ui/TabBar.tsx", deps) as { PaneHeader: (p: object) => unknown };
+  const draw = (p: object = {}) =>
+    render({ type: PaneHeader, props: { host: "MacBook Pro", hostDot: "success", need: 0, onBack: vi.fn(), onHost: vi.fn(), onSearch: vi.fn(), searching: false, onMore: vi.fn(), moreExpanded: false, switcher: null, children: [], ...p } }) as Node;
+  it("⋯ is labelled More and opens This pane, expanded while it is up", () => {
+    const onMore = vi.fn();
+    const more = findAll(draw({ onMore, moreExpanded: true }), (n) => n.props.accessibilityLabel === "More");
     expect(more).toHaveLength(1);
-    expect(findAll(draw(), (n) => n.props.accessibilityLabel === "More")).toHaveLength(0);
-  });
-
-  it("the grid's long press and its New tab action open New tab; a tap still opens All tabs", () => {
-    const onNewTab = vi.fn();
-    const onAll = vi.fn();
-    const g = grid(draw({ onNewTab, onAll }));
-    expect(g.props.onLongPress).toBe(onNewTab);
-    expect(g.props.accessibilityActions).toEqual([{ name: "newTab", label: "New tab" }]);
-    (g.props.onAccessibilityAction as (e: object) => void)({ nativeEvent: { actionName: "newTab" } });
-    (g.props.onAccessibilityAction as (e: object) => void)({ nativeEvent: { actionName: "activate" } });
-    expect(onNewTab).toHaveBeenCalledOnce();
-    (g.props.onPress as () => void)();
-    expect(onAll).toHaveBeenCalledOnce();
-  });
-
-  it("no tab can open: no hold, no action", () => {
-    const g = grid(draw());
-    expect(g.props.onLongPress).toBeUndefined();
-    expect(g.props.accessibilityActions).toBeUndefined();
-  });
-
-  it("the pane gives the grid New tab: the New sheet on New tab, from this pane", () => {
-    const pane = read("app/host/[key]/pane/[id].tsx");
-    expect(pane).toContain("onNewTab={canOpenTab ? openNewTab : undefined}");
-    expect(pane).toContain('router.push({ pathname: "/new-tab", params: { key, pane: String(paneId) } });');
+    expect(more[0]!.props.accessibilityState).toEqual({ expanded: true });
+    (more[0]!.props.onPress as () => void)();
+    expect(onMore).toHaveBeenCalledOnce();
   });
 });
 

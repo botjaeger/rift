@@ -50,11 +50,11 @@ describe("a hardware keyboard", () => {
     expect(() => watchHardwareKeyboard(() => {}, {})()).not.toThrow();
   });
 
-  it("the one key row (the dock's) hides while one is connected, the ⌘ hint in its place; the module asks GameController and posts each change", () => {
+  it("the one key row (the command line's) hides while one is connected, the ⌘ hint in its place; the module asks GameController and posts each change", () => {
     const s = readFileSync(new URL("../src/ui/Composer.tsx", import.meta.url), "utf8");
     expect(s).toContain("const hardware = useHardwareKeyboard();");
-    expect(s).toMatch(/\{hardware \? \(\s*\/\/[^\n]*\n\s*<Text style=\{styles\.hint\}[^>]*>\s*\{PANE_SHORTCUTS_HINT\}\s*<\/Text>\s*\) : \(\s*<View style=\{styles\.keys\}>/);
-    // the screen draws no row of its own: every screen has the dock's (the UxTui board)
+    expect(s).toMatch(/\{hardware \? \(\s*\/\/[^\n]*\n\s*<Text style=\{styles\.hint\}[^>]*>\s*\{PANE_SHORTCUTS_HINT\}\s*<\/Text>\s*\) : rowShown \? \(\s*<View style=\{\[?styles\.keys\b/);
+    // the screen draws no row of its own: every screen has the command line's (the PaneProgram board)
     const screen = readFileSync(new URL("../src/ui/StreamTerminal.tsx", import.meta.url), "utf8");
     expect(screen).not.toContain("<ControlRow");
     expect(screen).not.toContain("useHardwareKeyboard");

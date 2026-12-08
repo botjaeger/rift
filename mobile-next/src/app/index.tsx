@@ -1,9 +1,11 @@
 import { usePathname, useRouter } from "expo-router";
 import { useEffect } from "react";
+import { View } from "react-native";
 import { useApp } from "@/runtime";
 import { replacedPairing, restoreTarget } from "@/stores";
 import { AllTabs } from "@/ui/AllTabs";
 import { FirstRun } from "@/ui/FirstRun";
+import { useColors } from "@/ui/theme";
 
 /** The last pane is reopened once per app run, on the first launch of the root. */
 let restored = false;
@@ -16,6 +18,7 @@ let restored = false;
 export default function Root() {
   const router = useRouter();
   const s = useApp();
+  const colors = useColors();
 
   // A cold start goes straight back to the pane open last, while its computer is still paired.
   // Only when the root is on screen then: a pane already on top (a tapped alert, a link) is not
@@ -35,6 +38,9 @@ export default function Root() {
     router.push({ pathname: "/host/[key]/pane/[id]", params: { key: target.host, id: String(target.pane), restored: "1" } });
   }, [s.ready, s.lastView, s.hosts, router, path]);
 
-  if (s.ready && !s.loadError && s.hosts.length === 0) return <FirstRun />;
+  // still reading the pairings (the keychain): the ground alone, never All tabs with "0 computers"
+  // before first run (seen on a fresh install whose read outlasted the splash)
+  if (!s.ready && !s.loadError) return <View style={{ flex: 1, backgroundColor: colors.bg }} accessibilityLabel="Loading" />;
+  if (s.hosts.length === 0 && !s.loadError) return <FirstRun />;
   return <AllTabs mode="page" />;
 }

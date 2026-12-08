@@ -29,9 +29,9 @@ export function partChildren(parts: readonly TextPart[], mark: object, link: obj
   );
 }
 
-/** The mark's style: the warning tint behind the match, its text bright (test/contrast.test.ts). */
+/** The mark's style (the PaneSearch board's `mark`): the match filled amber, its text the ink a fill takes (test/contrast.test.ts). */
 export const useMarkStyle = makeStyles((colors) => ({
-  mark: { backgroundColor: colors.tints.match, color: colors.textBright },
+  mark: { backgroundColor: colors.warning, color: colors.onAccent },
 }));
 
 /**

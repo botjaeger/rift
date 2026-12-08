@@ -34,7 +34,7 @@ import { toggleA11y } from "./toggle";
 export const KEY_H = 42;
 const GAP = 5;
 /** A tray key's height (`.k` at 38 pt in the tray's grid of seven). */
-const TRAY_KEY_H = 38;
+const TRAY_KEY_H = 36;
 const TRAY_COLUMNS = 7;
 /** A key's label shrinks to fit its key, down to this much of its size, rather than lose letters ("F1–12" in a tray cell at the largest text size). */
 export const KEY_MIN_FONT_SCALE = 0.6;
@@ -51,7 +51,7 @@ const wide = (k: Pick<ControlKey, "label" | "icon">) => !k.icon && [...k.label].
 /**
  * A key's face (the UxKeys board's `.k`): the surface ground with the line, 9 pt corners, its
  * label in JetBrains Mono SemiBold 13 or its icon. Colour means a state only: a latched modifier is
- * filled bone with dark ink, a locked one (a double tap) also underlined. `style` sizes it.
+ * filled with the accent, its ink dark, a locked one (a double tap) also underlined. `style` sizes it.
  */
 export function KeyCap({
   def,
@@ -75,7 +75,7 @@ export function KeyCap({
   const color = colorProp ?? colors.text;
   const ground = groundProp ?? colors.surface;
   const on = latch !== "off";
-  const fg = on ? colors.onBone : color;
+  const fg = on ? colors.onAccent : color;
   // the lead icon stands for the label's first character (the ⇧ of ⇧Tab)
   const text = def.lead ? [...def.label].slice(1).join("") : def.label;
   return (
@@ -108,11 +108,14 @@ export const tipOf = (k: ControlKey): Tip => ({ title: keyTipTitle(k), text: k.t
 const HIDE_TIP: Tip = { title: "Hide keyboard", text: "Closes the keyboard; tap the command field to bring it back" };
 const SHOW_TIP: Tip = { title: "Show keyboard", text: "Opens the keyboard for this pane" };
 
-/** The tip card: the key's name in bold, what it sends under it. Not touchable; the row positions it above itself. */
-export function KeyTip({ tip, below }: { tip: Tip; below?: boolean }) {
+/**
+ * The tip card (the KeysTip board): the key's name in bold, what it sends under it, in the page's
+ * flow under the preview (where "Hold a key to see what it sends." stands while no key is held).
+ */
+export function KeyTip({ tip }: { tip: Tip }) {
   const styles = useStyles();
   return (
-    <View pointerEvents="none" style={[styles.tip, below && styles.tipBelow]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    <View pointerEvents="none" style={styles.tip} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <Text style={styles.tipTitle}>{tip.title}</Text>
       <Text style={styles.tipText}>{tip.text}</Text>
     </View>
@@ -139,6 +142,7 @@ function Key({
   onTip,
   onEdit,
   color,
+  lit,
 }: {
   def: Pick<ControlKey, "label" | "icon" | "lead" | "paste">;
   spoken: string;
@@ -151,6 +155,8 @@ function Key({
   tip?: Tip;
   onTip?: (tip: Tip | null) => void;
   onEdit?: () => void;
+  /** Its tip shows: drawn lit (`.key.on`, the KeysTip board). */
+  lit?: boolean;
 }) {
   const colors = useColors();
   const styles = useStyles();
@@ -185,7 +191,7 @@ function Key({
       }}
       style={({ pressed }) => [styles.cell, wide(def) && styles.wide, disabled && styles.disabled, pressed && styles.pressed]}
     >
-      <KeyCap def={def} color={color ?? colors.text} latch={latch} style={styles.fill} />
+      <KeyCap def={def} color={color ?? colors.text} latch={lit ? "once" : latch} style={styles.fill} />
     </Pressable>
   );
 }
@@ -199,7 +205,8 @@ const icon = (name: IconName, label: string) => ({ icon: name, label });
  * double tap, with a tick), the new tab / new pane keys `onOpen` (disabled without it: the
  * computer's Rift cannot open them), Paste `onPaste` (disabled without it). The keyboard key hides
  * the keyboard (`onHideKeyboard`) or opens it (`onShowKeyboard`). `onEdit`: a held key turns the
- * row editable (in a pane); without it a held key shows its tip (Settings › Keys' preview).
+ * row editable (in a pane); else, with `onTip`, a held key hands its tip to the page (Settings ›
+ * Keys' preview draws it under the row) and is drawn lit while held.
  */
 export function ControlRow({
   ids,
@@ -213,7 +220,7 @@ export function ControlRow({
   onHideKeyboard,
   onShowKeyboard,
   onEdit,
-  tipBelow,
+  onTip: onTipProp,
 }: {
   ids: readonly string[];
   mods: Mods;
@@ -227,19 +234,25 @@ export function ControlRow({
   /** The keyboard is down: the keyboard key opens it. */
   onShowKeyboard?: () => void;
   onEdit?: () => void;
-  /** The tip card under the keys (Settings › Keys, under its header). */
-  tipBelow?: boolean;
+  /** A held key's tip, null when it is let go (Settings › Keys' preview). */
+  onTip?: (tip: Tip | null) => void;
 }) {
   const colors = useColors();
   const styles = useStyles();
-  const [tip, setTip] = useState<Tip | null>(null);
+  const [heldTip, setHeldTip] = useState<Tip | null>(null);
   // when each modifier was last tapped: a second tap soon after locks it
   const tapped = useRef<Record<string, number>>({});
-  const onTip = onEdit ? undefined : setTip;
+  const onTip =
+    onEdit || !onTipProp
+      ? undefined
+      : (t: Tip | null) => {
+          setHeldTip(t);
+          onTipProp(t);
+        };
   const keys = ids.flatMap((id) => {
     const def: ControlKey | undefined = controlKey(id);
     if (!def) return [];
-    const common = { def, spoken: def.spoken, tip: tipOf(def), onTip, onEdit };
+    const common = { def, spoken: def.spoken, tip: tipOf(def), onTip, onEdit, lit: heldTip !== null && heldTip.title === tipOf(def).title };
     if (def.sticky) {
       const mod = modOf(id);
       return [
@@ -288,7 +301,6 @@ export function ControlRow({
   });
   return (
     <View style={styles.host}>
-      {tip ? <KeyTip tip={tip} below={tipBelow} /> : null}
       <View style={styles.row} accessibilityRole="toolbar" accessibilityLabel="Keys">
         <ArrowNub disabled={disabled} onKey={onKey} style={styles.nub} />
         {keys}
@@ -328,7 +340,8 @@ export function KeyEditor({ sets, inUse, onSets, onDone }: { sets: KeySets; inUs
   const reorder = useReorder();
   const [rowW, setRowW] = useState(0);
   const [trayW, setTrayW] = useState(0);
-  const trayKeyW = trayW > 0 ? (trayW - GAP * (TRAY_COLUMNS - 1)) / TRAY_COLUMNS : 0;
+  // floored: a fraction over the row wraps its seventh key onto the next line
+  const trayKeyW = trayW > 0 ? Math.floor((trayW - GAP * (TRAY_COLUMNS - 1)) / TRAY_COLUMNS) : 0;
   // known keys only (loading already drops unknown ids: validKeySets); never a crash on one
   const ids = sets[set].filter((id) => controlKey(id) !== undefined);
   const apply = (a: KeyEditAction) => {
@@ -343,7 +356,8 @@ export function KeyEditor({ sets, inUse, onSets, onDone }: { sets: KeySets; inUs
     <View style={styles.editor}>
       <View style={styles.editHead}>
         <Text style={styles.editTitle} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header">
-          {`› ${title} keys`}
+          <Text style={styles.editMark}>{"› "}</Text>
+          {`${title} keys`}
         </Text>
         <Text style={styles.editHint} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
           · drag to move, ✕ to remove
@@ -443,27 +457,19 @@ const useStyles = makeStyles((colors) => ({
   nub: { flexGrow: 1.2, flexShrink: 1, flexBasis: 0, minWidth: 0 },
   fill: { flex: 1, width: "100%" },
   flex: { flex: 1 },
-  // the tip floats above the keys, over what is there: a card on the raised ground
+  // the KeysTip board's card: 10 x 12 in, 10 pt corners, on the menu's ground with its rim; the
+  // name bold, what it sends 13 pt muted 2 under it
   tip: {
-    position: "absolute",
-    left: 0,
-    bottom: "100%",
-    marginBottom: 8,
-    maxWidth: 320,
-    paddingVertical: 8,
+    paddingVertical: 10,
     paddingHorizontal: 12,
     gap: 2,
-    borderRadius: 12,
+    borderRadius: 10,
     backgroundColor: colors.menu,
     borderWidth: 1,
     borderColor: colors.glassRim,
-    elevation: 12,
-    zIndex: 10,
   },
-  // where there is no room above (Settings › Keys, under its header): under the keys
-  tipBelow: { bottom: undefined, top: "100%", marginBottom: 0, marginTop: 8 },
-  tipTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 14 },
-  tipText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 17 },
+  tipTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 15, lineHeight: 20 },
+  tipText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18 },
   key: {
     borderRadius: 9,
     flexDirection: "row",
@@ -473,25 +479,27 @@ const useStyles = makeStyles((colors) => ({
     borderWidth: 1,
     borderColor: colors.hairline,
   },
-  // `.k.latch`: filled bone, its ink dark; `.k.lock` adds a 12 x 2 bar 5 pt over the bottom
-  keyLatched: { backgroundColor: colors.bone, borderColor: colors.bone },
-  lockBar: { position: "absolute", bottom: 5, alignSelf: "center", width: 12, height: 2, borderRadius: 1, backgroundColor: colors.onBone },
+  // `.key.on` (the PaneKeysLatched board): filled with the accent, its ink dark; locked adds a 12 x 2 bar 5 pt over the bottom
+  keyLatched: { backgroundColor: colors.accent, borderColor: colors.accent },
+  lockBar: { position: "absolute", bottom: 5, alignSelf: "center", width: 12, height: 2, borderRadius: 1, backgroundColor: colors.onAccent },
   dashed: { borderStyle: "dashed" },
   label: { fontFamily: monoSemibold, fontSize: 13 },
   disabled: { opacity: 0.4 },
   pressed: { opacity: 0.7 },
-  editor: { gap: 8 },
+  editor: { gap: 10 },
   editHead: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 2 },
-  editTitle: { fontFamily: mono, color: colors.accent, fontSize: 12.5 },
-  editHint: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, flexShrink: 1 },
+  // the PaneKeyEdit board's head: › in the accent (mono), the set's name bright, the hint muted
+  editTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 13 },
+  editMark: { fontFamily: mono, color: colors.accent },
+  editHint: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, flexShrink: 1 },
   editCell: { flex: 1, height: KEY_H },
-  // the first key's ✕ sits 6 pt over its corner: the row starts 6 pt in, so the ✕ never meets the screen's edge
-  editRow: { marginLeft: 6 },
+  // the last key's ✕ sits 6 pt over its corner: 6 pt short of the screen's edge
+  editRow: { marginTop: 2 },
   empty: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, alignSelf: "center", flex: 1, textAlign: "center" },
   remove: {
     position: "absolute",
     top: -6,
-    left: -6,
+    right: -6,
     width: 16,
     height: 16,
     borderRadius: 8,
@@ -501,8 +509,8 @@ const useStyles = makeStyles((colors) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  // the tray: 12 pt corners on the sheet ground, 10 pt in; the chips 8 over a grid of seven
-  tray: { borderWidth: 1, borderColor: colors.hairline, borderRadius: 12, backgroundColor: colors.sheet, padding: 10, gap: 8 },
+  // under the keys: the sets' chips, 10 over a grid of seven 36 pt keys (the PaneKeyEdit board)
+  tray: { gap: 10, paddingTop: 4 },
   chips: { flexDirection: "row", gap: 6 },
   // two rows of the grid show; the rest scroll
   trayScroll: { maxHeight: TRAY_KEY_H * 2 + GAP },

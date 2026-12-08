@@ -559,47 +559,10 @@ fn inside(r: [f32; 4], p: Option<(f32, f32)>) -> bool {
 }
 
 /// Width of a toolbar button, the review button's ± included: the
-/// `+added −removed` counts live in the prompt's chip, not here too (the
-/// cards layout's Changes pill shows them, as its design does).
+/// `+added −removed` counts live in the prompt's chip, not here too. Every
+/// layout draws the same icon buttons (cards included: no labelled pills,
+/// user decision 2026-12-08).
 const TOOLBAR_ITEM_W: f32 = 26.0;
-/// Height of a cards-layout pill (Files, Changes).
-const TOOL_PILL_H: f32 = 28.0;
-
-/// A pill's icon, label and (Changes) `+added −removed` counts.
-type PillParts = (Icon, &'static str, Option<(usize, usize)>);
-
-/// The cards layout's labelled pill for `item`: its label and, for
-/// Changes, the working tree's counts. `None` for the icon buttons.
-fn pill_parts(panels: &PanelButtons, item: ToolbarItem) -> Option<PillParts> {
-    if !panels.cards {
-        return None;
-    }
-    match item {
-        ToolbarItem::Explorer => Some((Icon::Folder, "Files", None)),
-        ToolbarItem::Review => Some((
-            Icon::Branch,
-            "Changes",
-            panels
-                .diff
-                .filter(|(a, d)| a + d > 0 && !panels.review_unavailable),
-        )),
-        _ => None,
-    }
-}
-
-/// A toolbar item's width: a pill's from its label, else the icon button's.
-fn item_w(engine: &mut TextEngine, panels: &PanelButtons, item: ToolbarItem) -> f32 {
-    let Some((_, label, diff)) = pill_parts(panels, item) else {
-        return TOOLBAR_ITEM_W;
-    };
-    let mut w = 10.0 + 14.0 + 7.0 + engine.measure(label, 12.5, FONT_SANS, Weight::NORMAL) + 10.0;
-    if let Some((a, d)) = diff {
-        for t in [format!("+{a}"), format!("−{d}")] {
-            w += 6.0 + engine.measure(&t, 11.0, rift_renderer::mono_family(), Weight::NORMAL);
-        }
-    }
-    w
-}
 
 /// A toolbar button's icon (`None` for code review: its ± is drawn).
 pub fn toolbar_icon(item: ToolbarItem) -> Option<Icon> {
@@ -713,7 +676,6 @@ fn window_buttons(
 #[allow(clippy::too_many_arguments)]
 fn toolbar_item(
     layer: &mut Layer,
-    engine: &mut TextEngine,
     theme: &Theme,
     panels: &PanelButtons,
     item: ToolbarItem,
@@ -723,67 +685,6 @@ fn toolbar_item(
     hits: &mut Vec<Hit>,
 ) -> [f32; 4] {
     let size = 26.0;
-    if let Some((icon, label, diff)) = pill_parts(panels, item) {
-        let w = item_w(engine, panels, item);
-        let rect = [x, by - (TOOL_PILL_H - size) / 2.0, w, TOOL_PILL_H];
-        let hover = inside(rect, mouse);
-        let (on, target) = if item == ToolbarItem::Explorer {
-            (panels.explorer_open, ClickTarget::ToggleExplorer)
-        } else if panels.review_unavailable {
-            (false, ClickTarget::ReviewUnavailable)
-        } else {
-            (panels.review_open, ClickTarget::ToggleReview)
-        };
-        if on {
-            layer.bordered(
-                [rect[0], rect[1]],
-                [rect[2], rect[3]],
-                theme.selected(),
-                theme.border,
-                7.0,
-                1.0,
-            );
-        } else if hover && !panels.review_unavailable {
-            layer.rect(
-                [rect[0], rect[1]],
-                [rect[2], rect[3]],
-                lift(theme, 0.06),
-                7.0,
-            );
-        }
-        let ink = if panels.review_unavailable && item == ToolbarItem::Review {
-            theme.text_muted.with_alpha(0.45)
-        } else if on {
-            theme.text_bright
-        } else {
-            theme.text_dim
-        };
-        let cy = rect[1] + TOOL_PILL_H / 2.0;
-        icons::draw(layer, icon, [rect[0] + 10.0 + 7.0, cy], 14.0, ink);
-        let mut tx = rect[0] + 10.0 + 14.0 + 7.0;
-        let b = make_text(engine, label, 12.5, FONT_SANS, Weight::NORMAL);
-        layer.text(b, tx, cy - 8.0, ink);
-        tx += engine.measure(label, 12.5, FONT_SANS, Weight::NORMAL);
-        if let Some((a, d)) = diff {
-            for (t, color) in [
-                (format!("+{a}"), theme.success),
-                (format!("−{d}"), theme.error),
-            ] {
-                tx += 6.0;
-                let b = make_text(
-                    engine,
-                    &t,
-                    11.0,
-                    rift_renderer::mono_family(),
-                    Weight::NORMAL,
-                );
-                layer.text(b, tx, cy - 7.0, color);
-                tx += engine.measure(&t, 11.0, rift_renderer::mono_family(), Weight::NORMAL);
-            }
-        }
-        hits.push(Hit { rect, target });
-        return rect;
-    }
     let rect = [x, by, TOOLBAR_ITEM_W, size];
     let hover = inside(rect, mouse);
     let (icon, on, target) = match item {
@@ -931,10 +832,10 @@ pub fn render(
     let mut lx = lead + 2.0;
     for item in &panels.left {
         // a narrow window keeps room for a tab and + (later buttons go)
-        if lx + item_w(engine, &panels, *item) > w - MIN_TAB_W - 40.0 {
+        if lx + TOOLBAR_ITEM_W > w - MIN_TAB_W - 40.0 {
             break;
         }
-        let rect = toolbar_item(layer, engine, theme, &panels, *item, lx, by, mouse, hits);
+        let rect = toolbar_item(layer, theme, &panels, *item, lx, by, mouse, hits);
         lx = rect[0] + rect[2] + 4.0;
     }
     let tabs_x = if panels.left.is_empty() {
@@ -956,14 +857,13 @@ pub fn render(
         right_x -= 3.0 * crate::win_frame::BUTTON_W;
     }
     for item in panels.right.iter().rev() {
-        let width = item_w(engine, &panels, *item);
+        let width = TOOLBAR_ITEM_W;
         // never over the tabs: the leftmost ones go first in a narrow window
         if right_x - width < tabs_x + MIN_TAB_W + 40.0 {
             break;
         }
         let rect = toolbar_item(
             layer,
-            engine,
             theme,
             &panels,
             *item,
@@ -1297,10 +1197,9 @@ pub fn render(
     });
 }
 
-/// The cards layout's tab pill (tabs on top): its height (the Files and
-/// Changes pills'), the gap after it, its padding, its 16 px icon tile and
+/// The cards layout's tab pill (tabs on top): its height, the gap after it, its padding, its 16 px icon tile and
 /// the gap between its parts, its × box, and the widest its title grows.
-const CARD_TAB_H: f32 = TOOL_PILL_H;
+const CARD_TAB_H: f32 = 28.0;
 const CARD_TAB_GAP: f32 = 4.0;
 const CARD_PAD: f32 = 10.0;
 const CARD_TILE: f32 = 16.0;
@@ -1380,7 +1279,7 @@ fn card_close_rect(pill: [f32; 4], left: bool) -> [f32; 4] {
 
 /// One tab as the cards design draws it on top: a pill holding an icon
 /// tile, the title, "N panes", the status dot and (active) the ×; the
-/// active pill is raised like an open Files pill.
+/// active pill is raised.
 fn draw_card_tab(
     layer: &mut Layer,
     engine: &mut TextEngine,

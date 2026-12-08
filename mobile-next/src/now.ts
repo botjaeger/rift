@@ -533,9 +533,9 @@ export function tabKey(host: string, tab: Tab): string {
   return `${host}:${focusPane(tab)?.id ?? `tab${tab.index}`}`;
 }
 
-// --- the pane's dock: the tab switcher (the UxPane board) --------------------------------------
+// --- the pane's top: Back's badge and the tab switcher (the Main board) ------------------------
 
-/** The grid button's badge: the tabs that need you, on every paired computer (the pane's own tab too). */
+/** Back's badge: the tabs that need you, on every paired computer (the pane's own tab too). */
 export function needTabs(hosts: readonly Pick<HostView, "windows">[]): number {
   let n = 0;
   for (const h of hosts) for (const w of h.windows) for (const t of w.tabs) if (t.panes.some((p) => p.waiting)) n++;
@@ -543,18 +543,24 @@ export function needTabs(hosts: readonly Pick<HostView, "windows">[]): number {
 }
 
 /**
- * The switcher's second line: the tab's state, its place and its panes, "Working · 3 of 7 · 2 panes";
- * a window of one tab says so, "Idle · 1 tab"; one pane says nothing of panes. `program`: a
- * full-screen program with its own keys on screen says its name for the state, "vim · 3 of 7"
- * (the UxTui board). `ageMs`: how long its question has waited, "Needs you · 2m · 2 of 7" (the
- * UxAsk board: the docked question says no time of its own).
+ * The switcher's second line (the Main, PaneAgent and PaneAsk boards): the tab's state, its place
+ * and its panes, "Working · tab 1 of 3 · 2 panes"; an idle tab says its place alone, "tab 2 of 3".
+ * One pane says nothing of panes. `program`: a full-screen program with its own keys on screen
+ * (vim; the tab's name says it) says no state, "tab 3 of 3" (the PaneProgram board). `ageMs`: how
+ * long its question has waited, "Needs you · 2m · tab 1 of 3" (the card above the command line
+ * says no time of its own).
  */
 export function switcherLine(tab: Tab, number: number, count: number, program: string | null = null, ageMs: number | null = null): string {
   const kind = tabKind(tab);
-  const state = program ?? stateText(kind, { ageMs: kind === "needs" ? ageMs : null, elapsedMs: null, failed: failedCount(tab) });
-  const place = count === 1 ? "1 tab" : `${number} of ${count}`;
+  const state = program !== null || kind === "idle" ? null : stateText(kind, { ageMs: kind === "needs" ? ageMs : null, elapsedMs: null, failed: failedCount(tab) });
   const panes = tab.panes.length;
-  return panes > 1 ? `${state} · ${place} · ${panes} panes` : `${state} · ${place}`;
+  return [state, `tab ${number} of ${count}`, panes > 1 ? `${panes} panes` : null].filter((p) => p !== null).join(" · ");
+}
+
+/** The switcher's dot beside the tab's name: needs you, working, failed; none for an idle tab. */
+export function switcherDot(tab: Tab): "needs" | "working" | "failed" | null {
+  const kind = tabKind(tab);
+  return kind === "idle" ? null : kind;
 }
 
 /** The tab a swipe leads to from the `index`-th of `count` (0-based): the next or the previous, none past either end (no wrap). */

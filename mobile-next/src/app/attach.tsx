@@ -6,15 +6,16 @@ import { AccessibilityInfo, View } from "react-native";
 import { clipboardFiles } from "../../modules/rift-keys";
 import { draftKey, hasFeature } from "@/fleet";
 import { attachedItem, pending, PENDING_FULL, readClipboard, routeRefusal, type AttachRules, type Attached } from "@/pending";
+import { AT_PROMPT } from "@/upload";
+import { spokenLabel } from "@/ui/format";
 import { pickFile } from "@/pickFile";
 import { pickLibraryPhoto, takePhoto } from "@/pickPhoto";
 import { useApp, useLock } from "@/runtime";
-import { findPane, tabTitle } from "@/topology";
 import { SheetFrame } from "@/ui/SheetFrame";
 import { ErrorText } from "@/ui/Notice";
-import { Icon, type IconName } from "@/ui/Icon";
-import { CardBox, NavRow } from "@/ui/Rows";
-import { radius, makeStyles, useColors } from "@/ui/theme";
+import type { IconName } from "@/ui/Icon";
+import { CardBox, NavRow, RowIcon } from "@/ui/Rows";
+import { makeStyles } from "@/ui/theme";
 
 const PASTE_LINE = "Text, an image or a file from the clipboard";
 
@@ -39,8 +40,6 @@ export default function AttachSheet() {
   const [busy, setBusy] = useState(false);
   const box = draftKey(key, paneId);
   const inProgram = running === "1";
-  // the tab it goes to ("To project1 on studio-mac"), else the program in it
-  const loc = host ? findPane(host.windows, paneId) : null;
   const rules: AttachRules = { atPrompt: !inProgram, image: hasFeature(host, "upload"), file: hasFeature(host, "upload_files") };
 
   const close = () => {
@@ -101,62 +100,74 @@ export default function AttachSheet() {
     }
   };
 
+  const styles = useStyles();
   const name = host?.record.name ?? "";
+  // said before a tap (the AttachAtPrompt and AttachOldRift boards): no program to take an image or
+  // file, or a Rift too old to take either; at a prompt only Paste stays (its text goes in the command line)
+  const before = !inProgram ? AT_PROMPT : !rules.image && !rules.file ? "Rift on this computer cannot take files from the phone. Update it." : null;
   return (
-    <SheetFrame board="attach" title="Attach" subtitle={`To ${inProgram && program ? program : loc ? tabTitle(loc.tab) : "this pane"} on ${name || "a computer not found"}`} onClose={close}>
+    // "To claude on MacBook Pro": the program it goes to, else this pane
+    <SheetFrame board="attach" fit title="Attach" subtitle={`To ${inProgram && program ? program : "this pane"} on ${name || "a computer not found"}`} onClose={close} bodyStyle={styles.body}>
+      {before && !error ? <ErrorText style={styles.line}>{before}</ErrorText> : null}
+      {error ? <ErrorText style={styles.line}>{error}</ErrorText> : null}
       <CardBox>
         {/* The same clipboard read as the key row's Paste. iOS's own paste control (no "Allow Paste"
             prompt) got no paste on a phone inside this sheet, which iOS draws scaled. */}
-        <Row icon="paste" title="Paste" line={PASTE_LINE} disabled={busy} onPress={() => void paste()} />
-        <Row
-          rule
-          icon="photo"
-          title="Photo library"
-          line="Choose a photo to send"
-          disabled={busy}
-          onPress={() => void route(false, photo(pickLibraryPhoto))}
-        />
-        <Row rule icon="camera" title="Take a photo" line="Opens the camera" disabled={busy} onPress={() => void route(false, photo(takePhoto))} />
-        <Row
-          rule
-          icon="file"
-          title="File"
-          line="Choose a file to send"
-          disabled={busy}
-          onPress={() =>
-            void route(true, async () => {
-              const r = await pickFile();
-              return attachedItem(r.file, rules, r.name);
-            })
-          }
-        />
+        {/* at a prompt the AttachAtPrompt board draws it at .45: an image or file has no program to
+            take it; it stays tappable, its text still goes in the command line */}
+        <View style={!inProgram && styles.atPrompt}>
+          <Row icon="paste" title="Paste" line={PASTE_LINE} disabled={busy} onPress={() => void paste()} />
+        </View>
+        {inProgram ? (
+          <>
+            <Row
+              rule
+              icon="photo"
+              title="Photo library"
+              line="Choose a photo to send"
+              disabled={busy}
+              onPress={() => void route(false, photo(pickLibraryPhoto))}
+            />
+            <Row rule icon="camera" title="Take a photo" line="Opens the camera" disabled={busy} onPress={() => void route(false, photo(takePhoto))} />
+            <Row
+              rule
+              icon="file"
+              title="File"
+              line="Choose a file to send"
+              disabled={busy}
+              onPress={() =>
+                void route(true, async () => {
+                  const r = await pickFile();
+                  return attachedItem(r.file, rules, r.name);
+                })
+              }
+            />
+          </>
+        ) : null}
       </CardBox>
-      {error ? <ErrorText>{error}</ErrorText> : null}
     </SheetFrame>
   );
 }
 
-/** One way in: the list row with the route's icon in its tile. */
+/** One way in (the Attach board's `irow`): the route's icon in the kit's tile, its line under it, no ›. */
 function Row({ icon, title, line, rule, disabled, onPress }: { icon: IconName; title: string; line: string; rule?: boolean; disabled: boolean; onPress: () => void }) {
-  const colors = useColors();
-  const styles = useStyles();
   return (
     <NavRow
       first={!rule}
       label={title}
       detail={line}
-      accessibilityLabel={`${title}. ${line}`}
+      accessibilityLabel={spokenLabel(title, line)}
       disabled={disabled}
-      leading={
-        <View style={styles.tile}>
-          <Icon name={icon} size={16} color={colors.accent} />
-        </View>
-      }
+      chevron={false}
+      leading={<RowIcon name={icon} />}
       onPress={onPress}
     />
   );
 }
 
-const useStyles = makeStyles((colors) => ({
-  tile: { width: 28, height: 28, borderRadius: radius.small + 2, backgroundColor: colors.faint, alignItems: "center", justifyContent: "center" },
+// the board's list 12 pt from the sheet's edges; a note over it 20 in (8 more), 10 above the list
+const useStyles = makeStyles(() => ({
+  body: { paddingHorizontal: 12, gap: 10 },
+  line: { paddingHorizontal: 8 },
+  atPrompt: { opacity: 0.45 },
 }));

@@ -60,8 +60,9 @@ export default function ChangeScreen() {
 const useStyles = makeStyles((colors) => ({
   // the program's black, as the screen the change came from
   fill: { flex: 1, backgroundColor: colors.chrome },
-  line: { fontFamily: mono, color: colors.text, fontSize: 12, lineHeight: 20, paddingHorizontal: 14 },
-  hunk: { color: colors.textMuted, backgroundColor: tint(colors.textBright, 0x0a) },
+  // the Change board's `.out`: 12 in, JetBrains Mono 12 at 1.55; the hunk header in the accent on a raised strip
+  line: { fontFamily: mono, color: colors.fg, fontSize: 12, lineHeight: 18.6, paddingHorizontal: 12 },
+  hunk: { color: colors.accent, backgroundColor: colors.surface, paddingVertical: 3 },
   added: { backgroundColor: tint(colors.success, 0x1f) },
   removed: { backgroundColor: tint(colors.error, 0x26) },
 }));

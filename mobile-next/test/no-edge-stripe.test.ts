@@ -24,9 +24,10 @@ describe("no coloured edge stripes", () => {
     }
     expect(hits).toEqual([]);
   });
-  it("an error or caution leads with a ⚠, not a bar", () => {
+  it("an error or caution is a note in its colour (the boards' `note`), not a bar", () => {
     const n = readFileSync(join(ROOT, "ui/Notice.tsx"), "utf8");
-    expect(n.match(/<Icon name="warning"/g)?.length).toBe(2);
+    expect(n).toContain('const color = tone === "red" ? colors.error : tone === "amber" ? colors.warning : colors.textMuted;');
     expect(n).not.toContain("styles.bar");
+    expect(n).not.toMatch(/border(Left|Start)Width/);
   });
 });

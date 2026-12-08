@@ -4,9 +4,7 @@ import { AVATAR_COLORS } from "../src/avatar";
 import { BUILTIN_THEMES } from "../src/themes.data";
 import {
   CAMERA_TEXT,
-  DAY,
   MARK_CONTRAST,
-  NIGHT,
   avatarInk,
   DARK_DEFAULT,
   LIGHT_DEFAULT,
@@ -24,52 +22,60 @@ import {
 const dark = paletteFrom(DARK_DEFAULT);
 const light = paletteFrom(LIGHT_DEFAULT);
 
-describe("the identity's Night and Day sets (the Id boards' .ph and .day blocks)", () => {
-  it("holds the boards' values", () => {
-    expect(NIGHT).toMatchObject({ ink: "#0c0d10", surf: "#14161b", raise: "#1b1e24", line: "#2a2e37", txt: "#e8eaf0", txt2: "#a9afbb", txt3: "#868c9a", blue: "#5aa2e0", bone: "#ebe6da", amber: "#f2b33d", coral: "#f0706a", mint: "#5fd39a", sheet: "#111318" });
-    expect(DAY).toMatchObject({ ink: "#f4f3ee", surf: "#ffffff", raise: "#ebe9e2", line: "#d9d6cc", txt: "#15171c", txt2: "#474d5a", txt3: "#5f6574", blue: "#2466a8", bone: "#15171c", amber: "#8a5800", coral: "#b3302a", mint: "#1c7148", sheet: "#f8f7f3" });
-  });
-
-  it.each([
-    ["Night", dark, NIGHT],
-    ["Day", light, DAY],
-  ] as const)("%s: the app's own colours are the set's, none lifted (every text token reads as drawn)", (_n, p, id) => {
-    expect(p).toMatchObject({
-      bg: id.ink,
-      chrome: id.ink,
-      surface: id.surf,
-      raised: id.raise,
-      sheet: id.sheet,
-      menu: id.sheet,
-      hairline: id.line,
-      soft: id.soft,
-      textBright: id.txt,
-      text: id.txt,
-      textSoft: id.txt2,
-      textMuted: id.txt3,
-      textDim: id.txt3,
-      placeholder: id.txt3,
-      accent: id.blue,
-      warning: id.amber,
-      error: id.coral,
-      success: id.mint,
-      bone: id.bone,
-      onBone: id.onbone,
-      onAccent: id.onfill,
-      askGround: id.amberd,
+describe("the app wears the theme's own colours (decision 1: no colour set of the phone's own)", () => {
+  it("Dark Default: every surface and text is the theme's token, none lifted", () => {
+    // crates/rift-core/src/theme/dark-default.toml
+    expect(dark).toMatchObject({
+      bg: "#050505",
+      chrome: "#050505",
+      surface: "#1e1e1e",
+      sheet: "#000000",
+      menu: "#1e1e1e",
+      // border #ffffff1a over a card
+      hairline: over("#ffffff1a", "#1e1e1e"),
+      textBright: "#ffffff",
+      text: "#e6e6e6",
+      textSoft: "#9b9b9b",
+      accent: "#19aad8",
+      error: "#ff8272",
+      warning: "#e5a01a",
+      fg: "#ffffff",
+      // the primary button: the accent filled, the page's ink on it; a toast: the bright text, the ink on it
+      onAccent: "#050505",
+      bone: "#ffffff",
+      onBone: "#050505",
     });
-    expect(p.tints).toMatchObject({ accentBadge: id.blued, successBadge: id.mintd, warningBadge: id.amberd, errorBadge: id.corald, selected: id.raise, diffAdded: id.tadd, diffRemoved: id.tdel });
+    // text_muted (4.3:1 on a card) and success (on its badge) fall short somewhere: lifted, a little
+    for (const [name, token] of [["textMuted", "#828282"], ["textDim", "#828282"], ["success", "#1ca05a"]] as const) {
+      expect(dark[name], name).not.toBe(token);
+      expect(contrast(dark[name], token), name).toBeLessThan(1.6);
+    }
   });
 
-  it("a dark theme wears Night, a light one Day; the terminal keeps the theme's colours", () => {
+  it("Light Default keeps its tokens where they read, lifting only what falls short", () => {
+    expect(light).toMatchObject({ bg: "#ffffff", surface: "#ffffff", sheet: "#f3f3f3", textBright: "#000000", text: "#292929" });
+    // text_muted #888888 is 3.5:1 on white: lifted
+    expect(light.textMuted).not.toBe("#888888");
+    expect(contrast(light.textMuted, light.bg)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+  });
+
+  it("every theme's page is its own bg, its cards its surface, its accent its own; the terminal keeps the theme's colours", () => {
     for (const t of BUILTIN_THEMES) {
       const p = paletteFrom(t);
-      expect(p.bg, t.name).toBe(t.dark ? NIGHT.ink : DAY.ink);
+      expect(p.bg, t.name).toBe(over(`#${t.bg}`, "#000000"));
+      expect(p.surface, t.name).toBe(over(`#${t.surface}`, p.bg));
+      expect(p.sheet, t.name).toBe(over(`#${t.bg_chrome}`, p.bg));
       expect(p.ansi[1], t.name).toBe(`#${t.ansi[1]}`);
     }
     expect(dark.name).toBe("Dark Default");
     expect(dark.dark).toBe(true);
     expect(light.dark).toBe(false);
+  });
+
+  it("negative control: a theme's own colours move the app (no fixed set over them)", () => {
+    const red = paletteFrom({ ...DARK_DEFAULT, bg: "200000", surface: "300000", accent: "ff5555" });
+    expect([red.bg, red.surface, red.accent]).toEqual(["#200000", "#300000", "#ff5555"]);
+    expect(red.tints.accentBadge).toBe("#ff555524");
   });
 });
 
@@ -88,7 +94,7 @@ describe.each(BUILTIN_THEMES.map((t) => [t.name, t] as const))("text contrast in
 
   it("is dark or light as its ground is", () => {
     expect(colors.dark).toBe(theme.dark);
-    expect(colors.bg).toBe(theme.dark ? NIGHT.ink : DAY.ink);
+    expect(colors.bg).toBe(over(`#${theme.bg}`, "#000000"));
   });
 });
 
@@ -114,12 +120,14 @@ describe("contrast lifting", () => {
     expect(luminance(lifted)).toBeGreaterThan(luminance("#888888"));
   });
 
-  it("lifts a theme's block text only where it falls short on the identity's page", () => {
+  it("lifts a theme's block text only where it falls short on a ground it is drawn on", () => {
     let lifted = 0;
     for (const t of BUILTIN_THEMES) {
       const p = paletteFrom(t);
       const raw = `#${t.fg}`;
-      if (contrast(raw, p.bg) >= MIN_CONTRAST) expect(p.fg, t.name).toBe(raw);
+      // the page, and the tints block text is drawn on (TINTED_TEXT)
+      const grounds = [p.bg, ...TINTED_TEXT.filter((x) => x.fg === "fg").map((x) => over(p.tints[x.tint], p[x.ground]))];
+      if (grounds.every((g) => contrast(raw, g) >= MIN_CONTRAST)) expect(p.fg, t.name).toBe(raw);
       else {
         lifted++;
         expect(p.fg, t.name).not.toBe(raw);
@@ -180,9 +188,13 @@ describe("other grounds", () => {
       expect(contrast(c.textBright, over(c.tints.match, c.surface)), `${t.name} surface`).toBeGreaterThanOrEqual(MIN_CONTRAST);
       expect(contrast(c.textBright, over(c.tints.match, over(c.tints.running, c.bg))), `${t.name} running`).toBeGreaterThanOrEqual(MIN_CONTRAST);
     }
-    // the mark draws its text bright on the match tint (ui/Marked.tsx)
+    // the mark fills the match amber, its text the fill's ink (ui/Marked.tsx, the PaneSearch board)
     const marked = readFileSync(new URL("../src/ui/Marked.tsx", import.meta.url), "utf8");
-    expect(marked).toMatch(/mark: \{ backgroundColor: colors\.tints\.match, color: colors\.textBright \}/);
+    expect(marked).toMatch(/mark: \{ backgroundColor: colors\.warning, color: colors\.onAccent \}/);
+    for (const t of BUILTIN_THEMES) {
+      const c = paletteFrom(t);
+      expect(contrast(c.onAccent, c.warning), `${t.name} mark`).toBeGreaterThanOrEqual(MIN_CONTRAST);
+    }
   });
 
   it("computes WCAG ratios (black/white 21, equal colors 1)", () => {
@@ -190,7 +202,7 @@ describe("other grounds", () => {
     expect(contrast("#569cd6", "#569cd6")).toBe(1);
   });
 
-  it("a field's placeholder is the boards' grey (txt3) and reads on a field and a sheet, Night and Day", () => {
+  it("a field's placeholder is the boards' grey (txt3) and reads on a field and a sheet, dark and light", () => {
     for (const c of [dark, light]) {
       expect(c.placeholder).toBe(c.textMuted);
       expect(contrast(c.placeholder, c.surface)).toBeGreaterThanOrEqual(MIN_CONTRAST);

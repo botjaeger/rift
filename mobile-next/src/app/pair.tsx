@@ -8,11 +8,11 @@ import { addressHost, relayHost } from "@/protocol/relay";
 import { fleet, useApp } from "@/runtime";
 import { Button } from "@/ui/Button";
 import { Icon } from "@/ui/Icon";
-import { ErrorText, WarningText } from "@/ui/Notice";
-import { ROW_HEIGHT } from "@/ui/Rows";
-import { PageHeader, SectionTitle } from "@/ui/Screen";
+import { ErrorText, Note, WarningText } from "@/ui/Notice";
+import { CardBox, Group, ROW_HEIGHT } from "@/ui/Rows";
+import { PageHeader } from "@/ui/Screen";
 import { WaitCursor } from "@/ui/StatusMark";
-import { mono, radius, ui, makeStyles, useColors } from "@/ui/theme";
+import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors, useStacked } from "@/ui/theme";
 
 type Phase = { t: "ready" } | { t: "pairing" } | { t: "failed"; message: string };
 
@@ -21,19 +21,24 @@ function keyGroups(key: string): string {
   return (key.slice(0, 16).match(/.{1,4}/g) ?? []).join(" ");
 }
 
-/** One label / value line of the details card. */
-function Detail({ label, children, first, monoValue }: { label: string; children: string; first?: boolean; monoValue?: boolean }) {
+/**
+ * One label / value line of the details card (the board's `vrow`): the list's 52 pt row, the
+ * label 15 bright, the value 14 muted; an address, the relay and the key in mono, the key bright.
+ */
+function Detail({ label, children, first, monoValue, bright }: { label: string; children: string; first?: boolean; monoValue?: boolean; bright?: boolean }) {
   const styles = useStyles();
+  // at the accessibility text sizes the value goes under the label (as ValueRow): beside it both broke mid-word
+  const stacked = useStacked();
   return (
-    <View style={[styles.detail, !first && styles.divider]} accessible accessibilityLabel={label ? `${label}: ${children}` : children}>
-      <Text style={styles.dt}>{label}</Text>
-      <Text style={[styles.dd, monoValue && styles.mono]}>{children}</Text>
+    <View style={[styles.detail, stacked && styles.stacked, !first && styles.divider]} accessible accessibilityLabel={label ? `${label}: ${children}` : children}>
+      {label || !stacked ? <Text style={styles.dt}>{label}</Text> : null}
+      <Text style={[styles.dd, stacked && styles.under, monoValue && styles.mono, bright && styles.bright]}>{children}</Text>
     </View>
   );
 }
 
 /**
- * "Pair with <computer>?" (the PairConfirm board), for a link from the scanner, a paste or a
+ * "Pair with <computer>?" (the Pair, PairViewOnly, PairAlready, Pairing and PairFailed boards), for a link from the scanner, a paste or a
  * deep link: nothing is sent until Pair.
  */
 export default function PairScreen() {
@@ -80,11 +85,18 @@ export default function PairScreen() {
     return (
       <View style={styles.fill}>
         <PageHeader title="Not a pairing code" back={cancel} />
-        <View style={styles.body}>
-          <Text style={styles.text}>This link is not a valid Rift pairing link. Create a new code on your computer and try again.</Text>
+        {/* the PairInvalid board: one line in the body's text, 16 under the header, 20 in */}
+        <View style={styles.flex}>
+          <Text style={styles.invalid}>This link is not a valid Rift pairing link. Create a new code on your computer and try again.</Text>
         </View>
         <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
-          <Button label="Scan again" variant="primary" style={styles.flex} onPress={() => router.replace("/scan")} />
+          <Button
+            label="Scan again" maxFontSizeMultiplier={CONTROL_FONT_SCALE}
+            variant="primary"
+            icon={<Icon name="scan" size={16} color={colors.onAccent} />}
+            style={styles.flex}
+            onPress={() => router.replace("/scan")}
+          />
         </View>
       </View>
     );
@@ -115,8 +127,8 @@ export default function PairScreen() {
       <PageHeader title={`Pair with ${link.name}?`} back={cancel} />
       <ScrollView contentContainerStyle={styles.body}>
         <View style={styles.intro}>
-          <View style={styles.tile}>
-            <Icon name="computer" size={26} color={colors.textMuted} />
+          <View style={styles.tile} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <Icon name="laptop" size={20} color={colors.accent} />
           </View>
           <Text style={[styles.text, styles.flex]}>
             {link.permission === "operate"
@@ -124,41 +136,44 @@ export default function PairScreen() {
               : "This phone will see its tabs and panes. It cannot run commands or send keys."}
           </Text>
         </View>
-        <SectionTitle style={styles.caption}>From the code</SectionTitle>
-        <View style={styles.card}>
-          <Detail label="Computer" first>
-            {link.name}
-          </Detail>
-          {addresses.map((a, i) => (
-            <Detail key={a} label={i === 0 ? "Address" : ""}>
-              {a}
+        <Group title="From the code" style={styles.group}>
+          <CardBox>
+            <Detail label="Computer" first>
+              {link.name}
             </Detail>
-          ))}
-          {link.relay ? <Detail label="Relay">{relayHost(link.relay)}</Detail> : null}
-          <Detail label="Access">{link.permission === "operate" ? "Can run commands" : "View only"}</Detail>
-          <Detail label="Key" monoValue>
-            {keyGroups(link.key)}
-          </Detail>
-        </View>
+            {addresses.map((a, i) => (
+              <Detail key={a} label={i === 0 ? "Address" : ""} monoValue>
+                {a}
+              </Detail>
+            ))}
+            {link.relay ? (
+              <Detail label="Relay" monoValue>
+                {relayHost(link.relay)}
+              </Detail>
+            ) : null}
+            <Detail label="Access">{link.permission === "operate" ? "Can run commands" : "View only"}</Detail>
+            <Detail label="Key" monoValue bright>
+              {keyGroups(link.key)}
+            </Detail>
+          </CardBox>
+        </Group>
         <View style={styles.notes}>
-          <Text style={styles.note}>Check the key matches the one on your computer&apos;s screen.</Text>
-          {link.relay ? (
-            <Text style={styles.note}>Away from this network the phone connects through the relay, which forwards only encrypted traffic.</Text>
-          ) : null}
+          <Note>Check the key matches the one on your computer&apos;s screen.</Note>
+          {link.relay ? <Note>Away from this network the phone connects through the relay, which forwards only encrypted traffic.</Note> : null}
           {already ? <WarningText>This computer is already paired. Pairing again replaces it.</WarningText> : null}
           {phase.t === "failed" ? <ErrorText>{phase.message}</ErrorText> : null}
           {phase.t === "pairing" ? (
             <View style={styles.progress} accessible accessibilityLiveRegion="polite" accessibilityLabel={`Connecting to ${link.name}`}>
               <WaitCursor size={14} />
-              <Text style={styles.text}>Connecting to {link.name}…</Text>
+              <Text style={styles.connecting}>Connecting to {link.name}…</Text>
             </View>
           ) : null}
         </View>
       </ScrollView>
       <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
-        <Button label="Cancel" style={styles.cancel} onPress={cancel} />
+        <Button label="Cancel" maxFontSizeMultiplier={CONTROL_FONT_SCALE} style={styles.cancel} onPress={cancel} />
         <Button
-          label={phase.t === "failed" ? "Try again" : "Pair"}
+          label={phase.t === "failed" ? "Try again" : "Pair"} maxFontSizeMultiplier={CONTROL_FONT_SCALE}
           variant="primary"
           style={styles.pair}
           disabled={phase.t === "pairing" || !s.ready || s.loadError !== null}
@@ -172,42 +187,29 @@ export default function PairScreen() {
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
   flex: { flex: 1 },
-  // the New Pairing board: 16 pt under the header, the caption 18 over the card and 8 above it, the
-  // footnote 10 under it, 4 in from the card's edge
-  body: { paddingTop: 16, paddingHorizontal: 16, paddingBottom: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
-  tile: {
-    width: 56,
-    height: 56,
-    borderRadius: radius.card,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  intro: { flexDirection: "row", alignItems: "center", gap: 12 },
-  caption: { paddingTop: 18, paddingBottom: 8 },
-  text: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 20 },
-  notes: { paddingTop: 10, paddingHorizontal: 4, gap: 10 },
-  note: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 19 },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    overflow: "hidden",
-  },
-  // the standard's value row (the Pair confirmation board): the label left, its value right
-  // the board's 68 pt rows: label 16, value 15, the key mono 14 at full strength
-  detail: { flexDirection: "row", alignItems: "center", minHeight: ROW_HEIGHT.regular, paddingHorizontal: 16, paddingVertical: 8, gap: 12 },
-  // a hairline over a row adds its point, as the board draws it under the 68 pt row
-  divider: { borderTopWidth: 1, borderTopColor: colors.hairline, minHeight: ROW_HEIGHT.regular + 1 },
-  dt: { fontFamily: ui(400), color: colors.text, fontSize: 16, lineHeight: 21 },
-  dd: { fontFamily: ui(400), flex: 1, color: colors.textMuted, fontSize: 15, lineHeight: 20, textAlign: "right" },
-  mono: { fontFamily: mono, color: colors.textBright, fontSize: 14 },
-  progress: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 },
-  actions: { flexDirection: "row", gap: 8, paddingTop: 16, paddingHorizontal: 16 },
-  // equal halves (the board)
+  // the Pair boards: the intro 10 under the header and 20 in, the list 12 in (Settings' gutter)
+  body: { paddingTop: 10, paddingHorizontal: 12, paddingBottom: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
+  // `.ico` at 40 pt: the raised ground, its line, the laptop in the accent
+  tile: { width: 40, height: 40, borderRadius: 7, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.hairline, alignItems: "center", justifyContent: "center" },
+  intro: { flexDirection: "row", alignItems: "flex-start", gap: 14, paddingHorizontal: 8, paddingBottom: 4 },
+  group: { paddingTop: 18 },
+  text: { fontFamily: ui(400), color: colors.text, fontSize: 15, lineHeight: 22 },
+  invalid: { fontFamily: ui(400), color: colors.text, fontSize: 15, lineHeight: 22, paddingVertical: 16, paddingHorizontal: 20 },
+  // the notes 8 apart, 20 in from the page's edge
+  notes: { paddingTop: 8, paddingHorizontal: 8, gap: 16 },
+  detail: { flexDirection: "row", alignItems: "center", minHeight: ROW_HEIGHT.regular, paddingHorizontal: 14, paddingVertical: 8, gap: 12 },
+  // the list's soft hairline, inside the 52 pt (`.row` is border-box)
+  divider: { borderTopWidth: 1, borderTopColor: colors.soft },
+  dt: { fontFamily: ui(400), color: colors.textBright, fontSize: 15, lineHeight: 20 },
+  dd: { fontFamily: ui(400), flex: 1, color: colors.textMuted, fontSize: 14, lineHeight: 19, textAlign: "right" },
+  stacked: { flexDirection: "column", alignItems: "flex-start", gap: 2 },
+  under: { flex: 0, textAlign: "left" },
+  mono: { fontFamily: mono },
+  bright: { color: colors.textBright },
+  progress: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  connecting: { fontFamily: ui(400), color: colors.text, fontSize: 14, lineHeight: 20 },
+  // the board's foot: a hairline, 10 pt to the buttons, equal halves 8 apart
+  actions: { flexDirection: "row", gap: 8, paddingTop: 10, paddingHorizontal: 16, borderTopWidth: 1, borderTopColor: colors.soft },
   cancel: { flex: 1 },
   pair: { flex: 1 },
 }));

@@ -19,7 +19,10 @@ export function findPane(windows: Window[], paneId: number): PaneLocation | null
   return null;
 }
 
-/** A coding agent's status mark at the start of a title (Claude Code's ✳, its ◐ and braille spinners, Codex's •). */
+/**
+ * A coding agent's status mark at the start of a title (Claude Code's ✳, its ◐ and braille spinners,
+ * Codex's •). A computer's push names the tab alike (push.rs `tab_name`; core-constants.test.ts).
+ */
 const STATUS_MARK = /^(?:[\u2733\u25d0-\u25d3\u2800-\u28ff\u2022\u00b7\s]|\ufe0e|\ufe0f)+/u;
 
 /** The tab's title without an agent's status mark ("✳ review" → "review"), else "Tab N". */

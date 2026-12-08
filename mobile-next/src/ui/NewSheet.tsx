@@ -10,6 +10,7 @@ import { Tile } from "./Avatar";
 import { newFootnote } from "./sheetCopy";
 import { Button } from "./Button";
 import { FilterChip } from "./FilterChip";
+import { spokenLabel } from "./format";
 import { basePane, canNewPane } from "./newTab";
 import { ErrorText } from "./Notice";
 import { Group, Segmented } from "./Rows";
@@ -79,7 +80,7 @@ export function NewSheet({ initial }: { initial?: NewMode }) {
   else if (!online) body = <SheetNote>{`${name} is offline. Open this again when it is back.`}</SheetNote>;
   else if (!canOperate(host)) body = <SheetNote>This device can only view; it cannot open tabs.</SheetNote>;
   else if (closed) body = <StartTab host={host} onOpened={launch.finish} />;
-  else if (startPane === null) body = <SheetNote error>{`${name} has no tab to open one beside.`}</SheetNote>;
+  else if (startPane === null) body = <SheetNote>{`${name} has no tab to open one beside.`}</SheetNote>;
   else if (launch.ask) {
     body = <ConfirmProgram start={launch.ask} host={name} />;
     footer = <ConfirmProgramButtons busy={launch.busy} onRun={() => void launch.go(launch.ask!)} onCancel={() => launch.setAsk(null)} />;
@@ -94,6 +95,7 @@ export function NewSheet({ initial }: { initial?: NewMode }) {
                 key={c}
                 label={tildePath(c)}
                 middle
+                mono
                 spokenLabel={c === own ? `${tildePath(c)}, this pane's folder` : tildePath(c)}
                 icon={c === own ? "folder" : undefined}
                 selected={c === folder}
@@ -101,7 +103,7 @@ export function NewSheet({ initial }: { initial?: NewMode }) {
                 onPress={() => setChosen(c === own ? null : c)}
               />
             ))}
-            <FilterChip label="Other…" spokenLabel="Other folder" selected={false} disabled={launch.busy} onPress={other} />
+            <FilterChip label="Other…" mono spokenLabel="Other folder" selected={false} disabled={launch.busy} onPress={other} />
           </View>
         </Group>
         <Group title="Start">
@@ -114,12 +116,24 @@ export function NewSheet({ initial }: { initial?: NewMode }) {
         <Footnote>{launch.busy ? "Opening…" : newFootnote(mode, name, loc ? tabTitle(loc.tab) : null)}</Footnote>
       </>
     );
-  if (launch.opened !== null) footer = <Button label="Go to the new pane" onPress={() => launch.finish(launch.opened ?? undefined)} />;
+  // the NewPartial board: the one way on, the primary button
+  if (launch.opened !== null) footer = <Button label="Go to the new pane" variant="primary" onPress={() => launch.finish(launch.opened ?? undefined)} />;
+  // the NewAsk board: the question is the sheet's title, "New" under it
+  const asking = !!host && online && canOperate(host) && !closed && startPane !== null && !!launch.ask;
 
   return (
-    <SheetFrame board="new" title="New" subtitle={name ? `${name}${online ? "" : " · offline"}` : "Computer not found"} onClose={launch.close} footer={footer}>
+    <SheetFrame
+      board="new"
+      // a sheet that only says why (offline, view only, no tab) is as tall as its words
+      fit={!online || !host || !canOperate(host) || (!closed && startPane === null) || launch.opened !== null || asking}
+      title={asking ? confirmTitle(launch.ask!, name) : "New"}
+      subtitle={asking ? "New" : name ? `${name}${online ? "" : " · offline"}` : "Computer not found"}
+      onClose={launch.close}
+      footer={footer}
+      bodyStyle={asking ? styles.askBody : undefined}
+    >
       {body}
-      {launch.error ? <ErrorText>{launch.error}</ErrorText> : null}
+      {launch.error ? <ErrorText style={styles.error}>{launch.error}</ErrorText> : null}
     </SheetFrame>
   );
 }
@@ -133,7 +147,7 @@ function ProgramTile({ program, folder, kind, disabled, onPress }: { program: Pr
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${program.title}, ${line}`}
+      accessibilityLabel={spokenLabel(program.title, line)}
       accessibilityHint={kind === "split" ? "Splits this tab and starts it" : "Opens a new tab and starts it"}
       accessibilityState={{ disabled }}
       disabled={disabled}
@@ -158,17 +172,19 @@ export function Footnote({ children }: { children: string }) {
   return <Text style={styles.foot}>{children}</Text>;
 }
 
+/** The NewAsk board's question, the sheet's title: "Run Claude Code on MacBook Pro?". */
+export const confirmTitle = (start: Start, host: string) => `Run ${start.program.title} on ${host}?`;
+
 /**
- * Ask before running (Settings): what a tile types is shown before it is typed, as the Confirm
- * sheet shows a command. Its Cancel / Run are `ConfirmProgramButtons`, in the sheet's foot.
+ * Ask before running (Settings, the NewAsk board): what a tile types is shown before it is typed,
+ * as the Confirm sheet shows a command; the question is the sheet's title (`confirmTitle`). Its
+ * Cancel / Run are `ConfirmProgramButtons`, in the sheet's foot.
  */
-export function ConfirmProgram({ start, host }: { start: Start; host: string }) {
+export function ConfirmProgram({ start }: { start: Start; host?: string }) {
   const colors = useColors();
   const styles = useStyles();
-  const what = start.program.command ?? start.commands[start.commands.length - 1] ?? start.program.title;
   return (
     <View style={styles.confirm}>
-      <Text style={styles.confirmTitle} accessibilityRole="header">{`Run ${what} on ${host}?`}</Text>
       <View style={styles.command} accessible accessibilityLabel={`Command: ${start.commands.join(", then ")}`}>
         {start.commands.map((c) => (
           <Text key={c} style={styles.commandText}>
@@ -177,7 +193,7 @@ export function ConfirmProgram({ start, host }: { start: Start; host: string }) 
           </Text>
         ))}
       </View>
-      <Text style={styles.foot}>Shown because Settings › Ask before running is on. It is typed in the new shell.</Text>
+      <Text style={[styles.foot, styles.askNote]}>Shown because Settings › Ask before running is on. It is typed in the new shell.</Text>
     </View>
   );
 }
@@ -193,10 +209,14 @@ export function ConfirmProgramButtons({ busy, onRun, onCancel }: { busy: boolean
   );
 }
 
-/** What fills a sheet that cannot start anything: offline, view only, the pane gone. */
+/** What fills a sheet that cannot start anything (the NewOffline, NewViewOnly, NewNoTab and NewNotFound boards): Geist 14.5 in the text colour, red for a computer not found. */
 export function SheetNote({ children, error }: { children: string; error?: boolean }) {
   const styles = useStyles();
-  return error ? <ErrorText>{children}</ErrorText> : <Text style={styles.foot}>{children}</Text>;
+  return (
+    <View style={styles.sheetNote} accessible accessibilityRole={error ? "alert" : "text"}>
+      <Text style={[styles.sheetNoteText, error && styles.sheetNoteError]}>{children}</Text>
+    </View>
+  );
 }
 
 const useStyles = makeStyles((colors) => ({
@@ -206,12 +226,12 @@ const useStyles = makeStyles((colors) => ({
   foot: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18, paddingHorizontal: 4 },
   // the folder chips wrap, 6 apart
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  // `.tile`s two to a row, 8 apart: 92 pt, 12 in, the mark over the name and its line
+  // `.tile`s two to a row, 8 apart: 98 pt, 12 in, the mark, the name and its line 8 apart
   tiles: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   tile: {
     flexBasis: "47%",
     flexGrow: 1,
-    minHeight: 92,
+    minHeight: 98,
     padding: 12,
     justifyContent: "space-between",
     gap: 8,
@@ -221,11 +241,18 @@ const useStyles = makeStyles((colors) => ({
     borderRadius: radius.card,
   },
   tileStacked: { flexBasis: "100%" },
-  tileText: { gap: 2 },
-  tileTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 14.5, lineHeight: 19 },
+  tileText: { gap: 6 },
+  tileTitle: { fontFamily: ui(500), color: colors.textBright, fontSize: 15, lineHeight: 20 },
   tileLine: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16 },
-  confirm: { gap: 12 },
-  confirmTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 17 },
-  command: { gap: 4, borderRadius: radius.field, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.hairline, padding: 14 },
-  commandText: { fontFamily: mono, color: colors.textBright, fontSize: 14 },
+  // the NewAsk board: the command card 12 pt from the sheet's edges (the surface, 12 in), the note 20 in, 12.5
+  askBody: { paddingHorizontal: 12 },
+  confirm: { gap: 10 },
+  askNote: { fontFamily: ui(400), fontSize: 12.5, paddingHorizontal: 8 },
+  command: { borderRadius: radius.field, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.hairline, padding: 12 },
+  commandText: { fontFamily: mono, color: colors.textBright, fontSize: 13.5, lineHeight: 20 },
+  // `note(..., pad="4px 20px 10px", size=14.5)`
+  sheetNote: { paddingHorizontal: 4, paddingTop: 4 },
+  sheetNoteText: { fontFamily: ui(400), color: colors.text, fontSize: 14.5, lineHeight: 21 },
+  sheetNoteError: { color: colors.error },
+  error: { paddingHorizontal: 4 },
 }));

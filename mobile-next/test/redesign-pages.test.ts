@@ -6,7 +6,7 @@ import * as answer from "../src/answer";
 import type { ConnState } from "../src/protocol/client";
 import type { Waiting } from "../src/protocol/types";
 import { stubColors } from "./helpers/themeStub";
-import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
+import { findAll, flat, load, render, textOf, uiDeps } from "./helpers/render";
 
 // The redesign's page contents (the New Screen and New Sheets boards), run as the
 // app's own modules: props in, the rendered words, roles and handlers out. Pixels stay device checks.
@@ -61,7 +61,8 @@ describe("Connection sheet: the standard header and Test again", () => {
 
   it("has the sheet header (title, where, ✕)", () => {
     const tree = sheet(conn({}));
-    expect(findAll(tree, (n) => n.props.accessibilityRole === "header").map(textOf)).toEqual(["Connection"]);
+    // the sheet's title, then the PATHS caption (the Connection board)
+    expect(findAll(tree, (n) => n.props.accessibilityRole === "header").map(textOf)).toEqual(["Connection", "Paths"]);
     expect(buttons(tree)).toContain("Close");
   });
   it("offers Test again while connected, which tries this network first", () => {
@@ -96,30 +97,31 @@ describe("Agent question: the program named, buttons that say what happens, Tell
       "react-native": { ...(uiDeps("ios")["react-native"] as object), AccessibilityInfo: {}, Keyboard: { dismiss() {} }, useWindowDimensions: () => ({ width: 390, height: 844 }) },
     });
     // the reply state is the card's own; a fixture opens it by its first value
-    const { AskCard } = load("ui/AskCard.tsx", deps, (s) => (replying ? s.replace("const [replying, setReplying] = useState(false);", "const [replying, setReplying] = useState(true);") : s)) as {
+    const { AskCard } = load("ui/AskCard.tsx", deps, (s) => (replying ? s.replace("const [replying, setReplyingState] = useState(false);", "const [replying, setReplyingState] = useState(true);") : s)) as {
       AskCard: (p: object) => unknown;
     };
     return render({ type: AskCard, props: { hostKey: "A", paneId: 31, waiting: w, program: "claude", where: "project4", bottomInset: 0, onSay: vi.fn(), children: [] } });
   };
 
   it("names the program and its question on one line (the switcher says where and since when)", () => {
-    const text = textOf(card(false));
-    expect(text).toContain("Claude Code asks Make this edit to notes.txt?");
+    const tree = card(false);
+    const text = textOf(tree);
+    // the PaneAsk board: who asks, the question under it
+    expect(findAll(tree, (n) => n.type === "Text").map(textOf).slice(0, 2)).toEqual(["Claude Code asks", "Make this edit to notes.txt?"]);
     expect(text).not.toContain("project4 · ");
   });
-  it("says on each button what it does, its number small over it; No opens the field for why", () => {
+  it("says on each button what it does, after the number the program keys it with; No opens the field for why", () => {
     const buttons = findAll(card(false), (n) => n.props.accessibilityRole === "button");
-    // the words a reader sees, without the key drawn over them (hidden: the label says the choice)
-    const said = (n: Node) => findAll(n, (t) => t.type === "Text" && !t.props.accessibilityElementsHidden).map(textOf).join("");
-    const labels = buttons.map(said);
-    expect(labels).toContain("No, say why");
-    expect(labels).not.toContain("No…");
-    const no = buttons.find((b) => said(b) === "No, say why")!;
-    expect(findAll(no, (t) => t.type === "Text" && t.props.accessibilityElementsHidden === true).map(textOf)).toEqual(["3"]);
+    const labels = buttons.map((b) => textOf(b));
+    // the board's `1  Yes`: the number, then the answer; "No, say why" (decided, everywhere)
+    expect(labels).toEqual(expect.arrayContaining(["1  Yes", "2  Yes, this session", "3  No, say why"]));
+    expect(labels).not.toContain("3  No…");
+    // a reader hears the whole entry
+    expect(buttons.find((b) => textOf(b) === "3  No, say why")!.props.accessibilityLabel).toBe("No, say why");
   });
   it("No, say why: the reply box in the question's place, the bone send beside it, ✕ back to the answers", () => {
     const tree = card(true);
-    expect(textOf(tree)).toContain("3 · No, and tell Claude what to do differently");
+    expect(textOf(tree)).toContain("3 · No, say why");
     expect(textOf(tree)).not.toContain("Make this edit to notes.txt?");
     const send = findAll(tree, (n) => n.props.accessibilityRole === "button" && n.props.accessibilityLabel === "Send No, and tell Claude what to do differently");
     expect(send).toHaveLength(1);

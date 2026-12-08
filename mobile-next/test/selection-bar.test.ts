@@ -38,10 +38,12 @@ describe("the selection bar", () => {
     expect(textOf(screen)).toContain("All selects the whole screen.");
   });
 
-  it("says ✓ Copied on its first line while the selection is copied, else the note; no live region", () => {
-    const copied = draw({ of: "block", onPrompt: () => {}, note: "Lift to copy" }).tree;
+  it("says ✓ Copied on its first line while the selection is copied, after the screen's note; no live region", () => {
+    const copied = draw({ of: "block", onPrompt: () => {} }).tree;
     expect(textOf(copied)).toContain("2 lines · 9 characters✓ Copied");
-    expect(textOf(copied)).not.toContain("Lift to copy");
+    // the screen's "Screen held" (the PaneSelectScreen board) stays beside what is copied
+    const held = draw({ of: "screen", note: "Screen held" }).tree;
+    expect(textOf(held)).toContain("2 lines · 9 charactersScreen held✓ Copied");
     const moving = draw({ of: "screen", copied: false, note: "Lift to copy" }).tree;
     expect(textOf(moving)).toContain("Lift to copy");
     expect(textOf(moving)).not.toContain("Copied");

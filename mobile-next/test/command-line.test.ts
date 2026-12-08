@@ -87,27 +87,38 @@ describe("the command line's order", () => {
     expect(i, s).toBeGreaterThan(0);
     return i;
   };
-  it("the completions, then + and the field on one line, then the key row; no chip row (the UxPane and UxKeys boards)", () => {
-    // the chips left the message box: their values are on the pane's context line
-    expect(view).not.toContain("<ChipRow");
-    expect(pos("{completions}")).toBeLessThan(pos("styles.inputRow"));
-    expect(pos('accessibilityLabel="Attach"')).toBeLessThan(pos("<TextInput"));
-    expect(pos("<TextInput")).toBeLessThan(pos("<ControlRow"));
+  it("the completions, then +, Control keys and the field on one line, then the key row (the Main and PaneTyping boards)", () => {
+    // the pane's chips (ChipRow, test/pane-board.test.ts) come in as `chips`; the completions take their place (PaneCompletions)
+    expect(view.slice(0, view.indexOf("\nexport function ChipRow"))).not.toContain("<ChipRow");
+    expect(pos("{completions ?? (chips ?")).toBeLessThan(pos("styles.inputRow"));
+    expect(pos('accessibilityLabel="Attach"')).toBeLessThan(pos('accessibilityLabel="Control keys"'));
+    expect(pos('accessibilityLabel="Control keys"')).toBeLessThan(pos("<TextInput"));
+    expect(pos("<TextInput")).toBeLessThan(pos('accessibilityLabel="Send"'));
+    expect(pos('accessibilityLabel="Send"')).toBeLessThan(pos("<ControlRow"));
   });
-  it("draws the board's metrics: 46 pt boxed +, the 46 pt field led by the blue ›, mono 13.5/20, the 34 pt run button", () => {
-    expect(source).toMatch(/round: \{\s*width: TOUCH \+ 2,\s*height: TOUCH \+ 2,\s*borderRadius: 12,[\s\S]*?borderColor: colors\.hairline,\s*backgroundColor: colors\.surface,/);
-    expect(source).toMatch(/field: \{[\s\S]*?minHeight: TOUCH \+ 2,[\s\S]*?paddingLeft: 12,\s*paddingRight: 5,\s*borderRadius: 12,[\s\S]*?backgroundColor: colors\.surface,/);
+  it("draws the board's metrics: 44 pt round + and Control keys, the 44 pt pill field (radius 22), mono 14/20, the 34 pt round send button", () => {
+    expect(source).toMatch(/round: \{\s*width: TOUCH,\s*height: TOUCH,\s*borderRadius: TOUCH \/ 2,[\s\S]*?borderColor: colors\.hairline,\s*backgroundColor: colors\.surface,/);
+    expect(source).toContain("roundOn: { backgroundColor: colors.accent, borderColor: colors.accent },");
+    expect(source).toMatch(/field: \{[\s\S]*?minHeight: TOUCH,[\s\S]*?paddingLeft: 16,\s*paddingRight: 4,\s*borderRadius: TOUCH \/ 2,[\s\S]*?backgroundColor: colors\.surface,/);
     expect(source).toContain("fieldOn: { borderColor: colors.accent }");
-    expect(source).toContain("fontFamily: mono, fontSize: 13.5, lineHeight: 20");
-    expect(source).toContain("send: { width: 34, height: 34,");
-    // the first completion bright, the others in the text colour, whole (no typed / rest split)
-    expect(source).toContain("<Text style={[styles.chipText, first && styles.firstText]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>");
+    expect(source).toContain("fontFamily: mono, fontSize: 14, lineHeight: 20");
+    // no › before the field any more (the boards' pill)
+    expect(view).not.toContain("styles.prompt}");
+    // dim on the raised ground while empty, the accent once there is something to send
+    expect(source).toContain("send: { width: 34, height: 34, marginBottom: 4, borderRadius: 17, backgroundColor: colors.raised,");
+    expect(source).toContain("sendOn: { backgroundColor: colors.accent },");
+    // a completion (the PaneCompletions board): the typed part bright, the rest muted; the first's rim in the accent
+    expect(source).toContain("<Text style={styles.chipRest} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{r.rest}</Text>");
+    expect(source).toContain("chipRest: { color: colors.textMuted },");
+    expect(source).toContain("firstSuggestion: { borderColor: colors.accent },");
   });
-  it("the key row always shows, the pane's set, with no button to hide it; only a hardware keyboard hides it", () => {
-    expect(view).not.toContain('accessibilityLabel="Control keys"');
-    expect(view).not.toContain('<Icon name="keyboard"');
+  it("the key row shows per Control keys (always under a full-screen program), the pane's set; a hardware keyboard hides it", () => {
+    expect(source).toContain("const rowShown = keyRowShown({ on: keysOn, alt });");
     expect(source).toContain("const hardware = useHardwareKeyboard();");
-    expect(view.slice(pos("{hardware ? ("), pos("<ControlRow"))).toContain("{editing ? (");
+    expect(view.slice(pos("{hardware ? ("), pos("<ControlRow"))).toContain(") : rowShown ? (");
+    // edit mode takes the whole command line's place (the PaneKeyEdit board)
+    expect(pos("{editing ? (")).toBeLessThan(pos("<KeyEditor"));
+    expect(pos("<KeyEditor")).toBeLessThan(pos("styles.inputRow"));
     expect(view).toContain("ids={s.settings.keySets[keySet]}");
     // nothing reads the dropped "Keys under the command line" switch
     expect(source).not.toContain("showKeys");
@@ -116,11 +127,14 @@ describe("the command line's order", () => {
     expect(source).not.toContain("Stop ⌃C");
     expect(view.slice(0, pos('accessibilityLabel="Attach"'))).not.toContain('sendKeys(["ctrl+c"])');
   });
-  it("an empty field says Command, in the command's mono", () => {
+  it("an empty field says Command, in the command's mono; an agent's in Geist", () => {
     expect(source).toContain(': "Command"');
-    // one line tall when empty: the 44 pt touch at the default size, the scaled line past it
-    expect(source).toContain("const oneLine = { height: Math.max(TOUCH, 24 + Math.ceil(20 * textScale)) };");
-    expect(source).toContain('style={[styles.input, lines, draft === "" && oneLine]}');
+    // one line tall when empty: the 44 pt pill (its 1 pt line inside) at the default size, the scaled line past it
+    expect(source).toContain("const oneLine = { height: Math.max(TOUCH - 2, 22 + Math.ceil(20 * textScale)) };");
+    expect(source).toContain('style={[styles.input, agent && styles.inputWords, lines, draft === "" && oneLine]}');
+    expect(source).toContain("inputWords: { fontFamily: ui(400), fontSize: 15 },");
+    // under a question card the field says it takes an answer too (the PaneAsk board)
+    expect(source).toContain('? fitPlaceholder(hint, "Type here", fitWidth)');
     // the text stops growing with the other controls
     expect(source).toContain("maxFontSizeMultiplier={CONTROL_FONT_SCALE}");
   });

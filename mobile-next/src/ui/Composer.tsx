@@ -1,7 +1,7 @@
 import { useActionScope } from "@/ui/useActionScope";
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Directions, GestureDetector, useFlingGesture } from "react-native-gesture-handler";
 import { rowCharTarget } from "./rowKeys";
 import {
@@ -20,24 +20,28 @@ import { clipboardFiles, dismissKeyboard, KeyCaptureView, useHardwareKeyboard, t
 import { commandProblem, utf8Length, type CompleteMsg } from "@/protocol/types";
 import { draftKey, type ActionResult } from "@/fleet";
 import { applySticky, keyEventToAction, PANE_SHORTCUTS_HINT, splitText, stickyKey } from "@/keyboard";
-import { keysNeedAuth } from "@/lock";
+import { keysNeedAuth, keysReason } from "@/lock";
 import { authenticate, fleet, useApp } from "@/runtime";
 import { AT_PROMPT } from "@/upload";
-import { cursorOutOfToken, insertedBy, pastesAsToken, spokenLabel, staleField } from "@/draftTokens";
+import { cursorOutOfToken, draftParts, insertedBy, pastesAsToken, spokenLabel, staleField } from "@/draftTokens";
 import { isImageItem, outbox, outHead, outParts, UPLOAD_GAP_MS, waitForImage, pending, PENDING_FULL, plainDraft, readClipboard, sendParts, type AttachRules, type Attached } from "@/pending";
 import { completionRows, NO_COMPLETIONS, NO_COMPLETIONS_PROGRAM, returnTakes, suggesting } from "@/chips";
 import { boxImages, commandNote, fieldKey, fitPlaceholder, isOneLineRefusal, MAX_FIELD_PASTE_BYTES, messageLines, messagePlaceholder, partSend, programSend } from "@/paneView";
-import { anyHeld, heldMods, spendMods, type KeySetName, type Mods } from "@/controlKeys";
+import { anyHeld, heldMods, keyRowShown, spendMods, type KeySetName, type Mods } from "@/controlKeys";
+import type { ChipItem } from "@/promptChips";
 import { ControlRow, KeyEditor } from "./ControlRow";
 import { outboxDeps, startOutbox, useOutbox } from "./outboxRunner";
 import { usePending } from "./usePending";
-import { WaitCursor } from "./StatusMark";
 import { insertedChar, plainPunctuation } from "./format";
 import { Icon } from "./Icon";
-import { ErrorText } from "./Notice";
+import { ErrorText, Note } from "./Notice";
 import { glyph } from "./Screen";
+import { toggleA11y } from "./toggle";
 import { useOpenShell } from "./useOpenShell";
-import { CONTROL_FONT_SCALE, mono, monoBold, TOUCH, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, mono, TOUCH, ui, makeStyles, useColors } from "./theme";
+
+/** The Control keys toggle as last set, for every pane's command line this run. */
+const keysToggle = { on: false };
 
 /** Suggestions shown above the command line (the command line board). */
 const MAX_SUGGESTIONS = 6;
@@ -56,10 +60,12 @@ const COMPLETE_DELAY_MS = 200;
  * "+N" for the rest; folder and branch are chips that open their menus, a timer is plain text);
  * then the completions (the desktop's, feature `complete`, and this pane's history, with where
  * each comes from), the first marked: the phone keyboard's Return takes it at a prompt; then one
- * line: + (the Attach sheet: paste, photo, camera, file) and the round field with its run button;
- * then the key row (ControlRow.tsx: the pane's key set `keySet`, the arrow nub), under the field
- * so the field stays in sight above it while the keyboard is up, hidden while a hardware keyboard
- * is connected (the pane's ⌘ shortcuts are said there instead). Held, the row turns editable in place (`editing`, the pane's). Run runs; through the Confirm sheet only
+ * line (the Main board): + (the Attach sheet: paste, photo, camera, file), Control keys (the key
+ * row on and off) and the pill field with its round send button; then the key row (ControlRow.tsx:
+ * the pane's key set `keySet`, the arrow nub), under the field so the field stays in sight above it
+ * while the keyboard is up. The row shows while Control keys is on, and always under a full-screen
+ * program (`alt`; decision 3, controlKeys.ts `keyRowShown`); it hides while a hardware keyboard
+ * is connected (the pane's ⌘ shortcuts are said there instead). Held, the row turns editable in place (`editing`, the pane's). Send runs; through the Confirm sheet only
  * with Settings › Ask before running on. While a program runs (`running`) the field says who it
  * types to; Send sends the
  * line as text, then Return as a key (feature `text`), with no Confirm sheet. The phone keyboard's Return is a new line; only Run or Send sends. A hardware
@@ -88,10 +94,14 @@ export function Composer({
   waiting = false,
   keystrokes = false,
   keySet,
+  alt = false,
+  hint,
   mods: sticky,
   onMods: setSticky,
   editing,
   onEditing,
+  chips,
+  keysOnly = false,
 }: {
   hostKey: string;
   paneId: number;
@@ -121,12 +131,21 @@ export function Composer({
   keystrokes?: boolean;
   /** The key row's set: what the pane runs (controlKeys.ts `keySetFor`). */
   keySet: KeySetName;
+  /** A full-screen program is on screen (the alternate screen): the key row always shows. */
+  alt?: boolean;
+  /** The field's words when nothing else is said there ("Or type an answer" under a question card, "Type to the program" under a full-screen one). */
+  hint?: string;
   /** The key row's latched modifiers, the pane's (its screen's typing takes them too). */
   mods: Mods;
   onMods: (mods: Mods) => void;
   /** The key row is in edit mode (a hold on it; Done or a tap on the terminal ends it). */
   editing: boolean;
   onEditing: (on: boolean) => void;
+  /** The chips row over the command line (ChipRow): the completions take its place while they show (the PaneCompletions board). */
+  chips?: ReactNode;
+  /** On its side under a full-screen program (the PaneLandscapeKb board): while the screen holds the
+   * keyboard, only the key row shows over it, 54 pt in; the message box comes back when it is tapped into. */
+  keysOnly?: boolean;
 }) {
   const colors = useColors();
   const styles = useStyles();
@@ -137,14 +156,21 @@ export function Composer({
   // buttons): its one empty line, its five lines and the placeholder that fits follow it
   const textScale = Math.min(Math.max(fontScale, 1), CONTROL_FONT_SCALE);
   const fitWidth = windowWidth / textScale;
-  const lines = { maxHeight: 24 + Math.ceil(100 * textScale) };
-  const oneLine = { height: Math.max(TOUCH, 24 + Math.ceil(20 * textScale)) };
+  const lines = { maxHeight: 22 + Math.ceil(100 * textScale) };
+  const oneLine = { height: Math.max(TOUCH - 2, 22 + Math.ceil(20 * textScale)) };
   const scope = useActionScope(`${hostKey}:${paneId}`);
   const pk = draftKey(hostKey, paneId);
   const draft = s.drafts[pk] ?? "";
   const queued = usePending(pk);
   // a hardware keyboard has its own keys: the row hides (the UxHardware board)
   const hardware = useHardwareKeyboard();
+  // the Control keys toggle (decision 3): kept for the next pane, so a tab change keeps the row as it was
+  const [keysOn, setKeysOnState] = useState(keysToggle.on);
+  const setKeysOn = (on: boolean) => {
+    keysToggle.on = on;
+    setKeysOnState(on);
+  };
+  const rowShown = keyRowShown({ on: keysOn, alt });
   const [error, setError] = useState<string | null>(null);
   // Return was pressed while not connected
   const [offlineTried, setOfflineTried] = useState(false);
@@ -159,6 +185,10 @@ export function Composer({
   const flickDown = useFlingGesture({ runOnJS: true, direction: Directions.DOWN, onDeactivate: (e) => !e.canceled && dismissKeyboard() });
   // the field has focus: suggestions show only then
   const [focused, setFocused] = useState(false);
+  // on its side with the screen holding the keyboard: the key row alone (the PaneLandscapeKb board)
+  const bareKeys = keysOnly && keyboardUp && !focused && !hardware;
+  // on its side with the keyboard down: the screen takes it all, a tap on it brings the keys back (the PaneLandscape board)
+  const screenOnly = keysOnly && !keyboardUp && !focused && !hardware && !editing;
   useEffect(() => {
     const ios = Platform.OS === "ios";
     const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setKeyboardUp(true));
@@ -191,7 +221,7 @@ export function Composer({
     setError(null);
     // A key that submits the line runs a command like Run: it asks the same way (lock.ts).
     if (keysNeedAuth(k, s.settings, agent)) {
-      const auth = await authenticate(`Send ${k.join(" ")}`);
+      const auth = await authenticate(keysReason(k));
       if (!current()) return;
       if (!auth.ok) {
         if (auth.message !== "Cancelled.") setError(auth.message);
@@ -438,7 +468,7 @@ export function Composer({
     try {
       // the Return submits the line: it asks like Run does, before any text goes out
       if (!authed && enter && keysNeedAuth(["enter"], s.settings)) {
-        const auth = await authenticate("Send enter");
+        const auth = await authenticate(keysReason(["enter"]));
         if (!current()) return;
         if (!auth.ok) {
           if (auth.message !== "Cancelled.") setError(auth.message);
@@ -471,7 +501,7 @@ export function Composer({
     if (text.trim() === "" || !programSend(text, canType, canPaste).ok) return false;
     if (enter && keysNeedAuth(["enter"], s.settings)) {
       const current = scope.capture();
-      const auth = await authenticate("Send enter");
+      const auth = await authenticate(keysReason(["enter"]));
       if (!current()) return true;
       if (!auth.ok) {
         if (auth.message !== "Cancelled.") setError(auth.message);
@@ -561,7 +591,7 @@ export function Composer({
     setError(null);
     try {
       if (enter && keysNeedAuth(["enter"], s.settings)) {
-        const auth = await authenticate("Send enter");
+        const auth = await authenticate(keysReason(["enter"]));
         if (!current()) return;
         if (!auth.ok) {
           if (auth.message !== "Cancelled.") setError(auth.message);
@@ -609,12 +639,14 @@ export function Composer({
     .join("+");
   const note = commandNote(draft, running !== null);
   // out of reach, a message for the program there can still be sent: it waits (the UxReconnect board)
-  const offlineBox = waiting && running !== null;
+  // (connected but the pane not here yet is plain waiting: nothing would carry it over)
+  const offlineBox = waiting && !online && running !== null;
   const canQueue = !online && running !== null && draft.trim() !== "" && queued.items.length === 0;
   const canRun = (online && !waiting && draft.trim() !== "" && note === null) || canQueue;
   // the computer's answer for this draft (or the last one, while the next is on its way), then the pane's history
   // only while typing: text in the field and the field focused (the UxPane board)
-  const typing = suggesting(draft, focused) && !agent;
+  // a note or an error under the chips stands alone: no completions over it (the PaneMultiline and PaneErr* boards)
+  const typing = suggesting(draft, focused) && !agent && note === null && shownError === null;
   const answer = complete && online ? completed : null;
   // (the React Compiler memoizes it; the field's Return reads it too)
   const rows = typing ? completionRows(draft, answer?.msg.items ?? [], answer?.msg.history ?? [], recentKey === "" ? [] : recentKey.split("\n"), MAX_SUGGESTIONS) : [];
@@ -622,7 +654,12 @@ export function Composer({
   const settled = !(complete && online) || completed?.draft === draft;
   // the field, for the keyboard key that opens the keyboard
   const input = useRef<Field>(null);
-  const completions = typing ? (
+  // the draft cut at its tokens, when each token's label sits where it says (else the plain value)
+  const tokens = queued.items.filter((i) => i.at >= 0);
+  const tokenParts = tokens.length > 0 && tokens.every((t) => draft.slice(t.at, t.at + t.label.length) === t.label) ? draftParts(draft, tokens) : null;
+  // the strip shows completions, or says there are none once the computer has answered
+  const strip = typing && (rows.length > 0 || settled);
+  const completions = strip ? (
     <ScrollView
       // keyed by the first completion: a new list opens at its start, not where the last one was scrolled
       key={`completions:${rows[0]?.text}`}
@@ -642,7 +679,7 @@ export function Composer({
         ) : null
       ) : (
         rows.map((r, i) => {
-          // the first is marked: at a prompt the keyboard's Return takes it
+          // the first is marked: at a prompt the keyboard's Return takes it (its accent rim)
           const first = i === 0 && running === null;
           return (
             <Pressable
@@ -652,11 +689,11 @@ export function Composer({
               accessibilityHint="Puts it in the command line"
               onPress={() => fleet.setDraft(hostKey, paneId, r.text)}
               hitSlop={{ top: 6, bottom: 6 }}
-              style={({ pressed }) => [styles.chip, first ? styles.firstSuggestion : styles.suggestion, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.chip, first && styles.firstSuggestion, pressed && styles.pressed]}
             >
-              <Text style={[styles.chipText, first && styles.firstText]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+              <Text style={styles.chipText} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
                 {r.typed}
-                {r.rest}
+                <Text style={styles.chipRest} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{r.rest}</Text>
               </Text>
               <Text style={styles.source} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{r.source}</Text>
             </Pressable>
@@ -672,22 +709,22 @@ export function Composer({
       // Tab completes for a program or the shell's line; with nothing to complete it moves focus
       captureTab={running !== null || draft !== ""}
       onKey={onShortcut}
-      style={styles.wrap}
+      style={[styles.wrap, screenOnly && styles.gone]}
     >
-      {shownError ? <ErrorText>{shownError}</ErrorText> : null}
-      {note && !shownError ? <Text style={styles.none} accessibilityLiveRegion="polite">{note}</Text> : null}
-      {queued.walking ? (
-        <Text style={styles.none} accessibilityLiveRegion="polite">
-          Sending to the computer…
-        </Text>
-      ) : null}
-      {completions}
+      {editing ? (
+        // edit mode takes the command line's place (the PaneKeyEdit board): a panel on the sheet's ground under a line
+        <View style={styles.editPanel}>
+          <KeyEditor sets={s.settings.keySets} inUse={keySet} onSets={(keySets) => void fleet.updateSettings({ keySets })} onDone={() => onEditing(false)} />
+        </View>
+      ) : (
+      <>
+      {/* what waits for the computer, over the chips (the PaneOutbox board) */}
       {waitingOut.length > 0 ? (
         // what waits for the computer, oldest first, each taken back with its ✕ until it goes
         <View style={styles.outbox} accessibilityLiveRegion="polite">
-          {waitingOut.map((m) => (
-            <View key={m.id} style={styles.outRow}>
-              <WaitCursor size={11} color={colors.warning} />
+          {waitingOut.map((m, i) => (
+            <View key={m.id} style={[styles.outRow, i > 0 && styles.outRule]}>
+              <View style={styles.outCursor} />
               <Text style={styles.outText} numberOfLines={2} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityLabel={`${m.text}. ${m.sending ? "Sending" : "Sends when the computer is back"}`}>
                 {m.text}
               </Text>
@@ -695,18 +732,30 @@ export function Composer({
                 {m.sending ? "sending" : "waits"}
               </Text>
               {m.sending ? null : (
-                <Pressable accessibilityRole="button" accessibilityLabel="Don’t send it" accessibilityHint="Puts it back in the message box" hitSlop={6} onPress={() => takeBack(m.id)} style={({ pressed }) => [styles.outX, pressed && styles.pressed]}>
-                  <Icon name="close" size={glyph(14, 11)} color={colors.textMuted} />
+                <Pressable accessibilityRole="button" accessibilityLabel={`Don’t send “${m.text}”`} accessibilityHint="Puts it back in the message box" hitSlop={8} onPress={() => takeBack(m.id)} style={({ pressed }) => [styles.outX, pressed && styles.pressed]}>
+                  <Icon name="close" size={glyph(13, 10)} color={colors.textSoft} />
                 </Pressable>
               )}
             </View>
           ))}
         </View>
       ) : null}
+      {/* the chips over the line, or the completions in their place */}
+      {completions ?? (chips ? <View style={styles.chipsPlace}>{chips}</View> : null)}
+      {/* a note between the chips and the line (the PaneErr*, PaneMultiline and PaneSending boards) */}
+      {shownError ? <ErrorText style={styles.note}>{shownError}</ErrorText> : null}
+      {note && !shownError ? (
+        <Note tone="amber" style={styles.note}>
+          {note}
+        </Note>
+      ) : null}
+      {queued.walking ? <Note style={styles.note}>Sending to the computer…</Note> : null}
+      {bareKeys ? null : (
+      <>
       {/* a flick down on the message box puts the keyboard away, whoever holds it (the box, or
           the terminal typing raw into a full-screen program, whose own drags scroll it) */}
       <GestureDetector gesture={flickDown}>
-      <View style={[styles.inputRow, waiting && !offlineBox && styles.waiting]}>
+      <View style={[styles.inputRow, ((waiting && !offlineBox) || queued.walking) && styles.waiting]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Attach"
@@ -717,16 +766,26 @@ export function Composer({
           style={({ pressed }) => [styles.round, pressed && styles.pressed]}
         >
           {/* the boards' add 20, ⌃ 18 and arrow 18 (glyph: their SF sizes on iOS) */}
-          <Icon name="add" size={glyph(20, 13)} color={colors.text} />
+          <Icon name="add" size={glyph(20, 15)} color={colors.textSoft} />
+        </Pressable>
+        {/* Control keys: the key row under the field, on and off; under a full-screen program it always shows (decision 3) */}
+        <Pressable
+          {...toggleA11y(rowShown && !hardware, alt || hardware)}
+          accessibilityLabel="Control keys"
+          accessibilityHint={alt ? "A full-screen program always shows its keys" : hardware ? "The hardware keyboard has the keys" : "Shows the key row under the command line"}
+          disabled={alt || hardware}
+          onPress={() => setKeysOn(!keysOn)}
+          style={({ pressed }) => [styles.round, rowShown && !hardware && styles.roundOn, pressed && styles.pressed]}
+        >
+          <Icon name="keyboard" size={glyph(20, 15)} color={rowShown && !hardware ? colors.onAccent : colors.textSoft} />
         </Pressable>
         <View style={[styles.field, focused && styles.fieldOn]}>
-          <Text style={styles.prompt} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityElementsHidden importantForAccessibility="no">
-            ›
-          </Text>
           <TextInput
             ref={input}
             keyboardAppearance={colors.dark ? "dark" : "light"}
-            value={draft}
+            // a token stands out in the line (the PaneAttachToken board): the words as pieces, the
+            // token's on the accent's tint; the plain value while none is there or out of step
+            value={tokenParts ? undefined : draft}
             onChangeText={onChange}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
@@ -751,9 +810,11 @@ export function Composer({
                 ? fitPlaceholder("Waiting for your computer…", "Waiting…", fitWidth)
                 : stickyName
                   ? fitPlaceholder(`Type a letter for ${stickyName}+letter`, "Type a letter", fitWidth)
-                  : running !== null
-                    ? messagePlaceholder(program, fitWidth)
-                    : "Command"
+                  : hint
+                    ? fitPlaceholder(hint, "Type here", fitWidth)
+                    : running !== null
+                      ? messagePlaceholder(program, fitWidth)
+                      : "Command"
             }
             placeholderTextColor={colors.placeholder}
             autoCapitalize="none"
@@ -770,118 +831,223 @@ export function Composer({
             // an empty box is one line: iOS keeps the old height when a new line from a hardware
             // keyboard is cleared by JS (Shift+Return then Return)
             maxFontSizeMultiplier={CONTROL_FONT_SCALE}
-            style={[styles.input, lines, draft === "" && oneLine]}
-          />
+            style={[styles.input, agent && styles.inputWords, lines, draft === "" && oneLine]}
+          >
+            {tokenParts
+              ? tokenParts.map((p, i) =>
+                  "text" in p ? (
+                    p.text
+                  ) : (
+                    <Text key={i} style={styles.token}>
+                      {p.token.label}
+                    </Text>
+                  ),
+                )
+              : null}
+          </TextInput>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={running !== null ? "Send" : "Run"}
-            accessibilityHint={running === null && s.settings.askBeforeRun ? "Shows the command first" : undefined}
+            accessibilityLabel="Send"
+            accessibilityHint={running !== null ? undefined : s.settings.askBeforeRun ? "Shows the command first" : "Runs the command"}
             accessibilityState={{ disabled: !canRun }}
             disabled={!canRun}
             onPress={() => void run()}
             hitSlop={5}
             style={({ pressed }) => [styles.send, canRun && styles.sendOn, pressed && styles.pressed]}
           >
-            <Icon name="run" size={glyph(18, 15)} color={canRun ? colors.onBone : colors.textMuted} />
+            <Icon name="run" size={glyph(18, 15)} color={canRun ? colors.onAccent : colors.textMuted} />
           </Pressable>
         </View>
       </View>
       </GestureDetector>
+      </>
+      )}
       {hardware ? (
-        // the keyboard has the keys; the dock says the pane's own shortcuts (the UxHardware board)
+        // the keyboard has the keys; the line under the box says the pane's own shortcuts (the UxHardware board)
         <Text style={styles.hint} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
           {PANE_SHORTCUTS_HINT}
         </Text>
-      ) : (
-        <View style={styles.keys}>
-          {editing ? (
-            <KeyEditor sets={s.settings.keySets} inUse={keySet} onSets={(keySets) => void fleet.updateSettings({ keySets })} onDone={() => onEditing(false)} />
-          ) : (
-            <ControlRow
-              ids={s.settings.keySets[keySet]}
-              mods={sticky}
-              disabled={!online}
-              onMods={setSticky}
-              onKey={onRowKey}
-              onChar={onRowChar}
-              onOpen={onOpen}
-              onPaste={canType || canUpload || running === null ? () => void onPaste() : undefined}
-              onHideKeyboard={keyboardUp ? () => dismissKeyboard() : undefined}
-              onShowKeyboard={keyboardUp || waiting ? undefined : () => input.current?.focus()}
-              onEdit={() => {
-                dismissKeyboard();
-                onEditing(true);
-              }}
-            />
-          )}
+      ) : rowShown ? (
+        <View style={[styles.keys, bareKeys && styles.keysBare]}>
+          <ControlRow
+            ids={s.settings.keySets[keySet]}
+            mods={sticky}
+            disabled={!online}
+            onMods={setSticky}
+            onKey={onRowKey}
+            onChar={onRowChar}
+            onOpen={onOpen}
+            onPaste={canType || canUpload || running === null ? () => void onPaste() : undefined}
+            onHideKeyboard={keyboardUp ? () => dismissKeyboard() : undefined}
+            onShowKeyboard={keyboardUp || waiting ? undefined : () => input.current?.focus()}
+            onEdit={() => {
+              dismissKeyboard();
+              onEditing(true);
+            }}
+          />
         </View>
+      ) : null}
+      </>
       )}
     </KeyCaptureView>
   );
 }
 
-// The UxPane board's message box, inside the dock (ui/Dock.tsx, which holds its ground and 6 pt
-// sides): 6 pt between its rows, 8 pt under the keys.
+/**
+ * The chips over a shell pane's command line (the Main board): the folder, the branch and the
+ * changes (promptChips.ts `rowChips`), each a tap from its menu (the folder, branch and changes
+ * sheets, `onOpen`); a chip with no menu only shows. A long folder gives way first.
+ */
+export function ChipRow({ chips, onOpen }: { chips: readonly ChipItem[]; onOpen: (c: ChipItem) => void }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const { width } = useWindowDimensions();
+  if (chips.length === 0) return null;
+  // each chip at most 70% of the screen, the folder first (the PaneLongNames board: cut at its start,
+  // the branch at the screen's edge); what runs past the edge scrolls into reach, never hidden (a long
+  // branch pushed the changes chip off the screen and squeezed the folder to "…phone")
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      style={styles.chipScroll}
+      contentContainerStyle={styles.chipRow}
+    >
+      {chips.map((c) => (
+        <Pressable
+          key={c.id}
+          accessibilityRole={c.opens ? "button" : "text"}
+          accessibilityLabel={c.spoken}
+          disabled={!c.opens}
+          onPress={() => onOpen(c)}
+          hitSlop={{ top: 7, bottom: 7 }}
+          style={({ pressed }) => [styles.promptChip, { maxWidth: Math.round(width * CHIP_SHARE) }, pressed && styles.pressed]}
+        >
+          <Icon name={c.icon} size={13} color={colors.accent} />
+          <Text style={styles.promptChipText} numberOfLines={1} ellipsizeMode={c.id === "cwd" ? "head" : "tail"} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            {c.full.map((t, i) => (
+              <Text key={i} style={{ color: c.id === "git_branch" && t.color === "text" ? colors.success : colors[t.color] }} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                {i > 0 ? " " : ""}
+                {t.text}
+              </Text>
+            ))}
+          </Text>
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+}
+
+/** The most of the screen's width a chip takes (the PaneLongNames board's folder: 272 of 390 pt); its words are cut past it. */
+const CHIP_SHARE = 0.7;
+
+// The Main board's command line (`composer`): 12 pt in at the sides, 6 pt between its rows, 8 pt
+// under the field or the keys.
 const useStyles = makeStyles((colors) => ({
-  wrap: { paddingBottom: 8, gap: 6 },
+  wrap: { paddingHorizontal: 12, paddingBottom: 8, gap: 6 },
+  // `chips`: 8 pt over, 6 under, 6 between; each 30 pt, radius 8, on the raised ground with the line
+  chipRow: { flexDirection: "row", gap: 6, paddingTop: 8, paddingBottom: 6, paddingHorizontal: 12 },
+  chipScroll: { flexGrow: 0 },
+  promptChip: {
+    flexShrink: 0,
+    height: 30,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    backgroundColor: colors.raised,
+  },
+  promptChipText: { flexShrink: 1, fontFamily: mono, color: colors.textSoft, fontSize: 12 },
   pressed: { opacity: 0.7 },
-  // the completions' strip reaches 6 pt past the 32 pt pills (a scroll view takes no touch outside it): a 44 pt touch
-  chipStrip: { marginVertical: -6, flexGrow: 0 },
-  chips: { gap: 6, paddingVertical: 6 },
-  // a completion: a 32 pt pill, mono 13, outlined; the first marked in the accent (Return takes it)
-  chip: { height: 32, paddingHorizontal: 12, borderRadius: 16, flexDirection: "row", alignItems: "center", gap: 6, maxWidth: 260 },
-  suggestion: { borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.tints.chipFill },
-  firstSuggestion: { borderWidth: 1, borderColor: `${colors.accent}55`, backgroundColor: colors.tints.accentBadge },
-  chipText: { fontFamily: mono, color: colors.text, fontSize: 13, flexShrink: 1 },
-  firstText: { color: colors.textBright },
-  // where a completion comes from, small after it
-  source: { fontFamily: ui(400), color: colors.textMuted, fontSize: 10 },
-  none: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, alignSelf: "center" },
-  // the UxHardware board's line under the box: 12 pt, centred, muted
-  hint: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, textAlign: "center", paddingTop: 2 },
-  inputRow: { flexDirection: "row", gap: 6, alignItems: "flex-end" },
+  // a token in the line (`[Image 1]`): mono in the accent on its tint
+  token: { fontFamily: mono, color: colors.accent, backgroundColor: colors.tints.accentBadge },
+  // the chips row reaches the screen's edges (its own 12 pt in), 2 pt over the line
+  chipsPlace: { marginHorizontal: -12, marginBottom: -4 },
+  // the completions' strip (`comp`: 4 pt over and under the 30 pt chips) reaches 7 pt further each
+  // way (a scroll view takes no touch outside it): a 44 pt touch
+  chipStrip: { marginTop: -3, marginBottom: -7, marginHorizontal: -12, flexGrow: 0 },
+  chips: { gap: 6, paddingVertical: 7, paddingHorizontal: 12 },
+  // a completion (`.chip`): 30 pt, radius 8, the raised ground with its line; the first's line in the
+  // accent (Return takes it); the typed part bright, the rest muted, where it comes from small after
+  chip: {
+    height: 30,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    maxWidth: 260,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    backgroundColor: colors.raised,
+  },
+  firstSuggestion: { borderColor: colors.accent },
+  chipText: { fontFamily: mono, color: colors.textBright, fontSize: 13, flexShrink: 1 },
+  chipRest: { color: colors.textMuted },
+  source: { fontFamily: ui(400), color: colors.textMuted, fontSize: 10.5 },
+  // "No completions · Run runs it as typed": 12.5, 20 pt in
+  none: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 17, paddingHorizontal: 8, paddingVertical: 4 },
+  // the notes over the line: 20 pt in (the wrap's 12 and 8)
+  note: { paddingHorizontal: 8 },
+  // the PaneHardwareKb board's line under the box: mono 12, centred, muted
+  hint: { fontFamily: mono, color: colors.textMuted, fontSize: 12, textAlign: "center", paddingTop: 2 },
+  inputRow: { flexDirection: "row", gap: 8, alignItems: "flex-end" },
   // the pane has not opened: the board dims the whole row
   waiting: { opacity: 0.5 },
-  // messages waiting for the computer, over the box: one line each, the cursor, the words, ✕
-  outbox: { gap: 4, paddingHorizontal: 6 },
-  outRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28 },
-  outText: { flex: 1, minWidth: 0, fontFamily: mono, color: colors.text, fontSize: 12.5, lineHeight: 17 },
-  outState: { fontFamily: ui(400), color: colors.warning, fontSize: 11 },
-  // a 32 pt target (44 with its slop) that does not grow the row
-  outX: { width: 32, height: 32, marginVertical: -9, marginRight: -9, alignItems: "center", justifyContent: "center" },
-  // `.cl .ib`: the 46 pt + beside the 46 pt field, radius 12, the surface with its line
+  // messages waiting for the computer (`outbox`): a card on the surface with its line, radius 10;
+  // each a 44 pt row, 14 in: the amber cursor, the words in mono 13, sending / waits, ✕ (`.x` 28 pt)
+  outbox: { borderWidth: 1, borderColor: colors.hairline, borderRadius: 10, backgroundColor: colors.surface, overflow: "hidden" },
+  outRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44, paddingVertical: 8, paddingHorizontal: 14 },
+  outRule: { borderTopWidth: 1, borderTopColor: colors.soft },
+  outCursor: { width: 8, height: 15, borderRadius: 1, backgroundColor: colors.warning },
+  outText: { flex: 1, minWidth: 0, fontFamily: mono, color: colors.textBright, fontSize: 13, lineHeight: 18 },
+  outState: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5 },
+  // a 28 pt mark, 44 to the touch with its slop
+  outX: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
+  // `composer`'s round buttons: Attach and Control keys, 44 pt, the surface with its line; Control keys filled in the accent while on
   round: {
-    width: TOUCH + 2,
-    height: TOUCH + 2,
-    borderRadius: 12,
+    width: TOUCH,
+    height: TOUCH,
+    borderRadius: TOUCH / 2,
     borderWidth: 1,
     borderColor: colors.hairline,
     backgroundColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",
   },
-  // `.cmd`: 46 pt, radius 12, the surface with its line (blue while focused), the blue › 12 pt in, 5 after the 34 pt run button
+  roundOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+  // the pill field: 44 pt, radius 22, the surface with its line (the accent while focused), 16 pt in, 5 after the 34 pt send button
   field: {
     flex: 1,
     minWidth: 0,
-    minHeight: TOUCH + 2,
+    minHeight: TOUCH,
     flexDirection: "row",
     alignItems: "flex-end",
-    gap: 8,
-    paddingLeft: 12,
-    paddingRight: 5,
-    borderRadius: 12,
+    gap: 6,
+    paddingLeft: 16,
+    paddingRight: 4,
+    borderRadius: TOUCH / 2,
     borderWidth: 1,
     borderColor: colors.hairline,
     backgroundColor: colors.surface,
   },
   fieldOn: { borderColor: colors.accent },
-  prompt: { fontFamily: monoBold, color: colors.accent, fontSize: 13.5, lineHeight: 20, paddingBottom: 12 },
-  // JetBrains Mono 13.5/20 (`.cmd`); grows with the message, up to five lines, then scrolls
-  input: { flex: 1, minWidth: 0, minHeight: TOUCH, maxHeight: 124, paddingTop: 12, paddingBottom: 12, paddingHorizontal: 0, color: colors.textBright, fontFamily: mono, fontSize: 13.5, lineHeight: 20, textAlignVertical: "top" },
-  // `.run`: 34 pt, radius 9, on the raised ground; `.run.go`: the bone tone once there is something to run
-  send: { width: 34, height: 34, marginBottom: 5, borderRadius: 9, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
-  sendOn: { backgroundColor: colors.bone },
+  // JetBrains Mono 14/20 at a prompt; grows with the message, up to five lines, then scrolls
+  input: { flex: 1, minWidth: 0, minHeight: TOUCH - 2, maxHeight: 124, paddingTop: 11, paddingBottom: 11, paddingHorizontal: 0, color: colors.textBright, fontFamily: mono, fontSize: 14, lineHeight: 20, textAlignVertical: "top" },
+  // an agent's message is words: Geist (the PaneAgent board)
+  inputWords: { fontFamily: ui(400), fontSize: 15 },
+  // the round send button: 34 pt, dim on the raised ground while there is nothing to send, the accent once there is
+  send: { width: 34, height: 34, marginBottom: 4, borderRadius: 17, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
+  sendOn: { backgroundColor: colors.accent },
+  // the key editor's panel: edge to edge, 10 pt over and 12 in, a line over it
+  editPanel: { marginHorizontal: -12, marginBottom: -8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 8, borderTopWidth: 1, borderTopColor: colors.hairline, backgroundColor: colors.sheet },
   // the key row 8 pt under the field (the wrap's 6 and 2)
   keys: { marginTop: 2, zIndex: 2 },
+  // on its side over the keyboard: 4 pt over and under, 54 pt in (the wrap's 12 and 42)
+  gone: { display: "none" },
+  keysBare: { marginTop: 4, marginBottom: -4, paddingHorizontal: 42 },
 }));

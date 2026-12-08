@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as controlKeys from "../src/controlKeys";
 import { isDoubleTap } from "../src/paneView";
 import { stubColors } from "./helpers/themeStub";
-import { findAll, flat, load, render, uiDeps, type Node } from "./helpers/render";
+import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
 // The key row (the UxKeys board) and its edit mode (the UxKeyEdit board), run as the app's own
 // ControlRow and KeyEditor: the nub, the set's keys and the keyboard key in order, the latched and
@@ -84,7 +84,7 @@ describe("the key row", () => {
     expect(hide).toHaveBeenCalledTimes(1);
   });
 
-  it("a tap latches a modifier with a tick: filled bone with dark ink, announced; a locked one is underlined", () => {
+  it("a tap latches a modifier with a tick: filled with the accent, its ink dark (PaneKeysLatched), announced; a locked one is underlined", () => {
     tick.mockClear();
     const ids = controlKeys.DEFAULT_KEY_SETS.screen;
     const off = draw({ ids });
@@ -99,8 +99,8 @@ describe("the key row", () => {
     const lit = byLabel(on.tree, "Control, held for the next key");
     expect(lit.props.accessibilityState).toMatchObject({ checked: true, selected: true });
     const face = findAll(lit, (n) => n.type === "View")[0]!;
-    expect(flat(face.props.style)).toMatchObject({ backgroundColor: stubColors.bone, borderColor: stubColors.bone });
-    expect(findAll(lit, (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.onBone);
+    expect(flat(face.props.style)).toMatchObject({ backgroundColor: stubColors.accent, borderColor: stubColors.accent });
+    expect(findAll(lit, (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.onAccent);
     // latched, not locked: no bar
     expect(findAll(lit, (n) => n.type === "View")).toHaveLength(1);
     // the others stay plain
@@ -109,7 +109,7 @@ describe("the key row", () => {
 
     const locked = byLabel(draw({ ids, mods: { ctrl: "locked", alt: "off", shift: "off" } }).tree, "Control, held for the next key, locked");
     const bar = findAll(locked, (n) => n.type === "View")[1]!;
-    expect(flat(bar.props.style)).toMatchObject({ width: 12, height: 2, backgroundColor: stubColors.onBone });
+    expect(flat(bar.props.style)).toMatchObject({ width: 12, height: 2, backgroundColor: stubColors.onAccent });
   });
 
   it("in a pane a held key opens edit mode and sends nothing; every key offers Edit keys to a screen reader", () => {
@@ -150,7 +150,11 @@ describe("the row's edit mode", () => {
 
   it("says which set it edits, the one in use chosen; Done ends it", () => {
     const { tree, onDone } = edit("agent");
-    expect(texts(tree)).toEqual(expect.arrayContaining(["› Agent keys", "· drag to move, ✕ to remove"]));
+    expect(texts(tree)).toEqual(expect.arrayContaining(["· drag to move, ✕ to remove"]));
+    // the PaneKeyEdit board's head: › in the accent before the set's name in the bright text
+    const head = findAll(tree, (n) => n.type === "Text" && n.props.accessibilityRole === "header")[0]!;
+    expect(textOf(head)).toBe("› Agent keys");
+    expect(flat(head.props.style)).toMatchObject({ color: stubColors.textBright, fontSize: 13 });
     expect(findAll(tree, (n) => n.type === "FilterChip").map((n) => [n.props.label, n.props.selected])).toEqual([
       ["Shell", false],
       ["Agent", true],
@@ -176,7 +180,7 @@ describe("the row's edit mode", () => {
     const removes = findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityElementsHidden === true && n.props.importantForAccessibility === "no-hide-descendants");
     expect(removes.length).toBe(6);
     const cells = findAll(tree, (n) => n.props.accessible === true && Array.isArray(n.props.accessibilityActions) && (n.props.accessibilityActions as { name: string }[]).some((a) => a.name === "remove"));
-    expect(cells.map((n) => (n.props.accessibilityActions as { name: string; label: string }[]).find((a) => a.name === "remove")!.label)).toEqual(["Remove Tab", "Remove Interrupt", "Remove Control R, search history", "Remove Pipe", "Remove Tilde", "Remove Dash"]);
+    expect(cells.map((n) => (n.props.accessibilityActions as { name: string; label: string }[]).find((a) => a.name === "remove")!.label)).toEqual(["Remove Tab", "Remove Interrupt", "Remove History", "Remove Pipe", "Remove Tilde", "Remove Dash"]);
     (removes[3]!.props.onPress as () => void)();
     expect(onSets).toHaveBeenLastCalledWith({ ...controlKeys.defaultKeySets(), shell: ["tab", "ctrl+c", "ctrl+r", "~", "-"] });
     const tray = findAll(tree, (n) => n.type === "Pressable" && String(n.props.accessibilityLabel).startsWith("Add "));
@@ -187,7 +191,7 @@ describe("the row's edit mode", () => {
   });
 
   it("a full set adds nothing; an empty set says so", () => {
-    const full = { ...controlKeys.defaultKeySets(), shell: ["tab", "ctrl+c", "ctrl+r", "|", "~", "-", "esc"] };
+    const full = { ...controlKeys.defaultKeySets(), shell: ["tab", "ctrl+c", "ctrl+r", "|", "~", "-", "esc", "ctrl+z"] };
     const { tree, onSets } = edit("shell", full);
     (findAll(tree, (n) => n.props.accessibilityLabel === "Add Control D, end of input")[0]!.props.onPress as () => void)();
     expect(onSets).not.toHaveBeenCalled();

@@ -6,7 +6,8 @@ import * as sheetCopy from "../src/ui/sheetCopy";
 import type { Pane, Tab } from "../src/protocol/types";
 import { DEFAULT_SETTINGS } from "../src/stores";
 import * as topology from "../src/topology";
-import { findAll, load, react, render, textOf, uiDeps, type Node } from "./helpers/render";
+import { findAll, flat, load, react, render, textOf, uiDeps, type Node } from "./helpers/render";
+import { stubColors } from "./helpers/themeStub";
 
 // The New sheet (the UxNew board): New tab | Split this tab, recent folders as chips with the
 // pane's own first and chosen, the program tiles that start it, the footer line. The old New tab
@@ -85,9 +86,14 @@ function sheet(o: Opts = {}) {
     "./SheetFrame": { SheetFrame: "SheetFrame", SheetButtons: "SheetButtons" },
     "./StartTab": { canStartTab: () => false, StartTab: "StartTab" },
   });
-  const { NewSheet, ConfirmProgram } = load("ui/NewSheet.tsx", deps) as { NewSheet: (p: object) => unknown; ConfirmProgram: (p: object) => unknown };
+  const { NewSheet, ConfirmProgram, confirmTitle, SheetNote } = load("ui/NewSheet.tsx", deps) as {
+    NewSheet: (p: object) => unknown;
+    ConfirmProgram: (p: object) => unknown;
+    confirmTitle: (start: unknown, host: string) => string;
+    SheetNote: (p: object) => unknown;
+  };
   const tree = render({ type: NewSheet, props: { initial: o.initial, children: [] } });
-  return { tree, router, fleet, setters, ConfirmProgram };
+  return { tree, router, fleet, setters, ConfirmProgram, confirmTitle, SheetNote };
 }
 
 const chipLabels = (tree: unknown) => findAll(tree, (n) => n.type === "FilterChip").map((n) => n.props.label);
@@ -114,6 +120,8 @@ describe("New sheet: title, switch, folders, tiles, footer", () => {
     const chipNodes = findAll(s.tree, (n) => n.type === "FilterChip");
     expect(chipNodes.map((n) => n.props.selected)).toEqual([true, false, false, false]);
     expect(chipNodes.map((n) => n.props.icon ?? null)).toEqual(["folder", null, null, null]);
+    // the New board: every folder chip's word in JetBrains Mono, Other… too
+    expect(chipNodes.map((n) => n.props.mono)).toEqual([true, true, true, true]);
   });
 
   it("four tiles in the board's order, each saying where it starts", () => {
@@ -220,7 +228,10 @@ describe("New sheet: a tile starts it", () => {
     const asked = s.setters.flatMap((set) => set.mock.calls.map((c) => c[0])).find((v) => typeof v === "object" && v !== null && "commands" in v);
     expect(asked).toMatchObject({ program: { id: "codex" }, commands: ["codex"], folder: "/Users/me/code/project1" });
     const confirm = render({ type: s.ConfirmProgram, props: { start: asked, host: "MacBook Pro", children: [] } });
-    expect(findAll(confirm, (n: Node) => n.props.accessibilityRole === "header").map(textOf)).toEqual(["Run codex on MacBook Pro?"]);
+    // the NewAsk board: the question is the sheet's title (the program's name), the body the commands
+    expect(findAll(confirm, (n: Node) => n.props.accessibilityRole === "header")).toHaveLength(0);
+    expect(s.confirmTitle(asked, "MacBook Pro")).toBe("Run Codex on MacBook Pro?");
+    expect(findAll(confirm, (n: Node) => n.props.accessibilityLabel === "Command: codex")).toHaveLength(1);
   });
 
   it("Ask before running on, a shell in its own folder types nothing: it starts at once", async () => {
@@ -228,6 +239,17 @@ describe("New sheet: a tile starts it", () => {
     (tile(s.tree, "Shell").props.onPress as () => void)();
     await settle();
     expect(s.fleet.openShell).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a New sheet that only says why (the NewOffline, NewNoTab and NewNotFound boards)", () => {
+  it("says it in the text colour at 14.5; only a computer not found is red", () => {
+    const s = sheet({});
+    const note = (error: boolean) => render({ type: s.SheetNote, props: { error, children: "MacBook Pro has no tab to open one beside." } }) as Node;
+    const words = (n: Node) => findAll(n, (x) => x.type === "Text")[0]!;
+    expect(flat(words(note(false)).props.style)).toMatchObject({ fontSize: 14.5, color: stubColors.text });
+    expect(flat(words(note(true)).props.style)).toMatchObject({ fontSize: 14.5, color: stubColors.error });
+    expect(note(true).props.accessibilityRole).toBe("alert");
   });
 });
 

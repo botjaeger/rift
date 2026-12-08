@@ -2,6 +2,8 @@
 // Pure. A computer that holds this device's push token words its alerts the same way
 // (crates/rift-remote/src/push.rs `alert_text`), except that it never sends output.
 
+import { askerName } from "./paneView";
+
 /** Longest command in a title (characters, "…" included). */
 export const MAX_TITLE_COMMAND = 40;
 
@@ -97,9 +99,13 @@ export interface AskFacts {
   prompt: string;
 }
 
-/** An agent's question: "claude is asking" / "studio-mac · rift · pane 2" and the prompt. */
+/**
+ * An agent's question: "Claude Code is asking" / "studio-mac · claude · pane 2" and the prompt (the
+ * NotifyQuestion board); a question names the agent as the Answer page does (paneView
+ * `askerName`), a password or input prompt the program as it runs ("sudo needs a password").
+ */
 export function askText(f: AskFacts): NotificationParts {
-  const who = f.program || "The command";
+  const who = f.kind === "choice" ? askerName(f.program) : f.program || "The command";
   const title =
     f.kind === "password" ? `${who} needs a password` : f.kind === "input" ? `${who} needs your input` : `${who} is asking`;
   const out: NotificationParts = {

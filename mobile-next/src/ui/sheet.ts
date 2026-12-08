@@ -7,19 +7,21 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
  * actions pinned to its foot stay there whatever the content above them holds.
  */
 export const SHEET_HEIGHTS = {
-  attach: 484,
-  folder: 645,
-  block: 690,
-  // the UxNew board: the sheet's top 300 pt down
-  new: 574,
-  confirm: 381,
-  whatsNew: 484,
-  connection: 541,
-  localPage: 484,
-  // the UxTabs board: the sheet's top 96 pt down, over the dimmed pane
-  allTabs: 778,
-  // the IdComputers board
-  computers: 504,
+  // the redesign canvas's sheet boards (Attach, ChangeFolder, BlockSheet, New, Confirm, WhatsNew,
+  // Connection, LocalPage, AllTabsSheet): each sheet's height from its top edge to the foot
+  attach: 400,
+  folder: 700,
+  block: 640,
+  new: 640,
+  confirm: 330,
+  whatsNew: 640,
+  connection: 700,
+  localPage: 560,
+  // LocalPageOffline, ViewOnly, OldRift: the note alone, in a sheet 260 pt tall
+  localPageBlocked: 260,
+  allTabs: 790,
+  // the Computers board (redesign canvas): the sheet is 560 pt tall
+  computers: 560,
   // the UxThisPane board's sheet (its top 210 pt down) is as tall as its three context rows; it fits
   // what the pane has (`fit`), up to the screen: the computer's rows and more chips must not push
   // the actions out of sight (788: the whole room under the 402 × 874 phone's status bar)

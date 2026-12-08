@@ -2653,7 +2653,7 @@ fn a_device_with_a_push_token_is_alerted_while_its_app_is_closed() {
         json!([{
             "to": TOKEN,
             "title": "✕ 2 · A command",
-            "subtitle": "Failed after 31s · test-host",
+            "subtitle": "Failed after 31s · test-host · fake",
             "data": {"host": host, "pane": 12},
             "priority": "high",
             "sound": "default",
@@ -2672,7 +2672,7 @@ fn a_device_with_a_push_token_is_alerted_while_its_app_is_closed() {
         .edit(12, |b| b.push(finished(5, "cargo fmt", 0, 40)));
     let v = sink.request(1);
     assert_eq!(v[0]["title"], "✓ 0 · cargo fmt");
-    assert_eq!(v[0]["subtitle"], "Finished in 40ms · test-host");
+    assert_eq!(v[0]["subtitle"], "Finished in 40ms · test-host · fake");
     assert!(v[0].get("body").is_none(), "never output");
     // used up: the next short command does not alert
     env.fake.edit(12, |b| b.push(finished(6, "ls", 0, 40)));
@@ -2820,7 +2820,7 @@ fn a_device_with_an_ntfy_url_is_alerted_through_ntfy_while_its_app_is_closed() {
     let host = registry::encode_key(&env.pinned);
     let r = ntfy.raw(0);
     assert!(r.line.starts_with("POST "), "{}", r.line);
-    assert_eq!(r.body, "Failed after 31s · test-host");
+    assert_eq!(r.body, "Failed after 31s · test-host · fake");
     assert_eq!(ntfy_title(&r), "✕ 2 · A command");
     assert_eq!(r.header("Priority"), Some("high"));
     assert_eq!(r.header("Tags"), Some("x"));
@@ -2832,7 +2832,7 @@ fn a_device_with_an_ntfy_url_is_alerted_through_ntfy_while_its_app_is_closed() {
     env.fake
         .edit(12, |b| b.push(finished(5, "make", 0, 31_000)));
     let r = ntfy.raw(1);
-    assert_eq!(r.body, "Finished in 31s · test-host");
+    assert_eq!(r.body, "Finished in 31s · test-host · fake");
     assert_eq!(ntfy_title(&r), "✓ 0 · A command");
     assert_eq!(r.header("Priority"), Some("default"));
     assert_eq!(r.header("Tags"), Some("white_check_mark"));
@@ -2861,10 +2861,10 @@ fn a_device_with_a_token_and_an_ntfy_url_gets_both_with_the_command_when_asked()
     assert_eq!(expo.request(0)[0]["title"], "✕ 101 · cargo test");
     assert_eq!(
         expo.request(0)[0]["subtitle"],
-        "Failed after 5.0s · test-host"
+        "Failed after 5.0s · test-host · fake"
     );
     let r = ntfy.raw(0);
-    assert_eq!(r.body, "Failed after 5.0s · test-host");
+    assert_eq!(r.body, "Failed after 5.0s · test-host · fake");
     assert_eq!(ntfy_title(&r), "✕ 101 · cargo test");
 }
 

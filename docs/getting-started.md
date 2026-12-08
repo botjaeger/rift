@@ -200,17 +200,20 @@ send-text.
    *The new phone can only watch* first for a phone that should not run
    commands.
 3. On the phone, *All tabs* lists every tab of every paired computer, what
-   needs you first: tap one and its pane follows live. A pane has a line on top
-   (computer, folder, branch) and a dock at the bottom: swipe the tab switcher
-   for the next or previous tab, tap it for *All tabs*, tap ⋯ for *This pane*
-   (search, text size, split, close). Type in the message box and tap *Run* to
-   run a command at the prompt (or *Send* to a program), or use the key row
-   under it (⌃C, Esc, Tab, `|`, an arrow nub you hold and slide) to talk to a
-   running program; the row changes with what runs (shell, coding agent, full
-   screen program) and a hold on it edits its keys. A coding agent's question
-   is docked where the keys are, with its answers; *Next* goes to the next
-   question that waits. A hardware keyboard hides the row: ⌘T opens a new tab,
-   ⌘[ and ⌘] step through the tabs. *+ New tab* on a computer's header in
+   needs you first: tap one and its pane follows live. A pane's header has
+   *Back*, the computer's name (tap it to switch computers), *Search output*
+   and ⋯ for *This pane* (folder, branch, notifications, split, close). Under
+   it the tab switcher: ‹ and › (or a swipe on the tab's card) go to the
+   previous or next tab, a tap on the card opens *All tabs*. Type in the
+   message box and tap *Send* to run a command at the prompt or send words to
+   a program; on a shell pane the chips above it (folder, branch, changes)
+   open their menus. The *Control keys* toggle beside the field shows the key
+   row under it (⌃C, Esc, Tab, `|`, an arrow nub you hold and slide); under a
+   full-screen program such as vim it always shows. The row changes with what
+   runs (shell, coding agent, full-screen program) and a hold on it edits its
+   keys. A coding agent's question shows above the message box with its
+   answers; *Next* goes to the next question that waits. A hardware keyboard
+   hides the row: ⌘T opens a new tab, ⌘[ and ⌘] step through the tabs. *+ New tab* on a computer's header in
    *All tabs* starts a shell, Claude Code, Codex or OpenCode in a recent
    folder. If the connection drops, the pane keeps its last screen, dimmed, and
    a message typed to a running program sends when the computer is back.

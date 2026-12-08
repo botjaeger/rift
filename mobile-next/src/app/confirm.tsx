@@ -53,16 +53,21 @@ export default function ConfirmScreen() {
   const close = () => {
     if (scope.leave()) router.back();
   };
+  // Ran: this sheet and the one it came from (a chip's menu, the block sheet) close together, back to
+  // whatever opened that one (This pane for a chip's menu opened there, else the pane), as the menu's
+  // own action does without Ask before running
   const finish = () => {
     if (!scope.leave()) return;
-    if (parent === "1") router.dismissTo({ pathname: "/host/[key]/pane/[id]", params: { key, id: String(paneId) } });
+    if (parent === "1") router.dismiss(2);
     else router.back();
   };
 
   // The sheet is presented natively above the app's lock screen: when the app locks, close it.
   useEffect(() => {
+    if (!lock.locked || !scope.leave()) return;
     // Remove the parent sheet too: it must not remain above the lock cover.
-    if (lock.locked) finish();
+    if (parent === "1") router.dismissTo({ pathname: "/host/[key]/pane/[id]", params: { key, id: String(paneId) } });
+    else router.back();
   });
 
   const host = s.hosts.find((h) => h.record.key === key);
@@ -120,6 +125,7 @@ export default function ConfirmScreen() {
       title="Run this?"
       subtitle="Ask before running is on"
       onClose={close}
+      bodyStyle={styles.body}
       footer={
         <SheetButtons>
           <Button label="Cancel" onPress={close} style={styles.flex} />
@@ -149,32 +155,46 @@ export default function ConfirmScreen() {
         </Text>
       </View>
 
-      <Text style={styles.why}>{where}</Text>
+      {/* "In ~/code/api on MacBook Pro.": the folder in JetBrains Mono */}
+      <Text style={styles.why} accessibilityLabel={where}>
+        {loc ? (
+          <>
+            In <Text style={loc.pane.cwd ? styles.path : null}>{place}</Text> on {hostName}.
+          </>
+        ) : (
+          where
+        )}
+      </Text>
 
       {running ? (
-        <WarningText>
+        <WarningText style={styles.line}>
           This pane is running {running}. Commands only run at a prompt; the pane's command line sends text to the program.
         </WarningText>
       ) : null}
-      {host && !operate ? <WarningText>This device may only view {hostName}.</WarningText> : null}
-      {!connected && host ? <WarningText>Not connected to {hostName}.</WarningText> : null}
-      {problem === "too_long" ? <WarningText>The command is too long (2 KiB at most).</WarningText> : null}
-      {problem === "control" ? <WarningText>The command must be one line.</WarningText> : null}
-      {error ? <ErrorText>{error}</ErrorText> : null}
+      {host && !operate ? <WarningText style={styles.line}>This device may only view {hostName}.</WarningText> : null}
+      {!connected && host ? <WarningText style={styles.line}>Not connected to {hostName}.</WarningText> : null}
+      {problem === "too_long" ? <WarningText style={styles.line}>The command is too long (2 KiB at most).</WarningText> : null}
+      {problem === "control" ? <WarningText style={styles.line}>The command must be one line.</WarningText> : null}
+      {error ? <ErrorText style={styles.line}>{error}</ErrorText> : null}
     </SheetFrame>
   );
 }
 
-// The Run this? board: 16 pt in, 12 between, the command in an ink box 12 pt in.
+// The Run this? board: the command card 12 pt from the sheet's edges (the surface, a line, 12 in),
+// the lines under it 20 in (8 more), 10 apart.
 const useStyles = makeStyles((colors) => ({
   flex: { flex: 1 },
+  body: { paddingHorizontal: 12, gap: 10 },
+  line: { paddingHorizontal: 8 },
+  path: { fontFamily: mono },
   command: {
-    backgroundColor: colors.bg,
+    backgroundColor: colors.surface,
     borderRadius: radius.field,
     borderWidth: 1,
     borderColor: colors.hairline,
     padding: 12,
   },
-  commandText: { color: colors.textBright, fontFamily: mono, fontSize: 14, lineHeight: 20 },
-  why: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18 },
+  commandText: { color: colors.textBright, fontFamily: mono, fontSize: 13.5, lineHeight: 20 },
+  // `note(..., size=14)`: Geist 14 at 1.45, muted
+  why: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 20, paddingHorizontal: 8 },
 }));

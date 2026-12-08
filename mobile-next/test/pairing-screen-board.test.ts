@@ -4,7 +4,7 @@ import * as paneView from "../src/paneView";
 import * as terminal from "../src/terminal";
 import * as topology from "../src/topology";
 import { stubColors, themeStub } from "./helpers/themeStub";
-import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
+import { findAll, flat, load, react, render, textOf, uiDeps, type Node } from "./helpers/render";
 
 // The New Pairing and New Screen boards (Pair a computer, Paste a pairing link, Pair, Diagnostics,
 // the lock, the program screen, the question card folded and open, Tell it why, A change in
@@ -14,9 +14,7 @@ import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helper
 const src = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
 const style = (n: Node | undefined) => flat(n?.props.style);
 const byText = (tree: unknown, text: string) => findAll(tree, (n) => n.type === "Text" && textOf(n) === text)[0];
-const button = (tree: unknown, label: string) => findAll(tree, (n) => n.type === "Button" && n.props.label === label)[0];
 const router = () => ({ push: vi.fn(), back: vi.fn(), replace: vi.fn(), dismissTo: vi.fn(), canGoBack: () => true });
-const rn = (extra: object = {}) => ({ ...(uiDeps("ios")["react-native"] as object), useWindowDimensions: () => ({ width: 402, height: 874 }), ...extra });
 const pageDeps = (extra: Record<string, unknown>) =>
   uiDeps("ios", {
     "@/ui/Button": { Button: "Button" },
@@ -28,168 +26,49 @@ const pageDeps = (extra: Record<string, unknown>) =>
     ...extra,
   });
 
-describe("Pair a computer (camera)", () => {
-  const scan = (permission: object | null) => {
-    const deps = pageDeps({
-      "expo-camera": { CameraView: "CameraView", useCameraPermissions: () => [permission, vi.fn()] },
-      "expo-router": { useRouter: router },
-      "expo-status-bar": { StatusBar: "StatusBar" },
-      "react-native": rn({ Linking: { openSettings: vi.fn() } }),
-      "@/pairing": { parsePairLink: () => null },
-      "@/ui/palette": { DARK_DEFAULT: {} },
-    });
-    const { default: Scan } = load("app/scan.tsx", deps) as { default: () => unknown };
-    return render({ type: Scan, props: { children: [] } });
-  };
-  const asking = scan({ granted: false, canAskAgain: true });
-
-  it("goes Back with ‹, not ✕", () => {
-    const header = findAll(asking, (n) => n.type === "PageHeader")[0]!;
-    expect(header.props.title).toBe("Pair a computer");
-    expect(header.props.back).toBeTypeOf("function");
-  });
-  it("draws the 264 pt viewfinder with its four 46 pt accent corners", () => {
-    const finder = findAll(asking, (n) => n.props.accessibilityLabel === "Camera view with a frame for the code")[0]!;
-    expect(style(finder)).toMatchObject({ width: 264, height: 264, borderRadius: 16, backgroundColor: stubColors.viewfinder });
-    const corners = (finder.props.children as unknown[]).flat(3).filter((c) => c && typeof c === "object") as Node[];
-    const drawn = findAll(corners, (n) => style(n).borderColor === stubColors.accent);
-    expect(drawn).toHaveLength(4);
-    for (const c of drawn) expect(style(c)).toMatchObject({ width: 46, height: 46 });
-    expect(style(finder).borderWidth).toBeUndefined();
-  });
-  it("puts the heading on the left and the path under it, without 0.8.0's camera line", () => {
-    const heading = byText(asking, "Scan the code on your computer")!;
-    expect(style(heading)).toMatchObject({ fontSize: 20, lineHeight: 26, alignSelf: "stretch" });
-    expect(style(heading).textAlign).toBeUndefined();
-    expect(byText(asking, "Rift › Settings › Remote access › Pair a phone")).toBeDefined();
-    expect(textOf(asking)).not.toContain("The camera only reads that code.");
-  });
-  it("ends with Allow camera full width over the paste link as a text link", () => {
-    const allow = button(asking, "Allow camera")!;
-    const paste = button(asking, "Paste a pairing link")!;
-    expect(allow.props.variant).toBe("primary");
-    expect(style(allow)).toMatchObject({ alignSelf: "stretch" });
-    expect(paste.props.variant).toBe("text");
-    const all = findAll(asking, (n) => n.type === "Button").map((n) => n.props.label);
-    expect(all).toEqual(["Allow camera", "Paste a pairing link"]);
-  });
-  it("with the camera on, keeps only the paste link", () => {
-    const on = scan({ granted: true, canAskAgain: true });
-    expect(findAll(on, (n) => n.type === "Button").map((n) => n.props.label)).toEqual(["Paste a pairing link"]);
-  });
-});
-
-describe("Paste a pairing link", () => {
-  const deps = pageDeps({
-    "expo-router": { useRouter: router },
-    "@/pairing": { parsePairLink: () => null },
-    "@/ui/Field": { Field: "Field" },
-  });
-  const { default: Add } = load("app/add.tsx", deps) as { default: () => unknown };
-  const tree = render({ type: Add, props: { children: [] } });
-
-  it("offers Continue at full strength while the field is empty", () => {
-    expect(button(tree, "Continue")!.props.disabled).toBeFalsy();
-  });
-  it("sets text, caption and field 14 apart, the caption on the text's edge", () => {
-    const scroll = findAll(tree, (n) => n.type === "ScrollView")[0]!;
-    expect(flat(scroll.props.contentContainerStyle)).toMatchObject({ gap: 14, paddingTop: 20, paddingHorizontal: 16 });
-    const caption = findAll(tree, (n) => n.type === "SectionTitle")[0]!;
-    expect(style(caption)).toMatchObject({ marginHorizontal: -4 });
-  });
-  it("keeps the scan icon on Scan the code instead (pre-0.8.0)", () => {
-    expect(button(tree, "Scan the code instead")!.props.icon).toBeTruthy();
-  });
-});
-
-describe("Pair confirmation", () => {
-  const link = { name: "studio-mac", key: "R45tcRB39vYhrDdEmorekey", addresses: [], relay: "wss://relay.example.com", permission: "operate" };
-  const deps = pageDeps({
-    "expo-router": { useRouter: router, useLocalSearchParams: () => ({ link: "rift-remote://pair?x" }) },
-    "react-native": rn({ ActivityIndicator: "ActivityIndicator" }),
-    "@/ui/useActionScope": { useActionScope: () => ({ capture: () => () => true, leave: () => true }) },
-    "@/pairing": { parsePairLink: () => link },
-    "@/protocol/relay": { addressHost: (a: string) => a, relayHost: () => "relay.example.com" },
-    "@/runtime": { fleet: { pairedWith: () => false, pair: vi.fn() }, useApp: () => ({ hosts: [], ready: true, loadError: null }) },
-    "@/ui/Rows": { ROW_HEIGHT: { regular: 68, compact: 44 } },
-  });
-  const { default: Pair } = load("app/pair.tsx", deps) as { default: () => unknown };
-  const tree = render({ type: Pair, props: { children: [] } });
-  const rows = findAll(tree, (n) => typeof n.props.accessibilityLabel === "string" && /^(Computer|Relay|Access|Key): /.test(n.props.accessibilityLabel as string));
-
-  it("draws 68 pt rows, the label 16, the value 15, the key mono 14 at full strength", () => {
-    expect(rows.map((r) => r.props.accessibilityLabel)).toEqual(["Computer: studio-mac", "Relay: relay.example.com", "Access: Can run commands", "Key: R45t cRB3 9vYh rDdE"]);
-    expect(style(rows[0])).toMatchObject({ minHeight: 68, paddingHorizontal: 16 });
-    expect(style(rows[1])).toMatchObject({ minHeight: 69, borderTopWidth: 1 });
-    expect(style(byText(rows[0], "Computer"))).toMatchObject({ fontSize: 16, lineHeight: 21, color: stubColors.text });
-    expect(style(byText(rows[0], "studio-mac"))).toMatchObject({ fontSize: 15, lineHeight: 20, color: stubColors.textMuted });
-    expect(style(byText(rows[3], "R45t cRB3 9vYh rDdE"))).toMatchObject({ fontFamily: "mono", fontSize: 14, color: stubColors.textBright });
-  });
-  it("says the footnote with a straight apostrophe, 4 in from the card", () => {
-    const note = byText(tree, "Check the key matches the one on your computer's screen.")!;
-    expect(note).toBeDefined();
-    const notes = findAll(tree, (n) => n.type === "View" && (n.props.children as unknown[]).includes(note))[0]!;
-    expect(style(notes)).toMatchObject({ paddingTop: 10, paddingHorizontal: 4 });
-  });
-  it("puts the caption 18 under the intro tile and 8 over the card", () => {
-    expect(style(findAll(tree, (n) => n.type === "SectionTitle")[0])).toMatchObject({ paddingTop: 18, paddingBottom: 8 });
-    expect(findAll(tree, (n) => n.type === "Icon" && n.props.name === "computer")).toHaveLength(1);
-  });
-  it("splits Cancel and Pair in equal halves, 8 apart", () => {
-    const cancel = button(tree, "Cancel")!;
-    const pair = button(tree, "Pair")!;
-    expect(style(cancel).flex).toBe(1);
-    expect(style(pair).flex).toBe(1);
-    const row = findAll(tree, (n) => n.type === "View" && (n.props.children as unknown[]).includes(cancel))[0]!;
-    expect(style(row)).toMatchObject({ flexDirection: "row", gap: 8 });
-  });
-});
+// Pair a computer, Paste a pairing link, Pair and the lock: test/start-boards.test.ts
 
 describe("Diagnostics", () => {
   const deps = pageDeps({
     "expo-router": { useRouter: router },
     "@/bench": { runCryptoBench: vi.fn() },
     "@/runtime": { randomBytes: vi.fn() },
-    "@/ui/Rows": { CardBox: "CardBox", Group: "Group", InfoRow: "InfoRow", Row: "Row" },
+    "@/ui/Rows": { CardBox: "CardBox", Group: "Group", NavRow: "NavRow", Row: "Row" },
   });
   const { default: Diagnostics } = load("app/diagnostics.tsx", deps) as { default: () => unknown };
   const tree = render({ type: Diagnostics, props: { children: [] } });
 
-  it("says what it measures in the board's words, 13/17 under a 16/21 label", () => {
+  it("says what it measures in the board's words, 13/17 under a 15/20 label in the bright text", () => {
     const lead = byText(tree, "One handshake, then 1 MiB in 65 000-byte chunks")!;
     expect(style(lead)).toMatchObject({ fontSize: 13, lineHeight: 17 });
-    expect(style(byText(tree, "Crypto benchmark"))).toMatchObject({ fontSize: 16, lineHeight: 21 });
+    expect(style(byText(tree, "Crypto benchmark"))).toMatchObject({ fontSize: 15, lineHeight: 20, color: stubColors.textBright });
   });
-  it("puts the caption 18 under the header and Run 14 under the card", () => {
+  it("puts the caption 18 under the header, and Run, the primary button, 12 under the card and 16 in", () => {
     const scroll = findAll(tree, (n) => n.type === "ScrollView")[0]!;
-    expect(flat(scroll.props.contentContainerStyle)).toMatchObject({ paddingTop: 18, gap: 14 });
+    expect(flat(scroll.props.contentContainerStyle)).toMatchObject({ paddingTop: 18, paddingHorizontal: 12 });
+    const run = findAll(tree, (n) => n.type === "Button")[0]!;
+    expect(run.props).toMatchObject({ variant: "primary", label: "Run" });
   });
-});
-
-describe("App lock", () => {
-  const deps = uiDeps("ios", {
-    "@/runtime": {
-      appLock: { unlock: vi.fn() },
-      authenticate: vi.fn(() => Promise.resolve({ ok: false, message: "Cancelled." })),
-      biometricSupport: () => Promise.resolve({ label: "Require Face ID" }),
-      useLock: () => ({ locked: true, covered: false }),
-    },
-    "react-native": rn({ Keyboard: { dismiss() {}, addListener: () => ({ remove() {} }) } }),
-    "./Splash": { Mark: "Mark" },
-    "./Button": { Button: "Button" },
-    "./Notice": { ErrorText: "ErrorText" },
-  });
-  const { LockGate } = load("ui/LockGate.tsx", deps) as { LockGate: (p: object) => unknown };
-  const tree = render({ type: LockGate, props: { children: [] } });
-
-  it("keeps the real Rift mark, then the 20/26 title and the 14/20 line, 16 apart", () => {
-    expect(findAll(tree, (n) => n.type === "Mark")).toHaveLength(1);
-    expect(style(byText(tree, "Rift is locked"))).toMatchObject({ fontSize: 20, lineHeight: 26 });
-    expect(style(byText(tree, "Your tabs stay connected."))).toMatchObject({ fontSize: 14, lineHeight: 20 });
-    const scroll = findAll(tree, (n) => n.type === "ScrollView")[0]!;
-    expect(flat(scroll.props.contentContainerStyle)).toMatchObject({ gap: 16, alignItems: "center" });
-    const mark = findAll(tree, (n) => n.type === "View" && (n.props.children as unknown[]).some((c) => (c as Node)?.type === "Mark"))[0]!;
-    expect(style(mark).marginBottom).toBeUndefined();
+  it("a run's results: label and value rows, the numbers in mono, as the board writes them", () => {
+    const bench = { engine: "Rust", handshakeMs: 1.94, sealMs: 2.44, openMs: 2.61, mibPerSecond: 402.4 };
+    const ran = pageDeps({
+      "expo-router": { useRouter: router },
+      "@/bench": { runCryptoBench: vi.fn() },
+      "@/runtime": { randomBytes: vi.fn() },
+      "@/ui/Rows": { CardBox: "CardBox", Group: "Group", NavRow: "NavRow", Row: "Row" },
+      // the page as it stands after one run
+      react: { ...react, useState: (init: unknown) => [Array.isArray(init) ? [bench] : init, vi.fn()] },
+    });
+    const { default: Page } = load("app/diagnostics.tsx", ran) as { default: () => unknown };
+    const page = render({ type: Page, props: { children: [] } });
+    expect(findAll(page, (n) => n.type === "Group").map((g) => g.props.title)).toEqual(["Encryption", "Run 1 · Rust"]);
+    const rows = findAll(page, (n) => n.type === "NavRow");
+    expect(rows.map((r) => [r.props.label, r.props.value, r.props.monoValue])).toEqual([
+      ["Handshake", "1.9 ms", true],
+      ["Seal 1 MiB", "2.4 ms", true],
+      ["Open 1 MiB", "2.6 ms", true],
+      ["Throughput", "402 MiB/s", true],
+    ]);
   });
 });
 
@@ -220,7 +99,8 @@ describe("A change in full", () => {
   it("draws the hunk header strip, then every line edge to edge, kept ones too", () => {
     const lines = findAll(tree, (n) => n.type === "Text").map(textOf);
     expect(lines).toEqual(["@@ -1,3 +1,4 @@", "# Notes", "− TODO: ship it", "+ Done: shipped 6 Nov", "+ ", "## Ideas"]);
-    expect(style(byText(tree, "@@ -1,3 +1,4 @@"))).toMatchObject({ color: stubColors.textMuted, paddingHorizontal: 14, lineHeight: 20 });
+    // the Change board: the hunk header in the accent on a raised strip, the `.out` lines 12 in at 12 × 1.55
+    expect(style(byText(tree, "@@ -1,3 +1,4 @@"))).toMatchObject({ color: stubColors.accent, backgroundColor: stubColors.surface, paddingHorizontal: 12, lineHeight: 18.6 });
     expect(style(byText(tree, "− TODO: ship it"))).toMatchObject({ backgroundColor: `${stubColors.error.slice(0, 7)}26` });
     expect(style(byText(tree, "+ Done: shipped 6 Nov"))).toMatchObject({ backgroundColor: `${stubColors.success.slice(0, 7)}1f` });
     expect(style(byText(tree, "# Notes")).backgroundColor).toBeUndefined();

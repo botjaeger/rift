@@ -10,8 +10,9 @@ import { makeStyles } from "./theme";
  * The frame of every board sheet (New tab, New pane, Attach, Change folder, Block, Run this?,
  * What's new, Connection): the sheet header (grabber, title, subtitle, ✕), the content, which
  * scrolls when it is longer than the sheet, and `footer`, the sheet's actions, pinned to its foot
- * 24 pt above the screen's end. The root has the board's height (`board`): the sheet fits its
- * content (`fitToContents`), so a growing root would collapse it to nothing.
+ * under a hairline (the boards' `foot`: 10 pt over, 16 in, 34 pt to the screen's end, the home
+ * indicator's room). The root has the board's height (`board`): the sheet fits its content
+ * (`fitToContents`), so a growing root would collapse it to nothing.
  */
 export function SheetFrame({
   title,
@@ -19,6 +20,7 @@ export function SheetFrame({
   subtitleColor,
   titleMono,
   subtitleMono,
+  subtitleLines,
   onClose,
   board,
   footer,
@@ -32,6 +34,8 @@ export function SheetFrame({
   subtitleColor?: string;
   titleMono?: boolean;
   subtitleMono?: boolean;
+  /** The subtitle's lines before it is cut (SheetHeader): 2 for a sentence. */
+  subtitleLines?: number;
   onClose: () => void;
   board: SheetBoard;
   footer?: ReactNode;
@@ -73,7 +77,7 @@ export function SheetFrame({
       importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
     >
       <View onLayout={fit ? (e) => measure("head", e.nativeEvent.layout.height) : undefined}>
-        <SheetHeader title={title} subtitle={subtitle} subtitleColor={subtitleColor} titleMono={titleMono} subtitleMono={subtitleMono} onClose={onClose} />
+        <SheetHeader title={title} subtitle={subtitle} subtitleColor={subtitleColor} titleMono={titleMono} subtitleMono={subtitleMono} subtitleLines={subtitleLines} onClose={onClose} />
       </View>
       {fill ? (
         <View style={[styles.grow, styles.body, bodyStyle, { paddingBottom: footer ? 12 : foot }]}>{children}</View>
@@ -96,13 +100,17 @@ export function SheetFrame({
   );
 }
 
-/** The boards' room under a sheet's pinned actions (or its content), to the screen's end. */
-export const SHEET_FOOT = 24;
+/** The boards' room under a sheet's pinned actions (or its content), to the screen's end (`foot`: 34). */
+export const SHEET_FOOT = 34;
 
-/** Two actions side by side in a sheet's foot, equal halves 8 pt apart (Cancel / Run, Run again / Edit). */
-export function SheetButtons({ children }: { children: ReactNode }) {
+/**
+ * A sheet's actions: side by side, equal halves 8 pt apart (Cancel / Run: each button takes
+ * `flex: 1`), or `column`, stacked 8 pt apart (Continue over Scan the code instead), where no
+ * button takes `flex: 1`: each keeps its own 46 pt.
+ */
+export function SheetButtons({ children, column }: { children: ReactNode; column?: boolean }) {
   const styles = useStyles();
-  return <View style={styles.buttons}>{children}</View>;
+  return <View style={column ? styles.column : styles.buttons}>{children}</View>;
 }
 
 const useStyles = makeStyles((colors) => ({
@@ -111,6 +119,8 @@ const useStyles = makeStyles((colors) => ({
   grow: { flex: 1 },
   hidden: { opacity: 0 },
   body: { gap: 12, paddingHorizontal: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
-  pinned: { paddingTop: 12, paddingHorizontal: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
+  // `foot`: a hairline over the actions, 10 pt to them, 16 in
+  pinned: { paddingTop: 10, paddingHorizontal: 16, borderTopWidth: 1, borderTopColor: colors.soft, maxWidth: 560, width: "100%", alignSelf: "center" },
   buttons: { flexDirection: "row", gap: 8 },
+  column: { flexDirection: "column", gap: 8 },
 }));

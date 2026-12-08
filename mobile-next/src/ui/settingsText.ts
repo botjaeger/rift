@@ -41,16 +41,19 @@ export function notifyExample(hostName: string, showCommand: boolean): string {
   return showCommand ? `Alerts say what ran: “${on.title}”` : `Alerts say what ran (“${on.title}”), not just “${hidden}”`;
 }
 
-/** The "Updates" line: its text and whether it is the green "just checked" line. */
+/**
+ * The "Updates" line: its text, whether it is the green "just checked" line, and whether it is the
+ * red "Could not check" one (the SettingsUpdateFailed board).
+ */
 export function updateLine(
   check: { state: "idle" | "checking" | "downloaded" | "none" | "failed"; at: number | null },
   pending: boolean,
   now: number,
-): { text: string; fresh: boolean } {
-  if (pending) return { text: updateStatusText(check, pending), fresh: false };
-  if (check.state === "checking") return { text: "Checking…", fresh: false };
-  if (check.state === "none" && check.at !== null && now - check.at < 60_000) return { text: "Up to date · checked just now", fresh: true };
-  return { text: updateStatusText(check, pending), fresh: false };
+): { text: string; fresh: boolean; failed: boolean } {
+  if (pending) return { text: updateStatusText(check, pending), fresh: false, failed: false };
+  if (check.state === "checking") return { text: "Checking…", fresh: false, failed: false };
+  if (check.state === "none" && check.at !== null && now - check.at < 60_000) return { text: "Up to date · checked just now", fresh: true, failed: false };
+  return { text: updateStatusText(check, pending), fresh: false, failed: check.state === "failed" };
 }
 
 /** The unpair page's note: what the second tap does, and what is still to do on the computer. */

@@ -892,6 +892,31 @@ fn cancel_during_an_updates_wait_stops_it_as_gave_up_try_again_resumes_the_wait(
 }
 
 #[test]
+fn a_probe_of_a_quit_computer_that_finds_nothing_still_says_rift_quit() {
+    let mut t = connected();
+    t.recv(0, json!({"t":"closing","reason":"quit"}));
+    t.drop_sock(0);
+    assert_eq!(js(t.client.conn_state())["failure"], "host_quit");
+    // the app's quiet round every 30 s while it is open: nothing answers
+    let before = t.gws.len();
+    t.call(|c, now, net| c.probe(now, net));
+    assert_eq!(t.gws.len(), before + 1);
+    let i = t.last();
+    t.drop_sock(i);
+    let s = js(t.client.conn_state());
+    assert_eq!(
+        (s["status"].clone(), s["failure"].clone()),
+        (json!("failed"), json!("host_quit"))
+    );
+    // Rift opened again: the next probe connects
+    t.call(|c, now, net| c.probe(now, net));
+    let i = t.last();
+    t.connect(i);
+    t.recv(i, welcome());
+    assert_eq!(js(t.state())["status"], "open");
+}
+
+#[test]
 fn a_quit_ends_as_host_quit_without_retrying_try_again_starts_over() {
     let mut t = connected();
     t.recv(0, json!({"t":"closing","reason":"quit"}));

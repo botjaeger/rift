@@ -60,7 +60,9 @@ import {
   loadPaneTitles,
   loadRecentFolders,
   loadSettings,
+  loadSpentPairings,
   addRecentFolder,
+  saveSpentPairings,
   saveHostTheme,
   saveLastTheme,
   saveLastView,
@@ -527,6 +529,8 @@ export class Fleet {
       const paneTitles = await loadPaneTitles(this.deps.kv);
       const recentFolders = await loadRecentFolders(this.deps.kv);
       const lastTheme = await loadLastTheme(this.deps.kv);
+      // the set holds them oldest first (the order a pairing adds them in)
+      for (const s of (await loadSpentPairings(this.deps.kv)).reverse()) this.spentSecrets.add(s);
       const themes = new Map<string, Theme>();
       for (const r of records) {
         const t = await loadHostTheme(this.deps.kv, r.key);
@@ -1007,12 +1011,13 @@ export class Fleet {
 
   // --- pairing ---------------------------------------------------------------------------------
 
-  /** Pairing secrets this app run has spent. Android re-delivers the launching deep link when it
-   * recreates the activity (rotation, font size); a spent link then leads to its host, not to a
-   * second pairing attempt that could only fail. */
+  /** Pairing secrets this phone has spent (kept: stores.ts loadSpentPairings). Android re-delivers
+   * the launching deep link when it recreates the activity (rotation, font size), iOS at every JS
+   * start of the process (an update's Restart, a development reload); a spent link then leads to
+   * its host, not to a second pairing attempt that could only fail. */
   private readonly spentSecrets = new Set<string>();
 
-  /** Whether `link`'s secret was spent by a pairing in this app run. */
+  /** Whether `link`'s secret was spent by a pairing on this phone. */
   pairedWith(link: PairLink): boolean {
     return this.spentSecrets.has(link.secret);
   }
@@ -1081,7 +1086,9 @@ export class Fleet {
             // Paired on the computer; it counts here only once the keychain holds it.
             this.adopt(record).then(
               () => {
+                this.spentSecrets.delete(link.secret);
                 this.spentSecrets.add(link.secret);
+                void saveSpentPairings(this.deps.kv, [...this.spentSecrets].reverse()).catch(() => undefined);
                 resolve({ ok: true, host: record });
               },
               () =>

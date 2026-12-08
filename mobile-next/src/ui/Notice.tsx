@@ -1,43 +1,50 @@
 import type { ReactNode } from "react";
 import { Text, View, type StyleProp, type ViewStyle } from "react-native";
-import { Icon } from "./Icon";
 import { ui, makeStyles, useColors } from "./theme";
 
+/** A note's tone (the boards' `note`): `dim` (the muted grey), `amber` (a caution), `red` (an error). */
+export type NoteTone = "dim" | "amber" | "red";
+
 /**
- * An error or refusal message, announced at once. The red token is too dark for text on the
- * app's grounds (palette.ts), so the text is `text` and the red is a ⚠ before it (never a
- * coloured edge bar).
+ * A note line (the boards' `note`): Geist 13.5 at 1.45 in its tone, no mark and never a coloured
+ * edge bar. A red one is announced at once, an amber one politely; the theme's red and amber are
+ * lifted where they would not read (palette.ts).
  */
-export function ErrorText({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+export function Note({ tone = "dim", children, style }: { tone?: NoteTone; children: ReactNode; style?: StyleProp<ViewStyle> }) {
   const colors = useColors();
   const styles = useStyles();
+  const color = tone === "red" ? colors.error : tone === "amber" ? colors.warning : colors.textMuted;
   return (
-    <View style={[styles.row, style]} accessible accessibilityRole="alert" accessibilityLiveRegion="assertive">
-      <View style={styles.mark}>
-        <Icon name="warning" size={14} color={colors.error} />
-      </View>
-      <Text style={styles.text}>{children}</Text>
+    <View
+      style={style}
+      accessible
+      accessibilityRole={tone === "red" ? "alert" : undefined}
+      accessibilityLiveRegion={tone === "red" ? "assertive" : tone === "amber" ? "polite" : undefined}
+    >
+      <Text style={[styles.text, { color }]}>{children}</Text>
     </View>
   );
 }
 
-/** A caution (view only, pairing replaces a host): `warning` text, announced politely. */
-export function WarningText({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  const colors = useColors();
-  const styles = useStyles();
+/** An error or refusal message (Could not reach the computer.): a red note, announced at once. */
+export function ErrorText({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   return (
-    <View style={[styles.row, style]} accessible accessibilityLiveRegion="polite">
-      <View style={styles.mark}>
-        <Icon name="warning" size={14} color={colors.warning} />
-      </View>
-      <Text style={[styles.text, { color: colors.warning }]}>{children}</Text>
-    </View>
+    <Note tone="red" style={style}>
+      {children}
+    </Note>
+  );
+}
+
+/** A caution (view only, pairing replaces a computer): an amber note, announced politely. */
+export function WarningText({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return (
+    <Note tone="amber" style={style}>
+      {children}
+    </Note>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
-  row: { flexDirection: "row", gap: 8, alignItems: "flex-start" },
-  // the ⚠ centred on the first line (20 pt)
-  mark: { height: 20, justifyContent: "center" },
-  text: { fontFamily: ui(400), flex: 1, color: colors.text, fontSize: 14, lineHeight: 20 },
+  // `note`: 13.5 at 1.45
+  text: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13.5, lineHeight: 20 },
 }));

@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { AccessibilityInfo, Text, View } from "react-native";
 import { canOperate, hasFeature, type HostView } from "@/fleet";
+import { openTabReason } from "@/lock";
 import { authenticate, fleet } from "@/runtime";
 import { Button } from "./Button";
 import { ErrorText } from "./Notice";
@@ -40,7 +41,7 @@ export function StartTab({ host, onOpened }: { host: HostView; onOpened?: (pane:
     setBusy(true);
     setError(null);
     try {
-      const auth = await authenticate(`Open a tab on ${name}`);
+      const auth = await authenticate(openTabReason(name));
       if (!current()) return;
       if (!auth.ok) {
         if (auth.message !== "Cancelled.") setError(auth.message);

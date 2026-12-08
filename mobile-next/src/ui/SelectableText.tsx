@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Platform, Text, TextInput, View, type HostInstance, type TextInputInstance, type TextInputSelectionChangeEvent, type TextStyle } from "react-native";
+import { AccessibilityInfo, Platform, Text, TextInput, useWindowDimensions, View, type HostInstance, type TextInputInstance, type TextInputSelectionChangeEvent, type TextStyle } from "react-native";
 import { openLink } from "@/links";
 import * as haptics from "@/haptics";
 import { textParts } from "@/paneView";
@@ -41,8 +41,11 @@ export function SelectableText({
   lineHeight,
   lines,
   mark,
+  whole,
 }: {
   text: string;
+  /** The whole block's output when `text` is only the part a card shows: All selects and copies it. */
+  whole?: string;
   style: TextStyle;
   lineHeight: number;
   lines?: number;
@@ -51,6 +54,9 @@ export function SelectableText({
   const colors = useColors();
   const styles = useStyles();
   const markStyle = useMarkStyle();
+  // the field's lines grow with the system's text size (its font and its lineHeight alike): a clip
+  // of `lines` lines grows with them, or at the accessibility sizes it cut a line in half
+  const { fontScale } = useWindowDimensions();
   const links = useMemo(() => textLinks(text), [text]);
   const parts = useMemo(() => textParts(text, mark, links), [text, mark, links]);
   const shown = useRef(text);
@@ -84,6 +90,13 @@ export function SelectableText({
     },
     [],
   );
+  // All took the whole block (`whole`), more than the lines shown: what the bar counts and copies
+  const wholeText = useRef(whole);
+  useEffect(() => {
+    wholeText.current = whole;
+  }, [whole]);
+  const allOf = useRef(false);
+  const pick = (sel: Range) => (allOf.current && wholeText.current !== undefined ? wholeText.current : selectedText(shown.current, sel));
   // what the bar last said: a relocation after a scroll keeps it
   const lastCopied = useRef(false);
   const report = (sel: Range, isCopied: boolean) => {
@@ -93,22 +106,22 @@ export function SelectableText({
     wrap.current?.measureInWindow((_x, y, _w, h) => {
       sc.show({
         owner: own,
-        selected: selectedText(shown.current, sel),
+        selected: pick(sel),
         copied: isCopied,
         top: y,
         bottom: y + h,
         word: () => select(wordRange(shown.current, range.current)),
         line: () => select(lineRange(shown.current, range.current)),
-        all: () => select({ start: 0, end: shown.current.length }),
+        all: () => select({ start: 0, end: shown.current.length }, true),
         end,
         relocate: () => report(range.current, lastCopied.current),
       });
     });
   };
   const copy = (sel: Range) => {
-    const t = textToCopy(selectedText(shown.current, sel), copied.current);
+    const t = textToCopy(pick(sel), copied.current);
     if (t === null) {
-      report(sel, copied.current !== null && copied.current === selectedText(shown.current, sel));
+      report(sel, copied.current !== null && copied.current === pick(sel));
       return;
     }
     copied.current = t;
@@ -128,8 +141,9 @@ export function SelectableText({
       },
     );
   };
-  const select = (sel: Range) => {
+  const select = (sel: Range, all = false) => {
     clearTimeout(timer.current);
+    allOf.current = all;
     range.current = sel;
     setForced(sel);
     copy(sel);
@@ -137,6 +151,7 @@ export function SelectableText({
   const end = () => {
     clearTimeout(timer.current);
     copied.current = null;
+    allOf.current = false;
     range.current = { start: 0, end: 0 };
     setForced({ start: 0, end: 0 });
     field.current?.blur();
@@ -151,6 +166,8 @@ export function SelectableText({
     range.current = sel;
     clearTimeout(timer.current);
     if (forced && (forced.start !== sel.start || forced.end !== sel.end)) setForced(undefined);
+    // the finger moved the selection: it is the lines shown again, not the whole block
+    if (!forced || forced.start !== sel.start || forced.end !== sel.end) allOf.current = false;
     if (sel.start === sel.end) {
       copied.current = null;
       live.current.scope?.clear(live.current.owner);
@@ -175,7 +192,7 @@ export function SelectableText({
       {/* `lines` clips the field from outside, the field keeps its whole text's height: one held
           shorter (Android measures it against the space it gets) scrolls its text to the caret, so
           a cut line showed its end and a tap moved it */}
-      <View style={lines ? { maxHeight: lineHeight * lines, overflow: "hidden" } : null}>
+      <View style={lines ? { maxHeight: Math.ceil(lineHeight * fontScale * lines), overflow: "hidden" } : null}>
         <TextInput
           keyboardAppearance={colors.dark ? "dark" : "light"}
           ref={field}
@@ -186,7 +203,8 @@ export function SelectableText({
           // stays enabled with no keyboard, and `value` undoes anything a hardware keyboard types
           readOnly={Platform.OS !== "android"}
           // iOS: a read-only field takes no caret from a tap, so the system's link detection makes the
-          // links tappable there (Android's enabled field puts a caret in a tapped link: onSelection)
+          // links tappable there, their taps coming back through rift-keys' onLinkTap to openLink
+          // (Android's enabled field puts a caret in a tapped link: onSelection)
           dataDetectorTypes={Platform.OS === "ios" && links.length > 0 ? "link" : undefined}
           caretHidden={Platform.OS === "android"}
           scrollEnabled={false}

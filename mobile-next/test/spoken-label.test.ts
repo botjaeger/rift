@@ -8,6 +8,8 @@ describe("spokenLabel", () => {
     expect(spokenLabel("project1", null, "Idle", "Idle")).toBe("project1, Idle");
     expect(spokenLabel("project1", "Idle", "Idle · last: less big.txt")).toBe("project1, Idle, last: less big.txt");
     expect(spokenLabel("build", "", false, undefined, "Working 2:23", "make · running")).toBe("build, Working 2:23, make · running");
+    // a letter that lower-cases to two code units never shifts the cut
+    expect(spokenLabel("İzmir", "İzmir · build")).toBe("İzmir, build");
   });
 });
 

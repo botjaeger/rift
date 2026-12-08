@@ -103,6 +103,26 @@ describe("HostsStore", () => {
     expect(kv.data.has(`rift.host.${host(1).key}`)).toBe(false);
   });
 
+  it("a remove the keychain fails part-way leaves the host listed, never an entry no list names", async () => {
+    class Failing extends MemoryStore {
+      fail = true;
+      override async delete(key: string) {
+        if (this.fail) throw new Error("keychain busy");
+        await super.delete(key);
+      }
+    }
+    const kv = new Failing();
+    const store = new HostsStore(kv);
+    await store.save(host(1));
+    await expect(store.remove(host(1).key)).rejects.toThrow("keychain busy");
+    // still listed: Unpair can be tried again, and nothing is left behind unnamed
+    expect((await new HostsStore(kv).load()).map((h) => h.key)).toEqual([host(1).key]);
+    kv.fail = false;
+    await store.remove(host(1).key);
+    expect(await new HostsStore(kv).load()).toEqual([]);
+    expect([...kv.data.keys()].filter((k) => k.startsWith("rift.host."))).toEqual([]);
+  });
+
   it("keeps one keychain entry per host", async () => {
     const kv = new MemoryStore();
     const store = new HostsStore(kv);

@@ -1,76 +1,82 @@
 import { useActionScope } from "@/ui/useActionScope";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
-import { AccessibilityInfo, Linking, Pressable, ScrollView, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useEffect, useState, type ReactNode } from "react";
+import { AccessibilityInfo, Linking, Pressable, Text, View } from "react-native";
 import { branchRows, childPath, chipCommand, dirRows, parentPath, splitPath, tildePath, type ChipAction } from "@/chips";
 import { canOperate, hasFeature } from "@/fleet";
 import { containerRows, dockerTitle, elapsedBody, isPrUrl, versionRows, type ChipOpen } from "@/promptChips";
 import type { BranchesMsg, ChangedFile, ChangesMsg, ChipMsg, DirsMsg } from "@/protocol/types";
 import { fleet, useApp, useLock } from "@/runtime";
-import { findPane, paneTitle } from "@/topology";
+import { findPane, paneTitle, tabTitle } from "@/topology";
 import { Button } from "@/ui/Button";
 import { Icon } from "@/ui/Icon";
 import { Field } from "@/ui/Field";
-import { ErrorText } from "@/ui/Notice";
+import { ErrorText, Note, WarningText } from "@/ui/Notice";
 import type { ColorName } from "@/ui/palette";
 import { SheetFrame } from "@/ui/SheetFrame";
-import { CardBox, NavRow } from "@/ui/Rows";
-import { SheetHeader } from "@/ui/SheetHeader";
+import { CardBox, CHEVRON, RowIcon } from "@/ui/Rows";
+import { SectionTitle } from "@/ui/Screen";
 import { WaitCursor } from "@/ui/StatusMark";
-import { CONTROL_FONT_SCALE, mono, radius, ui, makeStyles, useColors } from "@/ui/theme";
+import { mono, monoBold, ui, makeStyles, useColors } from "@/ui/theme";
 
 type Menu = ChipOpen;
 type Answer = DirsMsg | BranchesMsg | ChangesMsg | ChipMsg;
 const MENUS: readonly Menu[] = ["dirs", "branches", "changes", "pr", "python", "php", "docker", "elapsed"];
 
+// a changed file's status letter in its colour (the Changes board: A green, M amber, D red, ? muted)
 const STATUS: Record<string, { word: string; color: ColorName }> = {
   M: { word: "modified", color: "warning" },
   A: { word: "added", color: "success" },
-  D: { word: "deleted", color: "textBright" },
+  D: { word: "deleted", color: "error" },
   R: { word: "renamed", color: "accent" },
   C: { word: "copied", color: "accent" },
   T: { word: "type changed", color: "warning" },
   "?": { word: "untracked", color: "textMuted" },
-  U: { word: "conflicted", color: "textBright" },
+  U: { word: "conflicted", color: "error" },
 };
 
-/** One row of a menu card (the FolderSheet / BranchSheet boards). */
-function Row({
-  icon,
+/**
+ * One row of a chip menu (the boards' `.row` in a `.list`): 52 pt, 8 over and under, 14 in, 12
+ * between; what leads it (a 30 pt tile, a status letter), the label (JetBrains Mono for a folder,
+ * a branch, a file, a service; Geist for words), a line under it, a value at its end, then a ›.
+ */
+function MenuRow({
+  leading,
   label,
-  spoken,
+  labelMono = true,
+  labelColor,
+  sub,
+  subMono,
+  right,
+  chevron,
+  faded,
+  current,
   first,
-  onPress,
   disabled,
-  accent,
-  danger,
-  mark,
-  detail,
-  health,
-  dimLabel,
+  spoken,
+  onPress,
 }: {
-  icon: React.ReactNode;
+  leading?: ReactNode;
   label: string;
-  spoken: string;
+  labelMono?: boolean;
+  labelColor?: string;
+  /** The line under the label (a file's folder, a container's ports and uptime). */
+  sub?: string;
+  /** The line under is a folder (Changes). */
+  subMono?: boolean;
+  right?: ReactNode;
+  chevron?: boolean;
+  /** The current branch: shown, not a choice (the board's .6). */
+  faded?: boolean;
+  /** The current version: not a choice, but drawn at full strength (the Python board). */
+  current?: boolean;
   first: boolean;
-  onPress: () => void;
   disabled?: boolean;
-  accent?: boolean;
-  /** A destructive pick (Reset): the label in the error colour. */
-  danger?: boolean;
-  /** The current branch: not a choice, but drawn at full strength. */
-  mark?: string;
-  /** Muted text after the label: a version's source, a container's ports and uptime. */
-  detail?: string;
-  /** A container's health check verdict, in its colour. */
-  health?: { word: string; color: ColorName } | null;
-  /** The label is dimmed (a stopped container). */
-  dimLabel?: boolean;
+  spoken: string;
+  onPress: () => void;
 }) {
   const colors = useColors();
   const styles = useStyles();
-  const dim = disabled && !mark;
   return (
     <Pressable
       accessibilityRole="button"
@@ -78,33 +84,59 @@ function Row({
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, !first && styles.divider, pressed && styles.pressed, dim && styles.disabled]}
+      style={({ pressed }) => [styles.row, !first && styles.divider, pressed && styles.pressed, faded ? styles.faded : disabled && !current && styles.disabled]}
     >
-      <View style={styles.icon}>{icon}</View>
-      <Text style={[styles.label, accent ? styles.accentLabel : null, danger ? styles.dangerLabel : null, dimLabel && styles.dimLabel]} numberOfLines={1}>
-        {label}
-      </Text>
-      {detail ? (
-        <Text style={styles.detail} numberOfLines={1}>
-          {detail}
+      {leading}
+      <View style={styles.text}>
+        <Text style={[styles.label, labelMono && styles.mono, labelColor ? { color: labelColor } : null]} numberOfLines={1}>
+          {label}
         </Text>
+        {sub ? (
+          <Text style={[styles.sub, subMono && styles.mono]} numberOfLines={1}>
+            {sub}
+          </Text>
+        ) : null}
+      </View>
+      {right}
+      {chevron ? (
+        <View style={styles.chevron} importantForAccessibility="no">
+          <Icon name="forward" size={CHEVRON} color={colors.textMuted} />
+        </View>
       ) : null}
-      {health ? <Text style={[styles.detail, { color: colors[health.color] }]}>{health.word}</Text> : null}
-      {mark ? <Text style={styles.mark}>{mark}</Text> : null}
     </Pressable>
   );
 }
 
+/** A row's value at its end (the boards' `.v`: Geist 14, muted unless coloured). */
+function RowValue({ children, color }: { children: string; color?: string }) {
+  const styles = useStyles();
+  return (
+    <Text style={[styles.value, color ? { color } : null]} numberOfLines={1}>
+      {children}
+    </Text>
+  );
+}
+
+/** Nothing to list (the boards' `empty`): one line, Geist 600 16, centred, 30 pt over and under. */
+function Empty({ children }: { children: string }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.empty} accessible accessibilityRole="text">
+      <Text style={styles.emptyText}>{children}</Text>
+    </View>
+  );
+}
+
 /**
- * A prompt chip's menu (the FolderSheet, BranchSheet and ChangesSheet boards): what the desktop's
- * chip opens. A folder or branch runs `cd` / `git checkout` in the pane through Run (the Confirm
- * sheet first with Ask before running on); a changed file opens its diff.
+ * A prompt chip's menu (the ChangeFolder*, ChangeBranch*, Changes*, PullRequest, Python*, Php,
+ * Docker* and TimeOnTab boards): what the desktop's chip opens. A folder or branch runs `cd` /
+ * `git checkout` in the pane through Run (the Confirm sheet first with Ask before running on); a
+ * changed file opens its diff.
  */
 export default function ChipsScreen() {
   const colors = useColors();
   const styles = useStyles();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const { key, pane: paneParam, menu: menuParam } = useLocalSearchParams<{ key: string; pane: string; menu: string }>();
   const menu: Menu = MENUS.find((m) => m === menuParam) ?? "dirs";
   const paneId = Number(paneParam);
@@ -142,9 +174,9 @@ export default function ChipsScreen() {
 
   const host = s.hosts.find((h) => h.record.key === key);
   const loc = host ? findPane(host.windows, paneId) : null;
-  const where = loc ? paneTitle(loc) : "this pane";
+  // the boards' "runs rift-use in api": the tab; its pane too only where the tab is split
+  const where = loc ? (loc.tab.panes.length > 1 ? paneTitle(loc) : tabTitle(loc.tab)) : "this pane";
   const operate = host ? canOperate(host) : false;
-  const hidden = lock.covered || lock.locked;
   // Change folder browses (feature `dirs_path`): Parent folder and a folder open in the sheet,
   // one button runs the cd; without it every pick runs its cd at once
   const dirs = answer?.t === "dirs" ? answer : null;
@@ -192,8 +224,6 @@ export default function ChipsScreen() {
   };
 
   const detail = answer?.t === "chip" ? answer : null;
-  // a folder or branch menu names its task; the folder or branch it is in now is the subtitle
-  const current = menu === "dirs" ? (answer?.t === "dirs" && answer.cwd ? tildePath(answer.cwd) : null) : answer?.t === "branches" ? answer.current : null;
   const title =
     menu === "dirs"
       ? "Change folder"
@@ -217,24 +247,40 @@ export default function ChipsScreen() {
   const changes = answer?.t === "changes" ? answer : null;
   const added = changes?.files.reduce((n, f) => n + f.added, 0) ?? 0;
   const removed = changes?.files.reduce((n, f) => n + f.removed, 0) ?? 0;
-  // what a pick runs, under the field
+  // what a pick runs, under the field (Change folder: the cd line once it browses away from the pane's folder)
   const runs = menu === "dirs" ? (browses ? "Tap a folder to open it; cd when you are there." : `A folder runs cd in ${where}.`) : menu === "branches" ? `A branch runs git checkout in ${where}.` : null;
-  const subtitle =
-    menu === "dirs" || menu === "branches"
-      ? current
-      : menu === "python" || menu === "php"
-          ? `Pick a version for this shell · runs rift-use in ${where}`
-          : menu === "docker"
-            ? `Tap a service to follow its logs · runs docker compose logs in ${where}`
-            : menu === "pr"
-              ? "Opens in your browser."
-              : detail?.kind === "elapsed"
-                ? elapsedBody(detail.line)
-                : changes
-                  ? changes.branch === null
-                    ? "Not a git repository"
-                    : null
-                  : null;
+  const branches = answer?.t === "branches" ? answer : null;
+  // the header's line: the folder the sheet shows; the branch, in green; the changes' counts; what a pick runs
+  const subtitle: ReactNode =
+    menu === "dirs" ? (
+      // while the list loads: the pane's own folder (the ChangeFolderLoading board)
+      (dirs?.cwd ?? (answer ? null : loc?.pane.cwd)) ? tildePath((dirs?.cwd ?? loc?.pane.cwd)!) : undefined
+    ) : menu === "branches" ? (
+      branches?.current ?? undefined
+    ) : menu === "python" || menu === "php" ? (
+      `Pick a version for this shell · runs rift-use in ${where}`
+    ) : menu === "docker" ? (
+      `Tap a service to follow its logs · runs docker compose logs in ${where}`
+    ) : menu === "pr" ? (
+      "Opens in your browser."
+    ) : detail?.kind === "elapsed" ? (
+      elapsedBody(detail.line)
+    ) : changes ? (
+      changes.branch === null ? (
+        "Not a git repository"
+      ) : (
+        // `main · 4 files · +62 −90`: the branch in mono, the counts in their colours
+        <>
+          <Text style={styles.mono}>{changes.branch}</Text> · {changes.files.length} {changes.files.length === 1 ? "file" : "files"}
+          {changes.files.length > 0 ? (
+            <>
+              {" · "}
+              <Text style={styles.added}>+{added}</Text> <Text style={styles.removed}>−{removed}</Text>
+            </>
+          ) : null}
+        </>
+      )
+    ) : undefined;
 
   const reset = async () => {
     const current = scope.capture();
@@ -253,75 +299,78 @@ export default function ChipsScreen() {
   const detailList = (a: ChipMsg) => {
     if (a.kind === "pr") {
       return (
-        <View style={styles.card}>
-          <Row
+        <CardBox>
+          <MenuRow
             first
-            icon={<Icon name="pullRequest" size={14} color={colors.textMuted} />}
+            leading={<RowIcon name="link" />}
             label="Open on GitHub"
+            labelMono={false}
+            chevron
             spoken={`Open pull request ${a.number} in the browser`}
             disabled={!isPrUrl(a.url)}
             onPress={() => void Linking.openURL(a.url)}
           />
-        </View>
+        </CardBox>
       );
     }
     if (a.kind === "python" || a.kind === "php") {
       const rows = versionRows(a.versions, "");
-      if (rows.length === 0)
-        return <Text style={styles.empty}>{a.kind === "php" ? "No PHP installs found (Homebrew, phpenv, asdf, mise)" : "No Python installs found (pyenv, Homebrew, asdf, mise)"}</Text>;
+      if (rows.length === 0) return <Empty>{a.kind === "php" ? "No PHP installs found (Homebrew, phpenv, asdf, mise)" : "No Python installs found (pyenv, Homebrew, asdf, mise)"}</Empty>;
+      // the Python board: the version, its source at the end; the current one "✓ current · Homebrew" in green
       return (
-        <View style={styles.card}>
+        <CardBox>
           {rows.map((r, i) => (
-            <Row
+            <MenuRow
               key={`${r.label}\n${r.source}`}
               first={i === 0}
-              icon={<Icon name="code" size={14} color={colors.textMuted} />}
               label={r.label}
-              detail={r.source}
-              mark={r.current ? "✓ current" : undefined}
-              spoken={r.current ? `${r.label}, current version` : `Switch to ${a.kind === "php" ? "PHP" : "Python"} ${r.label} from ${r.source}`}
+              labelMono={false}
+              right={<RowValue color={r.current ? colors.success : undefined}>{r.current ? `✓ current · ${r.source}` : r.source}</RowValue>}
+              current={r.current}
+              spoken={r.current ? `${r.label}, current version, ${r.source}` : `Switch to ${a.kind === "php" ? "PHP" : "Python"} ${r.label} from ${r.source}`}
               disabled={!operate || sending || r.current || r.command === null}
               onPress={() => r.command && void act({ kind: "run", command: r.command })}
             />
           ))}
-        </View>
+        </CardBox>
       );
     }
     if (a.kind === "docker") {
-      if (a.error) return <Text style={styles.empty}>{a.error}</Text>;
+      if (a.error) return <Empty>{a.error}</Empty>;
       const rows = containerRows(a.containers);
-      if (rows.length === 0) return <Text style={styles.empty}>No containers: docker compose up</Text>;
+      if (rows.length === 0) return <Empty>No containers: docker compose up</Empty>;
+      // the Docker board: the service (muted when stopped), its ports and uptime under it, the health at the end, a ›
       return (
-        <View style={styles.card}>
+        <CardBox>
           {rows.map((r, i) => (
-            <Row
+            <MenuRow
               key={r.service}
               first={i === 0}
-              icon={<Icon name="docker" size={14} color={r.running ? colors.accent : colors.textMuted} />}
               label={r.service}
-              dimLabel={!r.running}
-              detail={r.detail}
-              health={r.health}
+              labelColor={r.running ? undefined : colors.textMuted}
+              sub={r.detail}
+              right={r.health ? <RowValue color={colors[r.health.color]}>{r.health.word}</RowValue> : undefined}
+              chevron={r.command !== null}
               spoken={`${r.service}, ${r.running ? "running" : "stopped"}, ${r.detail}${r.health ? `, ${r.health.word}` : ""}: follow its logs`}
               disabled={!operate || sending || r.command === null}
               onPress={() => r.command && void act({ kind: "run", command: r.command })}
             />
           ))}
-        </View>
+        </CardBox>
       );
     }
     return (
-      <View style={styles.card}>
-        <Row
+      <CardBox>
+        <MenuRow
           first
-          icon={<Icon name="rerun" size={14} color={colors.error} />}
           label="Reset"
-          danger
+          labelMono={false}
+          labelColor={colors.error}
           spoken="Reset the time on this tab to zero"
           disabled={!operate || sending}
           onPress={() => void reset()}
         />
-      </View>
+      </CardBox>
     );
   };
 
@@ -330,25 +379,23 @@ export default function ChipsScreen() {
     if (answer.t === "chip") return detailList(answer);
     if (answer.t === "dirs") {
       const rows = dirRows(answer.parent, answer.dirs, query);
-      if (rows.length === 0) return <Text style={styles.empty}>{query ? "No matches" : "No folders here"}</Text>;
-      // the Change folder board: settings rows, a 28 pt grey tile, the name in Geist, a ›
+      if (rows.length === 0) return <Empty>{query ? "No matches" : "No folders here"}</Empty>;
+      // the Change folder board: a folder tile, the name in mono, "you are here" or a ›
       const cwd = answer.cwd ?? "";
       return (
         <CardBox>
           {rows.map((d, i) => {
             const here = browses && d !== ".." && childPath(cwd, d) === home;
             return (
-              <NavRow
+              <MenuRow
                 key={d}
                 first={i === 0}
-                leading={
-                  <View style={styles.tile}>
-                    {d === ".." ? <Text style={styles.tileGlyph} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>↑</Text> : <Icon name="folder" size={14} color={colors.textMuted} />}
-                  </View>
-                }
+                leading={<RowIcon name={d === ".." ? "chevronUp" : "folder"} />}
                 label={d === ".." ? "Parent folder" : d}
-                value={here ? "you are here" : undefined}
-                accessibilityLabel={
+                labelMono={d !== ".."}
+                right={here ? <RowValue>you are here</RowValue> : undefined}
+                chevron={d !== ".." && !here}
+                spoken={
                   browses
                     ? d === ".."
                       ? `Parent folder: open ${tildePath(parentPath(cwd))}`
@@ -366,51 +413,62 @@ export default function ChipsScreen() {
       );
     }
     if (answer.t === "branches") {
-      if (answer.current === null && answer.branches.length === 0) return <Text style={styles.empty}>Not a git repository</Text>;
+      if (answer.current === null && answer.branches.length === 0) return <Empty>Not a git repository</Empty>;
       const rows = branchRows(answer.branches, query);
-      if (rows.length === 0) return <Text style={styles.empty}>No matches</Text>;
+      if (rows.length === 0) return <Empty>No matches</Empty>;
+      // the Change branch board: a green branch tile, the name in mono; the current one faded with
+      // "✓ current", the others a ›; a new name first: "+ Create branch “x”" in the accent
       return (
-        <View style={styles.card}>
+        <CardBox>
           {rows.map((b, i) => {
             const current = !b.create && b.name === answer.current;
             return (
-              <Row
+              <MenuRow
                 key={`${b.create ? "+" : ""}${b.name}`}
                 first={i === 0}
-                icon={
-                  b.create ? <Text style={[styles.glyph, { color: colors.accent }]}>+</Text> : <Icon name="branch" size={14} color={colors.textMuted} />
-                }
+                leading={<RowIcon name={b.create ? "add" : "branch"} tint={b.create ? undefined : colors.success} />}
                 label={b.create ? `Create branch “${b.name}”` : b.name}
-                accent={b.create}
-                mark={current ? "✓ current" : undefined}
-                spoken={
-                  b.create ? `Create branch ${b.name}: git checkout -b ${b.name}` : current ? `${b.name}, current branch` : `git checkout ${b.name}`
-                }
+                labelMono={!b.create}
+                labelColor={b.create ? colors.accent : undefined}
+                right={current ? <RowValue color={colors.success}>✓ current</RowValue> : undefined}
+                chevron={!b.create && !current}
+                faded={current}
+                spoken={b.create ? `Create branch ${b.name}: git checkout -b ${b.name}` : current ? `${b.name}, current branch` : `git checkout ${b.name}`}
                 disabled={!operate || sending || current}
                 onPress={() => void act(b.create ? { kind: "create", branch: b.name } : { kind: "checkout", branch: b.name })}
               />
             );
           })}
-        </View>
+        </CardBox>
       );
     }
     if (answer.branch === null) return null;
-    if (answer.files.length === 0) return <Text style={styles.empty}>No changes — working tree clean</Text>;
+    if (answer.files.length === 0) return <Empty>No changes — working tree clean</Empty>;
     const group = (title: string, files: ChangedFile[]) =>
       files.length === 0 ? null : (
-        <View style={styles.group} key={title}>
-          <Text style={styles.groupTitle} accessibilityRole="header">
-            {title} {files.length}
-          </Text>
-          <View style={styles.card}>
+        <View key={title}>
+          {/* the board's `.lab`: STAGED 1, 18 pt over, 8 under */}
+          <SectionTitle style={styles.groupTitle}>{`${title} ${files.length}`}</SectionTitle>
+          <CardBox>
             {files.map((f, i) => {
               const { name, folder } = splitPath(f.path);
               const st = STATUS[f.status] ?? STATUS.M!;
               return (
-                <Pressable
+                <MenuRow
                   key={`${f.staged}:${f.path}`}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${name}${folder ? ` in ${folder}` : ""}, ${st.word}, ${f.added} added, ${f.removed} removed${f.staged ? ", staged" : ""}: show diff`}
+                  first={i === 0}
+                  leading={<Text style={[styles.status, { color: colors[st.color] }]}>{f.status}</Text>}
+                  label={name}
+                  sub={folder || "./"}
+                  subMono
+                  right={
+                    // the board's counts: both sides, +a green, −r red
+                    <Text style={styles.counts}>
+                      <Text style={{ color: colors.success }}>+{f.added}</Text> <Text style={{ color: colors.error }}>−{f.removed}</Text>
+                    </Text>
+                  }
+                  chevron
+                  spoken={`${name}${folder ? ` in ${folder}` : ""}, ${st.word}, ${f.added} added, ${f.removed} removed${f.staged ? ", staged" : ""}: show diff`}
                   onPress={() =>
                     router.push({
                       pathname: "/diff",
@@ -425,30 +483,10 @@ export default function ChipsScreen() {
                       },
                     })
                   }
-                  style={({ pressed }) => [styles.file, i > 0 && styles.divider, pressed && styles.pressed]}
-                >
-                  <Text style={[styles.status, { color: colors[st.color] }]}>{f.status}</Text>
-                  <View style={styles.fileText}>
-                    <Text style={styles.fileName} numberOfLines={1}>
-                      {name}
-                    </Text>
-                    {folder ? (
-                      <Text style={styles.folder} numberOfLines={1}>
-                        {folder}
-                      </Text>
-                    ) : null}
-                  </View>
-                  {/* a side with nothing to count is left out (+4, not +4 −0), as on the desktop */}
-                  <Text style={styles.counts}>
-                    {f.added > 0 ? <Text style={{ color: colors.success }}>+{f.added}</Text> : null}
-                    {f.added > 0 && f.removed > 0 ? " " : null}
-                    {f.removed > 0 ? <Text style={{ color: colors.textBright }}>−{f.removed}</Text> : null}
-                  </Text>
-                  <Icon name="forward" size={14} color={colors.textMuted} />
-                </Pressable>
+                />
               );
             })}
-          </View>
+          </CardBox>
         </View>
       );
     return (
@@ -463,153 +501,101 @@ export default function ChipsScreen() {
     if (scope.leave()) router.back();
   };
 
-  // Change folder (the Change folder board): its board's height, the field and what a pick runs
-  // 8 pt apart, then the folders
-  if (menu === "dirs")
-    return (
-      <SheetFrame
-        board="folder"
-        title={title}
-        subtitle={subtitle ?? undefined}
-        subtitleMono
-        onClose={close}
-        footer={
-          // browsed away from the pane's folder: one cd to where the sheet is
-          browses && dirs?.cwd && dirs.cwd !== home ? (
-            <Button
-              label={`cd ${tildePath(dirs.cwd)}`}
-              accessibilityLabel={`cd ${tildePath(dirs.cwd)} in ${where}`}
-              variant="primary"
-              numberOfLines={1}
-              disabled={sending || opening}
-              onPress={() => void act({ kind: "cd", name: dirs.cwd! })}
-            />
-          ) : undefined
-        }
-      >
-        {answer ? (
-          <View style={styles.fieldGroup}>
-            <Field
-              icon="search"
-              value={query}
-              onChangeText={setQuery}
-              autoCapitalize="none"
-              autoCorrect={false}
-              spellCheck={false}
-              placeholder="Search folders"
-              label="Search folders"
-            />
-            {runs && operate ? <Text style={styles.runs}>{runs}</Text> : null}
-          </View>
+  // the field over a folder or branch list (shown while it loads too), then what a pick runs or
+  // why it cannot (view only, amber)
+  const search =
+    menu === "dirs" || menu === "branches" ? (
+      <View style={styles.fieldGroup}>
+        <Field
+          icon="search"
+          value={query}
+          onChangeText={setQuery}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          placeholder={menu === "dirs" ? "Search folders" : "Search or name a new branch"}
+          label={menu === "dirs" ? "Search folders" : "Search branches"}
+        />
+        {host && !operate ? (
+          <WarningText style={styles.line}>View only: this device cannot run commands here.</WarningText>
+        ) : runs && answer ? (
+          <Note style={styles.line}>
+            <Text style={styles.lineText}>{runs}</Text>
+          </Note>
         ) : null}
-        {!operate && host ? <Text style={styles.note}>View only: this device cannot run commands here.</Text> : null}
-        {error ? <ErrorText>{error}</ErrorText> : null}
-        {!answer && !error ? (
-          <View style={styles.loading} accessible accessibilityLabel="Loading">
-            <WaitCursor />
-          </View>
-        ) : null}
-        {list()}
-        {answer && "more" in answer && answer.more ? <Text style={styles.note}>Some were left out: the list holds 500 at most.</Text> : null}
-      </SheetFrame>
-    );
+      </View>
+    ) : null;
+
+  // Change folder browsed away from the pane's folder: one cd to where the sheet is
+  const footer =
+    browses && dirs?.cwd && dirs.cwd !== home ? (
+      <Button
+        label={`cd ${tildePath(dirs.cwd)}`}
+        accessibilityLabel={`cd ${tildePath(dirs.cwd)} in ${where}`}
+        variant="primary"
+        numberOfLines={1}
+        disabled={sending || opening}
+        onPress={() => void act({ kind: "cd", name: dirs.cwd! })}
+      />
+    ) : undefined;
 
   return (
-    // One scroll view for the whole sheet: a native sheet takes its first scroll view over as
-    // the sheet's own, so the header must scroll with the list rather than sit above it.
-    <ScrollView
-      style={[styles.fill, hidden && styles.hidden]}
-      contentContainerStyle={{ paddingBottom: Math.max(36, insets.bottom + 2) }}
-      keyboardShouldPersistTaps="handled"
-      accessibilityElementsHidden={hidden}
-      importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
+    <SheetFrame
+      board="folder"
+      // Change folder keeps its board's height once it lists; every other menu (and a list loading) fits what it holds
+      fit={menu !== "dirs" || !answer}
+      title={title}
+      subtitle={subtitle}
+      subtitleMono={menu === "dirs" || menu === "branches"}
+      // a folder or a branch on one line, cut; what a menu runs and Time on this tab's sentence wrap to 2 (TimeOnTab, Docker)
+      subtitleLines={menu === "dirs" || menu === "branches" ? 1 : 2}
+      subtitleColor={menu === "branches" ? colors.success : undefined}
+      onClose={close}
+      footer={footer}
+      bodyStyle={styles.body}
     >
-      <SheetHeader
-        title={title}
-        subtitle={
-          changes && changes.branch !== null ? (
-            <>
-              {changes.branch} · {changes.files.length} {changes.files.length === 1 ? "file" : "files"}
-              {added > 0 || removed > 0 ? " ·" : ""}
-              {added > 0 ? <Text style={styles.added}> +{added}</Text> : null}
-              {removed > 0 ? <Text style={styles.removed}> −{removed}</Text> : null}
-            </>
-          ) : (
-            subtitle
-          )
-        }
-        subtitleMono={menu === "branches"}
-        onClose={close}
-      />
-      <View style={styles.content}>
-        {menu === "branches" && answer ? (
-          <Field
-            icon="search"
-            value={query}
-            onChangeText={setQuery}
-            autoCapitalize="none"
-            autoCorrect={false}
-            spellCheck={false}
-            placeholder="Search or name a new branch"
-            label="Search branches"
-          />
-        ) : null}
-        {runs && operate ? <Text style={styles.note}>{runs}</Text> : null}
-        {!operate && host && menu !== "changes" && menu !== "pr" ? <Text style={styles.note}>View only: this device cannot run commands here.</Text> : null}
-        {error ? <ErrorText>{error}</ErrorText> : null}
-        {!answer && !error ? (
-          <View style={styles.loading} accessible accessibilityLabel="Loading">
-            <WaitCursor />
-          </View>
-        ) : null}
-        {list()}
-        {answer && "more" in answer && answer.more ? <Text style={styles.note}>Some were left out: the list holds 500 at most.</Text> : null}
-      </View>
-    </ScrollView>
+      {search}
+      {error ? <ErrorText style={styles.line}>{error}</ErrorText> : null}
+      {!answer && !error ? (
+        <View style={[styles.loading, menu === "dirs" && styles.loadingFolder]} accessible accessibilityLabel="Loading">
+          <WaitCursor color={colors.accent} />
+        </View>
+      ) : null}
+      {list()}
+      {answer && "more" in answer && answer.more ? <Text style={styles.more}>Some were left out: the list holds 500 at most.</Text> : null}
+    </SheetFrame>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
-  fill: { flex: 1, backgroundColor: colors.sheet },
-  content: { paddingHorizontal: 16, gap: 14 },
-  hidden: { opacity: 0 },
-  note: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18, paddingHorizontal: 4 },
-  // Change folder's field and the line under it (the board: 8 pt apart, the line not indented)
-  fieldGroup: { gap: 8 },
-  runs: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18 },
-  tile: { width: 28, height: 28, borderRadius: 8, backgroundColor: colors.faint, alignItems: "center", justifyContent: "center" },
-  tileGlyph: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14 },
-  // the header's line counts (its subtitle's runs)
-  added: { fontFamily: ui(400), color: colors.success },
-  removed: { fontFamily: ui(400), color: colors.textBright },
-  loading: { paddingVertical: 24 },
-  empty: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, paddingHorizontal: 6, paddingVertical: 12 },
-  card: { backgroundColor: colors.surface, borderRadius: radius.card, borderWidth: 1, borderColor: colors.hairline, overflow: "hidden" },
-  row: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 14 },
-  divider: { borderTopWidth: 1, borderTopColor: colors.hairline },
-  pressed: { opacity: 0.6 },
+  // the boards' lists 12 pt in from the sheet's edge; a line under the field 20 in (8 more)
+  body: { paddingHorizontal: 12, gap: 0 },
+  fieldGroup: { gap: 8, paddingBottom: 8 },
+  line: { paddingHorizontal: 8 },
+  lineText: { fontFamily: ui(400), fontSize: 13, lineHeight: 18 },
+  // `note(..., size=12.5, pad="10px 24px")`
+  more: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 12, paddingTop: 10 },
+  loading: { paddingVertical: 30, alignItems: "center" },
+  // ChangeFolderLoading: the sheet 420 pt tall while the folders load, the cursor 30 under the field
+  loadingFolder: { minHeight: 266 },
+  empty: { paddingVertical: 30, paddingHorizontal: 28, alignItems: "center" },
+  emptyText: { fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 22, textAlign: "center" },
+  // `.row`: 52 pt, 8 over and under, 14 in, 12 between, a line over every row but the first
+  row: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, paddingHorizontal: 14 },
+  divider: { borderTopWidth: 1, borderTopColor: colors.soft },
+  pressed: { opacity: 0.7 },
   disabled: { opacity: 0.45 },
-  icon: { width: 20, alignItems: "center" },
-  glyph: { fontFamily: mono, color: colors.textMuted, fontSize: 14 },
-  label: { fontFamily: mono, flex: 1, color: colors.text, fontSize: 14 },
-  accentLabel: { fontFamily: ui(400), color: colors.accent },
-  dangerLabel: { fontFamily: ui(400), color: colors.error },
-  dimLabel: { color: colors.textMuted },
-  detail: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, flexShrink: 1 },
-  mark: { fontFamily: ui(400), color: colors.success, fontSize: 12 },
-  group: { gap: 6 },
-  groupTitle: {
-    fontFamily: ui(500),
-    color: colors.textMuted,
-    fontSize: 12,
-    letterSpacing: 0.5,
-    textTransform: "uppercase",
-    paddingHorizontal: 6,
-  },
-  file: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, paddingLeft: 14, paddingRight: 10 },
-  status: { fontFamily: mono, width: 14, fontSize: 13 },
-  fileText: { flex: 1, minWidth: 0, gap: 2 },
-  fileName: { fontFamily: mono, color: colors.textBright, fontSize: 13 },
-  folder: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12 },
+  faded: { opacity: 0.6 },
+  text: { flex: 1, minWidth: 0 },
+  label: { fontFamily: ui(400), color: colors.textBright, fontSize: 15, lineHeight: 20 },
+  mono: { fontFamily: mono },
+  added: { fontFamily: ui(400), color: colors.success },
+  removed: { fontFamily: ui(400), color: colors.error },
+  sub: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17, marginTop: 2 },
+  value: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, flexShrink: 0 },
+  chevron: { width: 16, alignItems: "center" },
+  groupTitle: { paddingTop: 18, paddingBottom: 8, paddingHorizontal: 8 },
+  // the board's status letter: 18 wide, JetBrains Mono 700
+  status: { fontFamily: monoBold, width: 18, textAlign: "center", fontSize: 14 },
   counts: { fontFamily: mono, fontSize: 12 },
 }));

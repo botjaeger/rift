@@ -5,14 +5,14 @@ import { watchPaneShortcuts } from "../modules/rift-keys/src/hardwareKeyboard";
 vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
 import { paneShortcut, PANE_SHORTCUTS_HINT } from "../src/keyboard";
 
-// A full-screen program's dock (the UxTui board), the hardware keyboard's ⌘ shortcuts (the
+// A full-screen program's command line (the PaneProgram board), the hardware keyboard's ⌘ shortcuts (the
 // UxHardware board) and the key row's edit mode (the UxKeyEdit board).
 
 const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 const pane = src("src/app/host/[key]/pane/[id].tsx");
 
-describe("a full-screen program has the dock everywhere has (UxTui)", () => {
-  it("every screen: the card, then the dock with the message box and the key row; no row in the card", () => {
+describe("a full-screen program has the command line everywhere has (PaneProgram)", () => {
+  it("every screen: the screen, then the command line and the key row under it; no row on the screen", () => {
     expect(pane).toContain("{dockedFooter}\n        </>\n      ) : closed ? (");
     expect(pane).not.toContain("bareScreen ? dockedFooter : dock(null)");
     expect(src("src/ui/StreamTerminal.tsx")).not.toContain("<ControlRow");
@@ -46,10 +46,9 @@ describe("a hardware keyboard's ⌘ shortcuts (UxHardware)", () => {
   it("the hint says what the board says", () => {
     expect(PANE_SHORTCUTS_HINT).toBe("⌘T new tab · ⌘[ ⌘] tabs");
   });
-  it("the pane: ⌘T the New tab sheet (as a hold on the dock's grid), ⌘[ ⌘] the switcher's step", () => {
+  it("the pane: ⌘T the New tab sheet, ⌘[ ⌘] the switcher's step", () => {
     expect(pane).toContain('if (canOpenTab) openNewTab();\n    } else onStepTab(shortcut === "next-tab" ? 1 : -1);');
     expect(pane).toContain('router.push({ pathname: "/new-tab", params: { key, pane: String(paneId) } });');
-    expect(pane).toContain("onNewTab={canOpenTab ? openNewTab : undefined}");
     // while the pane is on top, from any field or none: the module's root key commands
     expect(pane).toContain("if (!focused) return;\n    return watchPaneShortcuts((e) => {\n      const shortcut = paneShortcut(e);\n      if (shortcut) paneKey.current(shortcut);\n    });\n  }, [focused]);");
     // one route only: the screen and the box leave ⌘ to it
@@ -81,9 +80,9 @@ describe("a hardware keyboard's ⌘ shortcuts (UxHardware)", () => {
 
 describe("the key row's edit mode (UxKeyEdit)", () => {
   const row = src("src/ui/ControlRow.tsx");
-  it("the first key's ✕ stays off the screen's edge", () => {
+  it("each key's ✕ sits over its top right corner (the PaneKeyEdit board), 6 pt short of the screen's edge on the last", () => {
     expect(row).toContain('<View style={[styles.row, styles.editRow]} accessibilityRole="list"');
-    expect(row).toContain("editRow: { marginLeft: 6 },");
+    expect(row).toMatch(/remove: \{\s*position: "absolute",\s*top: -6,\s*right: -6,/);
   });
   it("a key's label shrinks rather than lose letters (F1–12 at the largest text size)", () => {
     expect(row).toContain("numberOfLines={1} adjustsFontSizeToFit minimumFontScale={KEY_MIN_FONT_SCALE} maxFontSizeMultiplier={CONTROL_FONT_SCALE}");

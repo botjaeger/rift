@@ -26,6 +26,7 @@ import { OTA_CHECK_INTERVAL_MS, OtaChecks, otaChecker, type OtaStatus } from "./
 import { Connection } from "../modules/rift-term/connection";
 import type { CoreFactory } from "./protocol/client";
 import { MemoryStore, type KeyValueStore } from "./stores";
+import { lastScreens } from "./ui/useLastScreen";
 
 /** Cryptographic randomness: expo-crypto (the OS generator), or Web Crypto. Never Math.random. */
 export function randomBytes(n: number): Uint8Array {
@@ -194,10 +195,17 @@ export const fleet = new Fleet({
 // gateway's MAX_CONNECTIONS are taken ("too many connections").
 (module as { hot?: { dispose(f: () => void): void } }).hot?.dispose(() => fleet.shutdown());
 
-// what waits in a message box goes with its pane or its computer
+// what waits in a message box goes with its pane or its computer; once the computers are read at
+// launch, the last screens of any no longer paired go too (an unpair that failed after the
+// computer was removed, or ended with the app)
+let screensKept = false;
 fleet.store.subscribe(() => {
   const { hosts, ready } = fleet.store.getSnapshot();
   if (ready) pending.keep((box) => boxAlive(hosts, box));
+  if (ready && !screensKept) {
+    screensKept = true;
+    void lastScreens.keepHosts(hosts.map((h) => h.record.key));
+  }
 });
 
 /** The app state, re-rendering at most once per publish interval. */
@@ -446,7 +454,10 @@ export async function biometricSupport(): Promise<BiometricSupport> {
     if (!(await LocalAuthentication.isEnrolledAsync())) {
       return {
         label: null,
-        reason: `Set up ${ios ? "Face ID or Touch ID" : "face unlock or a fingerprint"} in the device's settings to use the app lock.`,
+        // the SettingsNoBiometrics board's words on iOS
+        reason: ios
+          ? "Set up Face ID or a passcode in the phone’s Settings first."
+          : "Set up face unlock or a fingerprint in the device's settings to use the app lock.",
       };
     }
     const kinds = (await LocalAuthentication.supportedAuthenticationTypesAsync())

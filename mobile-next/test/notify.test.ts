@@ -184,9 +184,9 @@ describe("ntfy", () => {
   });
 
   it("the footer says who sees what (the Settings board's words), the command line only when shown", () => {
-    expect(ntfyFooter(NTFY_SERVER)).toBe("ntfy.sh sees each alert's computer name, exit status and a link to the pane. Never output.");
+    expect(ntfyFooter(NTFY_SERVER)).toBe("ntfy.sh sees each alert’s computer name, exit status and a link to the pane. Never output.");
     expect(ntfyFooter(NTFY_SERVER, true)).toBe(
-      "ntfy.sh sees each alert's computer name, exit status, a link to the pane and, with “Show the command”, the command line. Never output.",
+      "ntfy.sh sees each alert’s computer name, exit status, a link to the pane and, with “Show the command”, the command line. Never output.",
     );
     expect(ntfyFooter("https://n.example.com")).toContain("n.example.com sees");
   });

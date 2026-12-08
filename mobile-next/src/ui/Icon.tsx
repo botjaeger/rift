@@ -30,6 +30,9 @@ const ICONS = {
   docker: { ios: "shippingbox", android: "deployed_code", web: "deployed_code" },
   calendar: { ios: "calendar", android: "calendar_today", web: "calendar_today" },
   clock: { ios: "clock", android: "schedule", web: "schedule" },
+  bolt: { ios: "bolt", android: "bolt", web: "bolt" },
+  link: { ios: "link", android: "link", web: "link" },
+  faceId: { ios: "faceid", android: "face", web: "face" },
   hourglass: { ios: "hourglass", android: "hourglass_top", web: "hourglass_top" },
   keyboard: { ios: "keyboard", android: "keyboard", web: "keyboard" },
   run: { ios: "arrow.up", android: "arrow_upward", web: "arrow_upward" },
@@ -58,7 +61,9 @@ const ICONS = {
   chevronLeft: { ios: "chevron.left", android: "chevron_left", web: "chevron_left" },
   chevronRight: { ios: "chevron.right", android: "chevron_right", web: "chevron_right" },
   more: { ios: "ellipsis", android: "more_horiz", web: "more_horiz" },
-  // the dock's All tabs button
+  // the key row's arrows nub (the PaneKeysShell board's four-way arrows)
+  arrows: { ios: "arrow.up.and.down.and.arrow.left.and.right", android: "open_with", web: "open_with" },
+  // All tabs (This pane's row)
   grid: { ios: "square.grid.2x2", android: "grid_view", web: "grid_view" },
   copy: { ios: "doc.on.doc", android: "content_copy", web: "content_copy" },
   edit: { ios: "pencil", android: "edit", web: "edit" },

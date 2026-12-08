@@ -7,7 +7,7 @@
 import { Alert, Linking } from "react-native";
 import { canTunnel } from "../fleet";
 import { fleet } from "../runtime";
-import { openLocal, tunnelAvailable } from "./index";
+import { NOT_CONNECTED, openLocal, tunnelAvailable } from "./index";
 import { localUrl } from "./url";
 
 let opening = false;
@@ -39,6 +39,11 @@ export function openLink(url: string): void {
  */
 export function openPort(host: string, port: number, path = "/"): Promise<void> {
   if (opening) return Promise.resolve();
+  // out of reach: the alert alone (the LocalPageAlert board), not a browser over it on a blank page
+  if (fleet.tunnelTarget(host) === null) {
+    trouble(NOT_CONNECTED);
+    return Promise.resolve();
+  }
   opening = true;
   return openLocal(port, path, () => fleet.tunnelTarget(host), trouble)
     .catch((e: unknown) => trouble(e instanceof Error ? e.message : String(e)))

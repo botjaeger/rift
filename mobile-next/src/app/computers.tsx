@@ -7,12 +7,12 @@ import { replacedPairing } from "@/stores";
 import { tunnelAvailable } from "@/tunnel";
 import { Button } from "@/ui/Button";
 import { hostLine, lastSeenAt, updating } from "@/ui/connStatus";
+import { spokenLabel } from "@/ui/format";
 import { hostDot } from "@/ui/hostDot";
-import { Icon } from "@/ui/Icon";
-import { CardBox, Group, NavRow } from "@/ui/Rows";
+import { CardBox, Group, NavRow, RowIcon } from "@/ui/Rows";
 import { SheetFrame } from "@/ui/SheetFrame";
 import { KIND_COLOR } from "@/ui/StatusMark";
-import { ui, makeStyles, useColors } from "@/ui/theme";
+import { CONTROL_FONT_SCALE, ui, makeStyles, useColors, useStacked } from "@/ui/theme";
 import { useNow } from "@/ui/useNow";
 
 /**
@@ -24,6 +24,7 @@ import { useNow } from "@/ui/useNow";
  */
 export default function ComputersSheet() {
   const colors = useColors();
+  const stacked = useStacked();
   const styles = useStyles();
   const router = useRouter();
   const s = useApp();
@@ -43,17 +44,20 @@ export default function ComputersSheet() {
   };
 
   return (
-    <SheetFrame board="computers" fit title="Computers" onClose={() => router.back()}>
+    <SheetFrame board="computers" fit title="Computers" onClose={() => router.back()} bodyStyle={styles.body}>
       {summary.length > 0 ? (
-        <Text style={styles.summary} accessibilityLabel={summary.map((p) => p.text).join(", ")}>
-          {summary.map((p, i) => (
-            <Text key={p.kind}>
-              {i > 0 ? "   " : ""}
-              <Text style={{ color: colors[KIND_COLOR[p.kind]] }}>● </Text>
-              {p.text}
-            </Text>
+        // the board's line: each count in its state's colour, 14 apart
+        <View style={styles.summary} accessible accessibilityLabel={summary.map((p) => p.text).join(", ")}>
+          {summary.map((p) => (
+            // the dot is a fixed glyph, capped as the others: at AX5 it grew to a 30 pt disc beside the words
+            <View key={p.kind} style={styles.summaryItem}>
+              <Text style={[styles.summaryPart, { color: colors[KIND_COLOR[p.kind]] }]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                {"● "}
+              </Text>
+              <Text style={[styles.summaryPart, styles.shrink, { color: colors[KIND_COLOR[p.kind]] }]}>{p.text}</Text>
+            </View>
           ))}
-        </Text>
+        </View>
       ) : null}
       <Group>
         <CardBox>
@@ -63,21 +67,23 @@ export default function ComputersSheet() {
             const line = hostLine(h.conn, now, tabs, lastSeenAt(h), replacedPairing(h.record, records));
             const retry = !online && !updating(h.conn) && line.retry;
             return (
-              <View key={h.record.key} style={[styles.host, h.record.key === key && styles.current]}>
+              // the rule above a computer spans its whole row, Try again's part too
+              // at the accessibility sizes Try again goes under the words: beside them the name broke mid-word
+              <View key={`${h.record.key}:${stacked ? "stacked" : "row"}`} style={[styles.host, stacked && styles.hostStacked, i > 0 && styles.rule, h.record.key === key && styles.current]}>
                 <View style={styles.grow}>
                   <NavRow
-                    first={i === 0}
+                    first
                     label={h.record.name}
                     detail={line.text}
                     hint="Opens its settings: alerts, Unpair"
-                    accessibilityLabel={`${h.record.name}, ${line.text}${h.record.key === key ? ", on screen" : ""}`}
+                    accessibilityLabel={spokenLabel(h.record.name, line.text, h.record.key === key && "on screen")}
                     leading={<View style={[styles.dot, { backgroundColor: colors[hostDot(h)] }]} />}
                     chevron={!retry}
                     onPress={() => page({ pathname: "/computer", params: { key: h.record.key } })}
                   />
                 </View>
                 {retry ? (
-                  <Button label="Try again" accessibilityLabel={`Try again to reach ${h.record.name}`} size="small" onPress={() => fleet.retry(h.record.key)} style={styles.retry} />
+                  <Button label="Try again" accessibilityLabel={`Try again to reach ${h.record.name}`} size="small" onPress={() => fleet.retry(h.record.key)} style={stacked ? styles.retryUnder : styles.retry} />
                 ) : null}
               </View>
             );
@@ -92,7 +98,7 @@ export default function ComputersSheet() {
               label="Connection"
               detail="How it is reached, and how fast"
               accessibilityLabel={`Connection: how this phone reaches ${here.record.name}`}
-              leading={<Icon name="wifi" size={18} color={colors.accent} />}
+              leading={<RowIcon name="wifi" />}
               onPress={() => router.push({ pathname: "/connection", params: { key: here.record.key } })}
             />
           ) : null}
@@ -101,7 +107,7 @@ export default function ComputersSheet() {
               label="Open a local page"
               detail="A localhost port, in the browser"
               accessibilityLabel={`Open a local page of ${here.record.name}`}
-              leading={<Icon name="globe" size={18} color={colors.accent} />}
+              leading={<RowIcon name="globe" />}
               onPress={() => router.push({ pathname: "/local-page", params: { key: here.record.key } })}
             />
           ) : null}
@@ -110,10 +116,11 @@ export default function ComputersSheet() {
             label="Pair a computer"
             accent
             hint="Opens the camera to scan a code"
-            leading={<Icon name="scan" size={18} color={colors.accent} />}
+            chevron={false}
+            leading={<RowIcon name="scan" tint={colors.accent} />}
             onPress={() => page("/scan")}
           />
-          <NavRow label="Settings" leading={<Icon name="settings" size={18} color={colors.accent} />} onPress={() => page("/settings")} />
+          <NavRow label="Settings" leading={<RowIcon name="settings" />} onPress={() => page("/settings")} />
         </CardBox>
       </Group>
     </SheetFrame>
@@ -121,11 +128,20 @@ export default function ComputersSheet() {
 }
 
 const useStyles = makeStyles((colors) => ({
-  summary: { fontFamily: ui(400), color: colors.textSoft, fontSize: 13, lineHeight: 18 },
+  // the board: lists 12 in from the sheet's edge, 12 apart; the summary 20 in, 10 over the list
+  body: { paddingHorizontal: 12, gap: 12 },
+  summary: { flexDirection: "row", flexWrap: "wrap", columnGap: 14, paddingHorizontal: 8, marginBottom: -2 },
+  summaryItem: { flexDirection: "row", alignItems: "baseline", flexShrink: 1 },
+  summaryPart: { fontFamily: ui(400), fontSize: 13.5, lineHeight: 19 },
+  shrink: { flexShrink: 1 },
   host: { flexDirection: "row", alignItems: "center" },
+  hostStacked: { flexDirection: "column", alignItems: "stretch" },
+  rule: { borderTopWidth: 1, borderTopColor: colors.soft },
   // the computer on screen: the raised ground only, no edge bar
   current: { backgroundColor: colors.tints.selected },
   grow: { flex: 1, minWidth: 0 },
   dot: { width: 7, height: 7, borderRadius: 4 },
   retry: { marginRight: 14 },
+  // under the name: in line with it (the row's 14 in, the dot's 7 and 12 apart)
+  retryUnder: { alignSelf: "flex-start", marginLeft: 33, marginBottom: 12 },
 }));

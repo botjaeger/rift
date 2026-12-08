@@ -1,12 +1,24 @@
 import type { ReactNode } from "react";
-import { Platform, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Platform, Pressable, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "./Icon";
-import { CONTROL_FONT_SCALE, TOUCH, mono, monoBold, monoSemibold, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, TOUCH, monoBold, monoSemibold, ui, makeStyles, useColors } from "./theme";
 import { toggleA11y } from "./toggle";
 
+/**
+ * The band a page keeps over its top for the status bar: the boards' 47 pt (`upright`) on an upright
+ * phone. On its side iOS hides the status bar (inset 0): the safe area only, 4 pt at least, as the
+ * pane does; the upright band there took a seventh of the screen's height (the class "board's
+ * status-bar band on its side", test/sweep-C-landscape.test.ts).
+ */
+export const statusBand = (inset: number, onSide: boolean, upright = 47) => (onSide ? Math.max(inset, 4) : Math.max(inset, upright));
 /** The mockups' top inset for a header (the large Portals title too): 54 pt on a 47 pt status bar. */
-export const headerTop = (inset: number) => Math.max(inset, 47) + 7;
+export const headerTop = (inset: number, onSide: boolean) => statusBand(inset, onSide) + 7;
+/** Whether the phone is on its side (the window wider than tall). */
+export function useOnSide(): boolean {
+  const { width, height } = useWindowDimensions();
+  return width > height;
+}
 /** The bottom padding of a top-level page (Portals, the first-run page): the safe area and a gap. */
 export const tabBottom = (inset: number) => inset + 24;
 
@@ -25,7 +37,7 @@ export const GLASS = 40;
  */
 export const GLASS_ICON: Partial<Record<IconName, number>> = { add: 12, settings: 16, more: 19 };
 
-/** An uppercase group title (TABS, RUNNING COMMANDS): the identity's `.lab`, JetBrains Mono 11, tracked. */
+/** An uppercase group title (COMPUTERS, THIS PHONE): the boards' `.lab`, Geist 12, tracked, muted. */
 export function SectionTitle({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
   const styles = useStyles();
   return (
@@ -38,18 +50,15 @@ export function SectionTitle({ children, style }: { children: string; style?: St
 }
 
 /**
- * A title as the identity sets it (`.ttl`, a sheet's `h2`): JetBrains Mono 600 17, led by the
- * blue "›" 8 pt before it. Only the words are read (the › is drawn, not said); `head` cuts a
- * long one at its start (a command, a path).
+ * A sheet's or a list's title as the boards set it (`.sh h2`): Geist 600 17 in the bright text, one
+ * line, read as a header. `head`: the title is a command or a path, set in JetBrains Mono and cut
+ * at its start. (The name is the old identity's, whose titles a "›" led; the boards draw none.)
  */
 export function ChevronTitle({ title, head }: { title: string; head?: boolean }) {
   const styles = useStyles();
   return (
     <View style={styles.chevronTitle}>
-      <Text style={styles.chevron} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityElementsHidden importantForAccessibility="no">
-        ›
-      </Text>
-      <Text style={styles.title} numberOfLines={1} ellipsizeMode={head ? "head" : "tail"} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header">
+      <Text style={[styles.title, head && styles.titleMono]} numberOfLines={1} ellipsizeMode={head ? "head" : "tail"} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header">
         {title}
       </Text>
     </View>
@@ -121,9 +130,10 @@ export function IconButton({
 }
 
 /**
- * The one page header (the identity's `.top`): ‹ Back (✕ only on a camera or a lock page), the
- * "›" title, an optional subtitle under it, and at most two actions on the right, on the page's
- * ink with no rule under it. Portals keeps its large title: it is the root page.
+ * The one page header (the boards' `top`): a 48 pt bar, the boxed ‹ Back (40 pt, `.ib`) on the
+ * left, the title centred in Geist 600 16 with an optional subtitle under it (12, muted), and at
+ * most two actions on the right; an empty side keeps the back button's 40 pt so the title stays
+ * centred. On the page's ground with no rule under it.
  */
 export function PageHeader({
   title,
@@ -154,20 +164,16 @@ export function PageHeader({
   const subtitleColor = subtitleColorProp ?? colors.textMuted;
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const onSide = useOnSide();
   return (
-    <View style={[styles.pageHeader, { paddingTop: headerTop(insets.top) }]}>
-      {back ? (
-        <IconButton
-          glass={!!backBadge}
-          bare={!backBadge}
-          icon="back"
-          label={backLabel ?? "Back"}
-          badge={backBadge}
-          onPress={back}
-        />
-      ) : null}
+    <View style={[styles.pageHeader, { paddingTop: headerTop(insets.top, onSide) }]}>
+      {back ? <IconButton glass icon="back" label={backLabel ?? "Back"} badge={backBadge} onPress={back} /> : <View style={styles.side} />}
       <View style={styles.headerText}>
-        {title ? <ChevronTitle title={title} /> : null}
+        {title ? (
+          <Text style={styles.pageTitle} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header">
+            {title}
+          </Text>
+        ) : null}
         {subtitle ? (
           <View style={styles.subtitleRow} accessible accessibilityLiveRegion="polite">
             {dot ? <View style={[styles.dot, { backgroundColor: dot }]} /> : null}
@@ -177,20 +183,20 @@ export function PageHeader({
           </View>
         ) : null}
       </View>
-      {right ? <View style={styles.headerActions}>{right}</View> : null}
+      {right ? <View style={styles.headerActions}>{right}</View> : <View style={styles.side} />}
     </View>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
-  // `.lab`: JetBrains Mono 11, .08em apart, uppercase, txt3
+  // `.lab`: Geist 12, .05em apart, uppercase, muted
   sectionTitle: {
-    fontFamily: mono,
+    fontFamily: ui(400),
     color: colors.textMuted,
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 16,
     textTransform: "uppercase",
-    letterSpacing: 0.88,
+    letterSpacing: 0.6,
     paddingHorizontal: 4,
   },
   iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, alignItems: "center", justifyContent: "center" },
@@ -223,23 +229,26 @@ const useStyles = makeStyles((colors) => ({
   badgeText: { fontFamily: monoBold, color: colors.onAccent, fontSize: 10.5 },
   pressed: { opacity: 0.6 },
   disabled: { opacity: 0.45 },
-  // `.top`: 12 pt in, 8 between, on the page's ink, no rule
+  // `top`: a 48 pt bar, 12 pt in, 8 between, on the page's ground, no rule
   pageHeader: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    minHeight: 48,
     paddingHorizontal: 12,
-    paddingBottom: 4,
     backgroundColor: colors.chrome,
   },
-  headerText: { flex: 1, minWidth: 0 },
+  side: { width: GLASS, height: GLASS },
+  headerText: { flex: 1, minWidth: 0, alignItems: "center" },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
-  // `.ttl`: JetBrains Mono 600 17, the "›" blue 700, 8 pt apart
-  chevronTitle: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
-  chevron: { fontFamily: monoBold, color: colors.accent, fontSize: 17, lineHeight: 22 },
-  title: { flexShrink: 1, fontFamily: monoSemibold, color: colors.textBright, fontSize: 17, lineHeight: 22 },
-  subtitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  // the centred title: Geist 600 16 in the bright text
+  pageTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 21, textAlign: "center" },
+  // `.sh h2`: Geist 600 17 in the bright text
+  chevronTitle: { flexDirection: "row", alignItems: "center", minWidth: 0 },
+  title: { flexShrink: 1, fontFamily: ui(600), color: colors.textBright, fontSize: 17, lineHeight: 22 },
+  titleMono: { fontFamily: monoSemibold, fontSize: 16 },
+  subtitleRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  // `.ttl small`: Geist 12.5, txt3
-  headerSubtitle: { fontFamily: ui(400), fontSize: 12.5, lineHeight: 16, flexShrink: 1 },
+  // the subtitle under a title: Geist 12, muted
+  headerSubtitle: { fontFamily: ui(400), fontSize: 12, lineHeight: 16, flexShrink: 1, textAlign: "center" },
 }));

@@ -1,20 +1,20 @@
 import { spokenLabel } from "./format";
 import { useActionScope } from "@/ui/useActionScope";
 import { useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { dismissKeyboard } from "../../modules/rift-keys";
 import { primaryChoice, questionKey, replyChoice, type Pick } from "@/answer";
 import type { WaitingPane } from "@/fleet";
-import { needsAuthBeforeRun } from "@/lock";
+import { answerReason, needsAuthBeforeRun } from "@/lock";
 import { answerLabel, askerName, choiceCommand } from "@/paneView";
 import type { Waiting } from "@/protocol/types";
 import { authenticate, fleet, useApp } from "@/runtime";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
+import { glyph } from "./Screen";
 import { ErrorText } from "./Notice";
-import { mix } from "./palette";
-import { CONTROL_FONT_SCALE, mono, monoMedium, radius, tint, ui, makeStyles, useColors, useStacked } from "./theme";
+import { CONTROL_FONT_SCALE, DOCKED_FONT_SCALE, mono, monoBold, radius, tint, ui, makeStyles, useColors, useStacked } from "./theme";
 
 /** The keys an agent's menus use: the board's caption, the protocol name, what screen readers say. */
 const KEYS = [
@@ -28,13 +28,13 @@ const KEYS = [
  * The most a docked answer's words grow with the system's text size: past it the question and its
  * buttons took the whole screen at the largest sizes and hid the output they answer (the b1 walk).
  */
-export const ANSWER_FONT_SCALE = 2;
+export const ANSWER_FONT_SCALE = DOCKED_FONT_SCALE;
 
 /** The share of the window the docked answers may take before they scroll: the output above keeps the rest. */
 const ANSWERS_MAX = 0.34;
 
 /**
- * An agent's question docked in the pane's dock, where the keys are (the UxAsk board), never over
+ * An agent's question over the command line (the PaneAsk board), never over
  * the output: the terminal above still shows it in context. One line says who asks and what (a tap
  * opens the whole question with its lines on the answer page, for a long question or a diff), then
  * the answers side by side, the first one primary, each saying what happens; at the accessibility
@@ -48,6 +48,7 @@ export function AskCard({
   waiting: w,
   program,
   onSay,
+  onReplying,
 }: {
   hostKey: string;
   paneId: number;
@@ -55,6 +56,8 @@ export function AskCard({
   program: string | null;
   /** A toast ("Sent: Yes"). */
   onSay: (text: string) => void;
+  /** The reply box is open (No, say why): it stands in the command line's place (the PaneAskReply board). */
+  onReplying?: (on: boolean) => void;
 }) {
   const colors = useColors();
   const styles = useStyles();
@@ -63,7 +66,17 @@ export function AskCard({
   const router = useRouter();
   const { height } = useWindowDimensions();
   const stacked = useStacked();
-  const [replying, setReplying] = useState(false);
+  const [replying, setReplyingState] = useState(false);
+  const setReplying = (on: boolean) => {
+    setReplyingState(on);
+    onReplying?.(on);
+  };
+  // the card goes (answered, or another question): the command line comes back
+  const replyingOff = useRef(onReplying);
+  useEffect(() => {
+    replyingOff.current = onReplying;
+  });
+  useEffect(() => () => replyingOff.current?.(false), []);
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +94,7 @@ export function AskCard({
     sending.current = true;
     setError(null);
     if (needsAuthBeforeRun(s.settings)) {
-      const auth = await authenticate(`Answer ${program ?? "the program"}`);
+      const auth = await authenticate(answerReason(program, s.hosts.find((h) => h.record.key === hostKey)?.record.name ?? null, w.kind === "choice"));
       if (!current()) { sending.current = false; return; }
       if (!auth.ok) {
         sending.current = false;
@@ -112,22 +125,22 @@ export function AskCard({
     const sendReply = () => void send({ choice: replyAt, reply }, `Sent: ${answerLabel(w, replyAt)}`);
     return (
       <View style={styles.ask}>
-        <View style={styles.head}>
-          <Icon name="warning" size={14} color={colors.warning} />
+        <View style={styles.replyHead}>
           <Text style={[styles.asks, styles.flex]} numberOfLines={2} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            {w.numbered ? `${replyAt + 1} · ${choice}` : choice}
+            {/* the PaneAskReply board: "3 · No, say why", the answer as its button named it */}
+            {w.numbered ? `${replyAt + 1} · ${answerLabel(w, replyAt)}` : answerLabel(w, replyAt)}
           </Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Back to the answers"
-            hitSlop={14}
+            hitSlop={8}
             onPress={() => {
               setReplying(false);
               setReply("");
             }}
-            style={({ pressed }) => pressed && styles.pressed}
+            style={({ pressed }) => [styles.back, pressed && styles.pressed]}
           >
-            <Icon name="close" size={16} color={colors.textMuted} />
+            <Icon name="close" size={glyph(14, 11)} color={colors.textSoft} />
           </Pressable>
         </View>
         <View style={styles.replyRow}>
@@ -140,7 +153,7 @@ export function AskCard({
             // Return sends: the reply goes as one message
             submitBehavior="submit"
             placeholder="What should it do instead?"
-            placeholderTextColor={colors.textMuted}
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel={`Tell ${who} what to do instead`}
             returnKeyType="send"
             maxFontSizeMultiplier={ANSWER_FONT_SCALE}
@@ -156,10 +169,10 @@ export function AskCard({
             onPress={sendReply}
             style={({ pressed }) => [styles.sendButton, pressed && styles.pressed]}
           >
-            <Icon name="run" size={18} color={colors.onBone} />
+            <Icon name="run" size={glyph(18, 15)} color={colors.onBone} />
           </Pressable>
         </View>
-        {error ? <ErrorText>{error}</ErrorText> : null}
+        {error ? <ErrorText style={styles.replyError}>{error}</ErrorText> : null}
       </View>
     );
   }
@@ -174,11 +187,13 @@ export function AskCard({
         onPress={() => router.push({ pathname: "/answer", params: { key: hostKey, pane: String(paneId), from: "pane" } })}
         style={({ pressed }) => [styles.head, pressed && styles.pressed]}
       >
-        <Icon name="warning" size={14} color={colors.warning} />
-        <Text style={[styles.asks, styles.flex]} numberOfLines={3} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-          {who} asks <Text style={styles.prompt}>{prompt}</Text>
+        {/* the PaneAsk board: who asks in amber, the question under it in mono */}
+        <Text style={styles.asks} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          {who} asks
         </Text>
-        <Icon name="forward" size={14} color={colors.textMuted} />
+        <Text style={styles.prompt} numberOfLines={3} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          {prompt}
+        </Text>
       </Pressable>
       {w.choices.map((c, i) => {
         const command = choiceCommand(c);
@@ -188,22 +203,25 @@ export function AskCard({
           </Text>
         ) : null;
       })}
-      {error ? <ErrorText>{error}</ErrorText> : null}
+      {error ? <ErrorText style={styles.error}>{error}</ErrorText> : null}
       {/* a long menu, or the largest text sizes, scroll here: the output above keeps its room */}
       {/* keyed by the layout: a text size changed back left the answers stacked (Yoga kept the old basis) */}
       <ScrollView key={stacked ? "stacked" : "row"} style={{ maxHeight: Math.round(height * ANSWERS_MAX) }} contentContainerStyle={styles.answers} keyboardShouldPersistTaps="handled" nestedScrollEnabled bounces={false}>
         {w.choices.map((c, i) => (
           <Button
             key={i}
-            label={answerLabel(w, i)}
-            accessibilityLabel={c}
-            answerKey={w.numbered ? String(i + 1) : undefined}
+            // the board's `1  Yes`: the key the program numbers it with, then the answer, in a small button
+            label={w.numbered ? `${i + 1}  ${answerLabel(w, i)}` : answerLabel(w, i)}
+            // spoken as shown ("No, say why"), the program's own words after it when they differ
+            accessibilityLabel={answerLabel(w, i)}
+            accessibilityHint={i === replyAt ? "Opens a box to say why" : c.trim() !== answerLabel(w, i) ? c.trim() : undefined}
+            size="small"
             variant={i === primary ? "primary" : "secondary"}
             numberOfLines={stacked ? 2 : 1}
             maxFontSizeMultiplier={ANSWER_FONT_SCALE}
             disabled={busy}
             onPress={() => (i === replyAt ? setReplying(true) : void send({ choice: i }, `Sent: ${answerLabel(w, i)}`))}
-            style={[styles.answer, { flexBasis: stacked ? "100%" : w.choices.length <= ROW_ANSWERS ? 0 : "45%" }]}
+            style={[styles.answer, { flexBasis: stacked ? "100%" : w.choices.length <= ROW_ANSWERS ? "auto" : "45%" }]}
           />
         ))}
       </ScrollView>
@@ -218,12 +236,11 @@ const ROW_ANSWERS = 3;
 export const moreWaits = (more: number): string => (more === 1 ? "1 more waits" : `${more} more wait`);
 
 /**
- * Next waiting (the UxAsk board), at the end of the dock while a question is docked and after it
+ * Next waiting (the UxAsk board), over the command line while a question is docked and after it
  * is answered: "Then api asks · 1 more waits · Next ›". One tap goes to that pane, its question
  * docked there (fleet.ts `nextWaiting`: needs you, oldest first, across computers).
  */
 export function NextRow({ next, more, onPress }: { next: WaitingPane; more: number; onPress: () => void }) {
-  const colors = useColors();
   const styles = useStyles();
   return (
     <Pressable
@@ -231,16 +248,15 @@ export function NextRow({ next, more, onPress }: { next: WaitingPane; more: numb
       accessibilityLabel={`Next: ${next.tab} on ${next.hostName} asks. ${moreWaits(more)}`}
       accessibilityHint="Opens it"
       onPress={onPress}
-      style={({ pressed }) => [styles.next, { borderColor: mix(colors.hairline, colors.warning, 0.5) }, pressed && styles.pressed]}
+      hitSlop={{ top: 4, bottom: 4 }}
+      style={({ pressed }) => [styles.next, pressed && styles.pressed]}
     >
-      <Icon name="grid" size={16} color={colors.textMuted} />
       <Text style={[styles.nextText, styles.flex]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
         Then <Text style={styles.nextTab}>{next.tab}</Text> asks · {moreWaits(more)}
       </Text>
       <Text style={styles.nextGo} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-        Next
+        Next ›
       </Text>
-      <Icon name="forward" size={14} color={colors.warning} />
     </Pressable>
   );
 }
@@ -266,7 +282,7 @@ export function AskKeys({ hostKey, paneId, onError }: { hostKey: string; paneId:
           accessibilityRole="button"
           accessibilityLabel={k.label}
           onPress={() => void sendKey(k.key, k.cap)}
-          hitSlop={{ top: 7, bottom: 7 }}
+          hitSlop={{ top: 5, bottom: 5 }}
           style={({ pressed }) => [styles.key, pressed && styles.pressed]}
         >
           <Text style={styles.keyText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
@@ -281,66 +297,73 @@ export function AskKeys({ hostKey, paneId, onError }: { hostKey: string; paneId:
 const useStyles = makeStyles((colors) => ({
   pressed: { opacity: 0.7 },
   flex: { flex: 1, minWidth: 0 },
-  // `.ans`: 10 pt in, the amber at 45 % for its line, radius 12, on the amber's dark ground
+  // `.ask`: 12 pt in, radius 10, the amber's rim and dark ground (the PaneAsk board)
   ask: {
-    padding: 10,
-    gap: 9,
+    padding: 12,
     borderWidth: 1,
-    borderColor: tint(colors.warning, 0x73),
-    borderRadius: 12,
+    borderColor: tint(colors.warning, 0x55),
+    borderRadius: radius.field,
     backgroundColor: colors.askGround,
   },
-  head: { flexDirection: "row", alignItems: "center", gap: 7 },
-  // `.q`: who asks in amber 13.5, the question in mono 12.5
-  asks: { fontFamily: ui(500), color: colors.warning, fontSize: 13.5, lineHeight: 18 },
-  prompt: { fontFamily: mono, color: colors.textBright, fontSize: 12.5 },
-  runs: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 17 },
+  // who asks (amber 13.5, 6 over the question), the question (mono 12.5, 10 over the answers)
+  head: { gap: 6, marginBottom: 10 },
+  asks: { fontFamily: ui(400), color: colors.warning, fontSize: 13.5, lineHeight: 18 },
+  prompt: { fontFamily: mono, color: colors.textBright, fontSize: 12.5, lineHeight: 17 },
+  // "2 runs: git add deploy.yml" (the PaneAskMany board): muted 12, 10 over the answers
+  runs: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 17, marginTop: -4, marginBottom: 10 },
   runsCommand: { fontFamily: mono, color: colors.textBright, fontSize: 12 },
-  // `.bs`: the answers 6 apart, side by side
+  // `.btn.sm` answers 6 apart, side by side; four in two columns
   answers: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  answer: { flexGrow: 1, paddingHorizontal: 6 },
-  // the reply: a box with the accent rim and the bone send beside it (IdPaneAskNo)
-  replyRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  answer: { flexGrow: 1, flexShrink: 1, paddingHorizontal: 8 },
+  // the reply (the PaneAskReply board): "3 · No, say why" in amber with ✕ (`.x` 28 pt), then the
+  // 42 pt field with the accent rim and the round bright send beside it
+  replyHead: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },
+  back: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
+  replyRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
   replyBox: {
     flex: 1,
-    minHeight: 44,
+    minHeight: 42,
     maxHeight: 120,
     paddingHorizontal: 12,
-    paddingTop: 11,
-    paddingBottom: 11,
+    paddingTop: 10,
+    paddingBottom: 10,
     borderRadius: radius.field,
     borderWidth: 1,
     borderColor: colors.accent,
-    backgroundColor: colors.bg,
-    fontFamily: mono,
+    backgroundColor: colors.surface,
+    fontFamily: ui(400),
     color: colors.textBright,
-    fontSize: 14,
+    fontSize: 14.5,
     lineHeight: 20,
     textAlignVertical: "top",
   },
-  sendButton: { width: 36, height: 36, borderRadius: 10, backgroundColor: colors.bone, alignItems: "center", justifyContent: "center" },
-  // `.next`: 46 pt, radius 12, a dashed line half amber, 12 pt in (8 on the right)
+  sendButton: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.bone, alignItems: "center", justifyContent: "center" },
+  // `nextrow`: radius 10 on the surface with its line, 8 by 12 in; Next › in amber
   next: {
-    minHeight: 46,
+    minHeight: 36,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingLeft: 12,
-    paddingRight: 8,
-    borderRadius: 12,
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: radius.field,
     borderWidth: 1,
-    borderStyle: "dashed",
+    borderColor: colors.hairline,
+    backgroundColor: colors.surface,
   },
-  nextText: { fontFamily: ui(400), color: colors.textSoft, fontSize: 13.5 },
-  nextTab: { fontFamily: ui(600), color: colors.text },
-  nextGo: { fontFamily: ui(600), color: colors.warning, fontSize: 13.5, marginLeft: "auto" },
+  error: { marginBottom: 8 },
+  replyError: { marginTop: 8 },
+  nextText: { fontFamily: ui(400), color: colors.textSoft, fontSize: 13 },
+  nextTab: { fontFamily: ui(600), color: colors.textBright },
+  nextGo: { fontFamily: ui(600), color: colors.warning, fontSize: 13 },
   keys: { flexDirection: "row", alignItems: "center", gap: 6 },
   // textMuted: the mockup's textDim is 4.49:1 on a surface (palette.ts)
-  keysCaption: { fontFamily: ui(500), color: colors.textMuted, fontSize: 12, lineHeight: 16 },
-  // the board's keys: 30 pt, 8 pt corners, mono 12 on the surface
+  keysCaption: { width: 40, fontFamily: ui(500), color: colors.textMuted, fontSize: 12, lineHeight: 16 },
+  // the Answer board's keys (`.key` at 34 pt): sharing the row, 8 pt corners, mono bold 13.5 on the surface
   key: {
-    height: 30,
-    paddingHorizontal: 10,
+    flex: 1,
+    minWidth: 0,
+    height: 34,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.borderStrong,
@@ -348,5 +371,5 @@ const useStyles = makeStyles((colors) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  keyText: { fontFamily: monoMedium, color: colors.text, fontSize: 12 },
+  keyText: { fontFamily: monoBold, color: colors.text, fontSize: 13.5 },
 }));

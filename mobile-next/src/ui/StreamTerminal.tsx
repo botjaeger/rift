@@ -19,7 +19,7 @@ import { draftKey } from "@/fleet";
 import { SCREEN_MAX_BYTES, SCREEN_SAVE_EVERY_MS, type StoredScreen } from "@/lastScreen";
 import { applySticky, keyEventToAction, stickyKey, terminalInput, textToActions, type InputAction, type InputBatcher } from "@/keyboard";
 import { openLink as openTappedLink } from "@/links";
-import { SubmitAuthHold } from "@/lock";
+import { SubmitAuthHold, keysReason } from "@/lock";
 import {
   FIT_BASE_FONT,
   FIT_DEBOUNCE_MS,
@@ -41,6 +41,7 @@ import { promptText } from "@/selection";
 import { notTracking, tapAction } from "@/terminal";
 import { anyHeld, heldMods, spendMods, type Mods } from "@/controlKeys";
 import { ErrorText, WarningText } from "./Notice";
+import { Toast } from "./useToast";
 import { SelectionBar } from "./SelectionBar";
 import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors } from "./theme";
 import { useActionScope } from "./useActionScope";
@@ -69,7 +70,7 @@ const ATTACH_TRIES = 50;
  * brings the keyboard; keyboard.ts, as `text` and `keys`, with the key row's latched modifiers
  * `mods`), paste into the pane's message box, mouse taps for a program that tracks the mouse, the
  * wheel for a program at its own size, and (feature `fit`) asks the computer to size the program
- * to the view. The key row and the message box are the dock's, under it (the UxTui board). A key
+ * to the view. The key row and the command line are under it (the PaneProgram board). A key
  * that submits a line asks for authentication like Run (lock.ts).
  */
 export function StreamTerminal({
@@ -91,6 +92,7 @@ export function StreamTerminal({
   covered,
   onBar,
   onWide,
+  tapKeys = false,
   mods,
   onMods,
   editing,
@@ -124,11 +126,13 @@ export function StreamTerminal({
   keepHeight?: boolean;
   /** A menu is open over the view: the keyboard goes away. */
   covered?: boolean;
-  /** The selection bar while text is selected, else null (docked over the dock). */
+  /** The selection bar while text is selected, else null (over the pane's controls). */
   onBar?: (bar: ReactNode | null) => void;
   /** The pane shows wider than the fit asked (the computer's window is in use, so it keeps its own width), or not. */
   onWide?: (wide: boolean) => void;
-  /** The key row's latched modifiers (the dock's): the next key or letter typed here takes them. */
+  /** On its side, no key row under the screen (the PaneLandscape board): a tap a program does not take as a click brings the keyboard. */
+  tapKeys?: boolean;
+  /** The key row's latched modifiers (the key row's): the next key or letter typed here takes them. */
   mods: Mods;
   onMods: (mods: Mods) => void;
   /** The key row is in edit mode (a hold on it; Done or a tap on the terminal ends it). */
@@ -270,7 +274,7 @@ export function StreamTerminal({
         const current = scope.capture();
         const { settings, running: busy } = live.current;
         if (!hold.needs(keys, settings, busy)) return null;
-        return authenticate(`Send ${keys.join(" ")}`).then((auth) => {
+        return authenticate(keysReason(keys)).then((auth) => {
           if (!current()) return false;
           if (!auth.ok) {
             if (auth.message !== "Cancelled.") setError(auth.message);
@@ -364,7 +368,9 @@ export function StreamTerminal({
   // A tap: a click for a program that tracks the mouse (at its own size), else the keyboard.
   const onTapCell = (e: { nativeEvent: TapCell }) => {
     const t = e.nativeEvent;
-    const action = tapAction(t);
+    const own = tapAction(t);
+    // with no key row to open it, a click the program refuses opens the keyboard
+    const action = tapKeys && own === "click" ? "click-or-keyboard" : own;
     if (action !== "keyboard" && canMouse && operate) {
       void fleet.sendMouse(hostKey, paneId, t.col, t.row).then((r) => {
         if (r.ok) return;
@@ -534,7 +540,7 @@ export function StreamTerminal({
         disabled={zoom <= ZOOM_MIN}
         accessibilityState={{ disabled: zoom <= ZOOM_MIN }}
         onPress={() => setZoom(zoomStep(zoom, -1))}
-        hitSlop={6}
+        hitSlop={5}
         style={({ pressed }) => [styles.zoomButton, zoom <= ZOOM_MIN && styles.disabled, pressed && styles.pressed]}
       >
         <Text style={styles.zoomGlyph} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>−</Text>
@@ -548,7 +554,7 @@ export function StreamTerminal({
         disabled={zoom >= ZOOM_MAX}
         accessibilityState={{ disabled: zoom >= ZOOM_MAX }}
         onPress={() => setZoom(zoomStep(zoom, 1))}
-        hitSlop={6}
+        hitSlop={5}
         style={({ pressed }) => [styles.zoomButton, zoom >= ZOOM_MAX && styles.disabled, pressed && styles.pressed]}
       >
         <Text style={styles.zoomGlyph} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>+</Text>
@@ -605,8 +611,9 @@ export function StreamTerminal({
         </KeyCaptureView>
         {shown && (zoomShown || readerOn) && !selecting ? zoomRow : null}
         {shown && !selecting && copied ? (
+          // the PaneCopied board: the toast, under the header
           <View style={styles.copiedBar} pointerEvents="none">
-            <Text style={styles.copiedText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>Copied</Text>
+            <Toast text="Copied" icon="check" />
           </View>
         ) : null}
       </View>
@@ -622,13 +629,15 @@ export function StreamTerminal({
 
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1 },
-  zoomRow: { position: "absolute", top: 8, right: 8, flexDirection: "row", alignItems: "center", gap: 8, padding: 6, borderRadius: 22, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.glassRim, elevation: 8 },
-  zoomButton: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, borderColor: colors.borderStrong, alignItems: "center", justifyContent: "center" },
-  zoomGlyph: { fontFamily: ui(400), color: colors.text, fontSize: 16 },
-  zoomValue: { fontFamily: mono, color: colors.text, fontSize: 12, minWidth: 44, textAlign: "center" },
-  copiedText: { fontFamily: ui(500), color: colors.text, fontSize: 14 },
-  copiedBar: { position: "absolute", top: 8, alignSelf: "center", paddingHorizontal: 14, height: 36, justifyContent: "center", borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.glassRim, elevation: 8 },
-  bareError: { paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.chrome },
+  // the PaneZoom board: − the size + on the raised ground, 4 pt in and apart, radius 10, 16 pt from
+  // the right; − and + small buttons (34 pt), the size in mono 13, 48 pt wide
+  zoomRow: { position: "absolute", top: 6, right: 16, flexDirection: "row", alignItems: "center", gap: 4, padding: 4, borderRadius: 10, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.borderStrong, elevation: 8 },
+  zoomButton: { width: 34, height: 34, borderRadius: 8, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  zoomGlyph: { fontFamily: ui(500), color: colors.textBright, fontSize: 13.5 },
+  zoomValue: { fontFamily: mono, color: colors.textBright, fontSize: 13, width: 48, textAlign: "center" },
+  copiedBar: { position: "absolute", top: 14, left: 0, right: 0, alignItems: "center" },
+  // a note over the command line (the PaneAtPrompt board): 20 pt in, 6 under
+  bareError: { paddingHorizontal: 20, paddingBottom: 6 },
   disabled: { opacity: 0.45 },
   pressed: { opacity: 0.7 },
 }));

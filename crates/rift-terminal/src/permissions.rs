@@ -153,6 +153,16 @@ pub fn full_disk_rows(v: &View) -> Vec<AppRow> {
     }
 }
 
+/// Rift has Full Disk Access and Rift Helper, which runs the shells, has
+/// not: macOS asks each app on its own (the helper is started by launchd, so
+/// Rift's switch does not cover it), and the shells are then refused. The
+/// notice at start says so. Both off is a choice and stays quiet.
+pub fn helper_lacks_grant(v: &View) -> bool {
+    v.host == ShellHost::Service { helper: true }
+        && v.window == Access::Granted
+        && v.service == Access::Missing
+}
+
 /// The notification row's status words and tone.
 pub fn notification_status(p: Permission) -> (&'static str, Option<bool>) {
     match p {
@@ -313,6 +323,26 @@ mod tests {
         assert_eq!(Access::Granted.tone(), Some(true));
         assert_eq!(Access::Missing.tone(), Some(false));
         assert_eq!(Access::Restart.tone(), None);
+    }
+
+    #[test]
+    fn only_rift_granted_and_the_helper_not_asks_for_the_helper() {
+        let helper = ShellHost::Service { helper: true };
+        let g = Access::Granted;
+        let m = Access::Missing;
+        assert!(helper_lacks_grant(&view(helper, g, m)));
+        // both off: the user never turned it on
+        assert!(!helper_lacks_grant(&view(helper, m, m)));
+        assert!(!helper_lacks_grant(&view(helper, g, g)));
+        assert!(!helper_lacks_grant(&view(helper, m, g)));
+        // an answer that is not "missing" is no reason to ask
+        assert!(!helper_lacks_grant(&view(helper, g, Access::NotRunning)));
+        assert!(!helper_lacks_grant(&view(helper, g, Access::Restart)));
+        assert!(!helper_lacks_grant(&view(helper, g, Access::Unknown)));
+        // shells not in Rift Helper
+        assert!(!helper_lacks_grant(&view(ShellHost::Window, g, m)));
+        let plain = ShellHost::Service { helper: false };
+        assert!(!helper_lacks_grant(&view(plain, g, m)));
     }
 
     #[test]

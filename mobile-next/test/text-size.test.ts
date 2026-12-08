@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as paneView from "../src/paneView";
 import { keptZoom, onKeptZoom, setKeptZoom, ZOOM_MAX, ZOOM_MIN, zoomStep } from "../src/paneView";
 import { findAll, load, react, render, textOf, uiDeps, type Node } from "./helpers/render";
+import { stubColors } from "./helpers/themeStub";
 
 // Text size in This pane over a full-screen program (the UxThisPane board: "Text size  100 %  ›";
 // pinch stays): the same kept zoom the pinch changes, within its bounds.
@@ -62,14 +63,14 @@ const byLabel = (tree: unknown, label: string): Node => {
 };
 
 describe("Text size in This pane", () => {
-  it("is a settings row with its icon, the size as its value and a chevron, closed until tapped", () => {
+  it("is a settings row (no icon: the ThisPaneScreen board), its detail, the size as its value and a chevron, closed until tapped", () => {
     const tree = draw(false);
     const row = byLabel(tree, "Text size, 100%");
     expect(row.props.accessibilityRole).toBe("button");
     expect(row.props.accessibilityHint).toBe("Pinch the screen, or here");
     expect(row.props.accessibilityState).toEqual({ expanded: false, disabled: false });
-    expect(textOf(row)).toBe("Text size100%");
-    expect(findAll(row, (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["textSize", "forward"]);
+    expect(textOf(row)).toBe("Text sizePinch the screen, or here100%");
+    expect(findAll(row, (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["forward"]);
     expect(findAll(tree, (n) => n.props.accessibilityRole === "adjustable")).toHaveLength(0);
   });
 
@@ -96,7 +97,7 @@ describe("Text size in This pane", () => {
     setKeptZoom(ZOOM_MAX);
     const top = draw(true);
     expect(byLabel(top, "Larger text").props.disabled).toBe(true);
-    expect(byLabel(top, "Smaller text").props.disabled).toBe(false);
+    expect(byLabel(top, "Smaller text").props.disabled).toBeFalsy();
     (byLabel(top, "Reset text size").props.onPress as () => void)();
     expect(keptZoom.value).toBe(1);
     expect(byLabel(draw(true), "Reset text size").props.disabled).toBe(true);
@@ -114,5 +115,24 @@ describe("Text size in This pane", () => {
     act("activate");
     expect(heard).toHaveBeenCalledTimes(2);
     off();
+  });
+});
+
+describe("Text size opened (the ThisPaneScreen board)", () => {
+  it("drops the › and draws − size + and Reset as the kit's small buttons, the size in mono", () => {
+    const tree = draw(true);
+    const row = byLabel(tree, "Text size, 100%");
+    expect(findAll(row, (n) => n.type === "Icon")).toHaveLength(0);
+    const buttons = findAll(tree, (n) => n.type === "Pressable" && ["Smaller text", "Larger text", "Reset text size"].includes(n.props.accessibilityLabel as string));
+    expect(buttons.map((n) => textOf(n))).toEqual(["−", "+", "Reset"]);
+    // the kit's small button: 34 pt (its 44 by hit slop), − and + 52 wide
+    for (const b of buttons) expect(JSON.stringify(b.props.style)).toContain(`"minHeight":34`);
+    // the size in mono twice, as the board draws it: the row's value (`.v.mono`) and the stepper's
+    const size = findAll(tree, (n) => n.type === "Text" && textOf(n) === "100%" && JSON.stringify(n.props.style).includes("mono"));
+    expect(size).toHaveLength(2);
+    // Reset: the quiet button with the accent's words (the board's `color:#a7b4c6`)
+    const reset = buttons.find((n) => n.props.accessibilityLabel === "Reset text size")!;
+    const resetText = findAll(reset, (n) => n.type === "Text")[0]!;
+    expect(JSON.stringify(resetText.props.style)).toContain(`"color":"${stubColors.accent}"`);
   });
 });

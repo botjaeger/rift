@@ -17,7 +17,7 @@ import { Button } from "@/ui/Button";
 import { CardBox, CHEVRON, ChoiceRow, Group, NavRow, Row, SettingsPage, SwitchRow, ValueRow } from "@/ui/Rows";
 import { SaveError } from "@/ui/SaveError";
 import { hostMeta, notifyExample, ntfySummary, shortAfter, updateLine } from "@/ui/settingsText";
-import { ui, makeStyles, useColors } from "@/ui/theme";
+import { mono, radius, ui, makeStyles, useColors } from "@/ui/theme";
 import { useNow } from "@/ui/useNow";
 import { useActionScope } from "@/ui/useActionScope";
 
@@ -32,13 +32,17 @@ const NAME_START = { start: 0, end: 0 };
 /** The Name field (a TextInput). */
 type NameField = TextInputInstance;
 
-/** The widest the Name field grows to (pt): a longer name scrolls in it. */
+/** The widest the Name value grows to (pt): a longer name scrolls in it. */
 const NAME_MAX = 150;
 
+/** The field while renaming (the SettingsName board): 190 × 38. */
+const NAME_FIELD = { width: 190, height: 38 };
+
 /**
- * This phone's Name (the Settings board: the value in Geist 15 and a ›): the field sits
- * right-aligned, as wide as the name; a tap anywhere in the row edits it. Saved when it loses
- * focus or on done.
+ * This phone's Name. Shown (the Settings board): its line under the label, the name in JetBrains
+ * Mono 14 right-aligned and as wide as it, and a ›; a tap anywhere in the row edits it. Renaming
+ * (the SettingsName board): the label alone and a 190 × 38 field ringed in the accent. Saved when
+ * it loses focus or on done.
  */
 function DeviceName({ name }: { name: string }) {
   const colors = useColors();
@@ -62,7 +66,7 @@ function DeviceName({ name }: { name: string }) {
     <Row first>
       <View style={styles.text}>
         <Text style={styles.label}>Name</Text>
-        <Text style={styles.detail}>Computers show it in toasts and logs</Text>
+        {editing ? null : <Text style={styles.detail}>Computers show it in toasts and logs</Text>}
       </View>
       <Text style={[styles.nameInput, styles.measure]} numberOfLines={1} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
         {shown || "Phone name"}
@@ -88,11 +92,13 @@ function DeviceName({ name }: { name: string }) {
         placeholderTextColor={colors.textMuted}
         accessibilityLabel="This phone's name"
         accessibilityHint="Shown on your computers when this phone connects or runs a command"
-        style={[styles.nameInput, { width: Math.min(NAME_MAX, Math.ceil(width) + 4) }]}
+        style={editing ? [styles.nameField, NAME_FIELD] : [styles.nameInput, { width: Math.min(NAME_MAX, Math.ceil(width) + 4) }]}
       />
-      <View style={styles.chevron} importantForAccessibility="no">
-        <Icon name="forward" size={CHEVRON} color={colors.textMuted} />
-      </View>
+      {editing ? null : (
+        <View style={styles.chevron} importantForAccessibility="no">
+          <Icon name="forward" size={CHEVRON} color={colors.textMuted} />
+        </View>
+      )}
     </Row>
     </Pressable>
   );
@@ -107,6 +113,8 @@ function LongerThan({ value, onChange }: { value: number; onChange: (ms: number)
         label="Only if it ran longer than"
         value={shortAfter(value)}
         expanded={open}
+        // open, the row keeps its value and drops the › (the SettingsNotifyDuration board)
+        chevron={!open}
         hint="Shows the choices"
         onPress={() => setOpen((o) => !o)}
       />
@@ -138,6 +146,8 @@ function OtherCommands({ value, onChange }: { value: NotifyPolicy; onChange: (v:
         label="Other commands"
         value={POLICIES.find((p) => p.value === value)?.label}
         expanded={open}
+        // open, the row keeps its value and drops the › (the SettingsNotifyPolicy board)
+        chevron={!open}
         hint="Shows the choices"
         onPress={() => setOpen((o) => !o)}
       />
@@ -234,10 +244,10 @@ function AppLock() {
 function ConfirmWithLock() {
   const s = useApp();
   const st = s.settings;
-  const { shown, bio } = useBiometrics(st.biometricLock);
-  // Only where a command is shown before it runs: with the lock and Ask before running on.
+  const { bio } = useBiometrics(st.biometricLock);
+  // Only where a command is shown before it runs: with the lock and Ask before running on. Without
+  // biometrics the lock is off, so it stays, dimmed, saying what it needs (the SettingsNoBiometrics board).
   const runReady = st.biometricLock && st.askBeforeRun;
-  if (!shown) return null;
   return (
     <SwitchRow
       label={`Confirm with ${bio}`}
@@ -276,13 +286,19 @@ function About({ autoUpdate }: { autoUpdate: boolean }) {
             <Row>
               <View style={styles.text}>
                 <Text style={styles.label}>Updates</Text>
-                <Text style={[styles.detail, line.fresh && styles.fresh]} accessibilityLiveRegion="polite">
+                <Text style={[styles.detail, line.fresh && styles.fresh, line.failed && styles.failed]} accessibilityLiveRegion="polite">
                   {line.text}
                 </Text>
               </View>
               {isUpdatePending ? (
-                <Button label="Restart now" size="small" accessibilityHint="Restarts the app on the downloaded update" onPress={() => void Updates.reloadAsync()} />
-              ) : (
+                <Button
+                  label="Restart now"
+                  variant="primary"
+                  size="small"
+                  accessibilityHint="Restarts the app on the downloaded update"
+                  onPress={() => void Updates.reloadAsync()}
+                />
+              ) : check.state === "downloaded" ? null : (
                 <Button
                   label={checking ? "Checking…" : "Check now"}
                   size="small"
@@ -300,7 +316,7 @@ function About({ autoUpdate }: { autoUpdate: boolean }) {
             />
           </>
         ) : null}
-        <NavRow label="What's new" hint="The changes in each version of the app" onPress={() => router.push("/changelog")} />
+        <NavRow label="What’s new" hint="The changes in each version of the app" onPress={() => router.push("/changelog")} />
       </CardBox>
     </Group>
   );
@@ -335,10 +351,11 @@ export default function SettingsScreen() {
           ))}
           <NavRow
             first={s.hosts.length === 0}
-            label="Pair a computer"
+            // the board's words: "+ Pair a computer" in the accent, no tile and no ›
+            label="+ Pair a computer"
+            accessibilityLabel="Pair a computer"
             accent
             chevron={false}
-            leading={<Icon name="add" size={18} color={colors.accent} />}
             hint="Opens the camera to scan a code"
             onPress={() => router.push("/scan")}
           />
@@ -409,6 +426,7 @@ export default function SettingsScreen() {
           />
           <NavRow
             label="Keys"
+            monoValue
             value={st.keySets.shell.map((id) => controlKey(id)?.label ?? id).join(" ") || "None"}
             hint="Choose and order the keys of each key set: Shell, Agent, Full screen"
             onPress={() => router.push("/control-keys")}
@@ -425,20 +443,34 @@ const useStyles = makeStyles((colors) => ({
   flex1: { flex: 1 },
   text: { flex: 1, gap: 2 },
   // the list row's label and line (Rows.tsx)
-  label: { fontFamily: ui(400), color: colors.textBright, fontSize: 16, lineHeight: 21 },
+  label: { fontFamily: ui(400), color: colors.textBright, fontSize: 15, lineHeight: 20 },
   detail: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
   fresh: { color: colors.success },
-  reason: { fontFamily: ui(400), flex: 1, color: colors.textMuted, fontSize: 13, lineHeight: 19 },
+  failed: { color: colors.error },
+  reason: { fontFamily: ui(400), flex: 1, color: colors.textMuted, fontSize: 13, lineHeight: 17 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  // the row's value (Rows.tsx `value`): Geist 15, muted
+  // the board's name: JetBrains Mono 14 in the softer text
   nameInput: {
-    fontFamily: ui(400),
+    fontFamily: mono,
     minHeight: 44,
     paddingVertical: 0,
     paddingHorizontal: 0,
-    color: colors.textMuted,
-    fontSize: 15,
+    color: colors.textSoft,
+    fontSize: 14,
     textAlign: "right",
+  },
+  // `.field.focus` at 190 × 38: the card's ground, the accent's line, Geist 14.5 in the bright text
+  nameField: {
+    fontFamily: ui(400),
+    paddingVertical: 0,
+    paddingHorizontal: 12,
+    borderRadius: radius.field,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    backgroundColor: colors.surface,
+    color: colors.textBright,
+    fontSize: 14.5,
+    textAlign: "left",
   },
   measure: { position: "absolute", opacity: 0, minHeight: 0, right: 0, maxWidth: NAME_MAX },
   chevron: { width: 14, alignItems: "center" },

@@ -180,6 +180,9 @@ pub(crate) struct Finished<'a> {
     pub command: &'a str,
     pub exit: Option<i32>,
     pub duration_ms: u64,
+    /// The pane's tab as the phone names it ([`tab_name`]); `None` when the
+    /// pane is no longer in the topology.
+    pub tab: Option<&'a str>,
 }
 
 /// One alert for one device.
@@ -192,7 +195,7 @@ pub(crate) struct Alert {
     pub ntfy: Option<String>,
     /// "✓ 0 · make release" (the command is "A command" unless asked for).
     pub title: String,
-    /// "Finished in 113ms · Mac".
+    /// "Finished in 113ms · Mac · api".
     pub subtitle: String,
     pub pane: u64,
     pub exit: Option<i32>,
@@ -221,6 +224,24 @@ pub fn duration_text(ms: u64) -> String {
     }
 }
 
+/// A tab's name as the phone shows it (`mobile-next/src/topology.ts`
+/// `tabTitle`): the title without an agent's leading status marks (✳, ◐–◓,
+/// braille spinners, bullets), on one line and cut as a command is; "Tab N"
+/// when nothing is left. The marks are the app's `STATUS_MARK`
+/// (`mobile-next/test/core-constants.test.ts` holds the two alike).
+pub fn tab_name(title: &str, index: usize) -> String {
+    let marks = |c: char| {
+        c.is_whitespace()
+            || matches!(c, '\u{2733}' | '\u{25d0}'..='\u{25d3}' | '\u{2800}'..='\u{28ff}' | '\u{2022}' | '\u{00b7}' | '\u{fe0e}' | '\u{fe0f}')
+    };
+    let name = title_command(title.trim_start_matches(marks));
+    if name.is_empty() {
+        format!("Tab {}", index + 1)
+    } else {
+        name
+    }
+}
+
 /// `command` on one line, cut to [`MAX_TITLE_COMMAND`] characters.
 fn title_command(command: &str) -> String {
     let one: String = command.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -234,12 +255,14 @@ fn title_command(command: &str) -> String {
 }
 
 /// The alert's title and subtitle, the same words as the app's own
-/// notifications (`mobile/src/notifyText.ts`): "✓ 0 · make release" /
-/// "Finished in 2m 5s · Mac", "✕ 101 · …" / "Failed after 8.4s · Mac", "✓ · …"
-/// when the shell reported no status. Without `show_command` the command is
-/// "A command". Never output.
+/// notifications (`mobile-next/src/notifyText.ts`): "✓ 0 · make release" /
+/// "Finished in 2m 5s · Mac · api", "✕ 101 · …" / "Failed after 8.4s · Mac ·
+/// api", "✓ · …" when the shell reported no status; the tab is left out when
+/// unknown. Without `show_command` the command is "A command" (the tab
+/// stays, as the NotifyHidden board shows). Never output.
 pub fn alert_text(
     host: &str,
+    tab: Option<&str>,
     exit: Option<i32>,
     command: &str,
     show_command: bool,
@@ -265,7 +288,11 @@ pub fn alert_text(
         None | Some(0) => format!("Finished in {took}"),
         Some(_) => format!("Failed after {took}"),
     };
-    (format!("{mark} · {what}"), format!("{verb} · {host}"))
+    let subtitle = match tab {
+        Some(tab) if !tab.is_empty() => format!("{verb} · {host} · {tab}"),
+        _ => format!("{verb} · {host}"),
+    };
+    (format!("{mark} · {what}"), subtitle)
 }
 
 /// Which devices get an alert for `done`: those waiting on its pane (the
@@ -292,6 +319,7 @@ pub(crate) fn alerts(
         }
         let (title, subtitle) = alert_text(
             host,
+            done.tab,
             done.exit,
             done.command,
             reg.show_command,
@@ -733,6 +761,7 @@ mod tests {
             command: "make release",
             exit,
             duration_ms,
+            tab: Some("api"),
         }
     }
 
@@ -772,7 +801,7 @@ mod tests {
             ["long"]
         );
         assert_eq!(a[0].title, "✓ 0 · A command");
-        assert_eq!(a[0].subtitle, "Finished in 30s · Mac");
+        assert_eq!(a[0].subtitle, "Finished in 30s · Mac · api");
         assert!(
             !a[0].title.contains("make"),
             "the command stays out unless asked"
@@ -784,7 +813,7 @@ mod tests {
         assert_eq!(a.len(), 1, "a device without a token gets nothing");
         assert_eq!(a[0].device, "asks");
         assert_eq!(a[0].title, "✕ 3 · make release");
-        assert_eq!(a[0].subtitle, "Failed after 10ms · Mac");
+        assert_eq!(a[0].subtitle, "Failed after 10ms · Mac · api");
         assert!(alerts(&done(2, 10, Some(0)), &devices, &mut w, "Mac", now).is_empty());
         // another pane does not use up the wait
         assert!(w.add("asks", 3, now));
@@ -941,7 +970,7 @@ mod tests {
 
     #[test]
     fn the_alert_words() {
-        let t = |exit, cmd: &str, show, ms| alert_text("Mac", exit, cmd, show, ms);
+        let t = |exit, cmd: &str, show, ms| alert_text("Mac", None, exit, cmd, show, ms);
         assert_eq!(
             t(Some(0), "psa", true, 113),
             ("✓ 0 · psa".into(), "Finished in 113ms · Mac".into())
@@ -958,6 +987,41 @@ mod tests {
             t(None, "make", true, 125_000),
             ("✓ · make".into(), "Finished in 2m 5s · Mac".into())
         );
+        // the tab follows the computer (the NotifyFinished board)
+        assert_eq!(
+            alert_text(
+                "MacBook Pro",
+                Some("api"),
+                Some(0),
+                "pnpm build",
+                true,
+                8_400
+            ),
+            (
+                "✓ 0 · pnpm build".into(),
+                "Finished in 8.4s · MacBook Pro · api".into()
+            )
+        );
+        // the command hidden, the tab kept (the NotifyHidden board)
+        assert_eq!(
+            alert_text(
+                "MacBook Pro",
+                Some("web"),
+                Some(1),
+                "pnpm test",
+                false,
+                3_100
+            ),
+            (
+                "✕ 1 · A command".into(),
+                "Failed after 3.1s · MacBook Pro · web".into()
+            )
+        );
+        // an empty tab name adds nothing
+        assert_eq!(
+            alert_text("Mac", Some(""), Some(0), "x", true, 1).1,
+            "Finished in 1ms · Mac"
+        );
         // privacy: no command unless asked
         assert_eq!(
             t(Some(2), "secret --token x", false, 1_000).0,
@@ -970,6 +1034,22 @@ mod tests {
         assert_eq!(t(Some(0), "a\n  b\tc", true, 1).0, "✓ 0 · a b c");
         let exact = "x".repeat(MAX_TITLE_COMMAND);
         assert_eq!(t(Some(0), &exact, true, 1).0, format!("✓ 0 · {exact}"));
+    }
+
+    #[test]
+    fn a_tab_is_named_as_the_phone_names_it() {
+        assert_eq!(tab_name("api", 0), "api");
+        // an agent's status marks go, as the phone's tabTitle drops them
+        assert_eq!(tab_name("✳ Claude Code", 1), "Claude Code");
+        assert_eq!(tab_name("\u{2810} build · x", 1), "build · x");
+        assert_eq!(tab_name("◐ ", 2), "Tab 3");
+        assert_eq!(tab_name("", 0), "Tab 1");
+        // one line, cut as a command is
+        assert_eq!(tab_name("a\nb", 0), "a b");
+        assert_eq!(
+            tab_name(&"t".repeat(60), 0),
+            format!("{}…", "t".repeat(MAX_TITLE_COMMAND - 1))
+        );
     }
 
     #[test]

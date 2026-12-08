@@ -191,7 +191,7 @@ export function paneSteps(i: { conn: ConnState; now: number; hostName: string; v
     i.loaded && open
       ? step("done", i.view === "blocks" ? "Loaded its blocks" : "Got the screen")
       : open && i.paneKnown
-        ? step("now", i.view === "blocks" ? "Loading the pane’s blocks…" : "Loading the screen…")
+        ? step("now", i.view === "blocks" ? "Load its blocks" : "Get the screen", i.view === "blocks" ? "Loading the pane’s blocks…" : "Loading the screen…")
         : step("todo", i.view === "blocks" ? "Load its blocks" : "Get the screen");
   const pane = open && i.paneKnown ? step("done", "Opened this pane") : open ? step("now", "Open this pane", "Waiting for the computer’s tab list") : step("todo", "Open this pane");
   const with3 = (first: PaneStep, hint: string | null) => ({ steps: [first, pane, load], hint });
@@ -214,15 +214,17 @@ export function paneSteps(i: { conn: ConnState; now: number; hostName: string; v
         );
       }
       if (conn.failure === "host_quit") return { steps: [step("bad", reach, "Rift quit on this computer")], hint: QUIT_HINT };
+      // the ConnectionGaveUp board: the ✕ step, then the two steps it never got to
       if (conn.failure === "gave_up")
-        return {
-          steps: [step("bad", reach, conn.attempt >= MAX_RETRIES ? `No answer after ${MAX_RETRIES} retries` : "Stopped")],
-          hint: `Rift stopped trying. Check that ${i.hostName} is on and Rift is running there, then try again.`,
-        };
+        return with3(
+          step("bad", reach, conn.attempt >= MAX_RETRIES ? `No answer after ${MAX_RETRIES} retries` : "Stopped"),
+          `Rift stopped trying. Check that ${i.hostName} is on and Rift is running there, then try again.`,
+        );
       return with3(step("bad", reach, reachFailure(conn)), "Open Rift on your computer and check Settings › Remote access.");
     }
+    // the ConnectionOffline board: one step, waiting; nothing after it is tried until the network is back
     case "offline":
-      return with3(step("now", reach, "Waiting for a network"), "Rift reconnects as soon as this phone is back online.");
+      return { steps: [step("now", reach, "Waiting for a network")], hint: "Rift reconnects as soon as this phone is back online." };
   }
   return with3(step("now", reach, "Not connected"), null);
 }

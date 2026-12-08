@@ -11,6 +11,7 @@ import { findPane, tabTitle } from "@/topology";
 import { tunnelAvailable } from "@/tunnel";
 import { Button } from "@/ui/Button";
 import { confirmChoice } from "@/ui/confirm";
+import { hostDot } from "@/ui/hostDot";
 import { Icon } from "@/ui/Icon";
 import { canNewPane, canNewTab } from "@/ui/newTab";
 import { ErrorText } from "@/ui/Notice";
@@ -72,8 +73,11 @@ export default function ThisPaneScreen() {
     const kinds = ask.kinds.map((k) => ({ text: k === "tab" ? "Close tab" : "Close pane", value: k }));
     void confirmChoice(ask.title, ask.message, kinds).then((kind) => kind && onClose(paneId, kind, true));
   };
-  // another sheet takes this one's place: closing it leads back to the pane
+  // All tabs takes this one's place: it leads to a tab (or back to the pane), not back here
   const to = (pathname: string, params: Record<string, string>) => router.replace({ pathname, params } as never);
+  // every other sheet opens over this one, as New does: a chip's menu (Folder, Branch, Changes, Time
+  // on tab), Connection, Open a local page. ✕, a swipe or its action (cd, a checkout) lead back to This pane
+  const over = (pathname: string, params: Record<string, string>) => router.push({ pathname, params } as never);
   // the New sheet over this one (`from: "sheet"`): once it starts the program, both sheets close
   const openNew = (mode: "tab" | "split") => router.push({ pathname: "/new", params: { key, pane: String(paneId), mode, from: "sheet" } });
 
@@ -88,19 +92,30 @@ export default function ThisPaneScreen() {
               first={i === 0}
               leading={<RowIcon name={c.icon} />}
               label={row.value}
+              // the board's chip rows: the value in JetBrains Mono, the branch in green
+              monoLabel
+              labelColor={c.id === "git_branch" ? colors.success : undefined}
               labelPath={c.id === "cwd"}
               detail={row.caption}
               accessibilityLabel={c.spoken}
-              onPress={c.opens ? () => to("/chips", { key, pane: String(paneId), menu: c.opens! }) : undefined}
+              onPress={c.opens ? () => over("/chips", { key, pane: String(paneId), menu: c.opens! }) : undefined}
             />
           );
         })}
         {/* the computer (the old computer menu): how it is reached, its local pages, every computer's tabs */}
         {host ? (
-          <NavRow first={chips.length === 0} leading={<RowIcon name="wifi" />} label={hostName} detail="Connection · how it is reached" onPress={() => to("/connection", { key, pane: String(paneId), view: fullScreen ? "screen" : "blocks" })} />
+          <NavRow
+            first={chips.length === 0}
+            leading={<RowIcon name="wifi" />}
+            label={hostName}
+            detail="Connection · how it is reached"
+            // the board's dot before the ›: the computer's state, as its header shows it
+            trailing={<View style={[styles.dot, { backgroundColor: colors[hostDot(host)] }]} importantForAccessibility="no" accessibilityElementsHidden />}
+            onPress={() => over("/connection", { key, pane: String(paneId), view: fullScreen ? "screen" : "blocks" })}
+          />
         ) : null}
         {host && canTunnel(host) && tunnelAvailable ? (
-          <NavRow leading={<RowIcon name="globe" />} label="Open a local page" detail="A localhost port, in the browser" onPress={() => to("/local-page", { key })} />
+          <NavRow leading={<RowIcon name="globe" />} label="Open a local page" detail="A localhost port, in the browser" onPress={() => over("/local-page", { key })} />
         ) : null}
         <NavRow first={!host && chips.length === 0} leading={<RowIcon name="grid" />} label="All tabs" detail="Every computer and its tabs" onPress={() => to("/tabs", { key, pane: String(paneId) })} />
       </CardBox>
@@ -128,7 +143,6 @@ export default function ThisPaneScreen() {
         {loc && !fullScreen ? (
           <SwitchRow
             first
-            leading={<RowIcon name="wrapOn" />}
             label="Wrap long lines"
             value={wrap}
             onChange={(on) => {
@@ -139,7 +153,6 @@ export default function ThisPaneScreen() {
         ) : null}
         <SwitchRow
           first={!loc || fullScreen}
-          leading={<RowIcon name="bell" />}
           label="Notifications"
           detail={`For all of ${hostName}`}
           value={notifOn}
@@ -168,9 +181,11 @@ export default function ThisPaneScreen() {
 const useStyles = makeStyles((colors) => ({
   body: { paddingHorizontal: 12, gap: 10 },
   pressed: { opacity: 0.7 },
+  // the board's 8 pt status dot
+  dot: { width: 8, height: 8, borderRadius: 4 },
   // `.search`: 40 pt, radius 10, on the surface with a line, the words in txt3
-  // drawn 40 (the board), touched 44
-  search: { height: 40, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.surface },
+  // drawn 42 (the board's field), touched 44
+  search: { height: 42, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.surface },
   searchText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14.5 },
   actions: { flexDirection: "row", gap: 8, paddingTop: 2 },
   action: { flex: 1 },

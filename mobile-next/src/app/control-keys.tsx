@@ -19,9 +19,10 @@ import {
 } from "@/controlKeys";
 import { fleet, useApp } from "@/runtime";
 import { Button } from "@/ui/Button";
-import { ControlRow, KeyCap } from "@/ui/ControlRow";
+import { ControlRow, KeyCap, KeyTip, type Tip } from "@/ui/ControlRow";
 import { Field } from "@/ui/Field";
 import { FilterChip } from "@/ui/FilterChip";
+import { spokenLabel } from "@/ui/format";
 import { Icon } from "@/ui/Icon";
 import { ReorderRow, useReorder, type RowHandle } from "@/ui/ReorderRow";
 import { SaveError } from "@/ui/SaveError";
@@ -29,8 +30,8 @@ import { addKeyEmpty } from "@/ui/sheetCopy";
 import { PageHeader, SectionTitle } from "@/ui/Screen";
 import { CONTROL_FONT_SCALE, mono, radius, TOUCH, ui, makeStyles, useColors } from "@/ui/theme";
 
-/** A list row's height: the distance one row's drag moves it. */
-const ROW = 52;
+/** A list row's height (the Keys board's 46): the distance one row's drag moves it. */
+const ROW = 46;
 
 /**
  * One key of the set: the grip drags it to a new place (ReorderRow); screen readers get Move up
@@ -52,7 +53,7 @@ function KeyRow({ id, index, count, handle, onRemove }: { id: string; index: num
       <View
         style={styles.keyBody}
         accessible
-        accessibilityLabel={`${what}, ${k.label}, position ${index + 1} of ${count}`}
+        accessibilityLabel={spokenLabel(what, k.label, `position ${index + 1} of ${count}`)}
         accessibilityActions={[...accessibilityActions, { name: "remove", label: `Remove ${what}` }]}
         onAccessibilityAction={(e) => {
           if (e.nativeEvent.actionName === "remove") onRemove();
@@ -68,9 +69,11 @@ function KeyRow({ id, index, count, handle, onRemove }: { id: string; index: num
         accessibilityRole="button"
         accessibilityLabel={`Remove ${what}`}
         onPress={onRemove}
+        // the 28 pt mark, 44 to the touch
+        hitSlop={8}
         style={({ pressed }) => [styles.remove, pressed && styles.pressed]}
       >
-        <Icon name="close" size={14} weight="medium" color={colors.textMuted} />
+        <Icon name="close" size={11} weight="medium" color={colors.textSoft} />
       </Pressable>
     </View>
   );
@@ -102,6 +105,8 @@ export default function ControlKeysScreen() {
   const showAdd = () => setTimeout(() => scroller.current?.scrollTo({ y: Math.max(0, addAt.current - 8), animated: true }), 300);
   // the F1–F12 chip, tapped: the twelve laid out
   const [everyFKey, setEveryFKey] = useState(false);
+  // a preview key held: its tip in the hint's place (the KeysTip board)
+  const [tip, setTip] = useState<Tip | null>(null);
   const set = (next: string[]) => void fleet.updateSettings({ keySets: { ...s.settings.keySets, [keySet]: next } });
   const defaults = DEFAULT_KEY_SETS[keySet];
   const isDefault = ids.length === defaults.length && ids.every((id, i) => id === defaults[i]);
@@ -146,9 +151,9 @@ export default function ControlKeysScreen() {
           ))}
         </View>
         <View style={styles.section}>
-          <SectionTitle>Preview</SectionTitle>
+          <SectionTitle style={styles.caption}>Preview</SectionTitle>
           <View style={styles.preview}>
-            {/* the pane's key row as it sits there (no rule over it: the UxKeys board), 28 pt under it for the tip */}
+            {/* the pane's key row as it sits there (no rule over it: the UxKeys board) */}
             <View style={styles.keyArea}>
             <ControlRow
               ids={known}
@@ -160,16 +165,16 @@ export default function ControlKeysScreen() {
               onOpen={() => undefined}
               onPaste={() => undefined}
               onShowKeyboard={() => undefined}
-              tipBelow
+              onTip={setTip}
             />
             </View>
           </View>
-          <Text style={styles.previewHint}>Hold a key to see what it sends.</Text>
+          {tip ? <KeyTip tip={tip} /> : <Text style={styles.previewHint}>Hold a key to see what it sends.</Text>}
         </View>
 
         {known.length > 0 ? (
           <View style={styles.section}>
-            <SectionTitle>In the key row · drag ≡ to reorder</SectionTitle>
+            <SectionTitle style={styles.caption}>In the key row · drag ≡ to reorder</SectionTitle>
             <View style={styles.card} accessibilityRole="list" accessibilityLabel={`${title} keys`}>
               {known.map((id, i) => (
                 <ReorderRow
@@ -191,7 +196,7 @@ export default function ControlKeysScreen() {
         ) : null}
 
         <View style={styles.section} onLayout={(e) => (addAt.current = e.nativeEvent.layout.y)}>
-          <SectionTitle>{full ? "Add a key · the row is full: remove one first" : "Add a key"}</SectionTitle>
+          <SectionTitle style={styles.caption}>{full ? "Add a key · the row is full: remove one first" : "Add a key"}</SectionTitle>
           <Field icon="search" value={query} onChangeText={setQuery} label="Search keys" placeholder="Search keys" autoCapitalize="none" returnKeyType="search" onFocus={showAdd} />
           <View style={styles.add}>
             {choices.length === 0 ? <Text style={styles.empty}>{addKeyEmpty(query, inRow.map((id) => keyName(controlKey(id)!)))}</Text> : null}
@@ -206,7 +211,7 @@ export default function ControlKeysScreen() {
                     accessibilityState={{ disabled: full }}
                     disabled={full}
                     onPress={() => setEveryFKey(true)}
-                    hitSlop={4}
+                    hitSlop={{ top: (TOUCH - 30) / 2, bottom: (TOUCH - 30) / 2 }}
                     style={({ pressed }) => [styles.addChip, full && styles.disabled, pressed && styles.pressed]}
                   >
                     <Text style={styles.addKey} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{FKEYS_CHIP}</Text>
@@ -223,7 +228,7 @@ export default function ControlKeysScreen() {
                   accessibilityState={{ disabled: full }}
                   disabled={full}
                   onPress={() => set(toggleKey(known, k.id, true))}
-                  hitSlop={4}
+                  hitSlop={{ top: (TOUCH - 30) / 2, bottom: (TOUCH - 30) / 2 }}
                   style={({ pressed }) => [styles.addChip, full && styles.disabled, pressed && styles.pressed]}
                 >
                   {/* the key as the row draws it: its icon, or its label in mono (⇧Tab leads with the shift icon) */}
@@ -235,7 +240,8 @@ export default function ControlKeysScreen() {
                       <Text style={styles.addKey} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{k.lead ? [...k.label].slice(1).join("") : k.label}</Text>
                     </>
                   ) : null}
-                  <Text style={styles.addText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{word}</Text>
+                  {/* a key that is its own word (Home, End) is the key alone, in mono (the Keys board) */}
+                  <Text style={!k.icon && k.label === word ? styles.addKey : styles.addText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{word}</Text>
                 </Pressable>
               );
             })}
@@ -248,23 +254,27 @@ export default function ControlKeysScreen() {
 
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
-  // the Keys board: captions 18 pt over and 8 under, 20 pt in; cards 16 pt in
-  content: { paddingTop: 18, paddingHorizontal: 16, gap: 18, maxWidth: 720, width: "100%", alignSelf: "center" },
+  // the Keys board: the set chips 8 pt under the header and 16 pt in; captions 18 pt over and 8
+  // under, 20 pt in; the preview, the list, the search and the Add chips 12 pt in
+  content: { paddingTop: 8, paddingHorizontal: 12, gap: 18, maxWidth: 720, width: "100%", alignSelf: "center" },
   section: { gap: 8 },
-  chips: { flexDirection: "row", gap: 6 },
+  caption: { paddingHorizontal: 4 },
+  chips: { flexDirection: "row", gap: 6, paddingHorizontal: 4 },
   pressed: { opacity: 0.6 },
-  disabled: { opacity: 0.45 },
-  previewHint: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16, paddingHorizontal: 4 },
-  // the board's preview: the keys as the pane draws them, on the chrome ground
+  // `opacity:.4`, as the boards dim what cannot be used
+  disabled: { opacity: 0.4 },
+  // the note under the preview: 12.5 pt, 24 pt in
+  previewHint: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 12 },
+  // the board's preview: the keys as the pane draws them, 10 pt in, on the page's ground with the card's line, radius 10
   preview: {
-    zIndex: 2,
-    borderRadius: radius.card,
-    backgroundColor: colors.chrome,
+    borderRadius: 10,
+    backgroundColor: colors.bg,
     borderWidth: 1,
     borderColor: colors.hairline,
   },
-  keyArea: { paddingTop: 10, paddingHorizontal: 12, paddingBottom: 28 },
-  empty: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, paddingVertical: 8 },
+  keyArea: { padding: 10 },
+  // "No key matches “zz”.": the note, 20 pt in
+  empty: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13.5, lineHeight: 20, paddingVertical: 4, paddingHorizontal: 8 },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.card,
@@ -276,33 +286,34 @@ const useStyles = makeStyles((colors) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    paddingLeft: 10,
-    paddingRight: 12,
+    paddingLeft: 8,
+    paddingRight: 14,
     borderRadius: radius.card - 1,
     backgroundColor: colors.surface,
   },
-  divider: { borderTopWidth: 1, borderTopColor: colors.hairline, borderTopLeftRadius: 0, borderTopRightRadius: 0 },
-  // the grip 16 pt in, the key 12 pt after it (the grip's 28 pt touch column overlaps that gap)
+  divider: { borderTopWidth: 1, borderTopColor: colors.soft, borderTopLeftRadius: 0, borderTopRightRadius: 0 },
+  // the grip 14 pt in, the key 12 pt after it (the grip's 28 pt touch column overlaps that gap)
   handle: { width: 28, height: ROW, marginRight: -6, alignItems: "center", justifyContent: "center" },
   keyBody: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 12 },
-  // the board's list key: 44 x 34
-  cap: { width: 44, height: 34 },
-  what: { fontFamily: ui(400), flex: 1, color: colors.text, fontSize: 15, lineHeight: 20 },
-  remove: { width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center" },
-  add: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 4 },
-  // the board's Add chips: 36 pt, 8 pt corners, the key in mono then its word
+  // the board's list key: 48 x 32
+  cap: { width: 48, height: 32 },
+  what: { fontFamily: ui(400), flex: 1, color: colors.textBright, fontSize: 15, lineHeight: 20 },
+  // `.x` at 28 pt: round, a step over the card, the ✕ in the softer text
+  remove: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
+  add: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  // the board's Add chips (`.chip`): 30 pt, 8 pt corners, 10 pt in, the key in mono then its word
   addChip: {
-    height: 36,
+    height: 30,
     flexDirection: "row",
-    gap: 5,
-    paddingHorizontal: 12,
+    gap: 6,
+    paddingHorizontal: 10,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
+    borderColor: colors.hairline,
+    backgroundColor: colors.raised,
   },
   addKey: { color: colors.textBright, fontFamily: mono, fontSize: 13 },
-  addText: { color: colors.text, fontFamily: ui(400), fontSize: 13 },
+  addText: { color: colors.textSoft, fontFamily: ui(400), fontSize: 13 },
 }));

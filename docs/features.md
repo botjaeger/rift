@@ -1601,7 +1601,12 @@ helper's status is read inside the service, over its socket; a service older
 than this Rift reads `Unknown · restart Rift`, and once it runs no shell the
 next shell replaces it with this release's; while it is off, `Show in Finder`
 reveals Rift Helper.app to drag into the list) and Notifications. The page
-exists on macOS only. Releases are signed with one fixed identity, so a grant
+exists on macOS only. Five seconds after the start Rift reads both switches
+once: when *Rift* has Full Disk Access and *Rift Helper* has not, a notice
+(*Your shells have no Full Disk Access* · *Switch on Rift Helper in
+Permissions*) stays until dismissed, and a click on it opens Settings ›
+Permissions; both off stays quiet. One grant cannot cover both: the helper is
+started by launchd, so macOS asks it on its own. Releases are signed with one fixed identity, so a grant
 survives updates.
 
 **Quitting** ends every tab. ⌘Q, Quit Rift in the menu or the palette, or
@@ -1924,15 +1929,17 @@ on the desktop (also for shells a phone started while no window is open).
   `prompt_chips`, in that order, only those with something to show, none in
   shell-prompt mode), one row each with its glyph and value (the
   folder's whole path, the branch with its dirty dot, `102 +2.1k −970`, `#42`, a
-  version without its patch, `3/4`); the pane's context line shows the folder,
-  branch and changed lines read-only. A tap on a row
+  version without its patch, `3/4`). A shell pane also has a chip row above
+  its message box with the folder, branch and changes chips (a long folder is
+  cut at its start); a coding agent's pane and a full-screen program's have
+  none. A tap on a chip or a row
   opens the chip's menu: the folder, branch and changes menus; the pull
   request in the phone's browser; Python and PHP's versions (a pick runs the
   same `rift-use …`); Docker's containers (a pick follows that service's
   logs, the same command as the desktop's menu); Time on tab with *Reset*
   (`operate` devices; it resets that tab's clock as the card's button does).
-  User, Host, Date and Time just show. Picks run as the command line's Run
-  does, so a pane running a command answers *busy* and the phone's *Ask
+  User, Host, Date and Time just show. Picks run as the message box's *Send*
+  does at a prompt, so a pane running a command answers *busy* and the phone's *Ask
   before running* applies.
 - **Full-screen programs and typing (Phase 3).** A pane on the phone shows
   blocks only; while it shows the alternate screen (vim, less, htop) the
@@ -1944,7 +1951,7 @@ on the desktop (also for shells a phone started while no window is open).
   desktop as "<device> typed into a program", never with the text. Typed
   text never reaches a pane at its prompt (nor one whose command was just
   submitted), and keys at a prompt never recall history, complete or submit
-  a line that has text: commands still go through *Run*. A shell without Rift's integration, and a prompt drawn on
+  a line that has text: commands still go through *Send*. A shell without Rift's integration, and a prompt drawn on
   the alternate screen (tmux), look like programs and take typed text. Their TUI shows the pane
   the way Rift draws it (a header row per command, not the shell's prompt
   echo), and the phone can size the pane to its width while it follows it:
@@ -1964,8 +1971,8 @@ on the desktop (also for shells a phone started while no window is open).
   that has the lines above the view (`history`) scrolls them itself, at
   its own frame rate with its own momentum, and sends the computer nothing;
   new output never pulls the view down while the finger is on it. A
-  view-only phone scrolls a view, never a program. *Paste* (the message box's
-  **+** wherever images can go, and the key row's *Paste* key where a set holds
+  view-only phone scrolls a view, never a program. *Paste* (in the *Attach* sheet of
+  the message box's **+** wherever images can go, and the key row's *Paste* key where a set holds
   it) puts it in the phone's message box; *Send* sends an image from the phone's clipboard (an operate phone, a running program, at most
   10 MB; PNG, or JPEG for a photo too large as PNG) saves it under
   `<data dir>/remote/uploads/` (kept 24 hours) and pastes its path into
@@ -1985,7 +1992,7 @@ on the desktop (also for shells a phone started while no window is open).
   then Return, one image or file at a time as above, waiting for Claude Code to
   show each image before what follows it; once begun it finishes even if the
   screen is left, and a failure keeps what did not go in the box and names it. A full-screen program that has its own
-  keys (vim, htop) has the message box under its screen ("Message for vim"). A coding
+  keys (vim, htop) has the message box under its screen ("Type to the program"). A coding
   agent's pane always has the phone's message input, whichever screen it
   draws on.
 - **Block actions and earlier output (Phase 3).** A tap on a
@@ -1997,15 +2004,14 @@ on the desktop (also for shells a phone started while no window is open).
   (up to 5,000 more; lines gone from the desktop's scrollback say so). View-only
   phones get no button that opens, closes or runs anything.
 - **The app's look.** One identity on every screen: Geist for words and
-  JetBrains Mono for titles, labels, commands, paths, output and keys, in two
-  sets, Night on a dark theme and Day on a light one (the terminal's own
-  colours still come from the theme, see *Themes on the phone*). *Bone*, the
-  cursor block's tone, is the one primary button on a screen, a latched key,
-  the active tab's underline and the waiting mark; blue is prompts, links and
-  focus; amber means *needs you* and nothing else; coral is failed and mint
-  done. Waiting shows a blinking cursor, never a spinner. Destructive actions
-  (*Close…*, *Unpair*, removing a key, *Stop*, a new ntfy topic) are in the
-  error red. One page header (‹ *Back*, the title, an optional line under
+  JetBrains Mono for titles, labels, commands, paths, output and keys, in the
+  colours of the theme in use (Dark Default until a computer sends its own; see
+  *Themes on the phone*). The accent fills the one primary button on a screen
+  and a latched key, and marks prompts, links and focus; amber means *needs
+  you* and nothing else; the theme's error colour is failed and its success
+  colour done. Waiting shows a blinking cursor, never a spinner. Destructive
+  actions (*Close…*, *Unpair*, removing a key, a new ntfy topic) have their
+  words in the error colour. One page header (‹ *Back*, the title, an optional line under
   it, at most two actions), one sheet header (a grabber, the title, a line
   under it and a round ✕), one text field (a round clear mark, the rim in the
   accent while it has focus) for every search and the pairing link, filters as
@@ -2016,50 +2022,69 @@ on the desktop (also for shells a phone started while no window is open).
   the ground they are drawn on.
 - **Phone-first app.** A cold start reopens the pane shown last (a
   `rift://` link or a tapped alert opens its pane); with none, the root is
-  *All tabs*, and with no computer paired the first-run page. A pane has no
-  header and no tab bar: one *context line* on top and one *dock* at the
-  bottom.
-- **The context line and the dock.** The context line is read-only: the
-  computer with its status dot, the folder, the branch and the changed lines
-  (a long folder gives way first). A tap on it opens *This pane*. The dock
-  holds, top to bottom, a bar and what the pane takes under it: the message
-  box with its key row, or a docked question. The bar is the *All tabs* grid
-  button with an amber count of the tabs that need you on every computer, the
-  tab switcher, and ⋯ for *This pane*. The switcher shows the tab's mark,
-  its name and a line with its state, place and panes (*Working · 3 of 7 · 2
-  panes*, *Needs you · 2m*), as wide at one tab as at a hundred. Swipe or
-  fling it left or right for the next or previous tab (past the first or the
-  last only a light vibration says there is none; it does not wrap); tap it
-  for *All tabs*; hold it for the panes of a tab that has several (they are
-  listed in *All tabs*); hold the grid button for *New tab*. A screen reader
-  gets *Next tab*, *Previous tab* and *Panes of this tab* on the switcher and
-  *New tab* on the grid button. While the keyboard is up, while the keys are
-  edited and with the phone on its side the bar goes and the message box
-  rides the keyboard. A pane closed on the computer keeps its context line:
-  "This pane has closed", where it closed, *Other pane* (the tab's other
-  pane) and *All tabs*.
+  *All tabs*, and with no computer paired the first-run page. A pane is, top
+  to bottom: the header and the tab switcher, the pane's blocks or screen,
+  then the message box with what goes over and under it (a question, the
+  chip row, the key row).
+- **The header and the tab switcher.** The header is one row: *Back* (with an
+  amber count of the tabs that need you on every computer over its corner),
+  the computer's name with its status dot (a tap opens *Computers*, to switch
+  to another computer or see this one's connection), *Search output* and ⋯
+  (*This pane*). Under it the tab switcher: ‹, the tab's card, ›. The card
+  shows the tab's mark, its name with a dot for its state (needs you,
+  working, failed; none while idle) and a line with its state, place in the
+  window and panes (*Working · tab 1 of 3 · 2 panes*, *Needs you · 2m · tab 1
+  of 3*; an idle tab only *tab 2 of 3*), as wide at one tab as at a hundred.
+  ‹ and › go to the previous and next tab of the window; one with no tab on
+  its side is dim and does nothing (it does not wrap). Swiping or flinging the
+  card left or right does the same (past the first or the last only a light
+  vibration says there is none); a tap on it opens *All tabs*; a hold opens
+  *All tabs* too for a tab that has several panes (they are listed under
+  it). A screen reader gets *Next tab*, *Previous tab* and *Panes of this
+  tab* on the card. *Search output* puts a field (*Search commands and
+  output*) and ✕ in the header's place. With the phone on its side under a
+  full-screen program the header is one short line (the computer and the
+  tab, *Search output* and ⋯) and there is no switcher; the program's screen
+  takes the rest, and a tap on it brings the keyboard with the key row over
+  it (a program that takes mouse clicks gets the tap as a click instead). A pane closed on the computer keeps its header and its tab's switcher:
+  "This pane has closed", where it closed, *Other pane* (the
+  tab's other pane) and *All tabs*.
+- **The bottom of a pane.** Top to bottom: an agent's question (see *Needs
+  you*) and *Next waiting*; on a shell pane the chip row (the folder, the
+  branch and the changes, each a tap from its menu; none for a coding agent
+  or a full-screen program, whose own screen says where it is); the message
+  box; the key row when it shows. While completions show they take the chip
+  row's place. A view-only phone has a line in the message box's place
+  ("View only: this device cannot run commands here."), its chip row over it.
 - **Hardware keyboard.** While a hardware keyboard is connected (iOS) the key
-  row hides, the keyboard having the keys, and the dock says "⌘T new tab ·
-  ⌘[ ⌘] tabs": ⌘T opens *New* on *New tab*, ⌘[ and ⌘] go to the previous and
-  next tab like the switcher's swipe (none past either end), with a field
-  focused or none, while the pane is on top. A hardware Return sends and
-  Shift+Return starts a new line; ctrl/alt combinations, Esc, Tab and F-keys
-  typed in the field go to the pane. Android has no ⌘ shortcuts.
-- **The key row.** One row under the message box, 42 pt, with the arrow nub
+  row hides, the keyboard having the keys, and the line under the message box
+  says "⌘T new tab · ⌘[ ⌘] tabs": ⌘T opens *New* on *New tab*, ⌘[ and ⌘] go
+  to the previous and next tab like the switcher's ‹ › (none past either
+  end), with a field focused or none, while the pane is on top. A hardware
+  Return sends and Shift+Return starts a new line; ctrl/alt combinations,
+  Esc, Tab and F-keys typed in the field go to the pane. Android has no ⌘
+  shortcuts.
+- **The key row.** One row under the message box, 42 pt, shown only when
+  asked for: after the *Control keys* toggle beside the field is turned on
+  (filled in the accent while on; it stays as set for every pane until the
+  app quits), and always while the pane shows a full-screen program's screen
+  (the alternate screen: vim, htop, less, a coding agent's full-screen
+  renderer), where the toggle is disabled. It hides while a hardware
+  keyboard is connected. The arrow nub comes
   first and the keyboard key (*Show keyboard* / *Hide keyboard*) last. The
   keys between come from one of three sets, chosen automatically from what
   the pane runs and following it as it changes: *Agent* for a coding agent
   (on either screen), *Full screen* for any other program on the alternate
   screen (vim, htop, less), *Shell* for everything else. The defaults are
   Shell: Tab, ⌃C, ⌃R, `|`, `~`, `-`; Agent: Esc, ⇧Tab, ↵, `/`, `@`, ⌃C; Full
-  screen: Esc, `:`, ⌃, Tab, `q`, ⌃C. A set holds up to 7 keys; ⌃C is one tap
+  screen: Esc, `:`, ⌃, Tab, `q`, ⌃C. A set holds up to 8 keys; ⌃C is one tap
   in all three. The *arrow nub* is one round key for the four arrows: hold it
   and slide, and arrows go in that direction, repeating faster the further the
   finger goes (every 220 ms just past an 8 pt dead zone, every 35 ms from 64 pt
   on) until it lifts, anywhere, or the app leaves the foreground; a touch that
   never leaves the dead zone sends nothing and a quick flick sends one arrow;
   a screen reader gets an action per arrow. ⌃ ⌥ ⇧ are latched: a tap fills
-  the key bone with a small vibration for the next key or letter (⌃ then C is
+  the key with the accent, with a small vibration, for the next key or letter (⌃ then C is
   one chord, also from the phone keyboard), a double tap locks it (a bar under
   the key) and a tap lets it go; a screen reader hears them as selected. *Hold
   a key* (450 ms) and the row turns editable in place: "› Shell keys · drag
@@ -2073,19 +2098,20 @@ on the desktop (also for shells a phone started while no window is open).
   A list saved before the sets becomes the Shell set if it was customised; an
   untouched one leaves every set at its default. *Paste*, *+Tab* and *+Pane*
   are keys to add, not defaults; *Paste* is also in the message box's **+**.
-- **The message box.** One line above the row: **+** attaches (paste, photo,
-  camera, file), the round field (its prompt `›`) with its run button. At a
-  prompt the phone keyboard's Return is a new line and only the round *Run* (or
-  *Send*, to a program) button sends; a command is one line, so a field with
-  line breaks says so and *Run* stays off. *Run* sends at once; Settings ›
+- **The message box.** One line: **+** (*Attach*: paste, photo, camera,
+  file), the *Control keys* toggle, and the round field (*Command* at a
+  prompt) with its round *Send* button. At a prompt the phone keyboard's
+  Return is a new line and only *Send* sends; a command is one line, so a
+  field with line breaks says so and *Send* stays off. At a prompt *Send*
+  runs the command at once; Settings ›
   Running commands › *Ask before running* (off by default) shows the
   confirmation first. Suggestions (the desktop's completions and this pane's
   history, the first marked; Return takes it at a prompt) show only while
   text is in the focused field, never for a coding agent. While a program runs
   the field says who it types to ("Message for npm", or "Message" where that
   does not fit). A coding agent's pane and a shell's prompt send words plus
-  Return. A program with its own keys (vim, htop) shows "Message for vim": its
-  *Send* types the words into the program with no Return after them; a Return
+  Return. A program with its own keys (vim, htop) shows "Type to the program":
+  its *Send* types the words into the program with no Return after them; a Return
   (the soft keyboard's Return in the box, the key row's ↵, a hardware Return)
   types the words in and then presses Return, and with an empty box is the
   program's Return alone; a tap on the program's screen still brings the
@@ -2098,8 +2124,8 @@ on the desktop (also for shells a phone started while no window is open).
   from a block or chip returns to that sheet; a successful run returns to the
   pane.
 - **All tabs.** One sheet over the pane (the root page when no pane is open)
-  for every tab of every paired computer; the grid button, a tap on the
-  switcher, a hold on it and *This pane › All tabs* open it; it is the one
+  for every tab of every paired computer; a tap on the switcher's card, a
+  hold on it and *This pane › All tabs* open it; it is the one
   list of tabs, panes and computers, so the app has no separate home, tab, pane
   or computer pages. Under
   the title, "2 computers · 7 tabs" and the filters *All*, *Needs you*,
@@ -2129,7 +2155,8 @@ on the desktop (also for shells a phone started while no window is open).
   filtered or searched one has no drag. Screen readers get *Move up* / *Move
   down* on each row. A desktop without the `move` feature, and view-only
   phones, show no drag.
-- **The Computers sheet** (the foot of *All tabs*). One line counts what needs
+- **The Computers sheet** (the foot of *All tabs*, and the computer's name in
+  a pane's header). One line counts what needs
   you, works and failed across the computers; each paired computer follows
   with how it is reached, a tap opening its settings page (name, *Connection*,
   *Access*, the *Theme* it sends, *Notifications*, *Unpair this computer*) and
@@ -2143,8 +2170,7 @@ on the desktop (also for shells a phone started while no window is open).
   typing or scrolling, after a second without input, to the next screen update)
   and *Test again* while connected (it connects again, this network first) or
   *Try again now*.
-- **The New sheet** (*New tab* on a computer's header in *All tabs*, a hold on
-  the dock's grid button, ⌘T, *This pane › New tab* and *Split*). Title *New*,
+- **The New sheet** (*New tab* on a computer's header in *All tabs*, ⌘T, *This pane › New tab* and *Split*). Title *New*,
   subtitle the computer. Opened from a pane that can split, a switch *New tab* |
   *Split this tab* (absent from the root, with Rift closed, or on an older
   Rift); *Folder* is chips: the pane's own folder first and chosen, then the
@@ -2161,21 +2187,21 @@ on the desktop (also for shells a phone started while no window is open).
   that is offline and a view-only phone get a note instead of tiles. When it
   started, the phone goes to the new pane, with a toast naming the phone on the
   desktop.
-- **This pane** (⋯ in the dock, a tap on the context line). One sheet for the
+- **This pane** (⋯ in the pane's header). One sheet for the
   pane: its prompt chips (the folder, the branch, the changes, each opening its
   menu), the computer (*Connection*, *Open a local page*), *All tabs*, *Search
   this pane*, *Wrap long lines* (over blocks) or *Text size* (over a program's
   screen: − / size / + and *Reset*, 60 to 200 %, the same zoom a pinch
-  changes; one adjustable control for a screen reader), *Notify when it needs
-  me* (this computer's notifications), then *Split*, *New tab* and *Close…*,
+  changes; one adjustable control for a screen reader), *Notifications* (for
+  all of this computer, as on its page), then *Split*, *New tab* and *Close…*,
   red and last. *Close…* asks once, saying how many running commands end;
   a tab of several panes offers *Close pane* and *Close tab*, a single pane
-  only the tab. *Search this pane* opens a full-width field over the pane
-  with its count under it ("2 of 14 blocks") and clear; over a full-screen
+  only the tab. *Search this pane* opens the header's *Search output* field
+  in the header's place with its count under it ("2 of 14 blocks") and clear; over a full-screen
   program it shows the blocks until it closes; its results show the matching
   lines without their actions; every match (any case) in the commands and
   output it shows is marked on a gold tint, at most 100 per text, and stays
-  selectable. Toasts are a bone pill under the context line.
+  selectable. Toasts show under the header.
 - **Blocks, selection and links.** Successes before the newest failure fold
   away; blocks are cards (12 pt corners, the status in mono in its colour,
   output in mono 12) with a thin border in their state's colour (a table as a
@@ -2187,7 +2213,7 @@ on the desktop (also for shells a phone started while no window is open).
   header opens the block sheet, and selecting its output copies the selection
   (a read-only field; its handles are the system's, in the accent on Android
   and in the selection colour on iOS) with a small vibration; while text is
-  selected the other blocks dim and a bar docked where the dock's keys are
+  selected the other blocks dim and a bar docked at the bottom, where the message box and its keys are
   (drawn over them, which stay in place hidden, so the output never moves and
   never hides the cursor; above a question, which stays) shows how much is
   selected (lines and characters) and *✓ Copied* while the selection is on the
@@ -2245,9 +2271,10 @@ on the desktop (also for shells a phone started while no window is open).
   Settings, `config.toml` or the system's light or dark reaches the phone
   within two seconds). Every text colour is held to 4.5:1 on the grounds
   the app draws it on; a token that falls short is lifted toward the text
-  colour. The app's own surfaces wear the Night set when the theme is dark and
-  the Day set when it is light, whatever the theme; the theme colours the
-  terminal (its ANSI colours, block output, the selection). *Settings › This
+  colour. The theme colours the whole app, not only the terminal: the page,
+  cards, sheets, text, the accent and the state colours come from its tokens,
+  as well as its ANSI colours, block output and the selection; with no theme
+  known the app uses Dark Default. *Settings › This
   phone › Appearance* chooses: *Same as the
   computer* (the default; with several computers, a pane uses its own
   computer's theme, All tabs and Settings the last one opened), *Match this
@@ -2269,24 +2296,28 @@ on the desktop (also for shells a phone started while no window is open).
   Enter, "No" can carry what to do
   instead, and a password is typed (never shown, logged or kept on either
   side). Each answer is ordinary input: the desktop shows its toast and the
-  pane goes on. The question is docked in the pane's dock, where the keys are, never
-  over the screen, under the bar: one line says who asks and what (*Claude Code
+  pane goes on. The question shows as a card above the message box (which then says
+  *Or type an answer*), never over the screen: one line says who asks and what (*Claude Code
   asks Make this edit?*, at most three lines; a tap opens the whole question on
   the answer page, with its file and changed lines, *Full diff* for *A change in
   full* (a page with the hunk header and every line of the change) and the
   keys Esc, ⇧Tab, ↑, ↓), then the answers side by side, the first one primary,
   each saying what it does (a command it would run is shown above them).
-  *No, say why* opens a reply box in the question's place (*What should it do
-  instead?*, Return or the round button sends; ✕ goes back to the answers); an
+  *No, say why* opens a reply box in the question's place, the message box
+  gone meanwhile (*What should it do instead?*, Return or the round button sends; ✕ goes back to the answers); an
   empty reply sends the No alone. At the accessibility text sizes the answers
   stack, and past a third of the screen they scroll. The tab's switcher says how
-  long it has waited (*Needs you · 2m*). *Next waiting*: while a question is
-  docked, and after it is answered for as long as the pane is on screen, a row
+  long it has waited (*Needs you · 2m*). *Next waiting*: while a question
+  shows, and after it is answered for as long as the pane is on screen, a row
   *Then api asks · 1 more waits · Next ›* (*N more wait*; every other waiting
   question counts) leads to the oldest waiting question on any connected
-  computer, which opens docked in its pane, replacing this one; one answered
+  computer, which opens in its pane, replacing this one; one answered
   elsewhere meanwhile is never opened, and with none left there is no row. The
-  row is not shown while the keyboard is up.
+  row is not shown while the keyboard is up, while the keys are edited or with
+  the phone on its side under a full-screen program. A question the card does
+  not answer (a password, or any question on a view-only phone) is a strip
+  under the header instead: who asks, the prompt and *Answer*, which opens the
+  answer page.
   The phone alerts when a question starts: the alert is shown 5 seconds later
   (the system's own timer, so it fires even while the app is suspended) and
   cancelled when the question goes, so a question answered at the desk
@@ -2389,8 +2420,7 @@ on the desktop (also for shells a phone started while no window is open).
   declining notifications does not cancel the command. For other commands, *Other
   commands* chooses *Nothing*, *Failures* or *Everything*
   and *Only if it ran longer than* how long a command must run (10 s – 5
-  min); each computer's page (Settings › Computers) and *This pane* (*Notify when it
-  needs me*) have a *Notifications* switch that turns its notifications off. "Notify
+  min); each computer's page (Settings › Computers) and *This pane* have a *Notifications* switch that turns its notifications off. "Notify
   me" always notifies. A computer's notification preference changes only
   after the phone saves it; a failed save shows an error and leaves the
   control available to retry. A failed Unpair also leaves a retry path.

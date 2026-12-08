@@ -116,6 +116,12 @@ export const CONTROL_FONT_SCALE = 1.35;
  * by side the buttons grew and left the text a word per line ("Ca / n't / rea / ch").
  */
 export const STACK_FONT_SCALE = 1.6;
+/**
+ * The most a card docked over the command line grows with the system's text size (an agent's
+ * question and its answers, the reconnect banner): past it one took the whole screen at the
+ * largest sizes, hid the output and pushed the command line off it ("Reconnectin / g", the f4 walk).
+ */
+export const DOCKED_FONT_SCALE = 2;
 
 /** Whether rows of text and buttons stack at the system's text size ([STACK_FONT_SCALE]). */
 export function useStacked(): boolean {
@@ -124,11 +130,11 @@ export function useStacked(): boolean {
 /** Minimum touch target (Apple HIG 44 pt). */
 export const TOUCH = 44;
 /**
- * One radius per role (the identity's kit boards): keys 9 (`.k`), small chips 8 (`.chip`),
- * buttons and fields 11 (`.btn`, `.fbox`; a small button 9), lists and cards 12 (`.list`), sheets
- * 18 (`.sheet`); filter chips are 32 pt pills (16); icon buttons 10 (`.ib`).
+ * One radius per role (the redesign boards' CSS): keys 8 (`.key`), small chips 8 (`.chip`), buttons
+ * and fields 10 (`.btn`, `.field`; a small button 8), lists and cards 8 (`.list`, `.card`), sheets
+ * 14 (`.sheet`); filter chips are 32 pt pills (16); icon buttons 10 (`.ib`).
  */
-export const radius = { control: 9, small: 8, button: 11, field: 11, chip: 16, card: 12, sheet: 18 } as const;
+export const radius = { control: 8, small: 8, button: 10, field: 10, chip: 16, card: 8, sheet: 14 } as const;
 
 /** `#rrggbb` with an alpha byte (`tint(colors.accent, 0x22)`): the mockups' tinted grounds. */
 export const tint = withAlpha;

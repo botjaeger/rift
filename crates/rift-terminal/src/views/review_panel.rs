@@ -64,6 +64,9 @@ pub enum Load {
 #[derive(Default)]
 pub struct ReviewPanelState {
     pub open: bool,
+    /// The panel sits left of the panes (its button's side): the classic
+    /// edge line goes on its right.
+    pub on_left: bool,
     pub load: Load,
     /// Bumped per request; a reply for an older one is dropped.
     pub generation: u64,
@@ -1252,11 +1255,12 @@ pub fn render(
     if !framed {
         layer.rect([x, y], [w, h], theme.bg, 0.0);
         if !state.maximized {
-            layer.rect([x, y], [1.0, h], theme.border, 0.0);
+            let edge = if state.on_left { x + w - 1.0 } else { x };
+            layer.rect([edge, y], [1.0, h], theme.border, 0.0);
         }
     }
 
-    // ── header ── (cards: named as its pill, Changes)
+    // ── header ── (cards: titled Changes, as its button is named)
     let title = if framed { "CHANGES" } else { "CODE REVIEW" };
     layer.text(
         text(engine, title, 11.0, FONT_SANS, Weight::SEMIBOLD),

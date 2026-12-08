@@ -199,6 +199,25 @@ describe("Fleet pairing", () => {
     expect(t.fleet.pairedWith(link({ secret: "AAAAAAAAAAAAAAAAAAAAAA" }))).toBe(false);
   });
 
+  it("knows a spent secret after a JS restart (iOS hands the launch link to every JS start: an update's Restart)", async () => {
+    const t = setup();
+    await t.fleet.init();
+    const { result } = t.fleet.pair(link({ addresses: ["10.0.0.5:7878"] }));
+    t.last().connect();
+    t.last().recv(welcome("operate"));
+    expect(await result).toMatchObject({ ok: true });
+    await vi.waitFor(async () => expect(await t.kv.get("rift.pairing.spent")).not.toBeNull());
+    t.fleet.shutdown();
+    // the same keychain, a new JS start
+    const notifier: Notifier = { requestPermission: async () => true, notify: async () => undefined, dismissAsk: async () => undefined };
+    const again = new Fleet({ kv: t.kv, randomBytes: rng, platform: "ios", systemDeviceName: "Sam's iPhone", notifier, now: () => 1_000_000, core: fakeCores(() => 1_000_000).factory });
+    expect(again.pairedWith(link())).toBe(false);
+    await again.init();
+    expect(again.pairedWith(link())).toBe(true);
+    expect(again.pairedWith(link({ secret: "AAAAAAAAAAAAAAAAAAAAAA" }))).toBe(false);
+    again.shutdown();
+  });
+
   it("reports unreachable after trying every address once", async () => {
     const t = setup();
     await t.fleet.init();
@@ -2097,7 +2116,7 @@ describe("Fleet answering a pane that waits (phone-first)", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(t.notified).toEqual([
       {
-        title: "claude is asking",
+        title: "Claude Code is asking",
         subtitle: "studio-mac · rift · pane 2",
         body: menu.prompt,
         data: { host: GW_KEY, pane: 13, ask: questionKey(menu) },

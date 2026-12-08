@@ -64,14 +64,13 @@ export function ArrowNub({ disabled, onKey, style }: { disabled: boolean; onKey:
         }}
         style={[styles.nub, disabled && styles.disabled, style]}
       >
-        <Icon name="chevronUp" size={13} weight="medium" color={colors.accent} />
-        <Icon name="chevronDown" size={13} weight="medium" color={colors.accent} />
+        <Icon name="arrows" size={16} weight="medium" color={colors.accent} />
       </View>
     </GestureDetector>
   );
 }
 
-// `.k.nub`: the 42 pt key with 21 pt corners, the blue chevrons stacked
+// `.k.nub`: the 42 pt key with 21 pt corners, the four-way arrows (16 pt) in the accent
 const useStyles = makeStyles((colors) => ({
   nub: {
     height: 42,

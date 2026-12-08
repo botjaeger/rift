@@ -121,7 +121,7 @@ describe("where selecting copies", () => {
     const frame = source("src/ui/BlockCards.tsx");
     expect(frame).toContain("<SelectableText");
     // only the head is the button that opens the sheet
-    expect(frame).toMatch(/<View style=\{styles\.head\}>\{head\}<\/View>\s*<\/Pressable>/);
+    expect(frame).toMatch(/<View key=\{stacked \? "stacked" : "row"\} style=\{\[styles\.head, stacked && styles\.headStacked\]\}>\s*\{head\}\s*<\/View>\s*<\/Pressable>/);
     expect(source("src/ui/BlockView.tsx")).toContain("<SelectableText");
     expect(source("src/ui/BlockView.tsx")).not.toContain("selectable>");
     expect(source("src/app/block.tsx")).toContain("<SelectableText");

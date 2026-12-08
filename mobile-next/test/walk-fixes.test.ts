@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Defects found walking the redesign on the iOS simulator and the Android emulator (2026-11-06).
@@ -25,12 +26,33 @@ describe("the redesign walk's fixes", () => {
   });
   it("says when the keychain could not be read, with Try again, instead of a blank All tabs", () => {
     const portals = src("src/ui/AllTabs.tsx");
-    expect(portals).toContain("{!sheet && s.loadError ? (");
-    expect(portals).toContain('<Button label="Try again" variant="primary" onPress={() => void fleet.retryInit()} />');
+    // the AllTabsLoadError board: the page in place of the list, its small primary Try again
+    expect(portals).toContain("if (!sheet && s.loadError) {");
+    expect(portals).toContain('<Button label="Try again" variant="primary" size="small" onPress={() => void fleet.retryInit()}');
   });
   it("docks a question in the dock, never as a sheet over the output (UxAsk)", () => {
     const card = src("src/ui/AskCard.tsx");
     expect(card).not.toContain("<SheetHeader");
     expect(card).not.toContain("setMin(");
+  });
+});
+
+// The class: a copy that says nothing, or says it its own way (block.tsx's Copy output flipped only
+// its button). Every copy lands with the kit's Copied toast (the PaneCopied board): drawn by the
+// file, or handed to the pane's (`onCopied`). A selection says it in its bar (SelectableText).
+describe("the class: every copy shows the Copied toast", () => {
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const f of readdirSync(dir)) {
+      const p = join(dir, f);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (/\.tsx$/.test(f)) files.push(p);
+    }
+  };
+  walk(new URL("../src", import.meta.url).pathname);
+  it("each file that writes the clipboard draws a Toast or tells the pane", () => {
+    const copies = files.filter((f) => !f.endsWith("ui/SelectableText.tsx") && readFileSync(f, "utf8").includes("Clipboard.setStringAsync("));
+    expect(copies.some((f) => f.endsWith("app/block.tsx"))).toBe(true);
+    for (const f of copies) expect(readFileSync(f, "utf8"), f).toMatch(/<Toast text=|onCopied\(/);
   });
 });

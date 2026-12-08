@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import * as allTabsModel from "../src/allTabs";
 import { allTabs, groupOrder, matchesSearch, sheetSubtitle, stateLine, type SheetItem } from "../src/allTabs";
@@ -133,13 +134,15 @@ describe("All tabs: grouped by computer, what waits for you first", () => {
     expect(matchesSearch(r, "   ")).toBe(true);
   });
 
-  it("says each state in its word and tone: Needs you, Working, exit N; idle has no word", () => {
+  it("says each state in its word and tone: Needs you, Working, exit N, Idle (the AllTabs boards: Idle in green)", () => {
     const m = allTabs(board(), ctx, { filter: "all", query: "", current: null });
     const lines = Object.fromEntries(m.items.filter((i) => i.type === "tab").map((i) => [i.type === "tab" && i.row.title, i.type === "tab" && stateLine(i.row)]));
     expect(lines["project2"]).toEqual({ word: "Needs you", tone: "needs", rest: "Create file docs/json.md?" });
     expect(lines["project1"]).toEqual({ word: "Working", tone: "working", rest: "Running tests…" });
     expect(lines["api"]).toEqual({ word: "exit 1", tone: "failed", rest: "pnpm test --run" });
-    expect(lines["dev server"]).toMatchObject({ word: null, tone: "idle" });
+    expect(lines["dev server"]).toMatchObject({ word: "Idle", tone: "idle" });
+    expect(stateLine({ tab: {} as never, kind: "idle", paneLine: "Idle · last: make" })).toEqual({ word: "Idle", tone: "idle", rest: "last: make" });
+    expect(stateLine({ tab: {} as never, kind: "idle", paneLine: "Idle" })).toEqual({ word: "Idle", tone: "idle", rest: "" });
   });
 });
 
@@ -154,9 +157,11 @@ interface FakePan {
   end: (e: { translationX: number; translationY: number }) => void;
 }
 
-const sheet = (o: { hosts?: HostView[]; params?: object; filter?: string; query?: string; mode?: "sheet" | "page"; movable?: boolean; moveResult?: object } = {}) => {
+const sheet = (o: { hosts?: HostView[]; params?: object; filter?: string; query?: string; mode?: "sheet" | "page"; loadError?: string; movable?: boolean; moveResult?: object } = {}) => {
   const router = { push: vi.fn(), back: vi.fn(), replace: vi.fn(), dismiss: vi.fn(), canGoBack: () => true };
   const retry = vi.fn();
+  const focusEffects: (() => unknown)[] = [];
+  const dismissKeyboard = vi.fn();
   const moveShell = vi.fn(async (_h: string, _p: number, _k: string, _to: number) => o.moveResult ?? { ok: true });
   const announce = vi.fn();
   const hosts = o.hosts ?? board();
@@ -181,7 +186,7 @@ const sheet = (o: { hosts?: HostView[]; params?: object; filter?: string; query?
     react: reactStub,
     "react-native": rn,
     "@shopify/flash-list": { FlashList: "FlashList" },
-    "expo-router": { useRouter: () => router, useLocalSearchParams: () => o.params ?? { key: "mbp", pane: "3" } },
+    "expo-router": { useRouter: () => router, useLocalSearchParams: () => o.params ?? { key: "mbp", pane: "3" }, useFocusEffect: (f: () => unknown) => void focusEffects.push(f) },
     "@/ui/useActionScope": { useActionScope: () => ({ capture: () => () => true, leave: () => true }) },
     "@/allTabs": allTabsModel,
     "@/fleet": { canOperate: () => true, canMove: () => o.movable ?? true },
@@ -190,7 +195,7 @@ const sheet = (o: { hosts?: HostView[]; params?: object; filter?: string; query?
     "@/ui/ReorderRow": reorderRow,
     "@/runtime": {
       fleet: { retry, waitingSince: () => null, retryInit: vi.fn(), moveShell },
-      useApp: () => ({ hosts, ready: true, loadError: null, asked: [], lastView: null, settings: {} }),
+      useApp: () => ({ hosts, ready: true, loadError: o.loadError ?? null, asked: [], lastView: null, settings: {} }),
       useLock: () => ({ locked: false, covered: false }),
     },
     "@/stores": { replacedPairing: () => false },
@@ -198,12 +203,14 @@ const sheet = (o: { hosts?: HostView[]; params?: object; filter?: string; query?
     "@/ui/Button": { Button: "Button" },
     "@/ui/connStatus": connStatus,
     "@/ui/Field": { Field: "Field" },
+    "../../modules/rift-keys": { dismissKeyboard },
     "@/ui/FilterChip": { FilterChip: "FilterChip" },
     "@/ui/format": format,
     "@/ui/hostDot": hostDot,
     "@/ui/newTab": { canNewTab: () => true },
     "@/ui/Notice": { ErrorText: "ErrorText" },
-    "@/ui/Screen": { ChevronTitle: "ChevronTitle", headerTop: () => 54, IconButton: "IconButton" },
+    "@/ui/Screen": { ChevronTitle: "ChevronTitle", headerTop: () => 54, IconButton: "IconButton", useOnSide: () => false },
+    "@/ui/Icon": { Icon: "Icon" },
     "@/ui/sheet": { useSheetHeight: () => 744 },
     "@/ui/SheetHeader": { SheetHeader: "SheetHeader" },
     "@/ui/StatusMark": { StatusMark: "StatusMark" },
@@ -214,10 +221,11 @@ const sheet = (o: { hosts?: HostView[]; params?: object; filter?: string; query?
   const edit = (s: string) => s.replace('useState<SheetFilter>("all")', `useState<SheetFilter>("${o.filter ?? "all"}")`).replace('const [query, setQuery] = useState("");', `const [query, setQuery] = useState(${JSON.stringify(o.query ?? "")});`);
   const { AllTabs } = load("ui/AllTabs.tsx", deps, edit) as { AllTabs: (p: object) => unknown };
   const tree = render({ type: AllTabs, props: { mode: o.mode ?? "sheet", children: [] } });
-  const list = findAll(tree, (n) => n.type === "FlashList")[0]!;
+  // none on the load error page
+  const list = findAll(tree, (n) => n.type === "FlashList")[0] ?? { props: { data: [], renderItem: () => null } };
   const props = list.props as unknown as { data: SheetItem[]; renderItem: (a: { item: SheetItem }) => unknown; ListEmptyComponent: unknown };
   const items = props.data.map((item) => render(props.renderItem({ item })));
-  return { tree, items, props, router, retry, moveShell, announce };
+  return { tree, items, props, router, retry, moveShell, announce, focusEffects, dismissKeyboard };
 };
 
 /** The drag of the row labelled `label…`: the pan of the GestureDetector around it. */
@@ -234,7 +242,21 @@ describe("All tabs sheet: rows, the current one raised (no edge bar), panes inli
     expect(findAll(s.tree, (n) => n.type === "FilterChip").map((n) => `${n.props.label} ${n.props.count}`)).toEqual(["All 4", "Needs you 1", "Working 1", "Failed 1"]);
     // the search and Computers at the foot
     expect(findAll(s.tree, (n) => n.type === "Field")[0]!.props.label).toBe("Search tabs");
-    expect(findAll(s.tree, (n) => n.type === "IconButton")[0]!.props.label).toBe("Computers");
+    // the board's round 46 pt Computers button (`.ib`), the search a pill beside it
+    const computers = findAll(s.tree, (n) => n.props.accessibilityLabel === "Computers")[0]!;
+    expect(flat(computers.props.style)).toMatchObject({ width: 46, height: 46, borderRadius: 23 });
+    expect(findAll(computers, (n) => n.type === "Icon")[0]!.props.name).toBe("laptop");
+    expect(flat(findAll(s.tree, (n) => n.type === "Field")[0]!.props.style).borderRadius).toBe(23);
+  });
+
+  it("the board's row: 58 pt, the name in 500, a 20 pt tile; the time over the dot, a failed ✕ in red", () => {
+    const row = rows[2]!;
+    expect(flat(row.props.style)).toMatchObject({ minHeight: 58 });
+    expect(findAll(row, (n) => n.type === "Tile")[0]!.props).toMatchObject({ size: 20, radius: 5 });
+    expect(flat(findAll(row, (n) => n.type === "Text" && textOf(n) === "api")[0]!.props.style)).toMatchObject({ fontSize: 15, lineHeight: 20 });
+    const side = findAll(row, (n) => n.type === "View" && flat(n.props.style).alignItems === "flex-end")[0]!;
+    expect(side.props.children.flat().filter(Boolean).map((c) => (c as Node).type)).toEqual(["Text", "StatusMark"]);
+    expect(flat(findAll(side, (n) => n.type === "Text")[0]!.props.style).color).toBe(stubColors.error);
   });
 
   it("each row: its mark, name, the state word in its tone, time and dot", () => {
@@ -283,7 +305,7 @@ describe("All tabs sheet: rows, the current one raised (no edge bar), panes inli
 
   it("each computer's header: how it is reached, and its one action (+ New tab, or Try again)", () => {
     const heads = findAll(s.items, (n) => String(n.props.accessibilityLabel ?? "").endsWith(", Connection details")).map((n) => n.props.accessibilityLabel);
-    expect(heads).toEqual(["MacBook Pro, This network, Connection details", "Mac mini, Can’t reach it · last seen 2 h ago, Connection details"]);
+    expect(heads).toEqual(["MacBook Pro, This network · 4 tabs, Connection details", "Mac mini, Can’t reach it · last seen 2 h ago, Connection details"]);
     const newTab = findAll(s.items, (n) => n.props.accessibilityLabel === "New tab on MacBook Pro")[0]!;
     expect(textOf(newTab)).toBe("+ New tab");
     (newTab.props.onPress as () => void)();
@@ -292,6 +314,10 @@ describe("All tabs sheet: rows, the current one raised (no edge bar), panes inli
     expect(textOf(retry)).toBe("Try again");
     (retry.props.onPress as () => void)();
     expect(s.retry).toHaveBeenCalledWith("mini");
+    // a long name wraps the drawn line between its parts, never inside one (b5-AllTabsOne: "· 1 / TAB")
+    const drawn = findAll(s.items, (n) => n.type === "Text" && String(textOf(n)).startsWith("MacBook Pro · ")).map((n) => textOf(n));
+    expect(drawn).toEqual(["MacBook Pro · This\u00A0network · 4\u00A0tabs"]);
+    expect(textOf(findAll(s.items, (n) => n.type === "Text" && String(textOf(n)).startsWith("Mac mini · "))[0]!)).toBe("Mac mini · Can’t\u00A0reach\u00A0it · last\u00A0seen\u00A02\u00A0h\u00A0ago");
   });
 
   it("a computer that refused this phone's key offers Pair again, which opens the camera once the sheet closes", () => {
@@ -300,19 +326,43 @@ describe("All tabs sheet: rows, the current one raised (no edge bar), panes inli
     (pair.props.onPress as () => void)();
     expect(t.router.dismiss).toHaveBeenCalledTimes(1);
     expect(t.router.push).toHaveBeenCalledWith("/scan");
+    // the AllTabsHostStates board: the header says why, wrapping between its words (kept whole, the
+    // two-line cap cut it to "THIS D…"), and the sentence in red under it
+    expect(findAll(t.items, (n) => n.type === "Text" && String(textOf(n)).startsWith("Mac mini · ")).map(textOf)).toEqual(["Mac mini · This computer no longer accepts this device"]);
+    expect(findAll(t.items, (n) => n.type === "ErrorText").map(textOf)).toEqual(["This computer no longer accepts this device. Pair it again."]);
   });
 
   it("a filter with nothing says so in a line, not a blank", () => {
     const t = sheet({ hosts: [host("mbp", "MacBook Pro", conn(), [tab(0, "zsh", [pane(1)])])], filter: "needs" });
     expect(t.props.data).toEqual([]);
-    const empty = render(t.props.ListEmptyComponent);
-    expect(textOf(empty)).toContain("Nothing needs you");
+    // centred over the list's room (the AllTabsFilterEmpty board), Show all tabs under it
+    const over = findAll(t.tree, (n) => n.type === "View" && flat(n.props.style).position === "absolute")[0]!;
+    expect(textOf(over)).toContain("Nothing needs youAgents that ask a question show here.");
+    expect(findAll(over, (n) => n.type === "Button")[0]!.props).toMatchObject({ label: "Show all tabs", size: "small" });
+  });
+
+  it("reached computers with no tab say No tabs under their headers; a full list says nothing", () => {
+    const none = sheet({ hosts: [host("mbp", "MacBook Pro", conn(), [])] });
+    expect(none.props.data.map((i) => i.type)).toEqual(["group"]);
+    const over = findAll(none.tree, (n) => n.type === "View" && flat(n.props.style).position === "absolute")[0]!;
+    expect(textOf(over)).toBe("No tabsNo computer has tabs open in Rift.");
+    expect(findAll(over, (n) => n.type === "Button")).toHaveLength(0);
+    expect(findAll(sheet().tree, (n) => n.type === "View" && flat(n.props.style).position === "absolute")).toHaveLength(0);
+  });
+
+  it("the keychain could not be read: the title, then the error and Try again in the middle; no filters, no search", () => {
+    const t = sheet({ mode: "page", params: {}, loadError: "the keychain is locked" });
+    expect(textOf(t.tree)).toContain("All tabsCould not read this device’s keysCould not read this device’s keys: the keychain is locked. Unlock the device, then try again.");
+    expect(findAll(t.tree, (n) => n.type === "Button")[0]!.props).toMatchObject({ label: "Try again", variant: "primary", size: "small" });
+    expect(findAll(t.tree, (n) => n.type === "FilterChip" || n.type === "Field" || n.type === "FlashList")).toHaveLength(0);
   });
 
   it("the root page: no ✕, and a tap opens the pane over it", () => {
     const t = sheet({ mode: "page", params: {} });
     expect(findAll(t.tree, (n) => n.type === "SheetHeader")).toHaveLength(0);
-    expect(findAll(t.tree, (n) => n.type === "ChevronTitle")[0]!.props.title).toBe("All tabs");
+    // the board's large title: Geist 600 28, a header
+    const title = findAll(t.tree, (n) => n.type === "Text" && n.props.accessibilityRole === "header" && textOf(n) === "All tabs")[0]!;
+    expect(flat(title.props.style)).toMatchObject({ fontSize: 28, lineHeight: 34 });
     (findAll(t.items, (n) => String(n.props.accessibilityLabel ?? "").startsWith("api,"))[0]!.props.onPress as () => void)();
     expect(t.router.dismiss).not.toHaveBeenCalled();
     expect(t.router.push).toHaveBeenCalledWith({ pathname: "/host/[key]/pane/[id]", params: { key: "mbp", id: "2" } });
@@ -406,11 +456,13 @@ describe("old entry points land in All tabs", () => {
 
   it("the root: first run with no computer, else All tabs; a cold start reopens the last pane", () => {
     const push = vi.fn();
-    const root = (hosts: object[], lastView: object | null) => {
+    const root = (hosts: object[], lastView: object | null, ready = true) => {
       const deps = {
         react: { ...react, useEffect: (fn: () => void) => fn() },
+        "react-native": { View: "View" },
+        "@/ui/theme": { useColors: () => ({ bg: "#050505" }) },
         "expo-router": { useRouter: () => ({ push }), usePathname: () => "/" },
-        "@/runtime": { useApp: () => ({ ready: true, loadError: null, hosts, lastView }) },
+        "@/runtime": { useApp: () => ({ ready, loadError: null, hosts, lastView }) },
         "@/stores": { replacedPairing: () => false, restoreTarget: (l: object | null) => l },
         "@/ui/AllTabs": { AllTabs: "AllTabs" },
         "@/ui/FirstRun": { FirstRun: "FirstRun" },
@@ -420,6 +472,8 @@ describe("old entry points land in All tabs", () => {
     };
     expect(root([], null)).toMatchObject({ type: "FirstRun" });
     expect(push).not.toHaveBeenCalled();
+    // the pairings still being read: the ground alone, never All tabs with "0 computers" before first run
+    expect(root([], null, false)).toMatchObject({ type: "View", props: { style: { backgroundColor: "#050505" } } });
     expect(root([{ record: { key: "mbp" } }], { host: "mbp", pane: 7 })).toMatchObject({ type: "AllTabs", props: { mode: "page" } });
     expect(push).toHaveBeenCalledWith({ pathname: "/host/[key]/pane/[id]", params: { key: "mbp", id: "7", restored: "1" } });
   });
@@ -445,9 +499,9 @@ describe("Computers sheet: every computer with its line and Try again; Connectio
       "@/tunnel": { tunnelAvailable: true },
       "@/ui/Button": { Button: "Button" },
       "@/ui/connStatus": connStatus,
+      "@/ui/format": format,
       "@/ui/hostDot": hostDot,
-      "@/ui/Icon": { Icon: "Icon" },
-      "@/ui/Rows": { CardBox: "CardBox", Group: "Group", NavRow: "NavRow" },
+      "@/ui/Rows": { CardBox: "CardBox", Group: "Group", NavRow: "NavRow", RowIcon: "RowIcon" },
       "@/ui/SheetFrame": { SheetFrame: "SheetFrame" },
       "@/ui/StatusMark": { KIND_COLOR: { needs: "warning", working: "accent", failed: "error", idle: "success" } },
       "@/ui/theme": uiDeps("ios")["./theme"],
@@ -459,8 +513,27 @@ describe("Computers sheet: every computer with its line and Try again; Connectio
 
   it("counts what needs you, works and failed in one line (idle is not news)", () => {
     const { tree } = make("sheet");
-    const line = findAll(tree, (n) => n.type === "Text" && String(n.props.accessibilityLabel ?? "").includes("needs you"))[0]!;
+    const line = findAll(tree, (n) => n.type === "View" && String(n.props.accessibilityLabel ?? "").includes("needs you"))[0]!;
     expect(line.props.accessibilityLabel).toBe("1 needs you, 1 working, 1 failed");
+    // the board: each count in its state's colour, the whole word coloured
+    const parts = findAll(line, (n) => n.type === "Text");
+    expect(parts.map((p) => [textOf(p), flat(p.props.style).color])).toEqual([
+      ["● ", stubColors.warning],
+      ["1 needs you", stubColors.warning],
+      ["● ", stubColors.accent],
+      ["1 working", stubColors.accent],
+      ["● ", stubColors.error],
+      ["1 failed", stubColors.error],
+    ]);
+    // the dot is a fixed glyph, capped (it grew to a 30 pt disc at AX5); the words keep growing
+    expect(parts.map((p) => p.props.maxFontSizeMultiplier)).toEqual([1.35, undefined, 1.35, undefined, 1.35, undefined]);
+  });
+
+  it("its second list: tiles (the board's `.ico`), Pair a computer in the accent with no chevron", () => {
+    const { tree } = make("sheet");
+    const nav = (label: string) => findAll(tree, (n) => n.type === "NavRow" && n.props.label === label)[0]!;
+    expect(["Connection", "Open a local page", "Pair a computer", "Settings"].map((l) => (nav(l).props.leading as Node).type)).toEqual(["RowIcon", "RowIcon", "RowIcon", "RowIcon"]);
+    expect(nav("Pair a computer").props).toMatchObject({ accent: true, chevron: false });
   });
 
   it("lists each computer with how it is reached, the one on screen raised; Try again for the one it cannot reach", () => {
@@ -496,5 +569,29 @@ describe("Computers sheet: every computer with its line and Try again; Connectio
     (findAll(tree, (n) => n.type === "NavRow" && n.props.label === "Settings")[0]!.props.onPress as () => void)();
     expect(router.dismiss).toHaveBeenCalledWith(1);
     expect(router.push).toHaveBeenCalledWith("/settings");
+  });
+});
+
+// sweep C: leaving All tabs kept the query and, back on it, iOS raised the keyboard again
+describe("leaving All tabs ends the search", () => {
+  it("on leaving: the query is cleared and the keyboard put away (no keyboard on the way back)", () => {
+    const t = sheet({ mode: "page" });
+    expect(t.focusEffects).toHaveLength(1);
+    const cleanup = t.focusEffects[0]!() as () => void;
+    expect(t.dismissKeyboard).not.toHaveBeenCalled();
+    cleanup();
+    expect(t.dismissKeyboard).toHaveBeenCalledTimes(1);
+    const src = readFileSync(new URL("../src/ui/AllTabs.tsx", import.meta.url), "utf8");
+    expect(src).toMatch(/\(\) => \(\) => \{\s*setQuery\(""\);\s*dismissKeyboard\(\);/);
+  });
+});
+
+// sweep B/C: a split pane with no program read "Pane 2: pane 2" (the class "a screen-reader label says a part twice")
+describe("a pane named for its place is said once", () => {
+  it("Pane 1, Pane 2 (not Pane 2: pane 2); a program's name still follows", () => {
+    const t = sheet({ hosts: [host("h", "h", conn(), [tab(0, "x", [pane(1), pane(2)])])] });
+    const labels = findAll(t.items, (n) => String(n.props.accessibilityLabel ?? "").startsWith("Pane ")).map((n) => n.props.accessibilityLabel);
+    expect(labels.length).toBe(2);
+    for (const l of labels) expect(l).toMatch(/^Pane [12](, on screen)?$/);
   });
 });

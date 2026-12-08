@@ -1,18 +1,18 @@
 import { useState, type ReactNode } from "react";
 import { Pressable, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
 import { Icon, type IconName } from "./Icon";
-import { CONTROL_FONT_SCALE, radius, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, mono, radius, ui, makeStyles, useColors } from "./theme";
 
-/** The field's height: the identity's `.fbox`, 46 pt with its 1 pt line. */
+/** The field's height: the boards' `.field`, 46 pt with its 1 pt line. */
 export const FIELD_HEIGHT = 46;
 
 /**
- * The one text field (the identity's `.fbox`): 46 pt, radius 11, on the surface with a line, a
- * leading icon, words in Geist (the placeholder included), its line blue with a 3 pt ring of the
- * blue's dark tint while it has focus, and a
- * round clear mark while it holds text. Search tabs, Search folders, Search output and the
- * pairing link use it; the command line is its own control. Every other TextInput prop passes
- * through.
+ * The one text field (the boards' `.field`): 46 pt, radius 10, on a card's ground with its line,
+ * an optional leading icon (17 pt, muted), words in Geist 14.5 (JetBrains Mono for a link or a
+ * command: `mono`), its line in the accent while it has focus, in the red while it holds an
+ * `error`, and a ✕ that clears it while it holds text. Search tabs, Search folders, Search output
+ * and the pairing link use it; the command line is its own control. Every other TextInput prop
+ * passes through.
  */
 export function Field({
   icon,
@@ -23,9 +23,15 @@ export function Field({
   style,
   onFocus,
   onBlur,
+  error,
+  mono: monoText,
   ...input
 }: Omit<TextInputProps, "style" | "value" | "onChangeText" | "accessibilityLabel"> & {
-  icon: IconName;
+  icon?: IconName;
+  /** The value is wrong (Not a Rift pairing link): the red line, whatever the focus. */
+  error?: boolean;
+  /** The words are a link, a path or a command: JetBrains Mono. */
+  mono?: boolean;
   value: string;
   onChangeText: (text: string) => void;
   /** What a screen reader calls the field ("Search tabs"). */
@@ -38,8 +44,8 @@ export function Field({
   const styles = useStyles();
   const [focused, setFocused] = useState(false);
   return (
-    <View style={[styles.field, focused && styles.focused, style]}>
-      <Icon name={icon} size={16} color={colors.textMuted} />
+    <View style={[styles.field, focused && styles.focused, error && styles.error, style]}>
+      {icon ? <Icon name={icon} size={17} color={colors.textMuted} /> : null}
       <TextInput
         keyboardAppearance={colors.dark ? "dark" : "light"}
         placeholderTextColor={colors.placeholder}
@@ -61,7 +67,7 @@ export function Field({
         value={value}
         onChangeText={onChangeText}
         accessibilityLabel={label}
-        style={styles.input}
+        style={[styles.input, monoText && styles.mono]}
       />
       {trailing}
       {value !== "" ? (
@@ -73,9 +79,7 @@ export function Field({
           hitSlop={8}
           style={({ pressed }) => [styles.clear, pressed && styles.pressed]}
         >
-          <View style={styles.clearDot}>
-            <Icon name="close" size={10} color={colors.surface} />
-          </View>
+          <Icon name="close" size={11} color={colors.textMuted} />
         </Pressable>
       ) : null}
     </View>
@@ -83,7 +87,7 @@ export function Field({
 }
 
 const useStyles = makeStyles((colors) => ({
-  // 12 pt before the icon, 8 between, 8 after the clear mark
+  // 12 pt in, 8 between, 8 after the clear mark
   field: {
     height: FIELD_HEIGHT,
     flexDirection: "row",
@@ -96,10 +100,12 @@ const useStyles = makeStyles((colors) => ({
     borderColor: colors.hairline,
     backgroundColor: colors.surface,
   },
-  focused: { borderColor: colors.accent, boxShadow: [{ offsetX: 0, offsetY: 0, spreadDistance: 3, color: colors.tints.accentBadge }] },
-  input: { flex: 1, minWidth: 0, height: FIELD_HEIGHT - 2, paddingVertical: 0, fontFamily: ui(400), color: colors.textBright, fontSize: 15 },
-  // the 16 pt round mark in a 28 pt button at the field's end
+  // `.field.focus`, `.field.err`: the line alone changes
+  focused: { borderColor: colors.accent },
+  error: { borderColor: colors.error },
+  input: { flex: 1, minWidth: 0, height: FIELD_HEIGHT - 2, paddingVertical: 0, fontFamily: ui(400), color: colors.textBright, fontSize: 14.5 },
+  mono: { fontFamily: mono },
+  // the muted ✕ in a 28 pt button at the field's end
   clear: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
-  clearDot: { width: 16, height: 16, borderRadius: 8, backgroundColor: colors.textMuted, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.6 },
 }));

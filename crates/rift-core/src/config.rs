@@ -1974,6 +1974,21 @@ impl Config {
         let left = side(&self.toolbar_left);
         (left, side(&self.toolbar_right))
     }
+
+    /// Whether `panel`'s side panel (Files, Changes) opens left of the
+    /// panes: on its button's side of the toolbar (user decision
+    /// 2026-12-08). A hidden button keeps the layout's side: the classic
+    /// explorer on the left, the rest on the right.
+    pub fn panel_on_left(&self, panel: ToolbarItem) -> bool {
+        let (left, right) = self.toolbar();
+        if left.contains(&panel) {
+            true
+        } else if right.contains(&panel) {
+            false
+        } else {
+            self.layout == Layout::Classic && panel == ToolbarItem::Explorer
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2397,6 +2412,48 @@ mod tests {
         );
         let none: Config = toml::from_str("toolbar_left = []\ntoolbar_right = []").unwrap();
         assert_eq!(none.toolbar(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_panel_opens_on_its_buttons_side() {
+        use ToolbarItem::*;
+        let at = |text: &str| -> (bool, bool) {
+            let c: Config = toml::from_str(text).unwrap();
+            (c.panel_on_left(Explorer), c.panel_on_left(Review))
+        };
+        let lists = |l: &str, r: &str, layout: &str| {
+            format!("toolbar_left = [{l}]\ntoolbar_right = [{r}]\nlayout = \"{layout}\"")
+        };
+        // the defaults' sides: cards both right, classic the explorer left
+        assert_eq!(
+            at(&lists("", "\"explorer\", \"review\"", "cards")),
+            (false, false)
+        );
+        assert_eq!(
+            at(&lists("\"explorer\"", "\"review\"", "classic")),
+            (true, false)
+        );
+        // a moved button takes its panel along, in either layout
+        assert_eq!(
+            at(&lists("\"explorer\"", "\"review\"", "cards")),
+            (true, false)
+        );
+        assert_eq!(
+            at(&lists("\"review\"", "\"explorer\"", "classic")),
+            (false, true)
+        );
+        assert_eq!(
+            at(&lists("\"explorer\", \"review\"", "", "cards")),
+            (true, true)
+        );
+        // listed on both sides: the side it shows on (the left)
+        assert_eq!(
+            at(&lists("\"review\"", "\"review\", \"explorer\"", "cards")),
+            (false, true)
+        );
+        // hidden: the layout's side
+        assert_eq!(at(&lists("", "", "cards")), (false, false));
+        assert_eq!(at(&lists("", "", "classic")), (true, false));
     }
 
     #[test]

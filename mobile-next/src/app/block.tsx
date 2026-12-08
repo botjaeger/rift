@@ -7,7 +7,7 @@ import { tildePath } from "@/chips";
 import { gapLines, heldLines, MAX_EARLIER_LINES, nextRequest, unloadedLines } from "@/earlier";
 import { canOperate, draftKey, hasFeature, wrapsLines } from "@/fleet";
 import * as haptics from "@/haptics";
-import { agoText, liveBlock, matchCount, MAX_MARKS, outputLines, rowsBeforeMatch, sheetChip } from "@/paneView";
+import { agoText, liveBlock, matchCount, MAX_MARKS, outputLines, rowsBeforeMatch, sayCopiedOnPane, sheetChip } from "@/paneView";
 import { commandProblem } from "@/protocol/types";
 import { fleet, useApp, useLock } from "@/runtime";
 import { findPane, runningCommand } from "@/topology";
@@ -22,6 +22,7 @@ import { ErrorText } from "@/ui/Notice";
 import { useFlash } from "@/ui/useFlash";
 import { useNow } from "@/ui/useNow";
 import { useSingleFlight } from "@/ui/useSingleFlight";
+import { Toast } from "@/ui/useToast";
 import { mono, radius, ui, makeStyles, useColors } from "@/ui/theme";
 
 const lines = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "line" : "lines"}`;
@@ -87,9 +88,13 @@ export default function BlockActionsScreen() {
     if (scope.leave()) router.back();
   };
 
-  // a copy says so where it was tapped, and the sheet stays (the other one may be wanted too)
+  // a copy says so where it was tapped and in the pane's Copied toast under the header (the PaneCopied
+  // board, as every copy path does), and the sheet stays (the other one may be wanted too). The
+  // pane's toast sits above the sheet; drawn in the sheet it covered the folder row. With no pane
+  // under the sheet, the sheet shows it itself.
   const [commandCopied, flashCommand] = useFlash();
   const [outputCopied, flashOutput] = useFlash();
+  const [ownToast, flashOwnToast] = useFlash();
   const copy = async (text: string, what: "Command" | "Output") => {
     const current = scope.capture();
     try {
@@ -97,6 +102,7 @@ export default function BlockActionsScreen() {
       if (!current()) return;
       haptics.copied();
       (what === "Command" ? flashCommand : flashOutput)();
+      if (!sayCopiedOnPane(key, paneId)) flashOwnToast();
       AccessibilityInfo.announceForAccessibility(`${what} copied`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -164,19 +170,19 @@ export default function BlockActionsScreen() {
       ]
         .filter(Boolean)
         .join(" · ")
-    : "This block is gone.";
+    : undefined;
   const disabled = !runnable || !connected || !atPrompt;
 
   const footer =
     block && operate ? (
       <SheetButtons>
         {running ? (
+          // the BlockSheetRunning board: Stop and Edit, words only
           <Button
             label="Stop"
             variant="destructive"
             accessibilityHint="Sends Control C"
             disabled={!connected}
-            icon={<Icon name="stop" size={14} color={colors.error} />}
             onPress={() => void stop()}
             style={styles.flex}
           />
@@ -196,7 +202,7 @@ export default function BlockActionsScreen() {
           accessibilityLabel="Edit, then run"
           accessibilityHint="Puts it in the command line"
           disabled={command === ""}
-          icon={<Icon name="edit" size={17} color={colors.text} />}
+          icon={running ? undefined : <Icon name="edit" size={17} color={colors.text} />}
           onPress={() => void edit()}
           style={styles.flex}
         />
@@ -208,6 +214,8 @@ export default function BlockActionsScreen() {
     <SheetFrame
       board="block"
       title={block ? command || "(no command)" : "Command"}
+      // the board's title is the command, in JetBrains Mono
+      titleMono={!!block && command !== ""}
       subtitle={subtitle}
       onClose={() => {
         if (scope.leave()) router.back();
@@ -247,7 +255,7 @@ export default function BlockActionsScreen() {
               hitSlop={6}
               style={({ pressed }) => [styles.copyIcon, pressed && styles.pressed]}
             >
-              <Icon name={commandCopied ? "check" : "copy"} size={17} color={commandCopied ? colors.success : colors.textMuted} />
+              <Icon name={commandCopied ? "check" : "copy"} size={14} color={commandCopied ? colors.success : colors.textSoft} />
             </Pressable>
           </View>
           <View style={styles.outHead}>
@@ -309,8 +317,18 @@ export default function BlockActionsScreen() {
             )}
           </ScrollView>
           {error ? <ErrorText>{error}</ErrorText> : null}
+          {ownToast ? (
+            <View pointerEvents="none" style={styles.toastWrap}>
+              <Toast text="Copied" icon="check" />
+            </View>
+          ) : null}
         </>
-      ) : null}
+      ) : (
+        // the BlockSheetGone board: one line, centred
+        <View style={styles.gone} accessible accessibilityRole="text">
+          <Text style={styles.goneText}>This block is gone.</Text>
+        </View>
+      )}
     </SheetFrame>
   );
 }
@@ -332,31 +350,39 @@ const OUT_PAD_X = 12;
 
 const useStyles = makeStyles((colors) => ({
   body: { gap: 10 },
+  // the toast over the body's top, under the header (the pane places its own the same way)
+  toastWrap: { position: "absolute", top: 0, left: 0, right: 0, alignItems: "center" },
   pressed: { opacity: 0.7 },
   flex: { flex: 1 },
-  place: { flexDirection: "row", alignItems: "center", gap: 8 },
-  path: { flexShrink: 1, fontFamily: mono, color: colors.textMuted, fontSize: 12, lineHeight: 16 },
-  branch: { fontFamily: mono, color: colors.success, fontSize: 12, lineHeight: 16 },
+  // the board's place line: 20 in (4 more than the body), a folder mark, the path and the branch in JetBrains Mono 13
+  place: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 },
+  path: { flexShrink: 1, fontFamily: mono, color: colors.textMuted, fontSize: 13, lineHeight: 17 },
+  branch: { fontFamily: mono, color: colors.success, fontSize: 13, lineHeight: 17 },
   code: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     gap: 8,
     borderRadius: radius.field,
     borderWidth: 1,
     borderColor: colors.hairline,
-    backgroundColor: colors.bg,
+    // the board's command card: the surface, 10 × 12 in, the copy mark a 28 pt round button
+    backgroundColor: colors.surface,
     paddingVertical: 10,
     paddingLeft: 12,
-    paddingRight: 8,
+    paddingRight: 10,
   },
   commandBox: { flex: 1, minWidth: 0 },
   command: { fontFamily: mono, color: colors.textBright, fontSize: 13 },
-  copyIcon: { width: 24, height: 24, alignItems: "center", justifyContent: "center", marginVertical: -3 },
-  outHead: { flexDirection: "row", alignItems: "center", gap: 8 },
-  outTitle: { flex: 1, fontFamily: ui(500), color: colors.textMuted, fontSize: 12, lineHeight: 16, textTransform: "uppercase" },
-  note: { minHeight: 32, justifyContent: "center", alignSelf: "flex-start" },
-  noteLink: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12 },
-  noteText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12 },
+  copyIcon: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center", marginVertical: -5 },
+  // `OUTPUT · 6 LINES`: JetBrains Mono 11, .05em apart, uppercase, muted, 20 in; Copy at its end
+  outHead: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 4, paddingTop: 4 },
+  outTitle: { flex: 1, fontFamily: mono, color: colors.textMuted, fontSize: 11, lineHeight: 15, letterSpacing: 0.55, textTransform: "uppercase" },
+  // Load earlier output: the accent's words, 13; the notes beside it in the muted grey
+  note: { minHeight: 32, justifyContent: "center", alignSelf: "flex-start", paddingHorizontal: 4 },
+  noteLink: { fontFamily: ui(400), color: colors.accent, fontSize: 13 },
+  noteText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 19, paddingHorizontal: 4 },
+  gone: { paddingVertical: 30, alignItems: "center" },
+  goneText: { fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 22, textAlign: "center" },
   outBox: { height: 172, flexGrow: 0, borderRadius: radius.field, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.bg },
   // the room down to the sheet's foot (never less than the board's 172), scrolling inside it
   outGrow: { height: undefined, flexGrow: 1, flexBasis: 0, minHeight: 172 },

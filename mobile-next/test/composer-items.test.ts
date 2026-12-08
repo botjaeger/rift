@@ -4,6 +4,7 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { outHead, outParts, PendingStore, sendParts, plainDraft } from "../src/pending";
 import { partSend, programSend } from "../src/paneView";
+import { keysReason } from "../src/lock";
 
 // Executes the screen's own Send-with-tokens callback against the real store: the draft goes in order,
 // then Return as its own request; a failure keeps the failed part and what follows. Rendering is a device check.
@@ -48,7 +49,7 @@ function harness(opts: { failAt?: string; auth?: boolean; authFail?: boolean; ca
   const run = () => {
     runInNewContext(compiled, {
       exports: out.exports, program: "claude", isImageItem: () => false, UPLOAD_GAP_MS: 0, waitForImage: async () => {}, boxImages: () => 0, setTimeout, Promise, scope: { capture: () => () => live }, programSend, partSend, draft, canType: true, canPaste: opts.canPaste ?? true,
-      sending, setError, liveDraft: () => draft, keysNeedAuth: () => opts.auth ?? false, s: { settings: {} }, authenticate,
+      sending, setError, liveDraft: () => draft, keysNeedAuth: () => opts.auth ?? false, keysReason, s: { settings: {} }, authenticate,
       sendParts: (parts: never, send: never, sent: never) => sendParts(parts, send, sent, async () => {}), outParts, outHead, plainDraft, queued: pending.view(pk), pk, hostKey: "host", paneId: 12, fleet, pending, sendWhole, Map,
       AccessibilityInfo: { announceForAccessibility: (t: string) => log.push(`announce ${t}`) },
     });
@@ -124,6 +125,8 @@ describe("Composer Send with tokens in the draft", () => {
     h.add(image, "");
     await h.run();
     expect(h.authenticate).toHaveBeenCalledTimes(1);
+    // the FaceIdKeys board's line
+    expect(h.authenticate).toHaveBeenCalledWith("Send Return");
     expect(h.log[0]).toBe("upload IMG");
     const refused = harness({ auth: true, authFail: true });
     refused.add(image, "");

@@ -68,7 +68,7 @@ describe("hostLine: the status line of a computer's card", () => {
   it("Relay down: counts down, offers Try again, explains", () => {
     expect(hostLine(failing, NOW, null)).toMatchObject({
       text: "Can’t reach it · retry 1 of 5 in 8 s",
-      tone: "bad",
+      tone: "busy",
       retry: true,
       progress: false,
       hint: "Rift on your computer may be closed, asleep, or not connected to the relay. Your tabs come back when it answers.",
@@ -170,6 +170,16 @@ describe("hostLine: the status line of a computer's card", () => {
     expect(auth).toMatchObject({ text: "Can’t connect to it", retry: false, hint: "This computer no longer accepts this device. Pair it again." });
     expect(hostLine(conn({ status: "failed", failure: "key_mismatch" }), NOW, null).retry).toBe(true);
   });
+  it("the path in use when the computer refused this device says why, never Not tried yet (ConnectionRefused)", () => {
+    // revoked while connected: the LAN path was the one in use
+    const revoked = conn({ status: "failed", failure: "auth", path: LAN, paths: [path(LAN, { state: "ok", latencyMs: 2 }), path(RELAY)] });
+    expect(pathRows(revoked).map((r) => [r.tone, r.note])).toEqual([
+      ["bad", "This computer no longer accepts this device. Pair it again."],
+      ["off", "Not tried yet"],
+    ]);
+    // a dropped connection that is retried still says nothing was tried yet
+    expect(pathRows(conn({ status: "closed", path: LAN, paths: [path(LAN, { state: "ok" })] }))[0]!.note).toBe("Not tried yet");
+  });
   it("an old pairing of a computer paired again says so and offers no Try again (Unpair is its fix)", () => {
     for (const c of [conn({ status: "idle" }), conn({ status: "closed" }), conn({ status: "failed", failure: "key_mismatch" })]) {
       expect(hostLine(c, NOW, null, null, true)).toMatchObject({ text: "Paired again · this is the old pairing", tone: "dim", retry: false });
@@ -233,6 +243,13 @@ describe("pathRows: the Connection sheet", () => {
       const c = conn({ status: "closed", retryInMs: 1, paths: [path(LAN, { state: "failed", error }), path(RELAY)] });
       expect(pathRows(c)[0]).toMatchObject({ tone: "bad", note: "Nothing answered: is Rift open, with Remote access on?" });
     }
+  });
+  it("Rift quit there (ConnectionQuit): every path Not tried yet, the dropped one too, never a refusal", () => {
+    const c = conn({ status: "failed", failure: "host_quit", paths: [path(LAN, { state: "failed", error: "connect ECONNREFUSED" }), path(RELAY)] });
+    expect(rows(c)).toEqual([
+      ["This network", "192.168.0.149:7878", "off", "Not tried yet"],
+      ["Relay", "rift-relay.playhaws.com", "off", "Not tried yet"],
+    ]);
   });
   it("lists one row per LAN address", () => {
     const second: Endpoint = { kind: "lan", address: "10.0.0.5:7878" };

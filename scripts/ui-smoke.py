@@ -10106,6 +10106,43 @@ if sys.platform == "darwin":
         f"dump {sp}/search.txt"])
     sp_search = (sp / "search.txt").read_text()
     assert 'Button "Open Settings, Full Disk Access"' in sp_search, sp_search[-2500:]
+    # At start, once: Rift has Full Disk Access and Rift Helper (which runs
+    # the shells) not, so macOS refuses the shells — a notice until clicked
+    # or dismissed; a click opens Settings › Permissions. Both off, both on
+    # or only the helper on stay quiet.
+    def sp_start(name, answers, steps):
+        (sp / f"{name}.rift").write_text("\n".join([
+            "resize 1000 700", "wait_prompt", "wait 500", *steps, "quit"]) + "\n")
+        with (sp / f"{name}.log").open("w") as log:
+            rc = subprocess.run([str(binary), "--script", str(sp / f"{name}.rift"), "--headless"],
+                                env=dict(env, HOME=str(sp / "home"), XDG_CONFIG_HOME=str(sp / "cfg"),
+                                         XDG_DATA_HOME=str(sp / "data"),
+                                         RIFT_SCRIPT_PERMISSIONS=answers),
+                                stdout=log, stderr=log, timeout=60).returncode
+        assert rc == 0, died(f"settings-permissions {name} run failed", sp / f"{name}.log")
+    sp_note = "Your shells have no Full Disk Access"
+    sp_start("notice", "host=helper window=granted service=missing", [
+        f"dump {sp}/notice.txt", f"shot {sp}/notice.png",
+        # Settings › Permissions read again: still the one notice
+        "key cmd+,", "wait 300", "a11y click Permissions", "wait 300", "key cmd+,", "wait 300",
+        f"dump {sp}/notice-again.txt",
+        f"click_on {sp_note}", "wait 400", f"dump {sp}/notice-click.txt"])
+    sp_notice = (sp / "notice.txt").read_text()
+    assert f'Button "{sp_note}"' in sp_notice, sp_notice[-2500:]
+    assert f'Button "Dismiss: {sp_note}"' in sp_notice, sp_notice[-2500:]
+    assert "Switch on Rift Helper in Permissions" in sp_notice, sp_notice[-2500:]
+    assert (sp / "notice-again.txt").read_text().count(f'Button "{sp_note}"') == 1
+    sp_click = (sp / "notice-click.txt").read_text()
+    assert "settings=true page=Permissions" in sp_click, sp_click[-2500:]
+    assert sp_note not in sp_click.split("app_notes=")[1].split("\n")[0], sp_click[-2500:]
+    for sp_quiet in ("host=helper window=missing service=missing",
+                     "host=helper window=granted service=granted",
+                     "host=helper window=missing service=granted",
+                     "host=helper window=granted service=down",
+                     "host=window window=granted service=missing"):
+        sp_start("quiet", sp_quiet, [f"dump {sp}/quiet.txt"])
+        sp_q = (sp / "quiet.txt").read_text()
+        assert sp_note not in sp_q, (sp_quiet, sp_q[-2500:])
 
 # UI review fixes: the welcome list hides under the history pane and the
 # completion panel; a quick success out of view is listed but not unread (a
@@ -10288,7 +10325,8 @@ assert 'text_edit=Some(("shell", "/bin/sh")' in uxrd("replaced"), uxrd("replaced
 # cards layout (the default since 2026-12-05; this run drops
 # RIFT_SCRIPT_CLASSIC): panes are cards 6 px apart and 6 px in from the
 # window's edges, the tabs sit in the side rail, Files and Changes open as
-# cards on the right (Changes outermost) under pills named Files and Changes,
+# cards on the right (Changes outermost) under icon buttons named Files and
+# Changes, as wide as classic's (no labelled pills, user decision 2026-12-08),
 # and Settings › Appearance › Layout › Classic writes `layout = "classic"`
 # and lays the panes flush at once
 cl = scratch / "cards-layout"
@@ -10300,10 +10338,14 @@ cd_steps = [
     "resize 1440 800", "wait_prompt", f"key {'cmd+d' if MAC else 'ctrl+shift+d'}", "wait 1500",
     f"dump {cl}/split.txt",
     f"key {'shift+cmd+e' if MAC else 'ctrl+alt+shift+e'}", "wait 500", f"dump {cl}/files.txt",
+    # macOS: the Changes button, opened and closed again (its centre is
+    # logged; the label carries the platform's shortcut)
+    *(["click_on Changes, ⇧⌘G", "wait 300", "click_on Changes, ⇧⌘G", "wait 300"] if MAC else []),
     f"key {P}+,", "wait 500", "click_on Appearance", "wait 300",
     "click_on Layout: Classic, tab strip, flush panes", "wait 600",
     f"sh cp {cl}/cfg/rift/config.toml {cl}/classic.toml", "key escape", f"key {'cmd+w' if MAC else 'ctrl+shift+w'}", "wait 500",
-    f"dump {cl}/classic.txt", "quit",
+    f"dump {cl}/classic.txt",
+    *(["click_on Review changes, ⇧⌘G", "wait 300"] if MAC else []), "quit",
 ]
 (cl / "t.rift").write_text("\n".join(cd_steps) + "\n")
 cd_env = {k: v for k, v in env.items() if k != "RIFT_SCRIPT_CLASSIC"}
@@ -10332,10 +10374,54 @@ assert '"Files, ' in cdr("split") and '"Changes, ' in cdr("split"), cdr("split")
 assert 'layout = "classic"' in (cl / "classic.toml").read_text(), (cl / "classic.toml").read_text()
 look = cd_look("classic")
 assert look[0] == "Classic", look
-# classic: the explorer back on the left of the panes, flush
+# classic: flush beside the panes, still on its button's side (the cards
+# defaults keep the explorer's button on the right; panel-sides covers the
+# left)
 files = [float(v) for v in look[2].split(",")]
-assert files[2] > 0 and min(p[0] for p in cd_panes("classic")) >= files[0] + files[2] - 1.0, \
+assert files[2] > 0 and max(p[0] + p[2] for p in cd_panes("classic")) <= files[0] + 1.0, \
     (files, cd_panes("classic"))
+# the review button is the same icon button in both layouts: a labelled pill
+# would be wider, its centre further left of the bell
+if MAC:
+    cd_at = re.findall(r'click_on "(?:Changes|Review changes), [^"]*" at ([\d.]+),', (cl / "log.txt").read_text())
+    assert len(cd_at) == 3 and len({round(float(x)) for x in cd_at}) == 1, cd_at
+
+# panel-sides: Files and Changes open on their buttons' side of the toolbar
+# (Edit toolbar), in both layouts: on one side the explorer is outermost on
+# the left, Changes outermost on the right; the panes sit between
+ps = scratch / "panel-sides"
+(ps / "cfg/rift").mkdir(parents=True)
+ps_steps = ["resize 1200 700", "wait_prompt",
+            f"key {'shift+cmd+e' if MAC else 'ctrl+alt+shift+e'}", "wait 400",
+            f"key {'shift+cmd+g' if MAC else 'ctrl+alt+shift+g'}", "wait 600",
+            f"dump {ps}/OUT.txt", "quit"]
+def ps_run(name, layout, left, right):
+    (ps / "cfg/rift/config.toml").write_text(
+        'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n'
+        f'layout = "{layout}"\ntoolbar_left = {json.dumps(left)}\ntoolbar_right = {json.dumps(right)}\n')
+    (ps / f"{name}.rift").write_text("\n".join(s.replace("OUT", name) for s in ps_steps) + "\n")
+    with (ps / f"{name}.log").open("w") as log:
+        rc = subprocess.run([str(binary), "--script", str(ps / f"{name}.rift"), "--headless"],
+                            env=dict(env, XDG_CONFIG_HOME=str(ps / "cfg"), XDG_DATA_HOME=str(ps / "data")),
+                            stdout=log, stderr=log, timeout=60).returncode
+    assert rc == 0, died(f"panel-sides {name} run failed", ps / f"{name}.log")
+    d = (ps / f"{name}.txt").read_text()
+    files, changes = (tuple(float(v) for v in g.split(",")) for g in re.search(
+        r"^look layout=\w+ tab_layout=\w+ files=\[([^\]]*)\] changes=\[([^\]]*)\]$", d, re.M).groups())
+    pane = tuple(float(v) for v in re.search(
+        r"^  pane_rect \d+ x=([\d.]+) y=[\d.]+ w=([\d.]+)", d, re.M).groups())
+    assert files[2] > 0 and changes[2] > 0, (name, files, changes)
+    return files, changes, (pane[0], pane[0] + pane[1])
+for ps_layout in ("cards", "classic"):
+    # the explorer's button left, Changes' right (the user's toolbar)
+    f, c, (p0, p1) = ps_run(f"{ps_layout}-split", ps_layout, ["explorer"], ["review", "notifications"])
+    assert f[0] + f[2] <= p0 and c[0] >= p1 and f[0] <= 6.0 and c[0] + c[2] >= 1194.0, (ps_layout, f, c, p0, p1)
+    # both on the left: explorer outermost, then Changes, then the panes
+    f, c, (p0, p1) = ps_run(f"{ps_layout}-left", ps_layout, ["explorer", "review"], ["notifications"])
+    assert f[0] <= 6.0 and f[0] + f[2] <= c[0] and c[0] + c[2] <= p0, (ps_layout, f, c, p0, p1)
+    # both on the right: the panes, then Files, then Changes outermost
+    f, c, (p0, p1) = ps_run(f"{ps_layout}-right", ps_layout, ["palette"], ["explorer", "review"])
+    assert p1 <= f[0] and f[0] + f[2] <= c[0] and c[0] + c[2] >= 1194.0, (ps_layout, f, c, p0, p1)
 
 # settings-collections: the four structured editors save real TOML, validate
 # on their UI, and feed actual action, masking and tab-color consumers.

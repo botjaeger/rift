@@ -7,10 +7,13 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { STREAM_RETRY_MS } from "../src/fleet";
 import { HANDSHAKE_TIMEOUT_MS, IDLE_TIMEOUT_MS, INPUT_RATE, MAX_RETRIES, PING_INTERVAL_MS } from "../src/protocol/client";
+import type { Tab } from "../src/protocol/types";
+import { tabTitle } from "../src/topology";
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), "utf8");
 const remote = read("crates/rift-remote/src/lib.rs");
 const core = read("crates/rift-mobile/src/conn/client.rs");
+const push = read("crates/rift-remote/src/push.rs");
 
 /** `pub const NAME: T = <number>;` (underscores allowed), or `Duration::from_secs(n)` / `from_millis(n)` in ms. */
 function rustConst(src: string, name: string): number {
@@ -44,5 +47,27 @@ describe("values the Rust side owns", () => {
     // the gateway counts STREAM_RATE requests within any second (server.rs `Rate`)
     expect(rustConst(remote, "STREAM_RATE")).toBeGreaterThan(0);
     expect(STREAM_RETRY_MS).toBeGreaterThan(1000);
+  });
+  it("a push names a tab as the app does: the same status marks dropped (push.rs tab_name, topology.ts tabTitle)", () => {
+    const fn = /pub fn tab_name[\s\S]*?matches!\(c, ([^)]*)\)/.exec(push);
+    if (!fn) throw new Error("no matches!(c, …) in push.rs tab_name");
+    const rust = new Set<number>();
+    for (const part of fn[1]!.split("|").map((x) => x.trim())) {
+      const one = /^'\\u\{([0-9a-f]+)\}'$/i.exec(part);
+      const range = /^'\\u\{([0-9a-f]+)\}'\.\.='\\u\{([0-9a-f]+)\}'$/i.exec(part);
+      if (one) rust.add(parseInt(one[1]!, 16));
+      else if (range) for (let c = parseInt(range[1]!, 16); c <= parseInt(range[2]!, 16); c++) rust.add(c);
+      else throw new Error(`a mark push.rs spells some other way: ${part}`);
+    }
+    const tab = (title: string) => ({ index: 0, title, panes: [] }) as unknown as Tab;
+    const app = new Set<number>();
+    for (let c = 0; c < 0x30000; c++) {
+      if (c >= 0xd800 && c < 0xe000) continue;
+      const ch = String.fromCodePoint(c);
+      if (/\s/u.test(ch)) continue; // whitespace: both trim it (char::is_whitespace, \s)
+      if (tabTitle(tab(`${ch}x`)) === "x") app.add(c);
+    }
+    expect([...rust].sort((a, b) => a - b)).toEqual([...app].sort((a, b) => a - b));
+    for (const ws of [" ", "\t", "\n", "\u00a0", "\u3000"]) expect(tabTitle(tab(`${ws}x`))).toBe("x");
   });
 });

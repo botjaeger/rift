@@ -25,16 +25,18 @@ differ.
 - **Tabs** sit on top by default: pills in a 44 px strip on the window
   ground, as wide as what they show (a 16 px icon tile, the title, "N
   panes", the status dot, × on the active one), the active pill raised
-  like an open Files pill. Side (`tab_layout = "vertical"`) puts them in
+  like an open panel button. Side (`tab_layout = "vertical"`) puts them in
   the rail: a row is a shell tile, title, status at the right end (× on
   hover), the folder and branch below, PR and pane count on the right, and
   `+added −removed` under the active tab.
-- **Top bar**: + and the profile menu over the panes; on the right the
-  **Files** and **Changes** pills (Changes shows `+added −removed`; the
-  open panel's pill is lit) and the bell. The pills' accessible names are
-  "Files" and "Changes".
-- **Files and Changes panels** open on the right as cards (Changes
-  outermost; Files to its left). Files is headed by its folder's name,
+- **Top bar**: + and the profile menu over the panes; the same icon
+  buttons as the classic layout (the explorer's sidebar icon, the review
+  button's ± and the bell; the open panel's button is lit), no labelled
+  pills (user decision 2026-12-08). Their accessible names are "Files" and
+  "Changes".
+- **Files and Changes panels** open as cards on their buttons' side of
+  the top bar (by default both on the right; user decision 2026-12-08):
+  on the right Changes is outermost, on the left Files. Files is headed by its folder's name,
   Changes by CHANGES.
 - **Blocks**: the command row is a band across the block; a successful
   block has no rule and shows ✓ after its duration; a failed one keeps its
@@ -257,7 +259,8 @@ removes both within a moment.
   right, a `±` toggles code review, brighter while the active pane's
   repository has changes (reloaded on `cd`, tab or pane switch and after each
   command; the `+added −removed` counts show in the prompt's chip and the
-  panel, not here too). The Settings tab has no
+  panel, not here too). Each panel opens on its button's side (moved with
+  Edit toolbar, it takes the panel along). The Settings tab has no
   repository: there the button is a dimmed `±` that does
   nothing (tooltip `No repository on the Settings tab`), and an open review
   panel hides until a shell tab is shown again, as it was. Left of it, an inbox
@@ -808,15 +811,16 @@ integration). Sits at the bottom of the pane, or at the top with
   narrow pane wraps the chips that do not fit onto more rows (Warp), and the
   input moves down with them; only a cwd wider than a whole row is cut, keeping
   its tail. In every pane of a split; hidden in shell-prompt mode.
-- **Prompt chips on the phone** (the companion app's *This pane* sheet; boards
-  `UxThisPane`, `UxPane`): the pane's chips as this section draws them, sent
-  with the `prompt_chips` feature (`docs/remote-protocol.md`) as the pane's
-  order and a short value per chip. The phone has no chip row: *This pane*
-  (⋯ in the pane's dock, or a tap on the context line) lists them one row each
-  (glyph, value, the chip's caption, a chevron where a menu opens), and the
-  pane's context line, on top, shows the folder, branch and changed lines
-  read-only. The rest of the phone's pane is described in `docs/features.md`,
-  Remote access.
+- **Prompt chips on the phone** (the companion app's pane and its *This pane*
+  sheet): the pane's chips as this section draws them, sent with the
+  `prompt_chips` feature (`docs/remote-protocol.md`) as the pane's order and a
+  short value per chip. A shell pane has a chip row above its message box: the
+  folder, branch and changes chips only, in the pane's order (a long folder is
+  cut at its start), each opening its menu with a tap; a coding agent's pane and
+  a full-screen program's have no chip row. Every chip, the others included, is
+  a row of *This pane* (⋯ in the pane's header): glyph, value, the chip's
+  caption, a chevron where a menu opens. The rest of the phone's pane is
+  described in `docs/features.md`, Remote access.
 - **Edit prompt** (Warp) and **Edit toolbar** share one arranger dialog
   (layer 6, 600 px `surface` card, radius 8, over a 40 % black backdrop):
   the title with `Restore default` on its row (accent; muted and inert
@@ -1813,7 +1817,10 @@ with `…`); the row grows to fit.
     granted`, `Unknown` (the app could not tell), `Unknown · restart Rift` (the
     running session service is older than this Rift and cannot be asked; once
     it runs no shell, the next shell replaces it with this release's) and
-    `Not running` (no session service).
+    `Not running` (no session service). At start, when `Rift` reads `Granted`
+    and `Rift Helper` `Not granted`, a sticky notice *Your shells have no Full
+    Disk Access* · *Switch on Rift Helper in Permissions* opens this page on
+    a click (once per start).
   - `Optional` › `Notifications` — *Banners when a command finishes or an agent
     needs you*; the pill follows the system's notification permission
     (`Granted`, `Not granted`, `Not asked yet`, or `Unknown · not running as

@@ -23,6 +23,37 @@ public class RiftKeysModule: Module {
       .first?.rootViewController
   }
 
+  /// The module that takes link taps while JS listens; none: the system opens the link as before.
+  fileprivate static weak var linkTaps: RiftKeysModule?
+  private static var linkTapsInstalled = false
+
+  /// Gives React Native's text view delegate (it has none of its own) the iOS 17 primary action of
+  /// a tapped link: a web link goes to JS (`onLinkTap`), anything else keeps the system's action.
+  /// Before iOS 17 the system keeps opening links itself.
+  private static func installLinkTaps() {
+    guard !linkTapsInstalled, let adapter = NSClassFromString("RCTBackedTextViewDelegateAdapter") else {
+      return
+    }
+    linkTapsInstalled = true
+    guard #available(iOS 17.0, *) else {
+      return
+    }
+    let action: @convention(block) (AnyObject, UITextView, UITextItem, UIAction) -> UIAction? = { _, _, item, fallback in
+      guard case .link(let url) = item.content, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), RiftKeysModule.linkTaps != nil else {
+        return fallback
+      }
+      return UIAction(title: fallback.title, image: fallback.image) { _ in
+        RiftKeysModule.linkTaps?.sendEvent("onLinkTap", ["url": url.absoluteString])
+      }
+    }
+    class_addMethod(
+      adapter,
+      NSSelectorFromString("textView:primaryActionForTextItem:defaultAction:"),
+      imp_implementationWithBlock(action),
+      "@@:@@@"
+    )
+  }
+
   fileprivate func postShortcut(_ input: String) {
     sendEvent("onPaneShortcut", ["key": input, "code": "", "ctrl": false, "alt": false, "shift": false, "meta": true])
   }
@@ -33,7 +64,22 @@ public class RiftKeysModule: Module {
     // A hardware keyboard (Bluetooth, Smart Keyboard, the simulator's Mac keyboard) is connected:
     // the pane's key row hides while it is (the UxHardware board). onPaneShortcut: ⌘T, ⌘[ or ⌘]
     // was pressed on it, as a key event.
-    Events("onHardwareKeyboard", "onPaneShortcut")
+    Events("onHardwareKeyboard", "onPaneShortcut", "onLinkTap")
+
+    // A link tapped in a pane's output (a read-only text field's detected link) goes to JS, which
+    // opens the computer's own `localhost` pages through the tunnel: the system opened every one
+    // in Safari, on the phone's own localhost.
+    OnCreate {
+      RiftKeysModule.installLinkTaps()
+    }
+
+    OnStartObserving("onLinkTap") {
+      RiftKeysModule.linkTaps = self
+    }
+
+    OnStopObserving("onLinkTap") {
+      RiftKeysModule.linkTaps = nil
+    }
 
     Function("hardwareKeyboard") { () -> Bool in
       GCKeyboard.coalesced != nil

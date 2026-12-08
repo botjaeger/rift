@@ -25,16 +25,17 @@ describe("the class: a bar's title grows past its row with the system's text siz
     for (const h of headers) expect(h.tag, h.f).toMatch(capped);
   });
 
-  it("the pane's context line and its tab switcher are capped", () => {
-    const line = tags.filter((t) => t.f.endsWith("ui/ContextLine.tsx"));
-    const switcher = tags.filter((t) => t.f.endsWith("ui/TabBar.tsx"));
-    expect(line.length).toBeGreaterThanOrEqual(5);
-    expect(switcher.length).toBe(4);
-    for (const t of [...line, ...switcher]) expect(t.tag, t.f).toMatch(capped);
+  it("the pane's header, its tab switcher and the chips over the command line are capped", () => {
+    // the computer's name, Back's badge, the tab's name, its line and its note, the compact switcher's name
+    const top = tags.filter((t) => t.f.endsWith("ui/TabBar.tsx"));
+    expect(top.length).toBe(6);
+    const chips = tags.filter((t) => t.f.endsWith("ui/Composer.tsx") && /styles\.promptChipText|key=\{i\} style=\{\{ color/.test(t.tag)); // a chip and its coloured runs (not the field's draft tokens)
+    expect(chips.length).toBe(2);
+    for (const t of [...top, ...chips]) expect(t.tag, t.f).toMatch(capped);
   });
 
   it("All tabs: a row's name and line take a second line at the accessibility sizes; its time, a pane's name and a header's action are capped", () => {
-    const at = (style: string) => tags.filter((t) => t.f.endsWith("ui/AllTabs.tsx") && t.tag.includes(`style={styles.${style}}`));
+    const at = (style: string) => tags.filter((t) => t.f.endsWith("ui/AllTabs.tsx") && new RegExp(`style=\\{\\[?styles\\.${style}\\b`).test(t.tag));
     for (const style of ["title", "line"]) {
       expect(at(style), style).toHaveLength(1);
       expect(at(style)[0]!.tag, style).toContain("numberOfLines={stacked ? 2 : 1}");
@@ -116,5 +117,21 @@ describe("the class: a bar's title grows past its row with the system's text siz
     const names = at("ui/AllTabs.tsx", /styles\.groupText\}/);
     expect(names.length).toBe(1);
     for (const t of names) expect(t.tag, t.f).toMatch(/numberOfLines=\{(stacked \? undefined : [12]|lines)\}/);
+  });
+
+  it("the class: a row that turns into a column at the accessibility sizes is drawn anew when it turns back (its action was pushed off the screen)", () => {
+    // AllTabsHostStates: after AX5 and back, the header kept its column widths and Try again sat past the edge
+    const views = files.flatMap((f) => [...readFileSync(f, "utf8").matchAll(/<View\b[^>]*stacked && styles\.\w+Stacked\b[^>]*>/g)].map((m) => ({ f, tag: m[0] })));
+    expect(views.length).toBeGreaterThanOrEqual(3);
+    for (const v of views) expect(v.tag, v.f).toMatch(/key=\{.*stacked \? "stacked" : "row"/);
+  });
+
+  it("the class: a height of N text lines grows with the text size, or it cuts a line in half (the running card at AX5)", () => {
+    // every `maxHeight`/`height` worked out from a line height: scaled by the system's text size
+    const sized = files.flatMap((f) =>
+      [...readFileSync(f, "utf8").matchAll(/\b(?:maxHeight|height): ([^,}]*\b(?:lineHeight|LINE_H)\b[^,}]*)/g)].map((m) => ({ f, expr: m[1]! })),
+    );
+    expect(sized.some((s) => s.f.endsWith("ui/SelectableText.tsx"))).toBe(true);
+    for (const s of sized) expect(s.expr, s.f).toMatch(/\b(?:fontScale|textScale)\b/);
   });
 });

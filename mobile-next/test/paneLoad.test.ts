@@ -155,11 +155,13 @@ describe("paneSteps: the pane's steps, now in Connection", () => {
     });
   });
   it("connected: reached ✓, opened ✓, the screen loading; the tab list awaited first", () => {
-    expect(steps({ conn: connectedRelay, view: "screen" }).steps.map((s) => [s.tone, s.label])).toEqual([
-      ["done", "Reached Sam’s MacBook Pro through the relay"],
-      ["done", "Opened this pane"],
-      ["now", "Loading the screen…"],
+    // the ConnectionLoading board: the step keeps its name, what it does now is its note
+    expect(steps({ conn: connectedRelay, view: "screen" }).steps.map((s) => [s.tone, s.label, s.note])).toEqual([
+      ["done", "Reached Sam’s MacBook Pro through the relay", ""],
+      ["done", "Opened this pane", ""],
+      ["now", "Get the screen", "Loading the screen…"],
     ]);
+    expect(steps({ conn: connectedRelay, view: "blocks" }).steps[2]).toMatchObject({ tone: "now", label: "Load its blocks", note: "Loading the pane’s blocks…" });
     const unknown = steps({ conn: connectedRelay, paneKnown: false }).steps;
     expect(unknown[1]).toMatchObject({ tone: "now", note: "Waiting for the computer’s tab list" });
     expect(unknown[2]!.tone).toBe("todo");
@@ -169,11 +171,19 @@ describe("paneSteps: the pane's steps, now in Connection", () => {
     expect(r.steps[0]).toEqual({ tone: "now", mark: "◌", label: "Reach Sam’s MacBook Pro", note: "Retry 1 of 5 in 8 s" });
     expect(r.hint).toBe("The relay answered, but your computer is not registered there. Rift retries 5 times, then stops and waits for you.");
   });
-  it("failed: one ✕ step with why; offline waits for a network", () => {
-    expect(steps({ conn: conn({ status: "failed", failure: "gave_up", attempt: 5 }) }).steps).toEqual([{ tone: "bad", mark: "✕", label: "Reach Sam’s MacBook Pro", note: "No answer after 5 retries" }]);
-    expect(steps({ conn: conn({ status: "failed", failure: "host_quit" }) }).hint).toBe("Open Rift on the computer, then tap Try again.");
+  it("gave up: the ✕ step with why, then the two it never got to (ConnectionGaveUp); Rift quit: the ✕ step alone (ConnectionQuit)", () => {
+    expect(steps({ conn: conn({ status: "failed", failure: "gave_up", attempt: 5 }), view: "screen" }).steps.map((s) => [s.tone, s.label, s.note ?? ""])).toEqual([
+      ["bad", "Reach Sam’s MacBook Pro", "No answer after 5 retries"],
+      ["todo", "Open this pane", ""],
+      ["todo", "Get the screen", ""],
+    ]);
+    const quit = steps({ conn: conn({ status: "failed", failure: "host_quit" }) });
+    expect(quit.steps).toHaveLength(1);
+    expect(quit.hint).toBe("Open Rift on the computer, then tap Try again.");
+  });
+  it("offline: one step waiting for a network, nothing after it (the ConnectionOffline board)", () => {
     const off = steps({ conn: conn({ status: "offline" }) });
-    expect(off.steps[0]).toMatchObject({ tone: "now", note: "Waiting for a network" });
+    expect(off.steps.map((s) => [s.tone, s.label, s.note])).toEqual([["now", "Reach Sam’s MacBook Pro", "Waiting for a network"]]);
     expect(off.hint).toBe("Rift reconnects as soon as this phone is back online.");
   });
 });

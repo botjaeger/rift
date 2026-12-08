@@ -69,7 +69,7 @@ function deps(platform: "ios" | "android" = "ios") {
   return d;
 }
 
-const marks = (tree: unknown) => findAll(tree, (n) => n.type === "Text" && flat(n.props.style).backgroundColor === stubColors.tints.match);
+const marks = (tree: unknown) => findAll(tree, (n) => n.type === "Text" && flat(n.props.style).backgroundColor === stubColors.warning);
 const fields = (tree: unknown) => findAll(tree, (n) => n.type === "TextInput");
 
 describe("the blocks Search output shows", () => {
@@ -77,10 +77,10 @@ describe("the blocks Search output shows", () => {
   const draw = (b: Partial<Block>, mark?: string, wrap = true) =>
     render({ type: BlockView, props: { block: block(b), onActions: () => {}, wrap, mark, children: [] } });
 
-  it("marks the query in the command and the output, bright on the match tint", () => {
+  it("marks the query in the command and the output, the ink on an amber fill (PaneSearch)", () => {
     const tree = draw({ command: "grep error log", output: "an Error here\n" }, "error");
     expect(marks(tree).map(textOf)).toEqual(["error", "Error"]);
-    for (const m of marks(tree)) expect(flat(m.props.style).color).toBe(stubColors.textBright);
+    for (const m of marks(tree)) expect(flat(m.props.style).color).toBe(stubColors.onAccent);
   });
 
   it("keeps the output a selectable field holding the same text (styled pieces in place of value)", () => {

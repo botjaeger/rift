@@ -1,23 +1,26 @@
-// The app's colours, free of React Native imports so the contrast test runs in node. The app's
-// own surfaces wear the identity (the "Rift phone: identity" boards): the Night set on a dark
-// theme, the Day set on a light one (IDENTITY), whatever the theme. The theme in use (a
-// computer's `theme`, or one of the builtin themes in themes.data.ts) colours the terminal: its
-// ANSI colours, `fg` (block output), magenta (ANSI magenta), indigo (the accent mixed half with
-// magenta, as the desktop mixes it), the selection and `term` (the pane's palette for the core).
-// The identity's names, as the boards' CSS: bg and chrome = ink, surface = surf, raised = raise
-// (also the skeleton, a chosen segment, a switch that is off and a list's current row), sheet =
-// sheet (sheets, menus, the pane's ⋯ menu), hairline = line, soft = soft (the hairline between a
-// list's rows), textBright and text = txt, textSoft = txt2, textMuted, textDim and placeholder =
-// txt3, accent = blue (prompts, links, focus), warning = amber (needs you), error = coral
-// (failed), success = mint (done), bone = the cursor block's tone (the one primary button, a
-// latched key, the active tab's underline, the waiting cursor) with onBone on it, onAccent = the
-// text on a filled blue, amber, coral or mint ground, askGround = amberd, and the tinted grounds
-// (accentBadge blued, successBadge mintd, warningBadge amberd, errorBadge corald, the diffs'
-// tadd and tdel). Derived, where no board names a value: borderStrong / faint / chipFill
-// (text_bright at 14 / 6 / 4 %), floating (surface at 94 %), the running block's tint. Every
-// text colour is then held to 4.5:1 on each ground it is drawn on (TEXT_ON, TINTED_TEXT): one
-// that falls short is lifted toward the text colour (`text`, then black or white), as the
-// desktop does for its hint text. The identity's own tokens need no lift (test/contrast.test.ts).
+// The app's colours, free of React Native imports so the contrast test runs in node. Every colour
+// comes from the theme in use (a computer's `theme`, or one of the builtin themes in
+// themes.data.ts; Dark Default when no theme is known): the phone lays no colour set of its own
+// over it (user decision 2026-12-08; the redesign boards' steel and ink are the theme's accent and
+// bg). The theme's tokens, as the boards' CSS uses them: bg = the page's ground (`.ph`), chrome =
+// bg (the bars sit on the page: the boards draw no band under them), surface = a card, a field, a
+// secondary button, a boxed icon button (`.card`, `.field`, `.btn`, `.ib`) and a menu (`.menu`),
+// sheet = bg_chrome (a sheet's ground, `.sheet`), hairline = border laid over a card (`.card`'s
+// line), soft = half of it (the rule between a list's rows), textBright = text_bright (titles, a
+// row's label), text = text_ui (body text), textSoft = text_dim (a boxed button's icon, an unchosen
+// chip), textMuted, textDim and placeholder = text_muted (`.s`, `.v`, `.lab`), accent (prompts,
+// links, focus, the primary button's fill), success, error, warning, the ANSI colours, `fg` (block
+// output), magenta (ANSI magenta), indigo (the accent mixed half with magenta, as the desktop mixes
+// it), the selection and `term` (the pane's palette for the core). Derived: raised = text_bright
+// at 6 % over a card (an icon tile, the ✕, a chosen segment, the skeleton), switchOff at 15 % (a
+// switch that is off), bone = textBright with onBone = bg on it (a toast, a chosen filter, a
+// latched key, the waiting cursor), onAccent = bg or text_bright, whichever reads on the filled
+// accent, amber, red and green (dark words on a dark theme's primary button), askGround and the
+// tints (TINT_OF: badges, the current row, the diffs, the chips' fill, the running block),
+// borderStrong / faint (text_bright at 14 / 6 %), floating (surface at 94 %). Every text colour
+// is then held to 4.5:1 on each ground it is drawn on (TEXT_ON, TINTED_TEXT): one that falls
+// short is lifted toward the text colour (`text`, then black or white), as the desktop does for
+// its hint text (test/contrast.test.ts).
 
 import type { Theme } from "../protocol/types";
 import { terminalPalette } from "../terminal";
@@ -112,7 +115,7 @@ export type Ground =
 /**
  * Every text colour the app draws, on each ground it is drawn on. test/contrast.test.ts holds
  * each pair to WCAG AA (4.5:1) in every builtin theme; paletteFrom lifts a colour that falls
- * short. Camera pages draw on the camera's black in the Night set whatever the theme
+ * short. Camera pages draw on the camera's black in Dark Default whatever the theme
  * (CAMERA_TEXT).
  */
 export const TEXT_ON: Readonly<Record<Exclude<Ground, "camera">, readonly ColorName[]>> = {
@@ -141,17 +144,18 @@ export const TEXT_ON: Readonly<Record<Exclude<Ground, "camera">, readonly ColorN
   bone: ["onBone"],
 };
 
-/** What a camera page (Pair a computer) draws on the camera's black, in the Night set. */
+/** What a camera page (Pair a computer) draws on the camera's black, in Dark Default. */
 export const CAMERA_TEXT: readonly ColorName[] = ["textBright", "text", "textMuted", "warning"];
 
 /** The Search output's match colour: the boards' gold in every theme (no theme token holds it). */
 const MATCH_GOLD = "#ffd700";
 
 /**
- * The tinted grounds no identity board names, as a token at low alpha over a card or page.
- * TINTED_TEXT lists each text drawn on one; test/contrast.test.ts checks them.
+ * The tinted grounds, each a token at low alpha over a card or the page (the boards' badges,
+ * `.row.sel`, `.add`, `.del`). TINTED_TEXT lists each text drawn on one; test/contrast.test.ts
+ * checks them.
  */
-const TINT_OF: Readonly<Record<Exclude<TintName, IdentityTint>, readonly [ColorName | typeof MATCH_GOLD, number]>> = {
+const TINT_OF: Readonly<Record<TintName, readonly [ColorName | typeof MATCH_GOLD, number]>> = {
   /** A prompt chip's fill (text_bright 4 %, on chrome), as the desktop's `chip_fill`. */
   chipFill: ["textBright", 0x0a],
   /** The running block's ground (on bg). */
@@ -160,96 +164,18 @@ const TINT_OF: Readonly<Record<Exclude<TintName, IdentityTint>, readonly [ColorN
   bellOn: ["accent", 0x33],
   /** A Search output match in a block's command or output: the New Blocks board's `#ffd70055`, in every theme. */
   match: [MATCH_GOLD, 0x55],
-};
-
-/** The tints the identity boards name (opaque): the badges' and banners' grounds, the current row, the diffs. */
-type IdentityTint =
-  | "accentBadge"
-  | "successBadge"
-  | "warningBadge"
-  | "errorBadge"
-  | "selected"
-  | "diffAdded"
-  | "diffRemoved"
-  | "answerAdded"
-  | "answerRemoved";
-
-/** One identity set: the colours of the app's own surfaces, as the boards' CSS names them. */
-interface Identity {
-  ink: string;
-  surf: string;
-  raise: string;
-  line: string;
-  soft: string;
-  txt: string;
-  txt2: string;
-  txt3: string;
-  blue: string;
-  blued: string;
-  bone: string;
-  onbone: string;
-  amber: string;
-  amberd: string;
-  coral: string;
-  corald: string;
-  mint: string;
-  mintd: string;
-  tadd: string;
-  tdel: string;
-  sheet: string;
-  /** Text on a filled blue, amber, coral or mint ground: `.btn.blue`'s colour. */
-  onfill: string;
-}
-
-/** The identity boards' `.ph` (Night) and `.day` (Day) sets. */
-export const NIGHT: Identity = {
-  ink: "#0c0d10",
-  surf: "#14161b",
-  raise: "#1b1e24",
-  line: "#2a2e37",
-  soft: "#1d2027",
-  txt: "#e8eaf0",
-  txt2: "#a9afbb",
-  txt3: "#868c9a",
-  blue: "#5aa2e0",
-  blued: "#16263a",
-  bone: "#ebe6da",
-  onbone: "#0c0d10",
-  amber: "#f2b33d",
-  amberd: "#2a2112",
-  coral: "#f0706a",
-  corald: "#2c1717",
-  mint: "#5fd39a",
-  mintd: "#11261c",
-  tadd: "#12261b",
-  tdel: "#2b1617",
-  sheet: "#111318",
-  onfill: "#0c0d10",
-};
-
-export const DAY: Identity = {
-  ink: "#f4f3ee",
-  surf: "#ffffff",
-  raise: "#ebe9e2",
-  line: "#d9d6cc",
-  soft: "#e6e3da",
-  txt: "#15171c",
-  txt2: "#474d5a",
-  txt3: "#5f6574",
-  blue: "#2466a8",
-  blued: "#dde8f4",
-  bone: "#15171c",
-  onbone: "#f4f3ee",
-  amber: "#8a5800",
-  amberd: "#f6ead2",
-  coral: "#b3302a",
-  corald: "#f7dfdc",
-  mint: "#1c7148",
-  mintd: "#dcefe4",
-  tadd: "#dff0e5",
-  tdel: "#f6e0dd",
-  sheet: "#f8f7f3",
-  onfill: "#ffffff",
+  /** A badge's or banner's ground, an armed destructive button's: its colour at 14 %. */
+  accentBadge: ["accent", 0x24],
+  successBadge: ["success", 0x24],
+  warningBadge: ["warning", 0x24],
+  errorBadge: ["error", 0x24],
+  /** A list's current row and a chosen radio (`.row.sel`): text_bright at 5 %. */
+  selected: ["textBright", 0x0d],
+  /** The diffs' added and removed lines (`.add`, `.del`), and an answer's. */
+  diffAdded: ["success", 0x2e],
+  diffRemoved: ["error", 0x2e],
+  answerAdded: ["success", 0x2e],
+  answerRemoved: ["error", 0x2e],
 };
 
 /** Text on a tint over a ground; `under`: a second tint between them (a mark on the running card). */
@@ -372,98 +298,116 @@ export function avatarInk(color: string, colors: Pick<Palette, "bg" | "surface" 
 /** `#rrggbb` of a ground token: one with alpha is laid over `under`. */
 const opaque = (c: string, under: string) => over(c, under);
 
+/** Of `candidates`, the one with the most contrast on its least-contrasting ground in `grounds`. */
+const mostLegible = (candidates: readonly string[], grounds: readonly string[]) =>
+  candidates.reduce((best, c) => (Math.min(...grounds.map((g) => contrast(c, g))) > Math.min(...grounds.map((g) => contrast(best, g))) ? c : best));
+
+/** The text drawn on a filled colour (a filled button, a badge, a toast): judged on the fills as drawn. */
+const ON_FILL: readonly ColorName[] = ["onAccent", "onBone"];
+
 /**
- * The app's palette for `theme`: the identity set its darkness picks (NIGHT or DAY) for the
- * app's own surfaces, the theme's terminal colours, the derived colours and tints, and every
- * text colour lifted where a pair falls short. A terminal token that is not a colour takes Dark
- * Default's.
+ * The app's palette for `theme`: the theme's own tokens for every surface and text, the derived
+ * colours and tints, and every text colour lifted where a pair falls short. A token that is not
+ * a colour takes Dark Default's.
  */
 export function paletteFrom(theme: Theme): Palette {
   const base = DARK_DEFAULT;
-  const id = theme.dark ? NIGHT : DAY;
   const tok = (k: keyof Omit<Theme, "name" | "dark" | "ansi" | "cursor">) => cssColor(theme[k]) ?? cssColor(base[k])!;
   const ansi = Array.from({ length: 16 }, (_, i) => cssColor(theme.ansi[i] ?? "") ?? cssColor(base.ansi[i]!)!).map((c) =>
     c.slice(0, 7),
   );
-  const bg = id.ink;
-  const textBright = id.txt;
-  const accent = id.blue;
+  // every token opaque: one with alpha is laid over the page (a border over a card)
+  const bg = opaque(tok("bg"), "#000000");
+  const surface = opaque(tok("surface"), bg);
+  const textBright = opaque(tok("text_bright"), bg);
+  const text = opaque(tok("text_ui"), bg);
+  const muted = opaque(tok("text_muted"), bg);
+  const accent = opaque(tok("accent"), bg);
+  const hairline = over(tok("border"), surface);
+  const raised = over(withAlpha(textBright, 0x0f), surface);
   const magenta = ansi[5]!;
   const raw: Record<ColorName, string> = {
     bg,
-    // the bars sit on the page's ink (the boards draw no band under them)
+    // the bars sit on the page (the boards draw no band under them)
     chrome: bg,
-    surface: id.surf,
-    hairline: id.line,
-    soft: id.soft,
+    surface,
+    hairline,
+    // the rule between a list's rows: half the card's line
+    soft: mix(surface, hairline, 0.5),
     textBright,
-    text: id.txt,
-    textSoft: id.txt2,
-    textMuted: id.txt3,
-    textDim: id.txt3,
+    text,
+    textSoft: opaque(tok("text_dim"), bg),
+    textMuted: muted,
+    textDim: muted,
     accent,
-    success: id.mint,
-    error: id.coral,
-    warning: id.amber,
+    success: opaque(tok("success"), bg),
+    error: opaque(tok("error"), bg),
+    warning: opaque(tok("warning"), bg),
     magenta,
     // floor, as the desktop's integer mix
     indigo: toHex([0, 1, 2].map((i) => Math.floor((channel(accent, i) + channel(magenta, i)) / 2))),
     // block output on the page: the theme's terminal text
-    fg: opaque(tok("fg"), opaque(tok("bg"), "#000000")),
-    onAccent: id.onfill,
-    bone: id.bone,
-    onBone: id.onbone,
+    fg: opaque(tok("fg"), bg),
+    // chosen once the fills are known (ON_FILL)
+    onAccent: bg,
+    bone: textBright,
+    onBone: bg,
     borderStrong: withAlpha(textBright, 0x24),
     // a boxed icon button (`.ib`) and its rim
-    glass: id.surf,
-    glassRim: id.line,
+    glass: surface,
+    glassRim: hairline,
     // a secondary button's and an unchosen filter's outline
-    rim: id.line,
-    placeholder: id.txt3,
-    floating: withAlpha(id.surf, 0xf0),
+    rim: hairline,
+    placeholder: muted,
+    floating: withAlpha(surface, 0xf0),
     // the camera is black in every theme
     camera: "#000000",
     viewfinder: "#121212",
     selection: tok("selection"),
     faint: withAlpha(textBright, 0x0f),
-    // a switch that is off (`.tog.off`)
-    switchOff: id.raise,
-    skeleton: id.raise,
-    raised: id.raise,
-    // menus and the pane's ⋯ menu (`.menu`), on the sheets' ground
-    menu: id.sheet,
-    popover: id.sheet,
-    sheet: id.sheet,
+    // a switch that is off (`.tog.off`): a step more than the raised ground, on a card with no line
+    switchOff: over(withAlpha(textBright, 0x26), surface),
+    skeleton: raised,
+    raised,
+    // menus and the pane's ⋯ menu (`.menu`): a card's ground, over the page or a sheet
+    menu: surface,
+    popover: surface,
+    // a sheet's ground (`.sheet`): the theme's chrome
+    sheet: opaque(tok("bg_chrome"), bg),
     // a chosen segment (`.seg button.on`)
-    segmentOn: id.raise,
-    // a question card's ground (`.ans`)
-    askGround: id.amberd,
+    segmentOn: raised,
+    // a question card's ground (`.ask`): the caution at 8 % over the page
+    askGround: over(withAlpha(opaque(tok("warning"), bg), 0x14), bg),
   };
-  const tints = {
-    ...Object.fromEntries(
-      Object.entries(TINT_OF).map(([name, [color, alpha]]) => [name, withAlpha(color === MATCH_GOLD ? color : raw[color], alpha)]),
-    ),
-    accentBadge: id.blued,
-    successBadge: id.mintd,
-    warningBadge: id.amberd,
-    errorBadge: id.corald,
-    // a list's current row (`.row.sel`)
-    selected: id.raise,
-    diffAdded: id.tadd,
-    diffRemoved: id.tdel,
-    answerAdded: id.tadd,
-    answerRemoved: id.tdel,
-  } as Record<TintName, string>;
+  const tints = Object.fromEntries(
+    Object.entries(TINT_OF).map(([name, [color, alpha]]) => [name, withAlpha(color === MATCH_GOLD ? color : raw[color], alpha)]),
+  ) as Record<TintName, string>;
   // every opaque ground each text colour is drawn on: plain grounds, then tints over theirs
-  const grounds = new Map<ColorName, string[]>();
-  const add = (fg: ColorName, g: string) => grounds.set(fg, [...(grounds.get(fg) ?? []), g]);
-  for (const [ground, fgs] of Object.entries(TEXT_ON)) for (const fg of fgs) add(fg, raw[ground as ColorName]);
-  for (const t of TINTED_TEXT) add(t.fg, over(tints[t.tint], t.under ? over(tints[t.under], raw[t.ground]) : raw[t.ground]));
+  const groundsOf = (c: Record<ColorName, string>) => {
+    const grounds = new Map<ColorName, string[]>();
+    const add = (fg: ColorName, g: string) => grounds.set(fg, [...(grounds.get(fg) ?? []), g]);
+    for (const [ground, fgs] of Object.entries(TEXT_ON)) for (const fg of fgs) add(fg, c[ground as ColorName]);
+    for (const t of TINTED_TEXT) add(t.fg, over(tints[t.tint], t.under ? over(tints[t.under], c[t.ground]) : c[t.ground]));
+    return grounds;
+  };
   const colors = { ...raw };
-  for (const [fg, gs] of grounds) {
+  for (const [fg, gs] of groundsOf(raw)) {
+    if (ON_FILL.includes(fg)) continue;
     // the text colours themselves head straight for black or white
-    const toward = fg === "text" || fg === "textBright" || fg === "fg" || fg === "onAccent" || fg === "onBone" ? raw[fg] : raw.text;
+    const toward = fg === "text" || fg === "textBright" || fg === "fg" ? raw[fg] : raw.text;
     colors[fg] = lift(raw[fg], gs, toward);
+  }
+  // a toast and a chosen filter are the bright text's tone, as drawn
+  colors.bone = colors.textBright;
+  // a field's placeholder is the muted text, as drawn (one grey for both)
+  colors.placeholder = colors.textMuted;
+  // the words on a fill, judged on the fills as drawn (lifted): the page's ground or the bright
+  // text, whichever reads better, then lifted if that still falls short
+  const onFill = groundsOf(colors);
+  for (const fg of ON_FILL) {
+    const gs = onFill.get(fg) ?? [];
+    const pick = mostLegible([bg, textBright], gs);
+    colors[fg] = lift(pick, gs, pick);
   }
   return { ...colors, tints, ansi, dark: theme.dark, name: theme.name, term: terminalPalette(theme) };
 }

@@ -16,6 +16,9 @@ import { base64ToBytes, bytesToBase64 } from "./url";
 
 export { localUrl } from "./url";
 
+/** Why a page cannot open while the computer is out of reach. */
+export const NOT_CONNECTED = "Not connected to the computer";
+
 /** Whether this build can open the computer's local pages (the native listener is in it). */
 export const tunnelAvailable = native !== null;
 
@@ -62,7 +65,7 @@ class Session {
     if (this.channel) return this.channel;
     const target = this.target();
     if (!target) {
-      this.onTrouble("Not connected to the computer");
+      this.onTrouble(NOT_CONNECTED);
       return null;
     }
     const ch = new TunnelChannel(target, {

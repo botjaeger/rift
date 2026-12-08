@@ -8,6 +8,7 @@ import { osName } from "@/ui/format";
 import { ErrorText } from "@/ui/Notice";
 import { Button } from "@/ui/Button";
 import { CardBox, Group, NavRow, SettingsPage, SwitchRow, ValueRow } from "@/ui/Rows";
+import { PageHeader } from "@/ui/Screen";
 import { placeWord, unpairFooter } from "@/ui/settingsText";
 import { ui, makeStyles } from "@/ui/theme";
 import { useHostNotifications } from "@/ui/useHostNotifications";
@@ -35,9 +36,15 @@ export default function ComputerScreen() {
 
   if (!host) {
     return (
-      <SettingsPage title="Computer">
-        <Text style={styles.empty}>{s.ready ? "This computer is not paired." : "Loading…"}</Text>
-      </SettingsPage>
+      // the ComputerNotFound board: the words centred on the page, as a title (`empty` in the boards)
+      <View style={styles.fill}>
+        <PageHeader title="Computer" back={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
+        <View style={styles.emptyBox}>
+          <Text style={styles.empty} accessibilityRole="header">
+            {s.ready ? "This computer is not paired." : "Loading…"}
+          </Text>
+        </View>
+      </View>
     );
   }
 
@@ -59,6 +66,8 @@ export default function ComputerScreen() {
       if (router.canGoBack()) router.back();
       else router.replace("/");
     } catch {
+      // the ComputerErrors board: the button back to "Unpair this computer", as the sentence says
+      setArmed(false);
       setError("This phone could not remove the computer. Try Unpair again.");
     } finally {
       setBusy(false);
@@ -103,9 +112,10 @@ export default function ComputerScreen() {
         <Button
           variant="destructive"
           label={busy ? "Unpairing…" : armed ? "Tap again to unpair" : "Unpair this computer"}
-          accessibilityLabel={busy ? "Unpairing" : armed ? "Tap again to unpair" : `Unpair ${name}`}
+          accessibilityLabel={busy ? "Unpairing" : armed ? "Tap again to unpair" : `Unpair this computer, ${name}`}
           accessibilityHint={armed ? undefined : "Asks you to tap again"}
           disabled={busy}
+          armed={armed && !busy}
           onPress={() => void unpair()}
         />
         <Text style={styles.footer}>{unpairFooter(armed, name, connected)}</Text>
@@ -115,9 +125,13 @@ export default function ComputerScreen() {
 }
 
 const useStyles = makeStyles((colors) => ({
-  error: { marginHorizontal: 16, marginBottom: 8 },
-  empty: { fontFamily: ui(400), color: colors.textMuted, fontSize: 15 },
-  // the board: 24 pt under the card (the page's 18 pt gap and 6), the note 8 under the button
-  unpair: { marginTop: 6, gap: 8 },
-  footer: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18 },
+  // the ComputerErrors board: 12 pt under the header, 20 pt in (SaveError's place)
+  error: { paddingTop: 12, paddingHorizontal: 20 },
+  fill: { flex: 1, backgroundColor: colors.bg },
+  emptyBox: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 40 },
+  empty: { fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 21, textAlign: "center" },
+  // the board: 24 pt under the card (the page's 18 pt gap and 6), the button 16 in, the note 8
+  // under it, 24 in, 12.5
+  unpair: { marginTop: 6, gap: 8, paddingHorizontal: 4 },
+  footer: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 8 },
 }));

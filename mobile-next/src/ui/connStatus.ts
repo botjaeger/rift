@@ -109,7 +109,8 @@ export function hostLine(conn: ConnState, now: number, tabs: number | null, seen
     }
     case "closed":
       if (conn.retryAt === null && conn.retryInMs === null) return line("Not connected", "dim");
-      return line(`Can’t reach it · ${retryRound(conn, now)}`, "bad", {
+      // still trying: the accent, as a try in progress (the ConnectionRetrying board); red once it stopped
+      return line(`Can’t reach it · ${retryRound(conn, now)}`, "busy", {
         retry: true,
         hint: hasRelay(conn)
           ? "Rift on your computer may be closed, asleep, or not connected to the relay. Your tabs come back when it answers."
@@ -176,15 +177,8 @@ function row(p: PathStatus, tone: PathTone, note: string): PathRow {
   return { key: addr, title: lan ? "This network" : "Relay", addr, tone, note };
 }
 
-/**
- * A path's one line on the Connection sheet (the New Portals board): where, then why, in words:
- * "192.168.1.15 · in use · 2 ms", "relay.example.com · not needed on the same network". The
- * port is left out (every LAN address of a computer shares its gateway's).
- */
-export function pathLine(r: PathRow): string {
-  const where = r.addr.replace(/^([^:]+):\d+$/, "$1");
-  return r.note ? `${where} · ${r.note.charAt(0).toLowerCase()}${r.note.slice(1)}` : where;
-}
+/** Failures where the computer answered and refused: nothing is retried until the person acts. */
+export const REFUSALS: ReadonlySet<string> = new Set(["auth", "key_mismatch", "version"]);
 
 /** One row per path, in trying order, as the Connection sheet lists them. */
 export function pathRows(conn: ConnState): PathRow[] {
@@ -193,6 +187,9 @@ export function pathRows(conn: ConnState): PathRow[] {
   return conn.paths.map((p) => {
     const lan = p.path.kind === "lan";
     if (conn.status === "offline") return row(p, "off", "Waiting for a network");
+    // Rift quit there (the ConnectionQuit board): the dropped connection is not a path that failed,
+    // and nothing is tried until Try again
+    if (conn.status === "failed" && conn.failure === "host_quit") return row(p, "off", "Not tried yet");
     if (open) {
       if (p.state === "ok") return row(p, "ok", p.latencyMs === null ? "In use" : `In use · ${p.latencyMs} ms`);
       return row(p, "off", lan ? "Not on the same network" : "Not needed on the same network");
@@ -205,7 +202,12 @@ export function pathRows(conn: ConnState): PathRow[] {
         if (lan && p.error === NO_ANSWER && !searching) return row(p, "off", "Not on the same network");
         return row(p, "bad", failNote(p));
       }
-      case "ok": // the connection dropped: nothing is in use
+      case "ok":
+        // the path in use when the computer refused this device (revoked, another key, an old
+        // Rift): its row says why, as the ConnectionRefused board's does, never "Not tried yet"
+        if (conn.status === "failed" && conn.failure !== null && REFUSALS.has(conn.failure)) return row(p, "bad", failureLabel(conn));
+        // the connection dropped: nothing is in use
+        return row(p, "off", "Not tried yet");
       case "idle":
         return row(p, "off", "Not tried yet");
     }

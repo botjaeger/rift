@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { AccessibilityInfo, Animated, useWindowDimensions, View, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, useWindowDimensions, View, type StyleProp, type ViewStyle } from "react-native";
 import type { TabKind } from "@/now";
 import type { ColorName } from "./palette";
 import { useColors } from "./theme";
+import { useReduceMotion } from "./useReduceMotion";
 
 /** A state's colour, as the desktop's tab marks: needs you warning, failed error, working accent, idle success. */
 export const KIND_COLOR: Record<TabKind, ColorName> = {
@@ -27,18 +28,7 @@ export function WaitCursor({ size = 15, color, maxScale, style }: { size?: numbe
   const { fontScale } = useWindowDimensions();
   const em = size * (maxScale === undefined ? fontScale : Math.min(fontScale, maxScale));
   const [fade] = useState(() => new Animated.Value(1));
-  const [still, setStill] = useState(false);
-  useEffect(() => {
-    let live = true;
-    void AccessibilityInfo.isReduceMotionEnabled()
-      .then((r) => live && setStill(r))
-      .catch(() => undefined);
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", (r) => live && setStill(r));
-    return () => {
-      live = false;
-      sub.remove();
-    };
-  }, []);
+  const still = useReduceMotion();
   useEffect(() => {
     if (still) {
       fade.setValue(1);

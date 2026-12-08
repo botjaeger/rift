@@ -60,7 +60,7 @@ export function SelectionBar({
       accessibilityState={{ disabled: !onPress }}
       disabled={!onPress}
       onPress={onPress}
-      hitSlop={4}
+      hitSlop={5}
       style={({ pressed }) => [styles.key, prompt && styles.promptKey, !onPress && styles.disabled, pressed && styles.pressed]}
     >
       <Text style={[styles.keyText, prompt && styles.promptText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
@@ -72,20 +72,19 @@ export function SelectionBar({
     <View style={styles.bar} accessibilityRole="toolbar" accessibilityLabel="Selection">
       <View style={styles.info}>
         <Text style={styles.count}>{countLabel(selectionCount(selected))}</Text>
-        {copied ? (
-          <Text style={styles.copied}>✓ Copied</Text>
-        ) : note ? (
-          <Text style={styles.note}>{note}</Text>
-        ) : null}
+        <View style={styles.flex} />
+        {/* the screen's "Screen held" (the PaneSelectScreen board), then what is on the clipboard */}
+        {note ? <Text style={styles.note}>{note}</Text> : null}
+        {copied ? <Text style={styles.copied}>✓ Copied</Text> : null}
       </View>
       <View style={styles.keys}>
         {key("Word", "Select whole words", onWord)}
         {key("Line", "Select whole lines", onLine)}
         {key("All", of === "block" ? "Select all of this block" : "Select the whole screen", onAll)}
         {key("To prompt", "Put the selection in the command line", onPrompt, true)}
-        <Pressable accessibilityRole="button" accessibilityLabel="End the selection" onPress={onCancel} hitSlop={4} style={({ pressed }) => [styles.key, styles.close, pressed && styles.pressed]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="End the selection" onPress={onCancel} hitSlop={5} style={({ pressed }) => [styles.key, styles.close, pressed && styles.pressed]}>
           {/* the board's 16 pt Material ✕; iOS's symbol draws larger at a size */}
-          <Icon name="close" size={glyph(16, 11)} color={colors.text} />
+          <Icon name="close" size={glyph(15, 11)} color={colors.textSoft} />
         </Pressable>
       </View>
       <Text style={styles.foot}>{`All selects the whole ${of}.`}</Text>
@@ -93,20 +92,23 @@ export function SelectionBar({
   );
 }
 
+// The PaneSelect board's `selbar`: edge to edge on the sheet's ground under a line, 10 pt over and
+// 12 in; the count line (muted 13), then the small buttons 6 apart (`.btn.sm`: 34 pt, radius 8, the
+// surface with its line; To prompt in the accent), the round ✕ (`.x`, 34 pt), the hint under them.
 const useStyles = makeStyles((colors) => ({
-  // in the flow, at the bottom: the controls' place
-  bar: { marginHorizontal: 10, marginTop: 6, marginBottom: 8, gap: 8, paddingHorizontal: 10, paddingTop: 10, paddingBottom: 8, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderStrong },
-  info: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 4 },
-  count: { fontFamily: ui(500), color: colors.text, fontSize: 13, lineHeight: 18 },
-  copied: { fontFamily: ui(500), color: colors.success, fontSize: 13, lineHeight: 18 },
+  bar: { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 8, borderTopWidth: 1, borderTopColor: colors.hairline, backgroundColor: colors.sheet },
+  info: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 2, paddingBottom: 8 },
+  flex: { flex: 1 },
+  count: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18 },
+  copied: { fontFamily: ui(400), color: colors.success, fontSize: 13, lineHeight: 18 },
   note: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18 },
-  keys: { flexDirection: "row", gap: 6 },
-  key: { flex: 1, height: 40, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: colors.tints.chipFill, borderWidth: 1, borderColor: colors.hairline },
-  promptKey: { flex: 1.4, backgroundColor: colors.tints.accentBadge, borderColor: `${colors.accent}55` },
-  close: { flex: 0, width: 40, backgroundColor: "transparent" },
-  keyText: { fontFamily: ui(500), color: colors.text, fontSize: 14 },
-  promptText: { color: colors.textBright },
-  foot: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16, paddingHorizontal: 4 },
+  keys: { flexDirection: "row", gap: 6, alignItems: "center" },
+  key: { flex: 1, height: 34, paddingHorizontal: 8, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.hairline },
+  promptKey: { flex: 1.4, borderColor: `${colors.accent}55` },
+  close: { flex: 0, width: 34, borderRadius: 17, borderWidth: 0, backgroundColor: colors.raised },
+  keyText: { fontFamily: ui(500), color: colors.textBright, fontSize: 13.5 },
+  promptText: { color: colors.accent },
+  foot: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16, paddingHorizontal: 2, paddingTop: 8 },
   disabled: { opacity: 0.45 },
   pressed: { opacity: 0.7 },
 }));

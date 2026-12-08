@@ -8,9 +8,9 @@ import { Field } from "@/ui/Field";
 import { Icon } from "@/ui/Icon";
 import { ErrorText } from "@/ui/Notice";
 import { PageHeader, SectionTitle } from "@/ui/Screen";
-import { ui, makeStyles, useColors } from "@/ui/theme";
+import { CONTROL_FONT_SCALE, ui, makeStyles, useColors } from "@/ui/theme";
 
-/** "Paste a pairing link" (no board of its own; styled as the Pair boards). */
+/** "Paste a pairing link" (the AddEmpty, AddTyping and AddError boards). */
 export default function AddScreen() {
   const colors = useColors();
   const styles = useStyles();
@@ -36,13 +36,16 @@ export default function AddScreen() {
       <PageHeader title="Paste a pairing link" back={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         <Text style={styles.text}>
-          On your computer: Rift › Settings › Remote access › Pair a phone, then copy the link under the code. It works once, for 2 minutes.
+          On your computer: <Text style={styles.bold}>Rift › Settings › Remote access › Pair a phone</Text>, then copy the link under the code. It works once,
+          for 2 minutes.
         </Text>
-        {/* the board's caption sits on the text's own edge, 14 pt over the field */}
+        {/* the board's `.lab`: 18 over the field's 8 */}
         <SectionTitle style={styles.caption}>Pairing link</SectionTitle>
         <Field
           icon="paste"
           label="Pairing link"
+          mono
+          error={!!error}
           value={text}
           onChangeText={(t) => {
             setText(t);
@@ -57,17 +60,17 @@ export default function AddScreen() {
           returnKeyType="go"
           accessibilityHint="Paste the link that starts with rift-remote://pair"
         />
+        {/* right under the field (AddError), 8 pt below it, 6 in from its edge */}
+        {error ? <ErrorText style={styles.error}>{error}</ErrorText> : null}
       </ScrollView>
+      {/* the board's foot: Continue over Scan the code instead, each its own 46 pt */}
       <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
-        {/* over Continue, not under the field: with the keyboard up the scroll view ended at the
-            field and the error drew below its visible part */}
-        {error ? <ErrorText>{error}</ErrorText> : null}
-        {/* at full strength while empty (the board): a tap then says what the link looks like */}
-        <Button label="Continue" variant="primary" onPress={next} />
+        {/* dimmed until there is something to check (AddEmpty) */}
+        <Button label="Continue" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="primary" disabled={text.trim() === ""} onPress={next} />
         <Button
-          label="Scan the code instead"
+          label="Scan the code instead" maxFontSizeMultiplier={CONTROL_FONT_SCALE}
           variant="text"
-          icon={<Icon name="scan" color={colors.accent} />}
+          icon={<Icon name="scan" size={16} color={colors.accent} />}
           onPress={() => router.replace("/scan")}
         />
       </View>
@@ -77,8 +80,11 @@ export default function AddScreen() {
 
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
-  body: { paddingTop: 20, paddingHorizontal: 16, gap: 14, maxWidth: 560, width: "100%", alignSelf: "center" },
-  text: { fontFamily: ui(400), color: colors.text, fontSize: 15, lineHeight: 22 },
-  caption: { marginHorizontal: -4 },
-  actions: { paddingTop: 16, paddingHorizontal: 16, gap: 14 },
+  // the board: the note 12 under the header, 20 in; the caption and field 16 in
+  body: { paddingTop: 12, paddingHorizontal: 16, paddingBottom: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
+  text: { fontFamily: ui(400), color: colors.text, fontSize: 14.5, lineHeight: 21, paddingHorizontal: 4 },
+  bold: { fontFamily: ui(500), color: colors.textBright },
+  caption: { paddingTop: 22, paddingBottom: 8 },
+  error: { paddingTop: 8, paddingHorizontal: 6 },
+  actions: { paddingTop: 10, paddingHorizontal: 16, gap: 8, borderTopWidth: 1, borderTopColor: colors.soft },
 }));

@@ -4,16 +4,31 @@ import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { bytesText, PROBE_INTERVAL_MS, rates, rateText, summarize, verdict, type Rates, type SpeedSnapshot, type Summary } from "@/protocol/speed";
 import { fleet, useApp } from "@/runtime";
-import { CardBox, Group, InfoRow } from "@/ui/Rows";
+import { spokenLabel } from "@/ui/format";
+import { Note } from "@/ui/Notice";
+import { CardBox, Group } from "@/ui/Rows";
 import { PageHeader } from "@/ui/Screen";
-import { mono, ui, makeStyles, useColors } from "@/ui/theme";
+import { mono, monoMedium, ui, makeStyles, useColors } from "@/ui/theme";
 
 const ms = (v: number) => `${Math.round(v)} ms`;
 
+/** One measure (the board's `vrow` with a mono value): the label in the bright text, the number in JetBrains Mono, muted. Read as one. */
+function Stat({ label, value, first }: { label: string; value: string; first?: boolean }) {
+  const styles = useStyles();
+  return (
+    <View style={[styles.stat, !first && styles.rule]} accessible accessibilityLabel={spokenLabel(label, value)}>
+      <Text style={styles.statLabel}>{label}</Text>
+      <Text style={styles.statValue}>{value}</Text>
+    </View>
+  );
+}
+
 /**
- * "Connection speed": what the connection to one computer measures, live (opened from the
- * Connection sheet). While it is open the app pings every second; the delays from typing and
- * scrolling to the next screen update are timed as you use the pane, and shown here.
+ * "Connection speed" (the Speed boards): what the connection to one computer measures, live
+ * (opened from the Connection sheet). While it is open the app pings every second; the delays
+ * from typing and scrolling to the next screen update are timed as you use the pane, and shown
+ * here. The board's groups (round trip, traffic, typing to screen); Received, Sent and Scrolling
+ * to screen are kept from before: they measure what the board's rows do not.
  */
 export default function SpeedScreen() {
   const { key } = useLocalSearchParams<{ key: string }>();
@@ -61,13 +76,17 @@ export default function SpeedScreen() {
       clearInterval(t);
     };
   }, [key]);
-  const { snap, rate } = view;
+  // the page follows the connection, not the last snapshot read (up to a second old): a
+  // reconnect shows the measuring hero at once, a drop the not-connected note at once
+  const live = status === "open";
+  const snap = live ? view.snap : null;
+  const rate = live ? view.rate : null;
 
   const rtt = snap ? summarize(snap.rtt) : null;
   const echo = snap ? summarize(snap.echo) : null;
   const scroll = snap ? summarize(snap.scroll) : null;
   const path = host?.conn.path;
-  const via = !path ? "—" : path.kind === "relay" ? "Relay (outside this network)" : "This network";
+  const via = !path ? "—" : path.kind === "relay" ? "Over the relay" : "This network";
   const judged = rtt ? verdict(rtt.median) : null;
   const toneColor = { ok: colors.success, warn: colors.warning, bad: colors.error };
 
@@ -76,31 +95,15 @@ export default function SpeedScreen() {
       <CardBox>
         {sum ? (
           <>
-            <InfoRow label="Last" first>
-              <Text style={styles.value}>{ms(sum.last)}</Text>
-            </InfoRow>
-            <InfoRow label="Median">
-              <Text style={styles.value}>{ms(sum.median)}</Text>
-            </InfoRow>
-            <InfoRow label="Slowest 5 %">
-              <Text style={styles.value}>{ms(sum.p95)}</Text>
-            </InfoRow>
-            <InfoRow label="Range">
-              <Text style={styles.value}>
-                {ms(sum.min)} – {ms(sum.max)}
-              </Text>
-            </InfoRow>
-            <InfoRow label="Jitter">
-              <Text style={styles.value}>{ms(sum.jitter)}</Text>
-            </InfoRow>
-            <InfoRow label="Samples">
-              <Text style={styles.value}>{sum.count}</Text>
-            </InfoRow>
+            <Stat first label="Last" value={ms(sum.last)} />
+            <Stat label="Median" value={ms(sum.median)} />
+            <Stat label="Slowest 5 %" value={ms(sum.p95)} />
+            <Stat label="Range" value={`${Math.round(sum.min)} – ${ms(sum.max)}`} />
+            <Stat label="Jitter" value={ms(sum.jitter)} />
+            <Stat label="Samples" value={String(sum.count)} />
           </>
         ) : (
-          <InfoRow label={empty} first>
-            <Text style={styles.value}>—</Text>
-          </InfoRow>
+          <Stat first label={empty} value="—" />
         )}
       </CardBox>
     </Group>
@@ -114,62 +117,56 @@ export default function SpeedScreen() {
         back={close}
       />
       <ScrollView style={styles.fill} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
-        {!snap ? (
-          <Text style={styles.lead}>Not connected to this computer. The numbers start when it connects.</Text>
+        {!live ? (
+          <Note style={styles.lead}>Not connected to this computer. The numbers start when it connects.</Note>
         ) : (
-          <>
-            <View style={styles.hero} accessible accessibilityLabel={rtt ? `Round trip ${ms(rtt.median)}, ${judged!.word}` : "Measuring"}>
-              <Text style={styles.heroValue}>{rtt ? ms(rtt.median) : "…"}</Text>
-              <Text style={[styles.heroWord, { color: judged ? toneColor[judged.tone] : colors.textMuted }]}>
-                {judged ? `${judged.word} · median round trip` : "Measuring the round trip"}
-              </Text>
-            </View>
-            {series("Round trip", rtt, "Waiting for the first ping", "A ping every second while this page is open.")}
-            <Group title="Traffic" footer="Encrypted bytes on the socket, since this connection began.">
-              <CardBox>
-                <InfoRow label="Down" first>
-                  <Text style={styles.value}>{rate ? rateText(rate.inPerSec) : "…"}</Text>
-                </InfoRow>
-                <InfoRow label="Up">
-                  <Text style={styles.value}>{rate ? rateText(rate.outPerSec) : "…"}</Text>
-                </InfoRow>
-                <InfoRow label="Screen updates">
-                  <Text style={styles.value}>{rate ? `${rate.framesPerSec.toFixed(1)} /s` : "…"}</Text>
-                </InfoRow>
-                <InfoRow label="Received">
-                  <Text style={styles.value}>{bytesText(snap.bytesIn)}</Text>
-                </InfoRow>
-                <InfoRow label="Sent">
-                  <Text style={styles.value}>{bytesText(snap.bytesOut)}</Text>
-                </InfoRow>
-              </CardBox>
-            </Group>
-            {series(
-              "Typing to screen",
-              echo,
-              "Type or send in a pane",
-              "From what you type, send or tap in a pane to its next screen update, timed after a second without input.",
-            )}
-            {series(
-              "Scrolling to screen",
-              scroll,
-              "Scroll a full-screen program",
-              "From a scroll to the next screen update, timed after a second without input.",
-            )}
-          </>
+          // the board's hero: the median in JetBrains Mono 52, " ms" 22 in the muted grey, the verdict 14 under it
+          <View style={styles.hero} accessible accessibilityLabel={rtt ? `Round trip ${ms(rtt.median)}, ${judged!.word}` : "Measuring the round trip"}>
+            <Text style={styles.heroValue}>
+              {rtt ? Math.round(rtt.median) : "…"}
+              <Text style={styles.heroUnit}> ms</Text>
+            </Text>
+            <Text style={[styles.heroWord, { color: judged ? toneColor[judged.tone] : colors.textMuted }]}>
+              {judged ? `${judged.word} · median round trip` : "Measuring the round trip"}
+            </Text>
+          </View>
         )}
+        {series("Round trip", rtt, "Waiting for the first ping", "A ping every second while this page is open.")}
+        <Group title="Traffic" footer="Encrypted bytes on the socket, since this connection began.">
+          <CardBox>
+            <Stat first label="Down" value={rate ? rateText(rate.inPerSec) : live ? "…" : "—"} />
+            <Stat label="Up" value={rate ? rateText(rate.outPerSec) : live ? "…" : "—"} />
+            <Stat label="Screen updates" value={rate ? `${rate.framesPerSec.toFixed(1)} /s` : live ? "…" : "—"} />
+            {snap ? <Stat label="Received" value={bytesText(snap.bytesIn)} /> : null}
+            {snap ? <Stat label="Sent" value={bytesText(snap.bytesOut)} /> : null}
+          </CardBox>
+        </Group>
+        {series(
+          "Typing to screen",
+          echo,
+          "Type or send in a pane",
+          "From what you type, send or tap in a pane to its next screen update, timed after a second without input.",
+        )}
+        {snap
+          ? series("Scrolling to screen", scroll, "Scroll a full-screen program", "From a scroll to the next screen update, timed after a second without input.")
+          : null}
       </ScrollView>
     </View>
   );
 }
 
+// The boards: lists 12 in, captions 18 apart; 52 pt rows, the label 15 in the bright text, the
+// value JetBrains Mono 14 in the muted grey.
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
-  content: { paddingTop: 18, paddingHorizontal: 16, gap: 14, maxWidth: 720, width: "100%", alignSelf: "center" },
-  hero: { alignItems: "center", paddingVertical: 12, gap: 4 },
-  heroValue: { color: colors.textBright, fontFamily: mono, fontSize: 34, lineHeight: 40 },
-  heroWord: { fontFamily: ui(500), fontSize: 14, lineHeight: 18 },
-  lead: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 19 },
-  // measured numbers: tabular, as output
-  value: { color: colors.textBright, fontFamily: mono, fontSize: 14 },
+  content: { paddingHorizontal: 12, gap: 18, maxWidth: 720, width: "100%", alignSelf: "center" },
+  hero: { alignItems: "center", paddingTop: 22, paddingBottom: 0 },
+  heroValue: { color: colors.textBright, fontFamily: monoMedium, fontSize: 52, lineHeight: 62 },
+  heroUnit: { color: colors.textMuted, fontFamily: monoMedium, fontSize: 22 },
+  heroWord: { fontFamily: ui(400), fontSize: 14, lineHeight: 18, marginTop: 4 },
+  lead: { paddingTop: 18, paddingHorizontal: 8 },
+  stat: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 8 },
+  rule: { borderTopWidth: 1, borderTopColor: colors.soft },
+  statLabel: { flex: 1, fontFamily: ui(400), color: colors.textBright, fontSize: 15, lineHeight: 20 },
+  statValue: { fontFamily: mono, color: colors.textMuted, fontSize: 14, lineHeight: 19, fontVariant: ["tabular-nums"] },
 }));

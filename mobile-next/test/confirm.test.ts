@@ -17,6 +17,7 @@ function harness(deferRun = false, parent = false, locked = false) {
   const run = vi.fn(() => deferRun ? new Promise<{ ok: true }>((resolve) => runResults.push(resolve)) : Promise.resolve({ ok: true }));
   const back = vi.fn();
   const dismissTo = vi.fn();
+  const dismiss = vi.fn();
   const cleanups: (() => void)[] = [];
   const react = {
     createElement: (type: string, props: object, ...children: unknown[]) => ({ type, props: { ...props, children } }),
@@ -52,7 +53,7 @@ function harness(deferRun = false, parent = false, locked = false) {
     return module.exports;
   }
   const screen = load("../src/app/confirm.tsx", {
-    "expo-router": { useRouter: () => ({ back, dismissTo }), useLocalSearchParams: () => ({ key: "host", pane: "12", parent: parent ? "1" : undefined }) },
+    "expo-router": { useRouter: () => ({ back, dismissTo, dismiss }), useLocalSearchParams: () => ({ key: "host", pane: "12", parent: parent ? "1" : undefined }) },
     "react-native": { AccessibilityInfo: { announceForAccessibility() {} }, StyleSheet: { create: (s: unknown) => s }, Text: "Text", View: "View" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 0 }) },
     "@/chips": { tildePath: (s: string) => s, chipCommand: () => "", isMenuCommand: () => false },
@@ -87,7 +88,7 @@ function harness(deferRun = false, parent = false, locked = false) {
   expect(button?.props.disabled).toBe(false);
   expect(button?.props.onPress).toBeTypeOf("function");
   const cancel = buttons.find((node) => node.props.label === "Cancel")!.props.onPress!;
-  return { press: button!.props.onPress!, cancel, unmount: () => cleanups.forEach((cleanup) => cleanup()), authResults, runResults, authenticate, run, back, dismissTo };
+  return { press: button!.props.onPress!, cancel, unmount: () => cleanups.forEach((cleanup) => cleanup()), authResults, runResults, authenticate, run, back, dismissTo, dismiss };
 }
 
 describe("ConfirmScreen authentication", () => {
@@ -98,13 +99,14 @@ describe("ConfirmScreen authentication", () => {
     expect(h.dismissTo).not.toHaveBeenCalled();
   });
 
-  it("dismisses both sheets to the pane after a successful run", async () => {
+  it("dismisses both sheets after a successful run, back to what opened the parent (This pane for a chip's menu opened there)", async () => {
     const h = harness(false, true);
     h.press();
     h.authResults[0]!({ ok: true });
     await flush();
     expect(h.back).not.toHaveBeenCalled();
-    expect(h.dismissTo).toHaveBeenCalledExactlyOnceWith({ pathname: "/host/[key]/pane/[id]", params: { key: "host", id: "12" } });
+    expect(h.dismiss).toHaveBeenCalledExactlyOnceWith(2);
+    expect(h.dismissTo).not.toHaveBeenCalled();
   });
 
   it("removes the parent sheet as well when locking", () => {

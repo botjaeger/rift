@@ -906,6 +906,9 @@ pub struct App {
     /// Settings › Permissions has a probe running (it ends in
     /// `UserEvent::Permissions`).
     permissions_probing: bool,
+    /// The check at start waits for the grants: the next answer may post
+    /// the Rift Helper notice (`hint_helper_grant`), once.
+    helper_grant_check: bool,
     update: UpdateUi,
     /// Remote access: the gateway's status, its start, pairing.
     remote: RemoteUi,
@@ -1334,7 +1337,7 @@ fn pane_shows_text(pane: &crate::state::PaneState) -> bool {
 
 /// The welcome list's rows, with shortcuts from the live keymap (row `i`
 /// runs `welcome_action(i)`). In `cards` the explorer is named as its
-/// pill reads (Files).
+/// panel is titled (Files).
 fn welcome_entries(keymap: &rift_core::Keymap, cards: bool) -> Vec<crate::views::welcome::Entry> {
     use crate::views::icons::Icon;
     use crate::views::welcome::Entry;
@@ -1806,6 +1809,9 @@ fn utc_stamp(secs: u64) -> String {
 const TOAST_TTL: Duration = Duration::from_millis(2600);
 /// How long other toasts stay (information, a phone's action).
 const TOAST_INFO_TTL: Duration = Duration::from_secs(4);
+/// How long after the start Rift asks whether Rift Helper has Full Disk
+/// Access: the session service is up by then.
+const HELPER_GRANT_WAIT: Duration = Duration::from_secs(5);
 /// Toasts kept at once (an error stays until dismissed, so they can pile).
 const TOASTS_MAX: usize = 6;
 
@@ -2129,6 +2135,8 @@ enum AppNoteAction {
     /// The update dialog.
     Update,
     WhatsNew,
+    /// Settings › Permissions.
+    Permissions,
 }
 
 /// This window's view of the remote gateway (`remote.rs`,
@@ -2441,6 +2449,7 @@ impl App {
             durable_allowed,
             elevated: rift_core::sys::is_elevated(),
             permissions_probing: false,
+            helper_grant_check: false,
             update: UpdateUi::default(),
             remote: RemoteUi::default(),
             restart_requested: false,
@@ -6067,15 +6076,19 @@ impl App {
     /// thread; the answer arrives as `UserEvent::Permissions`. A scripted run
     /// may fix the answers with `RIFT_SCRIPT_PERMISSIONS`.
     fn refresh_permissions(&mut self) {
+        self.refresh_permissions_after(Duration::ZERO);
+    }
+
+    /// [`Self::refresh_permissions`], the probe starting `wait` from now.
+    fn refresh_permissions_after(&mut self, wait: Duration) {
         if self.script.is_some()
             && let Some(fixed) = crate::permissions::injected()
         {
             self.win.settings.permissions = fixed;
+            self.hint_helper_grant();
             return;
         }
-        let host = crate::permissions::ShellHost::current(
-            self.config.durable_sessions && self.durable_allowed,
-        );
+        let host = self.shell_host();
         self.win.settings.permissions.host = host;
         if self.permissions_probing {
             return;
@@ -6083,9 +6096,48 @@ impl App {
         self.permissions_probing = true;
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
+            std::thread::sleep(wait);
             let (window, service) = crate::permissions::probe(host);
             let _ = proxy.send_event(UserEvent::Permissions(window, service));
         });
+    }
+
+    /// Where new shells run (Settings › Permissions lists that app first).
+    fn shell_host(&self) -> crate::permissions::ShellHost {
+        crate::permissions::ShellHost::current(self.config.durable_sessions && self.durable_allowed)
+    }
+
+    /// At start, once: whether Rift Helper, which runs the shells, lacks the
+    /// Full Disk Access Rift has. Asked after [`HELPER_GRANT_WAIT`], when the
+    /// session service is up; the answer may post a notice
+    /// (`hint_helper_grant`). Only macOS has the helper; a scripted run asks
+    /// only with `RIFT_SCRIPT_PERMISSIONS` (fixed answers, no wait).
+    fn check_helper_grant(&mut self) {
+        let injected =
+            self.script.is_some() && std::env::var_os("RIFT_SCRIPT_PERMISSIONS").is_some();
+        let helper = crate::permissions::ShellHost::Service { helper: true };
+        if !injected && (!cfg!(target_os = "macos") || self.shell_host() != helper) {
+            return;
+        }
+        self.helper_grant_check = true;
+        self.refresh_permissions_after(HELPER_GRANT_WAIT);
+    }
+
+    /// The start's check has its answer: Rift has Full Disk Access and Rift
+    /// Helper not, so the shells are refused — a notice until clicked or
+    /// dismissed; a click opens Settings › Permissions.
+    fn hint_helper_grant(&mut self) {
+        if !std::mem::take(&mut self.helper_grant_check)
+            || !crate::permissions::helper_lacks_grant(&self.win.settings.permissions)
+        {
+            return;
+        }
+        self.app_note(
+            "Your shells have no Full Disk Access".into(),
+            "Switch on Rift Helper in Permissions".into(),
+            AppNoteAction::Permissions,
+            true,
+        );
     }
 
     /// A click on a desktop notification (or its Show / Rerun): Rift comes
@@ -9605,7 +9657,8 @@ impl App {
             || self.win.tabs.len() + usize::from(self.win.settings.tab) > 1
     }
 
-    /// Widths of the open side panels (explorer left, review right) in a
+    /// Widths of the open side panels (explorer, review; each on its
+    /// button's side, `panels_on_left`) in a
     /// window `w` wide. A panel that would squeeze the panes under
     /// `MIN_CONTENT_W` is hidden, review first.
     fn panel_widths(&self, w: f32) -> (f32, f32) {
@@ -9634,9 +9687,20 @@ impl App {
     /// the review panel).
     fn content_span(&self, w: f32) -> (f32, f32) {
         let (ex, rv) = self.panel_widths(w);
-        // cards: Files and Changes both sit on the right
-        let x0 = self.rail_w() + if self.cards() { 0.0 } else { ex };
+        // each panel on its button's side (`Config::panel_on_left`)
+        let (ex_left, rv_left) = self.panels_on_left();
+        let x0 = self.rail_w() + if ex_left { ex } else { 0.0 } + if rv_left { rv } else { 0.0 };
         (x0, w - self.rail_w() - ex - rv)
+    }
+
+    /// Whether Files and Changes open left of the panes (each on its
+    /// button's side of the toolbar).
+    fn panels_on_left(&self) -> (bool, bool) {
+        use rift_core::ToolbarItem;
+        (
+            self.config.panel_on_left(ToolbarItem::Explorer),
+            self.config.panel_on_left(ToolbarItem::Review),
+        )
     }
 
     /// Reload the review model on a background thread: the top bar's
@@ -10122,11 +10186,27 @@ impl App {
         let (ex, rv) = self.panel_widths(w);
         let rail = self.rail_w();
         let bar = self.bar_h();
+        // each on its button's side; on one side the explorer is outermost
+        // on the left, Changes outermost on the right
+        let (ex_left, rv_left) = self.panels_on_left();
+        let ex_x = if ex_left {
+            rail
+        } else {
+            w - ex - if rv_left { 0.0 } else { rv }
+        };
+        let rv_x = if rv_left {
+            rail + if ex_left { ex } else { 0.0 }
+        } else {
+            w - rv
+        };
         if self.cards() {
             let g = crate::pane::CARD_GAP;
-            let card = |x: f32, cw: f32| {
+            // a card keeps the gap on its outer side (a left card on its
+            // left, a right one on its right); the panes' inset gives the
+            // gap between
+            let card = |x: f32, cw: f32, left: bool| {
                 if cw > 0.0 {
-                    [x, bar, cw - g, h - bar - g]
+                    [if left { x + g } else { x }, bar, cw - g, h - bar - g]
                 } else {
                     [x, bar, 0.0, h - bar]
                 }
@@ -10134,16 +10214,16 @@ impl App {
             let review = if self.review_maximized() {
                 [rail + g, bar, w - rail - 2.0 * g, h - bar - g]
             } else {
-                card(w - rv, rv)
+                card(rv_x, rv, rv_left)
             };
-            return (card(w - rv - ex, ex), review);
+            return (card(ex_x, ex, ex_left), review);
         }
         let review = if self.review_maximized() {
             [rail, bar, w - rail, h - bar]
         } else {
-            [w - rv, bar, rv, h - bar]
+            [rv_x, bar, rv, h - bar]
         };
-        ([rail, bar, ex, h - bar], review)
+        ([ex_x, bar, ex, h - bar], review)
     }
 
     /// The review panel covers the panes (its ⤢ button). The pane layout
@@ -10503,6 +10583,10 @@ impl App {
         };
         let (explorer_w, review_w) = self.panel_widths(w);
         let (ex_rect, rv_rect) = self.panel_rects();
+        // each on its button's side: the classic edge line faces the panes
+        let (ex_left, rv_left) = self.panels_on_left();
+        self.win.explorer.on_right = !ex_left;
+        self.win.review.on_left = rv_left;
         let viewer_label = self.win.viewer.path.as_ref().map(|p| {
             self.win
                 .explorer
@@ -12817,7 +12901,7 @@ impl App {
             ClickTarget::SettingsEditPrompt => ("Edit prompt".into(), None),
             ClickTarget::SettingsEditToolbar => ("Edit toolbar".into(), None),
             ClickTarget::SettingsPlaySound(_) => ("Play this sound".into(), None),
-            // cards: named as the pills read (Files, Changes)
+            // cards: named as the panels are titled (Files, Changes)
             ClickTarget::RailFold => (
                 if self.win.rail.folded {
                     "Unfold sidebar"
@@ -17885,6 +17969,11 @@ impl App {
                     }
                     Some(AppNoteAction::WhatsNew) => {
                         self.handle_action(AppAction::WhatsNew, event_loop);
+                    }
+                    Some(AppNoteAction::Permissions) => {
+                        self.win
+                            .settings
+                            .open_page(crate::views::settings::Page::Permissions);
                     }
                     Some(AppNoteAction::None) => {}
                     None => self.show_attention(t.id),
@@ -25969,6 +26058,7 @@ impl App {
             return;
         }
         self.update.confirm_after = None;
+        self.check_helper_grant();
         let launch = crate::updater::launch();
         let current = rift_core::changelog::VERSION;
         let mut marker_left = false;
@@ -26838,6 +26928,7 @@ impl ApplicationHandler<UserEvent> for App {
                         w.request_redraw();
                     }
                 });
+                self.hint_helper_grant();
             }
             UserEvent::QuitRequested => {
                 // the window may be hidden (global hotkey): the dialog must show

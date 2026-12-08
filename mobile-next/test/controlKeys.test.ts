@@ -20,6 +20,7 @@ import {
   editKeys,
   FKEYS_CHIP,
   heldMods,
+  keyName,
   keySetFor,
   keyTipTitle,
   latchTap,
@@ -99,20 +100,24 @@ describe("control keys", () => {
     expect(defaultKeySets().shell).toEqual(DEFAULT_KEY_SETS.shell);
   });
 
-  it("a full set takes no more keys", () => {
-    const full = ["esc", "tab", "ctrl", "enter", "paste", "ctrl+c", "alt"];
+  it("a full set takes no more keys: eight (the KeysFull board)", () => {
+    expect(MAX_ROW_KEYS).toBe(8);
+    const full = ["esc", "tab", "ctrl", "enter", "paste", "ctrl+c", "alt", "shift"];
     expect(canAddKey(full)).toBe(false);
+    expect(canAddKey(full.slice(0, 7))).toBe(true);
     expect(toggleKey(full, "f5", true)).toEqual(full);
-    expect(toggleKey(full, "esc", false)).toHaveLength(6);
+    expect(toggleKey(full, "esc", false)).toHaveLength(7);
     expect(canAddKey(toggleKey(full, "esc", false))).toBe(true);
   });
 
   it("every catalogue key names what it does (tip, a11y hint)", () => {
     for (const k of CONTROL_KEYS) {
       expect(k.tip.length, k.id).toBeGreaterThan(10);
-      expect(keyTipTitle(k), k.id).toContain(k.label);
+      expect(keyTipTitle(k), k.id).toBe(keyName(k));
     }
-    expect(keyTipTitle(controlKey("ctrl+c")!)).toBe("⌃C · Interrupt");
+    // the KeysTip board's card: the name Settings › Keys lists it by
+    expect(keyTipTitle(controlKey("ctrl+c")!)).toBe("Interrupt");
+    expect(keyName(controlKey("ctrl+r")!)).toBe("History");
     expect(controlKey("|")!.tip).toBe("Types |: sends one command's output to the next");
   });
 
@@ -173,6 +178,11 @@ describe("the sets as stored", () => {
     expect(validKeySets(undefined, ["tab", "up", "nope", "tab", 3, "esc"]).shell).toEqual(["tab", "esc"]);
     // a customised empty list stays empty
     expect(validKeySets(undefined, []).shell).toEqual([]);
+    // a customised set of the old seven (and a full eight) is kept as stored, order and all
+    const seven = ["ctrl+c", "tab", "|", "~", "-", "esc", "ctrl+r"];
+    expect(validKeySets({ shell: seven }).shell).toEqual(seven);
+    const eight = [...seven, "ctrl+d"];
+    expect(validKeySets({ shell: eight, agent: ["esc"] })).toEqual({ shell: eight, agent: ["esc"], screen: [...DEFAULT_KEY_SETS.screen] });
   });
 
   it("an untouched user (no list, or any default the one list ever had) gets every default set", () => {

@@ -6,7 +6,7 @@
       "rift",
       "rift-remote"
     ],
-    "version": "0.10.0",
+    "version": "0.11.0",
     "runtimeVersion": {
       "policy": "fingerprint"
     },
@@ -19,10 +19,10 @@
     },
     "orientation": "default",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#0c0d10",
+    "backgroundColor": "#050505",
     "icon": "./assets/icon.png",
     "ios": {
-      "bundleIdentifier": "dev.botjaeger.rift.next",
+      "bundleIdentifier": "dev.botjaeger.rift",
       "supportsTablet": true,
       "entitlements": {
         "com.apple.developer.usernotifications.time-sensitive": true
@@ -35,7 +35,7 @@
       }
     },
     "android": {
-      "package": "dev.botjaeger.rift.next",
+      "package": "dev.botjaeger.rift",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0c0d10"
@@ -54,14 +54,14 @@
         "expo-image-picker",
         {
           "photosPermission": "Rift sends the photo or screenshot you pick to the program on your computer.",
-          "cameraPermission": "Rift uses the camera to scan the pairing code on your computer's screen, and to take a photo you send to the program.",
+          "cameraPermission": "Rift uses the camera to scan the pairing code on your computer’s screen, and to take a photo you send to the program.",
           "microphonePermission": false
         }
       ],
       [
         "expo-camera",
         {
-          "cameraPermission": "Rift uses the camera to scan the pairing code on your computer's screen, and to take a photo you send to the program.",
+          "cameraPermission": "Rift uses the camera to scan the pairing code on your computer’s screen, and to take a photo you send to the program.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
@@ -100,7 +100,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#0c0d10",
+          "backgroundColor": "#050505",
           "image": "./assets/splash-blank.png",
           "imageWidth": 1
         }

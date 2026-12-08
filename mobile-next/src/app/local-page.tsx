@@ -8,9 +8,10 @@ import { openPort } from "@/tunnel/open";
 import { localLinksIn } from "@/tunnel/url";
 import { Button } from "@/ui/Button";
 import { Field } from "@/ui/Field";
-import { Footnote, SheetNote } from "@/ui/NewSheet";
+import { Note } from "@/ui/Notice";
 import { CardBox, Group, NavRow } from "@/ui/Rows";
 import { SheetFrame } from "@/ui/SheetFrame";
+import { makeStyles } from "@/ui/theme";
 
 /** How far back in the open pane the sheet looks for pages it printed. */
 const RECENT_BLOCKS = 6;
@@ -23,6 +24,7 @@ const RECENT_BLOCKS = 6;
 export default function LocalPageSheet() {
   const { key } = useLocalSearchParams<{ key: string }>();
   const router = useRouter();
+  const styles = useStyles();
   const s = useApp();
   const host = s.hosts.find((h) => h.record.key === key);
   const name = host?.record.name ?? "";
@@ -55,11 +57,13 @@ export default function LocalPageSheet() {
 
   let body;
   let footer = null;
-  if (!host) body = <SheetNote error>Computer not found.</SheetNote>;
-  else if (!online) body = <SheetNote>{`${name} is offline. Open this again when it is back.`}</SheetNote>;
-  else if (!canOperate(host)) body = <SheetNote>This device can only view; it cannot open the computer's pages.</SheetNote>;
-  else if (!hasFeature(host, "tunnel")) body = <SheetNote>{`Update Rift on ${name} to open its local pages here.`}</SheetNote>;
-  else if (!tunnelAvailable) body = <SheetNote>Update this app to open the computer's local pages.</SheetNote>;
+  // what stops it, as the boards' note (LocalPageOffline, ViewOnly, OldRift): the sheet as tall as the note
+  const blocked = (text: string, tone: "dim" | "red" = "dim") => <Note tone={tone} style={styles.blocked}>{text}</Note>;
+  if (!host) body = blocked("Computer not found.", "red");
+  else if (!online) body = blocked(`${name} is offline. Open this again when it is back.`);
+  else if (!canOperate(host)) body = blocked("This device can only view; it cannot open the computer's pages.");
+  else if (!hasFeature(host, "tunnel")) body = blocked(`Update Rift on ${name} to open its local pages here.`);
+  else if (!tunnelAvailable) body = blocked("Update this app to open the computer's local pages.");
   else {
     body = (
       <>
@@ -67,15 +71,17 @@ export default function LocalPageSheet() {
           <Group title="In this pane">
             <CardBox>
               {found.map((l, i) => (
-                <NavRow key={l.port} first={i === 0} label={`localhost:${l.port}`} value={l.path === "/" ? undefined : l.path} hint={`Opens ${l.url}`} onPress={() => open(l.port, l.path)} />
+                // the board: the address and its path in JetBrains Mono, "/" shown too
+                <NavRow key={l.port} first={i === 0} monoLabel monoValue label={`localhost:${l.port}`} value={l.path} hint={`Opens ${l.url}`} onPress={() => open(l.port, l.path)} />
               ))}
             </CardBox>
           </Group>
         ) : null}
-        <Group title="Port">
-          <View>
+        <Group title="Port" footer={`Opens http://localhost:PORT of ${name} in the browser. It reaches what runs on ${name}, nothing else on its network.`}>
+          <View style={styles.field}>
             <Field
               icon="globe"
+              mono
               label="Port"
               value={port}
               onChangeText={(t) => setPort(t.replace(/\D/g, "").slice(0, 5))}
@@ -86,15 +92,29 @@ export default function LocalPageSheet() {
             />
           </View>
         </Group>
-        <Footnote>{`Opens http://localhost:PORT of ${name} in the browser. It reaches what runs on ${name}, nothing else on its network.`}</Footnote>
       </>
     );
     footer = <Button label={valid ? `Open localhost:${n}` : "Open"} variant="primary" disabled={!valid} onPress={() => open(n)} />;
   }
 
   return (
-    <SheetFrame board="localPage" title="Open a local page" subtitle={name ? `On ${name}` : "Computer not found"} onClose={() => router.back()} footer={footer}>
+    <SheetFrame
+      board={footer === null ? "localPageBlocked" : "localPage"}
+      title="Open a local page"
+      subtitle={name ? `On ${name}` : "Computer not found"}
+      onClose={() => router.back()}
+      footer={footer}
+      bodyStyle={styles.body}
+    >
       {body}
     </SheetFrame>
   );
 }
+
+// the boards: lists 12 in from the sheet's edge; the field 4 further (16, the board's PORT field);
+// a blocking note 20 in, 6 over
+const useStyles = makeStyles(() => ({
+  body: { paddingHorizontal: 12 },
+  field: { paddingHorizontal: 4 },
+  blocked: { paddingHorizontal: 8, paddingTop: 6 },
+}));

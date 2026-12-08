@@ -224,9 +224,9 @@ save_transcripts = false          # also save finished blocks' output and replay
                                   # (marked "restored") on relaunch; off = deleted
                                   # (with mask_secrets on, saved masked)
 layout        = "cards"           # cards (rounded panes with a 6 px gap, Files and
-                                  # Changes as cards on the right) | classic (flush
-                                  # panes, the explorer on the left); Settings ›
-                                  # Appearance › Layout
+                                  # Changes as cards) | classic (flush panes); each
+                                  # panel opens on its button's side (toolbar_left /
+                                  # toolbar_right); Settings › Appearance › Layout
 tab_layout    = "horizontal"      # horizontal (tabs on top) | vertical (side rail)
 tab_style     = "dot"             # dot | underline | detailed: how a tab on top shows
                                   # its status — a dot before the title, the title
@@ -249,8 +249,10 @@ tab_bar_with_one_tab = true       # false: no tab in the strip (and no vertical 
                                   # while one tab is open; the bar's buttons and + stay
 toolbar_left  = []                # toolbar buttons left of the tabs, in order
 toolbar_right = ["explorer", "review", "notifications"]  # and at the bar's right end
-                                  # (in cards, explorer and review are the Files and
-                                  # Changes pills); each of
+                                  # (in cards too, explorer and review are icon
+                                  # buttons, named Files and Changes; each one's
+                                  # panel opens on its side, a hidden one's on the
+                                  # layout's: classic explorer left, else right); each of
                                   # explorer | review | notifications | palette |
                                   # settings, in neither list = hidden (listed twice:
                                   # the first place wins; an unknown name is skipped)

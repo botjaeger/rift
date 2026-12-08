@@ -81,7 +81,10 @@ describe("a computer's dot (D10): grey while it cannot be reached, red only for 
     const h = (conn: object) => ({ conn: { status: "closed", failure: null, retryAt: null, retryInMs: null, updating: false, ...conn } }) as never;
     expect(hostDot(h({ status: "open" }))).toBe("success");
     expect(hostDot(h({ status: "connecting" }))).toBe("accent");
-    expect(hostDot(h({ status: "closed", retryAt: 5 }))).toBe("textDim");
+    // a closed link with a retry booked is still trying (PaneReconnecting): the accent
+    expect(hostDot(h({ status: "closed", retryAt: 5 }))).toBe("accent");
+    expect(hostDot(h({ status: "closed", retryInMs: 4000 }))).toBe("accent");
+    expect(hostDot(h({ status: "closed" }))).toBe("textDim");
     expect(hostDot(h({ status: "failed", failure: "gave_up" }))).toBe("textDim");
     expect(hostDot(h({ status: "failed", failure: "unreachable" }))).toBe("textDim");
     expect(hostDot(h({ status: "failed", failure: "auth" }))).toBe("error");

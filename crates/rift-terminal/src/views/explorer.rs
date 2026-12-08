@@ -23,6 +23,9 @@ const INDENT: f32 = 14.0;
 #[derive(Default)]
 pub struct ExplorerState {
     pub open: bool,
+    /// The panel sits right of the panes (its button's side): the classic
+    /// edge line goes on its left.
+    pub on_right: bool,
     /// Keyboard focus is in the tree (arrows, Enter, Esc).
     pub focused: bool,
     pub root: Option<PathBuf>,
@@ -344,7 +347,8 @@ pub fn render(
     // framed: the caller drew its card (the cards layout)
     if !framed {
         layer.rect([x, y], [w, h], theme.ground(theme.bg_chrome), 0.0);
-        layer.rect([x + w - 1.0, y], [1.0, h], theme.border, 0.0);
+        let edge = if state.on_right { x } else { x + w - 1.0 };
+        layer.rect([edge, y], [1.0, h], theme.border, 0.0);
     }
 
     // ── header: project name, collapse-all, refresh ──

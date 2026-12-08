@@ -4,11 +4,14 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter } from "expo-r
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
 import * as Updates from "expo-updates";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, LogBox, Platform } from "react-native";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Alert, LogBox, Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { SafeAreaProvider } from "react-native-safe-area-context";
-import { alertAuth } from "@/lock";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import { watchLinkTaps } from "../../modules/rift-keys";
+import { alertAuth, answerReason } from "@/lock";
+import { programName } from "@/now";
+import { findPane } from "@/topology";
 import { tapTarget } from "@/notify";
 import Constants from "expo-constants";
 import { parseChangelog, releaseKey, releasesSince } from "@/changelog";
@@ -18,9 +21,10 @@ import { APP_UPDATE } from "@/release";
 import { appLock, authenticate, fleet, kv, startPlatformWatchers, useApp, useLock } from "@/runtime";
 import { loadSeenRelease, saveSeenRelease } from "@/stores";
 import { paneAnimation } from "@/paneAnimation";
-import { setLinkHandler } from "@/links";
+import { openLink, setLinkHandler } from "@/links";
 import { openLink as openLinkThroughTunnel } from "@/tunnel/open";
 import { LockGate } from "@/ui/LockGate";
+import { useReduceMotion } from "@/ui/useReduceMotion";
 import { openOnTop } from "@/ui/openOnTop";
 import { Splash } from "@/ui/Splash";
 import { DARK_DEFAULT } from "@/ui/palette";
@@ -40,6 +44,10 @@ export const unstable_settings = { initialRouteName: "index" };
 
 // a tapped `localhost` link opens the computer's page through the tunnel (src/tunnel/open)
 setLinkHandler(openLinkThroughTunnel);
+// iOS opens a link detected in the output itself (Safari, the phone's own localhost): its taps come
+// here instead (the LocalPageAlert board: not connected, the alert says so)
+const stopLinkTaps = watchLinkTaps(openLink);
+(module as { hot?: { dispose(f: () => void): void } }).hot?.dispose(stopLinkTaps);
 
 /** The navigators' own grounds (containers, cards, the tab bar's) in the palette's colours: the
  *  navigator's own white showed around a page while it slid in or out. */
@@ -57,6 +65,17 @@ function navTheme(colors: Palette) {
       primary: colors.accent,
     },
   };
+}
+
+/**
+ * On its side the phone's Dynamic Island and corners take the left and right edges: every page keeps
+ * clear of them (the safe area's sides), as each keeps clear of the status bar on top. Pages drew from
+ * the edge, All tabs' marks and the pane's cards under the island (the class "content under the sensor
+ * housing on its side", test/sweep-C-landscape.test.ts).
+ */
+function SideSafe({ ground, children }: { ground: string; children: ReactNode }) {
+  const insets = useSafeAreaInsets();
+  return <View style={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right, backgroundColor: ground }}>{children}</View>;
 }
 
 /** Notifications already opened in this app run (kept across root remounts). */
@@ -96,7 +115,10 @@ function useNotificationTaps() {
         // locked: the lock screen asks by itself; the answer waits for its unlock
         if (auth === "unlock" && !(await until(() => !appLock.getSnapshot().locked, 60_000))) return question();
         if (auth === "authenticate") {
-          const r = await authenticate(`Answer on ${fleet.host(target.host)?.record.name ?? "your computer"}`);
+          // an alert's action answers a menu: "Answer Claude Code on MacBook Pro" (FaceIdAnswer)
+          const h = fleet.host(target.host);
+          const loc = h ? findPane(h.windows, target.pane) : null;
+          const r = await authenticate(answerReason(loc ? programName(loc.pane) : null, h?.record.name ?? null));
           if (!r.ok) return question();
         }
         const r = await fleet.answerFromAlert(target.host, target.pane, target.ask!, choice, target.reply);
@@ -170,6 +192,8 @@ export default function RootLayout() {
   useNotificationTaps();
   useUpdatePrompt();
   useWhatsNew();
+  // the tab-to-tab slide fades instead with Reduce Motion (paneAnimation)
+  const reduceMotion = useReduceMotion();
   const [splash, setSplash] = useState(!splashPlayed);
   const splashDone = useCallback(() => {
     splashPlayed = true;
@@ -185,6 +209,7 @@ export default function RootLayout() {
       <StatusBar style={colors.dark ? "light" : "dark"} />
       <ThemeProvider value={nav}>
         <LockGate>
+          <SideSafe ground={colors.bg}>
           <Stack
             screenOptions={{
               headerStyle: { backgroundColor: colors.chrome },
@@ -193,7 +218,7 @@ export default function RootLayout() {
               headerShadowVisible: false,
               contentStyle: { backgroundColor: colors.bg },
               // iOS asks the screen on top for its status bar (UIViewControllerBasedStatusBarAppearance,
-              // which the iOS 27 SDK needs): it follows the app's Night or Day, not the phone's setting
+              // which the iOS 27 SDK needs): it follows the app's theme (dark or light), not the phone's setting
               statusBarStyle: colors.dark ? "light" : "dark",
             }}
           >
@@ -316,7 +341,7 @@ export default function RootLayout() {
                 headerShown: false,
                 title: "Pane",
                 fullScreenGestureEnabled: false,
-                animation: paneAnimation((route.params as { dir?: string } | undefined)?.dir),
+                animation: paneAnimation((route.params as { dir?: string } | undefined)?.dir, reduceMotion),
               })}
             />
             <Stack.Screen name="control-keys" options={{ headerShown: false, title: "Keys" }} />
@@ -324,6 +349,8 @@ export default function RootLayout() {
             {/* a question card's Full diff (AskCard.tsx): its own page, not a sheet */}
             <Stack.Screen name="change" options={{ headerShown: false, title: "A change in full" }} />
             <Stack.Screen name="diagnostics" options={{ headerShown: false, title: "Diagnostics" }} />
+            {/* the Debug board draws its own page header */}
+            <Stack.Screen name="debug" options={{ headerShown: false, title: "Debug" }} />
             {/* above the Connection sheet it is opened from */}
             <Stack.Screen name="speed" options={{ headerShown: false, title: "Connection speed", presentation: "fullScreenModal" }} />
             <Stack.Screen name="changelog" options={{ headerShown: false, title: "What's New" }} />
@@ -428,9 +455,10 @@ export default function RootLayout() {
               }}
             />
           </Stack>
+          </SideSafe>
         </LockGate>
       </ThemeProvider>
-      {/* the splash continues the native one (app.json's #0c0d10 ground, the Night ink): Night always */}
+      {/* the splash continues the native one (app.json's #050505 ground, Dark Default): Dark Default always */}
       {splash ? (
         <PaletteProvider palette={paletteOf(DARK_DEFAULT)}>
           <Splash onDone={splashDone} />

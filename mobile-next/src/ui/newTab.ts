@@ -1,5 +1,6 @@
 import { canOperate, hasFeature, type HostView } from "@/fleet";
 import { findPane } from "@/topology";
+import { openTabReason } from "@/lock";
 import { authenticate, fleet } from "@/runtime";
 import { canStartTab } from "./StartTab";
 
@@ -35,7 +36,7 @@ export async function openNewTab(
 ): Promise<{ ok: true; pane: number | undefined } | { ok: false; message: string | null }> {
   const key = host.record.key;
   if (canStartTab(host)) {
-    const auth = await authenticate(`Open a tab on ${host.record.name}`);
+    const auth = await authenticate(openTabReason(host.record.name));
     if (!current()) return { ok: false, message: null };
     if (!auth.ok) return { ok: false, message: auth.message === "Cancelled." ? null : auth.message };
     const r = await fleet.startShell(key);

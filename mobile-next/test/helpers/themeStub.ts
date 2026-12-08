@@ -1,5 +1,5 @@
 // What a test that runs a component in a bare context gets for `ui/theme`: the palette hooks
-// over the Night palette (Dark Default's; palette.ts is free of React Native), the faces as plain names.
+// over Dark Default's palette (palette.ts is free of React Native), the faces as plain names.
 import { DARK_DEFAULT, paletteFrom, type Palette } from "../../src/ui/palette";
 
 export const stubColors: Palette = paletteFrom(DARK_DEFAULT);
@@ -19,10 +19,11 @@ export const themeStub = {
   monoMedium: "monoMedium",
   monoSemibold: "monoSemibold",
   monoBold: "monoBold",
-  radius: { control: 9, small: 8, button: 11, field: 11, chip: 16, card: 12, sheet: 18 },
+  radius: { control: 8, small: 8, button: 10, field: 10, chip: 16, card: 8, sheet: 14 },
   TOUCH: 44,
   CONTROL_FONT_SCALE: 1.35,
   STACK_FONT_SCALE: 1.6,
+  DOCKED_FONT_SCALE: 2,
   // the default text size: rows keep their buttons beside the text
   useStacked: () => false,
 };

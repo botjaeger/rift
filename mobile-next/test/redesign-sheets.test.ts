@@ -51,6 +51,9 @@ describe("the message box and the Attach sheet", () => {
     const attach = src("src/app/attach.tsx");
     expect(attach).toContain('<Row icon="paste" title="Paste" line={PASTE_LINE} disabled={busy} onPress={() => void paste()} />');
     expect(attach).toContain("await readClipboard(Clipboard, clipboardFiles, rules)");
+    // at a prompt the AttachAtPrompt board draws the row at .45 (still tappable: text goes in the command line)
+    expect(attach).toContain("<View style={!inProgram && styles.atPrompt}>");
+    expect(attach).toContain("atPrompt: { opacity: 0.45 },");
     expect(attach).not.toContain("SystemPasteButton");
     expect(() => src("modules/rift-keys/ios/RiftPasteButton.swift")).toThrow();
     expect(src("modules/rift-keys/expo-module.config.json")).not.toContain("RiftPaste");
@@ -99,9 +102,9 @@ describe("the key row", () => {
     expect(row).not.toContain("SystemPasteButton");
     // Settings › Keys' Add a key chip draws it the same way
     expect(src("src/app/control-keys.tsx")).toContain("{k.icon ? (");
-    // a latched modifier filled bone (`.k.latch`), a locked one underlined (`.k.lock`)
-    expect(row).toContain("keyLatched: { backgroundColor: colors.bone, borderColor: colors.bone },");
-    expect(row).toContain("lockBar: { position: \"absolute\", bottom: 5, alignSelf: \"center\", width: 12, height: 2, borderRadius: 1, backgroundColor: colors.onBone },");
+    // a latched modifier filled with the accent (the PaneKeysLatched board's `.key.on`, steel = accent), a locked one underlined (`.k.lock`)
+    expect(row).toContain("keyLatched: { backgroundColor: colors.accent, borderColor: colors.accent },");
+    expect(row).toContain("lockBar: { position: \"absolute\", bottom: 5, alignSelf: \"center\", width: 12, height: 2, borderRadius: 1, backgroundColor: colors.onAccent },");
   });
   it("one line: the second row went with the arrow pad, so the screen above keeps its size", () => {
     expect(row).not.toContain("BLOCK_H");

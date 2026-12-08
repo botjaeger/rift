@@ -74,11 +74,11 @@ describe("nextWaiting", () => {
 });
 
 describe("the switcher says how long its question has waited", () => {
-  it("Needs you · 2m · 2 of 7, and no time for a tab that does not ask", () => {
+  it("Needs you · 2m · tab 2 of 7, and no time for a tab that does not ask", () => {
     const asking = tab(1, "project2", [pane(4, ask("Q"))]) as never;
-    expect(switcherLine(asking, 2, 7, null, 2 * 60_000)).toBe("Needs you · 2m · 2 of 7");
-    expect(switcherLine(asking, 2, 7)).toBe("Needs you · 2 of 7");
-    expect(switcherLine(tab(0, "x", [pane(1)]) as never, 1, 7, null, 2 * 60_000)).toBe("Idle · 1 of 7");
+    expect(switcherLine(asking, 2, 7, null, 2 * 60_000)).toBe("Needs you · 2m · tab 2 of 7");
+    expect(switcherLine(asking, 2, 7)).toBe("Needs you · tab 2 of 7");
+    expect(switcherLine(tab(0, "x", [pane(1)]) as never, 1, 7, null, 2 * 60_000)).toBe("tab 1 of 7");
   });
 });
 
@@ -117,15 +117,18 @@ const docked = (o: Parameters<typeof card>[0] = {}) => {
 const buttons = (tree: unknown) => findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityRole === "button");
 const said = (n: Node) => findAll(n, (t) => t.type === "Text" && !t.props.accessibilityElementsHidden).map(textOf).join("");
 
-describe("the question docked in the dock (UxAsk)", () => {
+describe("the question card over the command line (PaneAsk)", () => {
   const tree = docked();
   const root = (Array.isArray(tree) ? tree[0] : tree) as Node;
 
-  it("is one amber block: who asks and the question on one line, then the answers; no sheet header, keys or diff", () => {
-    expect(flat(root.props.style)).toMatchObject({ backgroundColor: stubColors.askGround, borderRadius: 12, padding: 10 });
+  it("is one amber block (`.ask`): who asks, the question under it in mono, then the answers; no sheet header, keys or diff", () => {
+    expect(flat(root.props.style)).toMatchObject({ backgroundColor: stubColors.askGround, borderRadius: 10, padding: 12 });
     expect(flat(root.props.style).borderTopLeftRadius).toBeUndefined();
     const head = buttons(tree)[0]!;
-    expect(textOf(head)).toBe("Claude Code asks Create file docs/json.md?");
+    expect(textOf(head)).toBe("Claude Code asksCreate file docs/json.md?");
+    const [who, question] = findAll(head, (n) => n.type === "Text").map((n) => flat(n.props.style));
+    expect(who).toMatchObject({ color: stubColors.warning, fontSize: 13.5 });
+    expect(question).toMatchObject({ fontFamily: "mono", color: stubColors.textBright, fontSize: 12.5 });
     expect(findAll(tree, (n) => n.props.accessibilityRole === "header")).toHaveLength(0);
     expect(findAll(tree, (n) => n.props.accessibilityLabel === "Escape")).toHaveLength(0);
     expect(findAll(tree, (n) => n.props.accessibilityLabel === "Fold the question")).toHaveLength(0);
@@ -133,9 +136,12 @@ describe("the question docked in the dock (UxAsk)", () => {
 
   it("puts the three answers side by side, the first primary, No saying why", () => {
     const answers = buttons(tree).slice(1);
-    expect(answers.map(said)).toEqual(["Yes", "Yes, this session", "No, say why"]);
-    expect(answers.map((b) => flat(b.props.style).backgroundColor)).toEqual([stubColors.bone, stubColors.surface, stubColors.surface]);
-    for (const b of answers) expect(flat(b.props.style)).toMatchObject({ flexGrow: 1, flexBasis: 0 });
+    // the board's `1  Yes`: the program's number, then the answer, in small buttons
+    expect(answers.map(said)).toEqual(["1  Yes", "2  Yes, this session", "3  No, say why"]);
+    for (const b of answers) expect(flat(b.props.style)).toMatchObject({ minHeight: 34 });
+    // the first is the primary button (filled in the accent, the shared kit's Button)
+    expect(answers.map((b) => flat(b.props.style).backgroundColor)).toEqual([stubColors.accent, stubColors.surface, stubColors.surface]);
+    for (const b of answers) expect(flat(b.props.style)).toMatchObject({ flexGrow: 1, flexBasis: "auto" });
     const row = findAll(tree, (n) => n.type === "ScrollView")[0]!;
     expect(flat(row.props.contentContainerStyle)).toMatchObject({ flexDirection: "row", flexWrap: "wrap" });
   });
@@ -152,11 +158,11 @@ describe("the question docked in the dock (UxAsk)", () => {
     // the card's second state is `replying`: catch its setter
     let i = 0;
     const useState = (initial: unknown) => [typeof initial === "function" ? (initial as () => unknown)() : initial, i++ === 0 ? set : () => {}];
-    const no = buttons(docked({ useState })).find((b) => said(b) === "No, say why")!;
+    const no = buttons(docked({ useState })).find((b) => said(b) === "3  No, say why")!;
     (no.props.onPress as () => void)();
     expect(set).toHaveBeenCalledWith(true);
-    const reply = docked({ edit: (s) => s.replace("const [replying, setReplying] = useState(false);", "const [replying, setReplying] = useState(true);") });
-    expect(textOf(reply)).toContain("3 · No, and tell Claude what to do");
+    const reply = docked({ edit: (s) => s.replace("const [replying, setReplyingState] = useState(false);", "const [replying, setReplyingState] = useState(true);") });
+    expect(textOf(reply)).toContain("3 · No, say why");
     expect(findAll(reply, (n) => n.type === "TextInput")).toHaveLength(1);
     expect(findAll(reply, (n) => n.props.accessibilityLabel === "Back to the answers")).toHaveLength(1);
   });
@@ -166,7 +172,9 @@ describe("the docked question at the largest text sizes leaves the output its ro
   const big = docked({ fontScale: 3.1 });
   it("caps the question line's size and lines", () => {
     const line = findAll(big, (n) => n.type === "Text" && textOf(n).startsWith("Claude Code asks"))[0]!;
-    expect(line.props).toMatchObject({ maxFontSizeMultiplier: 1.35, numberOfLines: 3 });
+    expect(line.props).toMatchObject({ maxFontSizeMultiplier: 1.35, numberOfLines: 1 });
+    const question = findAll(big, (n) => n.type === "Text" && textOf(n) === "Create file docs/json.md?")[0]!;
+    expect(question.props).toMatchObject({ maxFontSizeMultiplier: 1.35, numberOfLines: 3 });
   });
   it("stacks the answers full width, their words capped, in a box that scrolls past a third of the screen", () => {
     const { ANSWER_FONT_SCALE } = card();
@@ -189,20 +197,32 @@ describe("the Next row", () => {
   };
   it("says who asks next and how many wait, and one tap goes there", () => {
     const { tree, onPress } = row(1);
-    expect(textOf(tree)).toBe("Then api asks · 1 more waitsNext");
+    expect(textOf(tree)).toBe("Then api asks · 1 more waitsNext ›");
     const button = tree as Node;
     expect(button.props.accessibilityLabel).toBe("Next: api on B-mac asks. 1 more waits");
-    expect(flat(button.props.style)).toMatchObject({ borderStyle: "dashed", minHeight: 46, borderRadius: 12 });
+    // `nextrow`: radius 10 on the surface with its line, Next › in amber
+    expect(flat(button.props.style)).toMatchObject({ borderRadius: 10, borderColor: stubColors.hairline, backgroundColor: stubColors.surface });
+    expect(flat(button.props.style).borderStyle).toBeUndefined();
     (button.props.onPress as () => void)();
     expect(onPress).toHaveBeenCalledOnce();
     expect(textOf(row(4).tree)).toContain("· 4 more wait");
   });
 });
 
-describe("the pane docks the question and Next", () => {
+describe("the pane puts the question and Next over the command line", () => {
   const pane = readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8");
-  it("puts the question and the Next row inside the dock, under its bar", () => {
-    expect(pane).toMatch(/dock\(\s*<>\s*<AskCard [^\n]*\/>\s*\{nextRow\}\s*<\/>,\s*true,\s*\)/);
+  it("the question card, the Next row, then the command line, its field saying it takes an answer (PaneAsk)", () => {
+    const at = (s: string) => {
+      const i = pane.indexOf(s, pane.indexOf("const footer = ("));
+      expect(i, s).toBeGreaterThan(0);
+      return i;
+    };
+    expect(at("<AskCard ")).toBeLessThan(at("{nextRow ?"));
+    expect(at("{nextRow ?")).toBeLessThan(at("{shownComposer}"));
+    // No, say why's reply box stands in the command line's place (the PaneAskReply board)
+    expect(pane).toContain("const shownComposer = asking && replying ? null : composer;");
+    expect(pane).toContain('hint={asking ? "Or type an answer" : ownKeys ? "Type to the program" : undefined}');
+    expect(pane).toContain("askCard: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },");
   });
   it("reads the next one again at the tap, so a question answered meanwhile is never opened", () => {
     expect(pane).toMatch(/const goNext = \(\) => \{[\s\S]*?nextWaiting\(fleet\.state\.hosts,[\s\S]*?if \(!n\) return;[\s\S]*?router\.replace/);

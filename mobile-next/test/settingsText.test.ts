@@ -39,16 +39,22 @@ describe("Settings words (the Settings board)", () => {
 
   it("updateLine: checking, just checked (green), older, failed, pending", () => {
     const now = 1_000_000;
-    expect(updateLine({ state: "checking", at: null }, false, now)).toEqual({ text: "Checking…", fresh: false });
-    expect(updateLine({ state: "none", at: now - 5_000 }, false, now)).toEqual({ text: "Up to date · checked just now", fresh: true });
+    expect(updateLine({ state: "checking", at: null }, false, now)).toEqual({ text: "Checking…", fresh: false, failed: false });
+    expect(updateLine({ state: "none", at: now - 5_000 }, false, now)).toEqual({ text: "Up to date · checked just now", fresh: true, failed: false });
     const older = updateLine({ state: "none", at: now - 120_000 }, false, now);
     expect(older.fresh).toBe(false);
+    expect(older.failed).toBe(false);
     expect(older.text).toMatch(/^Up to date/);
     expect(older.text).not.toMatch(/just now/);
-    expect(updateLine({ state: "failed", at: now }, false, now).text).toMatch(/^Could not check/);
+    // the SettingsUpdateFailed board: the line in the red
+    const failed = updateLine({ state: "failed", at: now }, false, now);
+    expect(failed.text).toMatch(/^Could not check for updates · .+\. Check now tries again\.$/);
+    expect(failed.failed).toBe(true);
+    expect(updateLine({ state: "downloaded", at: now }, false, now)).toEqual({ text: "Downloading the update…", fresh: false, failed: false });
     expect(updateLine({ state: "none", at: now }, true, now)).toEqual({
       text: "An update is ready and applies when the app restarts.",
       fresh: false,
+      failed: false,
     });
   });
 
@@ -68,22 +74,21 @@ describe("Settings board colours", () => {
   const rows = readFileSync(fileURLToPath(new URL("../src/ui/Rows.tsx", import.meta.url)), "utf8");
 
   it("the chosen segment's ground keeps textBright above 4.5:1, in every builtin theme", () => {
-    // `.seg button.on`: the raised ground with a line
-    expect(colors.segmentOn).toBe("#1b1e24");
-    expect(rows).toContain("segmentOn: { backgroundColor: colors.segmentOn, borderColor: colors.hairline }");
+    // `.seg button.on`: the raised ground
+    expect(colors.segmentOn).toBe(colors.raised);
+    expect(rows).toContain("segmentOn: { backgroundColor: colors.segmentOn }");
     for (const t of BUILTIN_THEMES) {
       const c = paletteFrom(t);
       expect(contrast(c.textBright, c.segmentOn), t.name).toBeGreaterThanOrEqual(4.5);
     }
   });
 
-  it("the off track keeps the switch visible on a card and on a menu (its line), the on track is the blue", () => {
-    // `.tog.off`: the raised ground and the line
-    expect(colors.switchOff).toBe("#1b1e24");
-    expect(rows).toContain("on ? { backgroundColor: colors.accent, borderColor: colors.accent } : { backgroundColor: colors.switchOff, borderColor: colors.hairline }");
+  it("the off track stands off a card and a menu by its own ground (no line), the on track is the accent", () => {
+    // `.tog`, `.tog.off`: no line; off a step over the card
+    expect(rows).toContain("{ backgroundColor: on ? colors.accent : colors.switchOff }");
     for (const t of BUILTIN_THEMES) {
       const c = paletteFrom(t);
-      for (const ground of [c.surface, c.menu]) expect(contrast(c.hairline, ground), t.name).toBeGreaterThan(1.2);
+      for (const ground of [c.surface, c.menu, c.sheet]) expect(contrast(c.switchOff, ground), t.name).toBeGreaterThan(1.15);
     }
   });
 });

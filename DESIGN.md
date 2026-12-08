@@ -144,8 +144,8 @@ the derivation to the canvas.
 | Card fill | `card`, at the window's opacity while translucent | `Theme::card_fill` |
 | Tabs | on top by default: pills 28 px, radius 7, padding 10, a 16 px icon tile, gap 7, the active one `selected` fill and border, in a 44 px strip on the window ground (`tabbar::CARD_TAB_H`). Side (`tab_layout = "vertical"`): rows inset 6 px, radius 7, `selected` fill when active, shell tile, status at the right end; line 2 folder and branch, PR, panes; line 3 `+a −d` on the active tab | `rail::ROW_INSET`, `ROW_RADIUS` |
 | Rail search | 28 px, radius 7, shortcut on the right | `rail::SEARCH_H` |
-| Top bar Files / Changes pills | 28 px, radius 7; Changes shows `+a −d`; active pill `selected` with a `border` edge | `tabbar::TOOL_PILL_H` |
-| Files and Changes panels | right side (Changes outermost), each a card with the gap on its right and below | `App::panel_rects` |
+| Top bar Files / Changes buttons | the classic icon buttons (26 px; explorer sidebar icon, review ±), no labelled pills (user decision 2026-12-08) | `tabbar::TOOLBAR_ITEM_W` |
+| Files and Changes panels | on their toolbar buttons' side (default right; on the right Changes outermost, on the left Files), each a card with the gap on its outer side and below | `App::panel_rects`, `Config::panel_on_left` |
 | Block command row | `band` across the block; ✓ in `success` after the duration of a successful block, which has no rule; failed keeps its 2 px `error` rule, running its accent rule | `terminal::CARDS`, `desk_rule` |
 | Selected block | 1 px `focus` ring (`error` on a failed block), radius 6, no wash | — |
 

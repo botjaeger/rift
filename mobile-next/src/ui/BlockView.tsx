@@ -1,13 +1,12 @@
 import { memo, useMemo, useState } from "react";
-import { ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
+import { Pressable, ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
 import { cardLine, cardMore, moreLines, parseTable } from "@/paneView";
 import type { Block } from "@/protocol/types";
-import { CardFrame, CardHead } from "./BlockCards";
-import { Button } from "./Button";
+import { CardFrame, CardHead, CardStatus } from "./BlockCards";
 import { formatDuration, spokenLabel } from "./format";
 import { Marked } from "./Marked";
 import { SelectableText } from "./SelectableText";
-import { mono, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors } from "./theme";
 
 /**
  * Output text: wrapped to the width, or (wrap off) as printed, scrolling sideways with a fade
@@ -94,6 +93,9 @@ export const BlockView = memo(function BlockView({ block, onActions, wrap, mark 
   const colors = useColors();
   const styles = useStyles();
   const [raw, setRaw] = useState(false);
+  // a row's state in its colour: starting or waiting amber, failed red, else green (`docker ps`)
+  const stateColor = (state: string | undefined) =>
+    !state ? colors.success : /exit|unhealthy|dead|fail|error|crash/i.test(state) ? colors.error : /start|wait|creat|restart|pend|pull/i.test(state) ? colors.warning : colors.success;
   // the tail of a long output may have lost its header: only whole output is a table
   const rows = useMemo(() => (block.dropped === 0 ? parseTable(block.output) : null), [block.dropped, block.output]);
   // searching: the line that matched, not one that only sits above it
@@ -104,20 +106,40 @@ export const BlockView = memo(function BlockView({ block, onActions, wrap, mark 
   const below = cardMore(more, cut);
   const status = block.exit === null ? "done" : `✓ ${formatDuration(block.duration_ms)}`;
   const state = block.exit === null ? "finished" : "succeeded";
+  const statusColor = block.exit === null ? colors.textMuted : colors.success;
   return (
     <CardFrame
       ground={colors.surface}
       border={block.exit === null ? colors.hairline : `${colors.success}55`}
       label={`${block.command || "Command"}, ${state}${block.restored ? ", restored from an earlier session" : ""}${more && !rows ? `, ${more} of output` : ""}`}
       onOpen={() => onActions(block.id)}
-      head={<CardHead command={block.command} status={status} color={block.exit === null ? colors.textMuted : colors.success} mark={mark} />}
-      pills={rows ? <Button label={raw ? "As list" : "Raw"} size="small" onPress={() => setRaw((r) => !r)} /> : undefined}
+      head={<CardHead command={block.command} status={rows ? "" : status} color={statusColor} mark={mark} />}
+      aside={
+        rows ? (
+          // the PaneTableNoWrap board's 24 pt chip in the head, before the time
+          <>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={raw ? "As list" : "Raw"}
+              accessibilityHint={raw ? "Shows the output as a list" : "Shows the output as printed"}
+              onPress={() => setRaw((r) => !r)}
+              hitSlop={10}
+              style={({ pressed }) => [styles.rawChip, pressed && styles.pressed]}
+            >
+              <Text style={styles.rawText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                {raw ? "As list" : "Raw"}
+              </Text>
+            </Pressable>
+            <CardStatus status={status} color={statusColor} />
+          </>
+        ) : undefined
+      }
     >
       {rows && !raw ? (
         <View accessibilityRole="list" style={styles.list}>
           {rows.map((r, i) => (
             <View key={i} accessible accessibilityLabel={spokenLabel(r.name, r.meta, r.state)} style={styles.row}>
-              <View style={styles.dot} />
+              <View style={[styles.dot, { backgroundColor: stateColor(r.state) }]} />
               <View style={styles.rowText}>
                 <Text style={styles.rowName}>
                   <Marked text={r.name} query={mark} />
@@ -129,7 +151,7 @@ export const BlockView = memo(function BlockView({ block, onActions, wrap, mark 
                 ) : null}
               </View>
               {r.state ? (
-                <Text style={styles.rowState}>
+                <Text style={[styles.rowState, { color: stateColor(r.state) }]}>
                   <Marked text={r.state} query={mark} />
                 </Text>
               ) : null}
@@ -150,7 +172,7 @@ export const BlockView = memo(function BlockView({ block, onActions, wrap, mark 
             >
               {line}
             </Text>
-            <SelectableText text={line} style={styles.line} lineHeight={17} lines={2} mark={mark} />
+            <SelectableText text={line} whole={block.output} style={styles.line} lineHeight={17} lines={2} mark={mark} />
           </View>
           {/* the rest is in the block sheet: the card says there is more to read there */}
           {below ? <Text style={styles.more}>{below}</Text> : null}
@@ -174,19 +196,25 @@ const useStyles = makeStyles((colors) => ({
   more: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16, marginTop: 2 },
   // the list runs edge to edge in the card: its rows carry the card's 12 pt gutter
   list: { marginHorizontal: -12 },
+  // the PaneTableNoWrap board's rows: 44 pt, 14 in, 12 apart; the state's 7 pt dot, the name in
+  // mono 13 over its details in mono 11.5, the state in its colour
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 12,
+    minHeight: 44,
     paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     borderTopWidth: 1,
-    borderTopColor: colors.hairline,
+    borderTopColor: colors.soft,
   },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.success },
+  dot: { width: 7, height: 7, borderRadius: 4 },
   rowText: { flex: 1, minWidth: 0, gap: 2 },
-  rowName: { fontFamily: mono, color: colors.textBright, fontSize: 14 },
+  rowName: { fontFamily: mono, color: colors.textBright, fontSize: 13 },
   // textMuted: the mockup's textDim is 4.49:1 on a surface (palette.ts)
-  rowMeta: { fontFamily: mono, color: colors.textMuted, fontSize: 12 },
-  rowState: { fontFamily: ui(400), color: colors.success, fontSize: 12 },
+  rowMeta: { fontFamily: mono, color: colors.textMuted, fontSize: 11.5 },
+  rowState: { fontFamily: ui(400), fontSize: 12.5 },
+  rawChip: { height: 24, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.raised, justifyContent: "center" },
+  rawText: { fontFamily: ui(400), color: colors.textSoft, fontSize: 11.5 },
+  pressed: { opacity: 0.7 },
 }));

@@ -48,8 +48,11 @@ export function stateLine(r: Pick<TabRow, "tab" | "kind" | "paneLine">): StateLi
       const p = failedPane(tab);
       return { word: p ? `exit ${p.last_exit}` : "Failed", tone: "failed", rest: p?.last_command ?? p?.job ?? "" };
     }
-    case "idle":
-      return { word: null, tone: "idle", rest: r.paneLine };
+    case "idle": {
+      // the AllTabs boards: "Idle" in the idle green, then the last command or the folder
+      const m = /^Idle(?: · (.*))?$/s.exec(r.paneLine);
+      return m ? { word: "Idle", tone: "idle", rest: m[1] ?? "" } : { word: null, tone: "idle", rest: r.paneLine };
+    }
   }
 }
 

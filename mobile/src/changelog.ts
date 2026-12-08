@@ -73,13 +73,14 @@ export function parseChangelog(md: string): Release[] {
   endSummary();
   for (const r of out) {
     if (r.summary !== null) r.summary = plain(r.summary);
-    for (const g of r.groups) for (const it of g.items) it.text = plain(it.text);
+    // titles too: a title in code marks ("`docker ps` with one container…") showed its backticks
+    for (const g of r.groups) for (const it of g.items) [it.title, it.text] = [plain(it.title), plain(it.text)];
   }
   return out;
 }
 
 /** `*Restart now*` → `Restart now`: the file's italics (the names the UI shows) read as plain text. */
-export const plain = (s: string) => s.replace(/\*([^*\s](?:[^*]*[^*\s])?)\*/g, "$1");
+export const plain = (s: string) => s.replace(/\*([^*\s](?:[^*]*[^*\s])?)\*/g, "$1").replace(/`([^`]+)`/g, "$1");
 
 /**
  * What's New after an update: the releases newer than the one last seen, newest first, up to and

@@ -10,8 +10,7 @@ import { Icon } from "./Icon";
 import { Marked } from "./Marked";
 import { glyph } from "./Screen";
 import { SelectableText } from "./SelectableText";
-import { WaitCursor } from "./StatusMark";
-import { CONTROL_FONT_SCALE, mono, monoMedium, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, mono, monoMedium, ui, makeStyles, useColors, useStacked } from "./theme";
 import { useFlash } from "./useFlash";
 import { useNow } from "./useNow";
 
@@ -56,7 +55,19 @@ export function Elapsed({ ms, started = null }: { ms: number; started?: number |
   const [seen, setSeen] = useState({ ms, at: now });
   // a fresh duration from the gateway restarts the local count
   if (seen.ms !== ms) setSeen({ ms, at: now });
-  return <Text style={[styles.status, { color: colors.accent }]}>{formatClock(liveDuration(ms, seen.at, now, started))}</Text>;
+  return <Text style={[styles.status, { color: colors.textMuted }]}>{formatClock(liveDuration(ms, seen.at, now, started))}</Text>;
+}
+
+/** The output lines a running card shows (the PaneRunningLogs board): the last two. */
+export const RUNNING_LINES = 2;
+
+/**
+ * A running command's waiting mark (the PaneRunningLogs board's 11 pt ring, a quarter open, in the
+ * accent), between the command and its clock. Decorative: the card's label says it runs.
+ */
+export function RunMark() {
+  const styles = useStyles();
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.runMark} />;
 }
 
 /**
@@ -73,6 +84,7 @@ export function CardFrame({
   head,
   children,
   pills,
+  aside,
 }: {
   ground: string;
   border: string;
@@ -82,36 +94,88 @@ export function CardFrame({
   head: ReactNode;
   children?: ReactNode;
   pills?: ReactNode;
+  /** A control at the head's end, beside the command (the PaneTableNoWrap board's Raw). */
+  aside?: ReactNode;
 }) {
   const styles = useStyles();
+  // at the accessibility sizes the status (✓ 4.2s, the clock) goes under the command, which keeps the
+  // card's width: beside it, it left "slee…" of `sleep 25` (the ledger's row text crushed beside a growing control)
+  const stacked = useStacked();
   const frame: StyleProp<ViewStyle> = [styles.card, { backgroundColor: ground, borderColor: border }];
   return (
     <View style={frame}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${label}: full output and actions`}
-        onPress={onOpen}
-        style={({ pressed }) => pressed && styles.pressed}
-      >
-        <View style={styles.head}>{head}</View>
-      </Pressable>
+      <View style={styles.headRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${label}: full output and actions`}
+          onPress={onOpen}
+          style={({ pressed }) => [styles.headPress, pressed && styles.pressed]}
+        >
+          {/* keyed by the layout: Yoga can keep a dropped flexBasis after a text size change (AskCard's answers) */}
+          <View key={stacked ? "stacked" : "row"} style={[styles.head, stacked && styles.headStacked]}>
+            {head}
+          </View>
+        </Pressable>
+        {aside}
+      </View>
       {children}
       {pills ? <View style={styles.pills}>{pills}</View> : null}
     </View>
   );
 }
 
-/** The command on one line, and its status as plain mono text in the state's colour (the board's `cmd` and `status`). */
-export function CardHead({ command, status, color, mark }: { command: string; status: string; color: string; mark?: string }) {
+/**
+ * A command run by a path ("…/billing-worker/target/release/reconcile --from …"): the path and the
+ * rest; null for any other command, which shows as it is.
+ */
+export function commandPath(command: string): { path: string; rest: string } | null {
+  const m = /^(\S*\/\S*)(\s.*)?$/s.exec(command);
+  return m ? { path: m[1]!, rest: m[2] ?? "" } : null;
+}
+
+/**
+ * The command on one line (the PaneLongNames board): one run by a long path cuts the path at its
+ * start, so the program's name stays, and the arguments give way first; any other is cut at its end.
+ */
+export function CommandText({ command, mark }: { command: string; mark?: string }) {
   const styles = useStyles();
-  return (
-    <>
-      <Text style={styles.command} numberOfLines={1}>
+  // the whole first line of a stacked head (CardFrame): what follows wraps under it
+  const whole = useStacked() ? styles.commandWhole : null;
+  const byPath = commandPath(command);
+  if (!byPath)
+    return (
+      <Text style={[styles.command, whole]} numberOfLines={1}>
         <Marked text={command || " "} query={mark} />
       </Text>
-      {status ? <Text style={[styles.status, { color }]}>{status}</Text> : null}
+    );
+  return (
+    <View style={[styles.commandRow, whole]}>
+      <Text style={[styles.command, styles.commandPath]} numberOfLines={1} ellipsizeMode="head">
+        <Marked text={byPath.path} query={mark} />
+      </Text>
+      {byPath.rest ? (
+        <Text style={[styles.command, styles.commandRest]} numberOfLines={1}>
+          <Marked text={byPath.rest} query={mark} />
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/** The command on one line, and its status as plain mono text in the state's colour (the board's `cmd` and `status`). */
+export function CardHead({ command, status, color, mark }: { command: string; status: string; color: string; mark?: string }) {
+  return (
+    <>
+      <CommandText command={command} mark={mark} />
+      {status ? <CardStatus status={status} color={color} /> : null}
     </>
   );
+}
+
+/** The head's `✓ 4.2s`, alone: after a control that sits before it (the PaneTableNoWrap board's Raw). */
+export function CardStatus({ status, color }: { status: string; color: string }) {
+  const styles = useStyles();
+  return <Text style={[styles.status, { color }]}>{status}</Text>;
 }
 
 interface CardProps {
@@ -169,7 +233,8 @@ export const FailedCard = memo(function FailedCard({
                   () => {
                     haptics.copied();
                     flash();
-                    if (onCopied) onCopied("Error copied");
+                    // the pane's kit toast, as the PaneCopied board words it
+                    if (onCopied) onCopied("Copied");
                     else AccessibilityInfo.announceForAccessibility("Error copied");
                   },
                   () => AccessibilityInfo.announceForAccessibility("Could not copy the output"),
@@ -180,12 +245,17 @@ export const FailedCard = memo(function FailedCard({
         </>
       }
     >
-      {fail ? <SelectableText text={fail} style={styles.output} lineHeight={17} mark={mark} /> : null}
+      {/* All selects the whole output (the bar's promise), not only the line the card shows */}
+      {fail ? <SelectableText text={fail} whole={block.output} style={styles.output} lineHeight={17} mark={mark} /> : null}
     </CardFrame>
   );
 });
 
-/** The running command: the waiting cursor, its clock, the latest line, Stop (control C; not for a view-only device: no `onStop`) and the bell. */
+/**
+ * The running command (the PaneRunningLogs board): its waiting mark and clock, the last two output
+ * lines, Stop (control C, neutral; not for a view-only device: no `onStop`) and the bell (not while
+ * the program asks for a password: no `onBell`, the PaneAskingPassword board).
+ */
 export const RunningCard = memo(function RunningCard({
   block,
   onActions,
@@ -196,14 +266,14 @@ export const RunningCard = memo(function RunningCard({
   started = null,
 }: CardProps & {
   notify: boolean;
-  onBell: (b: Block, on: boolean) => void;
+  onBell?: (b: Block, on: boolean) => void;
   onStop?: () => void;
   /** When the pane's command started (the desktop's Unix seconds), for the clock. */
   started?: number | null;
 }) {
   const colors = useColors();
   const styles = useStyles();
-  const latest = lastLines(block.output, 1);
+  const latest = lastLines(block.output, RUNNING_LINES);
   const logs = parseLogLines(latest);
   return (
     <CardFrame
@@ -213,13 +283,11 @@ export const RunningCard = memo(function RunningCard({
       onOpen={() => onActions(block.id)}
       head={
         <>
-          <View style={styles.runLine}>
-            <WaitCursor size={13} />
-            <Text style={styles.command} numberOfLines={1}>
-              <Marked text={block.command || " "} query={mark} />
-            </Text>
+          <CommandText command={block.command} mark={mark} />
+          <View style={styles.runMeta}>
+            <RunMark />
+            <Elapsed ms={block.duration_ms} started={started} />
           </View>
-          <Elapsed ms={block.duration_ms} started={started} />
         </>
       }
       pills={
@@ -228,21 +296,20 @@ export const RunningCard = memo(function RunningCard({
             <Button
               label="Stop"
               accessibilityLabel="Stop, sends control C"
-              variant="destructive"
               size="small"
-              icon={<Icon name="stop" size={glyph(12, 9)} color={colors.error} />}
+              icon={<Icon name="stop" size={glyph(12, 9)} color={colors.textSoft} />}
               onPress={onStop}
             />
           ) : null}
           {/* the accent's text on the tint over the running ground is 4.3:1, so the label stays in the text colour */}
-          <Button
+          {onBell ? <Button
             label={notify ? "Notifies when done" : "Notify when done"}
             accessibilityLabel="Notify when done"
             size="small"
             pressed={notify}
             icon={<Icon name={notify ? "bellFill" : "bell"} size={glyph(14, 12)} color={notify ? colors.accent : colors.text} />}
             onPress={() => onBell(block, !notify)}
-          />
+          /> : null}
         </>
       }
     >
@@ -255,7 +322,7 @@ export const RunningCard = memo(function RunningCard({
                 {r.level}
               </Text>
               <View style={styles.logMessage}>
-                <SelectableText text={r.message} style={styles.logMessageText} lineHeight={17} lines={1} mark={mark} />
+                <SelectableText text={r.message} whole={block.output} style={styles.logMessageText} lineHeight={17} lines={1} mark={mark} />
               </View>
               {r.time ? <Text style={styles.logTime}>{r.time}</Text> : null}
             </View>
@@ -263,7 +330,7 @@ export const RunningCard = memo(function RunningCard({
         </>
       ) : (
         latest.map((l, i) => (
-          <SelectableText key={i} text={l} style={styles.output} lineHeight={17} lines={1} mark={mark} />
+          <SelectableText key={i} text={l} whole={block.output} style={styles.output} lineHeight={17} lines={1} mark={mark} />
         ))
       )}
     </CardFrame>
@@ -288,11 +355,20 @@ const useStyles = makeStyles((colors) => ({
   foldShow: { fontFamily: ui(600), color: colors.accent, fontSize: 13 },
   card: { borderRadius: 12, borderWidth: 1, overflow: "hidden", paddingVertical: 10, paddingHorizontal: 12, gap: 5 },
   head: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  headStacked: { flexWrap: "wrap", rowGap: 2 },
+  commandWhole: { flexBasis: "100%" },
+  headRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  headPress: { flex: 1, minWidth: 0 },
   // Run again / Copy error (Stop / Notify when done): 8 pt apart, 4 pt more above them
   pills: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 4 },
-  // the running card's waiting cursor, 6 pt before its command
-  runLine: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 },
+  // the running card's mark and clock: the 11 pt ring, 6 pt before the clock
+  runMeta: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 18 },
+  runMark: { width: 11, height: 11, borderRadius: 5.5, borderWidth: 1.6, borderColor: colors.accent, borderRightColor: "transparent", transform: [{ rotate: "45deg" }] },
   command: { flex: 1, minWidth: 0, fontFamily: mono, color: colors.textBright, fontSize: 13, lineHeight: 18 },
+  // a command run by a path: the path keeps its end, the arguments shrink first (to nothing)
+  commandRow: { flex: 1, minWidth: 0, flexDirection: "row" },
+  commandPath: { flex: 0, flexShrink: 1 },
+  commandRest: { flex: 0, flexShrink: 1000 },
   status: { fontFamily: monoMedium, fontSize: 11, lineHeight: 18, fontVariant: ["tabular-nums"] },
   // output lines: JetBrains Mono 12/17 in the text colour
   output: { fontFamily: mono, color: colors.text, fontSize: 12 },

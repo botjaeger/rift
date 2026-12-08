@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   Text,
+  useWindowDimensions,
   View,
   type StyleProp,
   type ViewStyle,
@@ -17,19 +18,46 @@ import { CONTROL_FONT_SCALE, mono, radius, ui, makeStyles, useColors, useStacked
 import { spokenLabel } from "./format";
 
 /**
- * The one settings row (the identity's `.row`): `regular` 52 pt (9 pt over and under, 14 in),
+ * The one settings row (the boards' `.row`): `regular` 52 pt (8 pt over and under, 14 in; a
+ * hairline over every row but the first, inside the 52),
  * with or without a line under the label; `compact` 44 pt only where a row asks for it
  * (Diagnostics' results). Content lists (All tabs) draw their own rows (ui/AllTabs.tsx).
  */
 export type RowDensity = "regular" | "compact";
-/** A row's chevron size: the boards' small › (Material's chevron at 14 px draws about 3 × 6). */
-export const CHEVRON = 8;
+/** A row's chevron size: the boards' › (a 16 px stroke chevron, about 5 × 9). */
+export const CHEVRON = 12;
 export const ROW_HEIGHT: Record<RowDensity, number> = { regular: 52, compact: 44 };
 export const densityOf = (_detail: unknown, density?: RowDensity): RowDensity => density ?? "regular";
 
+/** A row's label size (`.row .a`: 15 pt). */
+const LABEL_SIZE = 15;
 /**
- * The identity's switch (`.tog`): a 46 × 28 track, blue when on, the raised ground with a line
- * when off, and a round 22 pt knob 3 pt in (the ink's colour on blue, txt3 when off). Drawn, not
+ * The widest a label's character is drawn, in ems: JetBrains Mono's advance (0.6), and over Geist's
+ * widest lowercase runs ("Connection", "mm"), so an estimate never lets a word overrun.
+ */
+const LABEL_EM = 0.62;
+/** A list's widest: a sheet's content (SheetFrame's 560) and a page's (720) hold no wider list. */
+const LIST_MAX = 560;
+/**
+ * The room a row's words have on a screen `width` wide: the list's 12 pt gutters, the row's 14 pt
+ * padding, and what sits beside the words in the row (`beside`: a tile, a chevron, gaps).
+ */
+export const labelRoom = (width: number, beside: number) => Math.min(width, LIST_MAX) - 2 * 12 - 2 * 14 - beside;
+
+/**
+ * The most a label may grow with the system's text size so that its longest word still fits on
+ * one line (`room` pt): past it iOS breaks the word itself ("Connectio / n speed" at AX5). The
+ * label still wraps between words; only a word too long for the row holds the size down.
+ */
+export function wordFitScale(label: string, room: number, fontScale: number, size = LABEL_SIZE): number {
+  const longest = label.split(/\s+/).reduce((n, w) => Math.max(n, [...w].length), 0);
+  if (longest === 0 || room <= 0) return fontScale;
+  return Math.max(1, Math.min(fontScale, room / (longest * size * LABEL_EM)));
+}
+
+/**
+ * The boards' switch (`.tog`): a 44 × 26 track, the accent when on, a step over the card when
+ * off, no line, and a round 20 pt knob 3 pt in (the ink on the accent, the muted grey when off). Drawn, not
  * the system's (iOS 27 draws a wider capsule); it only shows the state: the row around it is the
  * control. `under`: it sits under its row's words (the accessibility text sizes, useStacked),
  * not beside them.
@@ -39,7 +67,7 @@ export function Toggle({ on, under }: { on: boolean; under?: boolean }) {
   const styles = useStyles();
   return (
     <View
-      style={[styles.track, under && styles.trackUnder, on ? { backgroundColor: colors.accent, borderColor: colors.accent } : { backgroundColor: colors.switchOff, borderColor: colors.hairline }]}
+      style={[styles.track, under && styles.trackUnder, { backgroundColor: on ? colors.accent : colors.switchOff }]}
       importantForAccessibility="no-hide-descendants"
       accessibilityElementsHidden
     >
@@ -75,6 +103,9 @@ export function SwitchRow({
 }) {
   const styles = useStyles();
   const stacked = useStacked();
+  const { width, fontScale } = useWindowDimensions();
+  // beside the words: the tile (30 + 12), the switch (44 + 12) until it goes under them
+  const labelScale = wordFitScale(label, labelRoom(width, (leading ? 42 : 0) + (stacked ? 0 : 56)), fontScale);
   return (
     <Pressable
       style={[styles.row, styles[densityOf(detail)], !first && styles.divider, !first && styles.ruled, disabled && styles.disabled]}
@@ -88,7 +119,9 @@ export function SwitchRow({
     >
       {leading}
       <View style={styles.text}>
-        <Text style={styles.label}>{label}</Text>
+        <Text style={styles.label} maxFontSizeMultiplier={labelScale < fontScale ? labelScale : undefined}>
+          {label}
+        </Text>
         {detail ? <Text style={styles.detail}>{detail}</Text> : null}
         {stacked ? <Toggle on={value} under /> : null}
       </View>
@@ -98,8 +131,9 @@ export function SwitchRow({
 }
 
 /**
- * One choice of a group (a radio button): the whole row is the target; the chosen one is the
- * current row (`.row.sel`: the raised ground, no edge bar) with a check.
+ * One choice of a group (a radio button, the boards' `radio`): the whole row is the target, led by
+ * its 20 pt mark (a ring; the chosen one filled with the accent and a check, on the current row's
+ * ground, `.row.sel`, no edge bar).
  */
 export function ChoiceRow({
   label,
@@ -116,17 +150,20 @@ export function ChoiceRow({
   selected: boolean;
   onSelect: () => void;
   first?: boolean;
-  /** Drawn before the label (a theme's swatch). */
+  /** Drawn after the mark, before the label (a theme's swatch). */
   leading?: ReactNode;
-  /** Drawn in the check's place while not chosen (Choose a theme's ›). */
+  /** Drawn at the row's end while not chosen (Choose a theme's ›). */
   trailing?: ReactNode;
   /** A taller row than the settings rows' 68 (Appearance's themes: 76). */
   minHeight?: number;
 }) {
   const styles = useStyles();
+  const { width, fontScale } = useWindowDimensions();
+  // beside the words: the mark (20 + 12), a swatch or tile (30 + 12), the trailing › (16 + 12)
+  const labelScale = wordFitScale(label, labelRoom(width, 32 + (leading ? 42 : 0) + (trailing && !selected ? 28 : 0)), fontScale);
   return (
     <Pressable
-      style={({ pressed }) => [styles.row, styles[densityOf(detail)], !first && styles.divider, !first && styles.ruled, minHeight !== undefined && { minHeight: minHeight + (first ? 0 : 1) }, selected && styles.current, pressed && styles.rowPressed]}
+      style={({ pressed }) => [styles.row, styles[densityOf(detail)], !first && styles.divider, !first && styles.ruled, minHeight !== undefined && { minHeight }, selected && styles.current, pressed && styles.rowPressed]}
       accessibilityRole="radio"
       accessibilityLabel={label}
       accessibilityHint={detail}
@@ -134,40 +171,37 @@ export function ChoiceRow({
       aria-checked={selected}
       onPress={onSelect}
     >
+      <Radio on={selected} />
       {leading}
       <View style={styles.text}>
-        <Text style={styles.label}>{label}</Text>
+        <Text style={styles.label} maxFontSizeMultiplier={labelScale < fontScale ? labelScale : undefined}>
+          {label}
+        </Text>
         {detail ? <Text style={styles.detail}>{detail}</Text> : null}
       </View>
-      {trailing && !selected ? (
-        trailing
-      ) : (
-        <Text style={styles.check} importantForAccessibility="no">
-          {selected ? "✓" : " "}
-        </Text>
-      )}
+      {trailing && !selected ? trailing : null}
     </Pressable>
   );
 }
 
-/** A row's icon in its tile (the identity's `.row .ri`: 30 pt, radius 8, the raised ground, the icon in blue). */
-export function RowIcon({ name }: { name: IconName }) {
+/** A radio's mark (the boards' `radio`): a 20 pt ring, or filled with the accent and a check when on. Drawn only: the row says its state. */
+export function Radio({ on }: { on: boolean }) {
   const colors = useColors();
   const styles = useStyles();
   return (
-    <View style={styles.rowIcon} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-      <Icon name={name} size={15} color={colors.accent} />
+    <View style={[styles.radio, on ? styles.radioOn : styles.radioOff]} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+      {on ? <Icon name="check" size={12} color={colors.onAccent} /> : null}
     </View>
   );
 }
 
-/** A label/value row (Diagnostics): read as one; the value wraps under the label when space runs out. */
-export function InfoRow({ label, children, first }: { label: string; children: ReactNode; first?: boolean }) {
+/** A row's icon in its tile (the boards' `.ico`: 30 pt, radius 7, the raised ground with a line, the icon in the accent). `tint`: the icon's own colour (Pair a computer). */
+export function RowIcon({ name, tint }: { name: IconName; tint?: string }) {
+  const colors = useColors();
   const styles = useStyles();
   return (
-    <View style={[styles.row, styles.compact, styles.wrap, !first && styles.divider]} accessible>
-      <Text style={styles.infoLabel}>{label}</Text>
-      <View style={styles.infoValue}>{children}</View>
+    <View style={styles.rowIcon} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+      <Icon name={name} size={16} color={tint ?? colors.accent} />
     </View>
   );
 }
@@ -204,7 +238,7 @@ export function ValueRow({
     </Text>
   );
   return (
-    <View style={[styles.row, styles[densityOf(detail)], !first && styles.divider, !first && styles.ruled]} accessible accessibilityLabel={`${label}, ${value}`}>
+    <View style={[styles.row, styles[densityOf(detail)], !first && styles.divider, !first && styles.ruled]} accessible accessibilityLabel={spokenLabel(label, value, detail)}>
       <View style={path && !stacked ? styles.labelOnly : styles.text}>
         <Text style={styles.label}>{label}</Text>
         {detail ? <Text style={styles.detail}>{detail}</Text> : null}
@@ -226,6 +260,8 @@ export function NavRow({
   detail,
   value,
   mono: monoDetail,
+  monoLabel,
+  monoValue,
   leading,
   accent,
   destructive,
@@ -239,16 +275,29 @@ export function NavRow({
   density,
   path,
   labelPath,
+  labelColor,
+  trailing,
 }: {
   label: string;
   detail?: string;
   value?: string;
+  /**
+   * The label's own colour, where the row's main words are a value in its tone (This pane's
+   * branch row: `main ↑1` in green, the ThisPane board).
+   */
+  labelColor?: string;
+  /** Drawn after the value, before the chevron (This pane's computer row: its status dot). */
+  trailing?: ReactNode;
   /** The label is a folder (This pane's Folder row): one line, cut at its start so its last folders show; wrapped at the accessibility sizes. */
   labelPath?: boolean;
   /** The value is a folder: cut at its start, so its last folders show (New tab's Folder). */
   path?: boolean;
   /** The detail is keys or a command (Choose keys' preview). */
   mono?: boolean;
+  /** The label is an address or a command: JetBrains Mono at the label's size (Local page's `localhost:5173`). */
+  monoLabel?: boolean;
+  /** The value is keys, a name or a number: JetBrains Mono at the value's 14 pt (Settings' Name and Keys, Diagnostics). */
+  monoValue?: boolean;
   leading?: ReactNode;
   accent?: boolean;
   destructive?: boolean;
@@ -266,24 +315,35 @@ export function NavRow({
   const styles = useStyles();
   // at the accessibility text sizes the value goes under the label: beside it "Folder" broke to "Fol / der"
   const stacked = useStacked();
+  const { width, fontScale } = useWindowDimensions();
   const shown = value ? (
-    <Text style={[styles.value, stacked && styles.valueUnder]} numberOfLines={1} ellipsizeMode={path ? "head" : "tail"}>
+    <Text style={[styles.value, monoValue && styles.monoValue, stacked && styles.valueUnder]} numberOfLines={1} ellipsizeMode={path ? "head" : "tail"}>
       {value}
     </Text>
   ) : null;
   const chevron = chevronShown ?? (!destructive && onPress !== undefined);
+  // what shares the row with the words: the tile (30 + 12), the chevron (16 + 12), the trailing mark (+ 12)
+  const beside = (leading ? 42 : 0) + (chevron ? 28 : 0) + (trailing ? 20 : 0);
+  // a folder label is cut at its start on one line (or wraps at its slashes); every other word fits whole
+  const labelScale = labelPath ? undefined : wordFitScale(label, labelRoom(width, beside), fontScale);
   const rowStyle = [styles.row, styles[densityOf(detail, density)], !first && styles.divider, !first && densityOf(detail, density) === "regular" && styles.ruled, disabled && styles.disabled];
   const content = (
     <>
       {leading}
       <View style={styles.text}>
-        <Text style={[styles.label, accent && styles.accent, destructive && styles.destructive]} numberOfLines={labelPath && !stacked ? 1 : undefined} ellipsizeMode={labelPath ? "head" : undefined}>
+        <Text
+          style={[styles.label, monoLabel && styles.monoLabel, accent && styles.accent, destructive && styles.destructive, labelColor ? { color: labelColor } : null]}
+          numberOfLines={labelPath && !stacked ? 1 : undefined}
+          ellipsizeMode={labelPath ? "head" : undefined}
+          maxFontSizeMultiplier={labelScale !== undefined && labelScale < fontScale ? labelScale : undefined}
+        >
           {label}
         </Text>
         {detail ? <Text style={[styles.detail, monoDetail && styles.monoDetail]}>{detail}</Text> : null}
         {stacked ? shown : null}
       </View>
       {stacked ? null : shown}
+      {trailing}
       {chevron ? (
         // the boards' › : a 3 × 6 pt mark in a 14 pt column
         <View style={[styles.chevron, expanded && styles.turned]} importantForAccessibility="no">
@@ -405,57 +465,64 @@ export function SettingsPage({ title, subtitle, notice, children }: { title: str
   );
 }
 
-// The identity's lists: a card 12 pt in from the page's edge, its rows 14 pt in, 52 pt tall, the
-// soft hairline between them; 15 pt labels, 13 pt lines; the caption 20 pt in. A card ends 18 pt
-// above the next caption, a footer 10 pt under its card and 10 over the next caption's room.
+// The boards' lists (`.list`): a card 12 pt in from the page's edge, radius 8, its rows 14 pt in,
+// 52 pt tall, the soft hairline between them; 15 pt labels in the bright text, 13 pt lines; the
+// caption 20 pt in. A card ends 18 pt above the next caption, a footer 8 pt under its card.
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
   page: { maxWidth: 720, width: "100%", alignSelf: "center" },
   body: { paddingTop: 18, paddingHorizontal: 12, gap: 18 },
   group: { gap: 8 },
   caption: { paddingHorizontal: 4 },
-  footer: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 19, paddingHorizontal: 8, paddingTop: 2, paddingBottom: 10 },
+  // the boards' note under a group: 12.5 pt, 8 over, 24 in from the page's edge
+  footer: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 12 },
   card: { backgroundColor: colors.surface, borderRadius: radius.card, borderWidth: 1, borderColor: colors.hairline, overflow: "hidden" },
-  row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 9 },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 8 },
   regular: { minHeight: ROW_HEIGHT.regular },
   compact: { minHeight: ROW_HEIGHT.compact, paddingVertical: 6 },
   // the wrapped lines centred in the row's height (they pack to its top by default)
   wrap: { flexWrap: "wrap", alignContent: "center" },
   divider: { borderTopWidth: 1, borderTopColor: colors.soft },
-  // a hairline over a row adds its point
-  ruled: { minHeight: ROW_HEIGHT.regular + 1 },
+  // the hairline over a row sits inside its 52 pt (`.row` is border-box)
+  ruled: { minHeight: ROW_HEIGHT.regular },
   disabled: { opacity: 0.4 },
   rowPressed: { opacity: 0.7 },
-  // `.row.sel`: the raised ground (no edge bar: the user's rule)
+  // `.row.sel`: the bright text's faint tint (no edge bar: the user's rule)
   current: { backgroundColor: colors.tints.selected },
-  chevron: { width: 14, alignItems: "center" },
-  rowIcon: { width: 30, height: 30, borderRadius: 8, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
+  chevron: { width: 16, alignItems: "center" },
+  rowIcon: { width: 30, height: 30, borderRadius: 7, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
   turned: { transform: [{ rotate: "90deg" }] },
-  check: { fontFamily: ui(600), color: colors.accent, fontSize: 16, minWidth: 20, textAlign: "center" },
+  // the radio's 20 pt mark: a 1.5 pt ring, or the accent filled
+  radio: { width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  radioOff: { borderWidth: 1.5, borderColor: colors.borderStrong },
+  radioOn: { backgroundColor: colors.accent },
   text: { flex: 1, gap: 2 },
   labelOnly: { gap: 2 },
-  label: { fontFamily: ui(400), color: colors.text, fontSize: 15, lineHeight: 20 },
+  // `.row .a`: the bright text
+  label: { fontFamily: ui(400), color: colors.textBright, fontSize: 15, lineHeight: 20 },
   accent: { color: colors.accent },
   destructive: { color: colors.error },
   detail: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
   monoDetail: { fontFamily: mono, fontSize: 12 },
+  // `.row .a` holding a `.mono` span: the face only, at the label's size
+  monoLabel: { fontFamily: mono },
+  // `.v.mono`: the value's 14 pt and colour, in JetBrains Mono
+  monoValue: { fontFamily: mono },
   // a long value (a theme file's name) wraps or cuts beside its label, never over it
   value: { flexShrink: 1, maxWidth: "60%", textAlign: "right", fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 19 },
   pathValue: { flex: 1, maxWidth: "100%", textAlign: "right", fontFamily: mono, fontSize: 12.5 },
   // under the label (the accessibility text sizes): from the label's edge, the row's whole width
   valueUnder: { flex: 0, maxWidth: "100%", textAlign: "left" },
-  infoLabel: { fontFamily: ui(400), color: colors.textMuted, fontSize: 15, minWidth: 84 },
-  infoValue: { flexGrow: 1, flexShrink: 1, flexBasis: 160, alignItems: "flex-end" },
-  // `.seg`: on the ink with a line, radius 10, 3 pt in, 2 between; 32 pt segments, radius 7
-  segments: { flexDirection: "row", padding: 3, gap: 2, borderRadius: 10, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.bg },
-  segment: { flex: 1, height: 32, paddingHorizontal: 12, borderRadius: 7, borderWidth: 1, borderColor: "transparent", alignItems: "center", justifyContent: "center" },
-  segmentOn: { backgroundColor: colors.segmentOn, borderColor: colors.hairline },
-  segmentText: { fontFamily: ui(400), color: colors.textSoft, fontSize: 13.5 },
-  segmentTextOn: { fontFamily: ui(500), color: colors.textBright },
-  // the knob 3 pt in from the track's edge: 2 inside its 1 pt line
-  track: { width: 46, height: 28, borderRadius: 14, borderWidth: 1 },
+  // `.seg`: on the page's ground with a line, radius 8, 2 pt in; 32 pt segments, radius 6, 10 pt in
+  segments: { flexDirection: "row", padding: 2, borderRadius: 8, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.bg },
+  segment: { flex: 1, height: 32, paddingHorizontal: 10, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+  segmentOn: { backgroundColor: colors.segmentOn },
+  segmentText: { fontFamily: ui(400), color: colors.textSoft, fontSize: 13 },
+  segmentTextOn: { color: colors.textBright },
+  // `.tog`: 44 × 26, the knob 3 pt in
+  track: { width: 44, height: 26, borderRadius: 13 },
   trackUnder: { marginTop: 8 },
-  knob: { position: "absolute", top: 2, width: 22, height: 22, borderRadius: 11 },
-  knobOff: { left: 2, backgroundColor: colors.textMuted },
-  knobOn: { right: 2, backgroundColor: colors.onAccent },
+  knob: { position: "absolute", top: 3, width: 20, height: 20, borderRadius: 10 },
+  knobOff: { left: 3, backgroundColor: colors.textMuted },
+  knobOn: { right: 3, backgroundColor: colors.onAccent },
 }));

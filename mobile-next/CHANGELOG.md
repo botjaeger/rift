@@ -6,23 +6,25 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
-## Unreleased
+## 0.11.0 — 2026-12-08
 
-A new look and a new way around: a dock at the bottom of every pane, one list of
-all your tabs, and one key row that changes with what runs.
+A new look in your computer's colours, the tabs on top of every pane, one list of
+all your tabs, and a key row that changes with what runs.
 
 ### New
 
-- **A new look** — Geist for words and JetBrains Mono for commands, paths,
-  output and keys, in a Night and a Day set (Night on a dark theme, Day on a light
-  one; the terminal keeps the theme's colours). One bone-coloured primary button
-  per screen; amber means a question needs you. Waiting shows a blinking cursor
-  instead of a spinner.
-- **The dock** — A pane has one line on top (computer, folder, branch, changed
-  lines) and a dock at the bottom: the *All tabs* button with a count of the tabs
-  that need you, the tab switcher and ⋯ for *This pane*, then the message box and
-  its keys. Swipe the switcher left or right for the next or previous tab; tap it
-  for *All tabs*; hold the button for *New tab*.
+- **A new look** — The whole app wears your computer's theme, Dark Default until
+  a computer sends its own (Settings › This phone › Appearance can choose
+  another). Geist for words and JetBrains Mono for commands, paths, output and
+  keys. One primary button per screen in the accent colour; amber means a
+  question needs you. Waiting shows a blinking cursor instead of a spinner.
+- **Tabs on top** — A pane's header has *Back* with a count of the tabs that need
+  you, the computer's name (tap it to switch computers), *Search output* and ⋯ for
+  *This pane*. Under it the tab switcher: ‹ and › or a swipe on the tab's card go
+  to the previous or next tab, and a tap on the card opens *All tabs*.
+- **Chips above the message box** — On a shell, the folder, branch and changes sit
+  above the message box; tap one to change folder, switch branch or see the
+  changes.
 - **All tabs** — One list of every tab on every computer, grouped by computer,
   what needs you first, with *All*, *Needs you*, *Working* and *Failed* filters, a
   search at the bottom, a split tab's panes under it, and *Try again* or *Pair
@@ -33,18 +35,18 @@ all your tabs, and one key row that changes with what runs.
 - **One key row** — Three sets of keys, picked from what the pane runs: Shell,
   Agent (Claude Code, Codex, OpenCode) and Full screen (vim, htop, less). An arrow
   nub replaces the arrow pad: hold it and slide, and the arrows repeat faster the
-  further you go. ⌃ ⌥ ⇧ latch for the next key (a double tap locks them). Hold the
-  row to edit it in place: drag keys, remove them with ✕, add from a tray, switch
+  further you go. ⌃ ⌥ ⇧ latch for the next key (a double tap locks them). Hold a
+  key to edit the row in place: drag keys, remove them with ✕, add from a tray, switch
   sets; Settings › Panes › Keys edits the same sets. Your old key list becomes
   the Shell set.
 - **New sheet** — One sheet for *New tab* and *Split this tab*, with your recent
   folders per computer and a tile for a shell, Claude Code, Codex and OpenCode: a tap
   starts it (*Ask before running* still asks first).
-- **This pane** — From ⋯ or the line on top: the pane's folder, branch and changes,
-  its computer, *Search this pane*, *Wrap long lines* or *Text size*, *Notify when
-  it needs me*, *Split*, *New tab* and *Close…*, which asks once.
-- **Next waiting** — A question is docked above the keys with its answers side by
-  side. After you answer, *Next* goes to the oldest question that waits on any
+- **This pane** — From ⋯: the pane's folder, branch and changes, its computer,
+  *Search this pane*, *Wrap long lines* or *Text size*, *Notifications*, *Split*,
+  *New tab* and *Close…*, which asks once.
+- **Next waiting** — A question shows above the message box with its answers side
+  by side. After you answer, *Next* goes to the oldest question that waits on any
   computer, and says how many more wait.
 - **A hardware keyboard** — The key row hides while one is connected; ⌘T opens a
   new tab and ⌘[ ⌘] step through the tabs.
@@ -67,9 +69,10 @@ all your tabs, and one key row that changes with what runs.
 
 - **No, say why** — The answer that carries a reason says what it does everywhere,
   alerts included (it was *No, explain*).
-- **Keys under the box** — The keyboard toggle next to the field and the setting that
-  hid the keys are gone: the keys are always under the box (hidden with a hardware
-  keyboard), and the key at the row's end shows or hides the keyboard.
+- **Keys when you want them** — The *Control keys* button beside the field shows
+  or hides the key row under it, and it stays as you left it from tab to tab.
+  Under a full-screen program such as vim the row always shows; with a hardware
+  keyboard it hides. The key at the row's end shows or hides the keyboard.
 - **Suggestions** — Command suggestions show only while you are typing.
 - **Full screen programs** — For vim, htop and the like, *Send* types your words in
   without a Return; the key row's ↵ or the keyboard's Return types them and presses

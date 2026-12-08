@@ -119,8 +119,8 @@ collapsed group); a tab that closes while it shows drops out of it. ⇧⌘} /
 | ⌘L | `focus_input` | Scroll to bottom, deselect, focus the editor |
 | ⇧⌘A | `attention_center` | Notifications popover: finished commands, failures, notifications and bells |
 | ⌘E / ⌃⇧G | `rich_input` | Rich input: open (or close) the composer over the running program; ⏎ sends, ⇧⏎ new line, Esc closes keeping the draft (Warp's ⌃G is `add_next_occurrence` here) |
-| ⇧⌘E | `toggle_explorer` | File explorer panel (left) |
-| ⇧⌘G | `toggle_review` | Code review panel (right) |
+| ⇧⌘E | `toggle_explorer` | File explorer panel (on its toolbar button's side) |
+| ⇧⌘G | `toggle_review` | Code review panel (on its toolbar button's side) |
 | ⌥⌘G | `focus_review` | Open the code review panel if needed and give it the keyboard (see Code review keys) |
 | ⇧⌘H | `hint_mode` | Letter hints over visible links, paths and blocks: type one to open/select, ⇧ + letter copies |
 | — | `clear_transcripts` | Delete saved block transcripts |

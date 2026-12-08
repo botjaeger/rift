@@ -34,12 +34,12 @@ export default function WhatsNewScreen() {
       bodyStyle={styles.body}
       footer={<Button label="Done" variant="primary" onPress={() => router.back()} />}
     >
-      <ReleaseList releases={releases} named={false} sheet />
+      <ReleaseList releases={releases} named={false} />
     </SheetFrame>
   );
 }
 
-// the board: 18 pt in
+// the board: 20 pt in, 4 under the header
 const useStyles = makeStyles(() => ({
-  body: { paddingHorizontal: 18 },
+  body: { paddingHorizontal: 20, paddingTop: 4 },
 }));

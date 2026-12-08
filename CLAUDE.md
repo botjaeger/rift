@@ -15,7 +15,8 @@ DesignSync tool when a pixel value or design intent is in question). Metrics
 come from that spec — never improvise visual values. The default look is the
 cards design (user decision 2026-11-30; the artifact canvas "Rift redesign:
 cards"; `layout = "cards"`, Classic keeps the Runway look): pane cards, tab
-pills on top, Files/Changes pills, Graphite and Paper themes derived from
+pills on top, Files/Changes panels (icon buttons, user decision
+2026-12-08), Graphite and Paper themes derived from
 four colours and ANSI, Geist as the interface font (DESIGN.md, Theme model
 and Cards layout). The `dark-default`/`light-default` themes mirror Warp's
 (user decision 2026-10-16; the tokens are in DESIGN.md and

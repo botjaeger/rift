@@ -3,6 +3,8 @@
 // for it. A pure state machine; src/runtime.ts wires it to AppState and
 // expo-local-authentication, the tests drive it with a fake clock.
 
+import { controlKey } from "./controlKeys";
+import { askerName } from "./paneView";
 import type { Settings } from "./stores";
 
 export const LOCK_AFTER_BACKGROUND_MS = 5 * 60_000;
@@ -83,6 +85,42 @@ export class SubmitAuthHold {
     this.held = false;
   }
 }
+
+// --- Face ID reasons (the line under the Face ID glyph: FaceIdAnswer, FaceIdKeys, FaceIdOpenTab) ---
+
+/**
+ * Answering a question: "Answer Claude Code on MacBook Pro". A menu names the agent as the Answer
+ * page titles it (paneView `askerName`); a password or input prompt the program as it runs.
+ * Without a host (the question docked in its pane) the program alone.
+ */
+export function answerReason(program: string | null, host: string | null, choice = true): string {
+  const who = program ? (choice ? askerName(program) : program) : "the program";
+  return host ? `Answer ${who} on ${host}` : `Answer ${who}`;
+}
+
+const MOD_GLYPHS: Record<string, string> = { ctrl: "⌃", alt: "⌥", shift: "⇧" };
+
+/**
+ * A key as the key row writes it: "ctrl+c" as "⌃C", "up" as "↑", "pageup" as "PgUp" (the row's own
+ * label, `CONTROL_KEYS`); a key drawn as an icon there in words, "enter" as "Return".
+ */
+export function keyChord(id: string): string {
+  const row = controlKey(id);
+  if (row && !row.icon && !row.char) return row.label;
+  const parts = id.split("+");
+  const key = parts.pop() ?? "";
+  const mods = parts.map((m) => MOD_GLYPHS[m] ?? `${m}+`).join("");
+  const name = key === "enter" ? "Return" : key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1);
+  return mods + name;
+}
+
+/** Sending keys: "Send ⌃C", "Send Esc Return". */
+export function keysReason(keys: readonly string[]): string {
+  return `Send ${keys.map(keyChord).join(" ")}`;
+}
+
+/** Opening a tab: "Open a tab on MacBook Pro". */
+export const openTabReason = (host: string) => `Open a tab on ${host}`;
 
 export type AuthResult = { ok: true } | { ok: false; message: string };
 

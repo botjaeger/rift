@@ -81,7 +81,8 @@ const STROKE = 6;
 const ANGLE = `${(Math.atan2(14, 16) * 180) / Math.PI}deg`;
 
 const useStyles = makeStyles((colors) => ({
-  root: { backgroundColor: colors.chrome, alignItems: "center", justifyContent: "center" },
+  // the Splash board's ground: the page's bg (the mark is the real one, not the board's thin chevron)
+  root: { backgroundColor: colors.bg, alignItems: "center", justifyContent: "center" },
   prompt: { flexDirection: "row", alignItems: "center", gap: 12 },
   chevron: { width: 30, height: 40 },
   arm: {

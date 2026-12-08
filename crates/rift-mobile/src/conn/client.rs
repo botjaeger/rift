@@ -431,6 +431,9 @@ pub struct Client {
     lan_probes: Vec<Probe>,
     /// A `probe` is on its way: the views hear only how it ends.
     probing: bool,
+    /// The probe out is of a computer where Rift quit: no answer keeps
+    /// saying so (it is not "can't reach it": nothing there is broken).
+    probe_quit: bool,
     /// An image going out: its request id and until when it keeps the
     /// connection alive.
     upload: Option<(String, u64)>,
@@ -526,6 +529,7 @@ impl Client {
             answered_by: None,
             lan_probes: Vec::new(),
             probing: false,
+            probe_quit: false,
             upload: None,
             features: Vec::new(),
             echo_at: None,
@@ -738,6 +742,7 @@ impl Client {
             return;
         }
         self.probing = true;
+        self.probe_quit = matches!(f, Some(Failure::HostQuit));
         self.teardown(net);
         self.stopped = false;
         self.set(None, |s| {
@@ -1935,6 +1940,14 @@ impl Client {
     }
 
     fn fail(&mut self, net: &mut dyn Net, failure: Failure, error: String) {
+        // a quiet round for a computer where Rift quit that found nothing: Rift is still not
+        // running there, not a computer that stopped answering
+        let (failure, error) =
+            if self.probing && self.probe_quit && matches!(failure, Failure::GaveUp) {
+                (Failure::HostQuit, "Rift quit on the computer".to_string())
+            } else {
+                (failure, error)
+            };
         self.stopped = true;
         self.teardown(net);
         self.fail_path(Some(error.clone()));

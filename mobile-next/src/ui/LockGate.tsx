@@ -4,9 +4,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { dismissKeyboard } from "../../modules/rift-keys";
 import { appLock, authenticate, biometricSupport, useLock } from "@/runtime";
 import { Button } from "./Button";
-import { ErrorText } from "./Notice";
+import { Icon } from "./Icon";
 import { Mark } from "./Splash";
-import { ui, makeStyles } from "./theme";
+import { CONTROL_FONT_SCALE, ui, makeStyles, useColors } from "./theme";
 
 /**
  * The app lock over everything (Settings › Security). While locked, the screens stay mounted
@@ -37,13 +37,21 @@ export function LockGate({ children }: { children: ReactNode }) {
       >
         {children}
       </View>
-      {locked ? <LockScreen covered={covered} /> : covered ? <View style={styles.cover} /> : null}
+      {locked ? (
+        <LockScreen covered={covered} />
+      ) : covered ? (
+        // the PrivacyCover board: the app switcher shows the mark alone, no terminal
+        <View style={[styles.cover, styles.centred]}>
+          <Mark />
+        </View>
+      ) : null}
     </View>
   );
 }
 
 function LockScreen({ covered }: { covered: boolean }) {
   const styles = useStyles();
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,39 +83,47 @@ function LockScreen({ covered }: { covered: boolean }) {
   }, [covered, unlock]);
 
   return (
-    <ScrollView
-      style={styles.lock}
-      // the same room over and under, so the mark and its lines sit in the middle of the screen (the board)
-      contentContainerStyle={[styles.lockContent, { paddingVertical: Math.max(insets.top, insets.bottom) + 24 }]}
-      accessibilityViewIsModal
-    >
-      {/* the mark, one line, one button */}
-      <View style={styles.mark}>
+    <View style={styles.lock} accessibilityViewIsModal>
+      {/* the Lock boards: the mark and its lines in the middle, the error under them, Unlock at the foot */}
+      <ScrollView style={styles.fill} contentContainerStyle={[styles.lockContent, { paddingTop: insets.top }]}>
         <Mark />
+        <Text style={styles.title} accessibilityRole="header">
+          Rift is locked
+        </Text>
+        <Text style={styles.text}>Your tabs stay connected.</Text>
+        {error ? (
+          // the kit's red note, centred under the lines (Not recognized, Too many attempts)
+          <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="assertive">
+            {error}
+          </Text>
+        ) : null}
+      </ScrollView>
+      <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
+        <Button
+          label={busy ? "Unlocking…" : bio ? `Unlock with ${bio}` : "Unlock"} maxFontSizeMultiplier={CONTROL_FONT_SCALE}
+          variant="primary"
+          // the Lock board's Face ID glyph, only when Face ID is what unlocks it
+          icon={bio === "Face ID" && !busy ? <Icon name="faceId" size={16} color={colors.onAccent} /> : undefined}
+          disabled={busy}
+          accessibilityHint="Asks for Face ID, a fingerprint or the device passcode"
+          onPress={() => void unlock()}
+        />
       </View>
-      <Text style={styles.title} accessibilityRole="header">
-        Rift is locked
-      </Text>
-      <Text style={styles.text}>Your tabs stay connected.</Text>
-      {error ? <ErrorText>{error}</ErrorText> : null}
-      <Button
-        label={busy ? "Unlocking…" : bio ? `Unlock with ${bio}` : "Unlock"}
-        variant="primary"
-        disabled={busy}
-        accessibilityHint="Asks for Face ID, a fingerprint or the device passcode"
-        onPress={() => void unlock()}
-      />
-    </ScrollView>
+    </View>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1 },
   cover: { ...StyleSheet.absoluteFill, backgroundColor: colors.bg },
+  centred: { alignItems: "center", justifyContent: "center" },
   lock: { ...StyleSheet.absoluteFill, backgroundColor: colors.bg },
-  // the New Pairing board: centred, 16 pt apart, Unlock hugging its label
-  lockContent: { flexGrow: 1, justifyContent: "center", alignItems: "center", padding: 24, gap: 16, maxWidth: 480, width: "100%", alignSelf: "center" },
-  mark: { alignItems: "center" },
-  title: { fontFamily: ui(600), color: colors.textBright, fontSize: 20, lineHeight: 26, textAlign: "center" },
-  text: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 20, textAlign: "center" },
+  // centred in the room over the button; the title 22 under the mark, the line 6 under it
+  lockContent: { flexGrow: 1, justifyContent: "center", alignItems: "center", paddingHorizontal: 24, paddingBottom: 24, maxWidth: 480, width: "100%", alignSelf: "center" },
+  title: { fontFamily: ui(600), color: colors.textBright, fontSize: 20, lineHeight: 26, textAlign: "center", marginTop: 22 },
+  text: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14.5, lineHeight: 21, textAlign: "center", marginTop: 6 },
+  // the red line 14 under, 30 in from the screen's edges
+  error: { fontFamily: ui(400), color: colors.error, fontSize: 14, lineHeight: 20, textAlign: "center", marginTop: 14, paddingHorizontal: 6 },
+  // no hairline over the button (the board)
+  actions: { paddingTop: 10, paddingHorizontal: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
 }));

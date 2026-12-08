@@ -70,6 +70,8 @@ describe("plain", () => {
     expect(plain("offers *Restart now* once")).toBe("offers Restart now once");
     expect(plain("rm * here")).toBe("rm * here");
     expect(plain("a * b * c")).toBe("a * b * c");
+    // code marks too: What's new is plain text
+    expect(plain("tap a `localhost` link")).toBe("tap a localhost link");
     // the shipped notes show no stray stars
     for (const r of parseChangelog(CHANGELOG)) {
       for (const it of r.groups.flatMap((g) => g.items)) expect(it.text).not.toMatch(/\*[^\s*][^*]*\*/);

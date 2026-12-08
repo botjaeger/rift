@@ -68,6 +68,28 @@ export function askPaneSearch(key: string, pane: number): void {
   searchAsked = `${key}:${pane}`;
 }
 
+/** The panes on screen that show a Copied toast for a sheet over them. */
+const copiedListeners = new Set<(key: string, pane: number) => boolean>();
+
+/**
+ * A sheet over a pane (the block sheet) copied something: the pane shows its Copied toast under its
+ * header, over the pane above the sheet. The sheet's own toast covered its folder row. False when no
+ * pane listens (the sheet then shows its own).
+ */
+export function sayCopiedOnPane(key: string, pane: number): boolean {
+  let heard = false;
+  for (const l of copiedListeners) {
+    if (l(key, pane)) heard = true;
+  }
+  return heard;
+}
+
+/** Listens for sayCopiedOnPane (the listener says whether the pane is its own); returns the unsubscribe. */
+export function onPaneCopied(l: (key: string, pane: number) => boolean): () => void {
+  copiedListeners.add(l);
+  return () => void copiedListeners.delete(l);
+}
+
 /** Whether a search was asked for this pane (once: the ask is spent). */
 export function takePaneSearch(key: string, pane: number): boolean {
   if (searchAsked !== `${key}:${pane}`) return false;

@@ -24,8 +24,9 @@ describe("the app's name and icon are Rift's", () => {
     // the recoloured mark, not the Expo app's
     expect(file("assets/icon.png").equals(file("../mobile/assets/icon.png"))).toBe(false);
     expect(file("assets/adaptive-icon.png").equals(file("../mobile/assets/adaptive-icon.png"))).toBe(false);
-    // Android's adaptive ground and the launch grounds are the ink
+    // Android's adaptive ground is the icon's ink; the launch ground is Dark Default's page (#050505),
+    // so launch → app shows no colour jump
     const config = JSON.parse(file("app.json").toString()) as { expo: { backgroundColor: string; android: { adaptiveIcon: { backgroundColor: string } } } };
-    expect([config.expo.backgroundColor, config.expo.android.adaptiveIcon.backgroundColor]).toEqual(["#0c0d10", "#0c0d10"]);
+    expect([config.expo.backgroundColor, config.expo.android.adaptiveIcon.backgroundColor]).toEqual(["#050505", "#0c0d10"]);
   });
 });

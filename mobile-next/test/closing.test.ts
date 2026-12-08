@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterClose, closeConfirm, closedText, closesCurrent, paneBusy, runningCount } from "../src/closing";
+import { afterClose, closeChoice, closeConfirm, closedText, closesCurrent, paneBusy, runningCount } from "../src/closing";
 import type { Pane, Tab, Window } from "../src/protocol/types";
 
 const pane = (id: number, extra: Partial<Pane> = {}): Pane => ({
@@ -79,5 +79,22 @@ describe("where the screen goes after a close", () => {
     expect(closesCurrent(t0, 1, 1, "pane")).toBe(true);
     expect(closesCurrent(t0, 1, 2, "tab")).toBe(true);
     expect(closesCurrent(w.tabs[1]!, 1, 3, "tab")).toBe(false);
+  });
+});
+
+describe("This pane's Close… question (the CloseTab / ClosePane boards)", () => {
+  it("a split tab names what runs: this pane's command, then the tab's others", () => {
+    const t = tab(0, [pane(1, { job: "node", last_command: "pnpm dev", running: { started: 1, line: "x" } }), pane(2, { job: "cargo", last_command: "cargo watch", running: { started: 1, line: "y" } }), pane(3)]);
+    expect(closeChoice(t, 1, "api")).toEqual({
+      title: "Close this pane of “api”?",
+      message: "Running: pnpm dev in this pane, cargo watch in the tab. They end on your computer.",
+      kinds: ["pane", "tab"],
+    });
+    // only the others run: no "in this pane"
+    expect(closeChoice(t, 3, "api").message).toBe("Running: pnpm dev, cargo watch in the tab. They end on your computer.");
+  });
+  it("a one-pane tab counts what ends", () => {
+    const t = tab(0, [pane(1, { job: "node", last_command: "pnpm dev", running: { started: 1, line: "x" } })]);
+    expect(closeChoice(t, 1, "api")).toEqual({ title: "Close “api”?", message: "1 running command ends on your computer.", kinds: ["tab"] });
   });
 });

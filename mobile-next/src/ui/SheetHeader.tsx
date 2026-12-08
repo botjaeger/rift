@@ -6,8 +6,8 @@ import { ChevronTitle } from "./Screen";
 import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors } from "./theme";
 
 /**
- * The one sheet header (the identity's `.shh`): the grabber, the "›" title (a header for screen
- * readers), a subtitle under it and the round ✕, always. On the web, where a sheet is a plain
+ * The one sheet header (the boards' `.grab` + `.sh`): the grabber, the title (Geist 600 17, a
+ * header for screen readers), a subtitle line under it and the round ✕, always. On the web, where a sheet is a plain
  * page, Escape closes it too. `onClose` defaults to Back (Portals when there is nothing behind).
  */
 export function SheetHeader({
@@ -16,6 +16,7 @@ export function SheetHeader({
   subtitleColor,
   titleMono,
   subtitleMono,
+  subtitleLines = 1,
   accessory,
   onClose,
   closeLabel = "Close",
@@ -28,6 +29,12 @@ export function SheetHeader({
   titleMono?: boolean;
   /** The subtitle is a path (Change folder's folder). */
   subtitleMono?: boolean;
+  /**
+   * The lines the subtitle may take before it is cut: 1 (a name, a path); 2 for a sentence (Time on
+   * this tab's "1 h 12 min on this tab. Counts only while…", Docker's "Tap a service to follow its
+   * logs · runs docker compose logs in api": the TimeOnTab and Docker boards wrap it).
+   */
+  subtitleLines?: number;
   /** Beside the ✕ (a diff's line counts). */
   accessory?: ReactNode;
   onClose?: () => void;
@@ -64,7 +71,7 @@ export function SheetHeader({
           {subtitle ? (
             <Text
               style={[styles.subtitle, subtitleMono && styles.subtitleMono, subtitleColor ? { color: subtitleColor } : null]}
-              numberOfLines={1}
+              numberOfLines={subtitleLines}
               ellipsizeMode={subtitleMono ? "head" : "tail"}
               // beside the round ✕, as the title: past it the computer's name was cut to "On Alex's M…"
               maxFontSizeMultiplier={CONTROL_FONT_SCALE}
@@ -76,7 +83,7 @@ export function SheetHeader({
         {accessory}
         {/* the 32 pt ✕, 44 to the touch */}
         <Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={close} hitSlop={6} style={({ pressed }) => [styles.close, pressed && styles.pressed]}>
-          <Icon name="close" size={10} color={colors.textSoft} />
+          <Icon name="close" size={12} color={colors.textSoft} />
         </Pressable>
       </View>
     </View>
@@ -84,13 +91,13 @@ export function SheetHeader({
 }
 
 const useStyles = makeStyles((colors) => ({
-  // `.grab`: 36 × 5 in the line's colour, 8 pt over, 2 under
-  grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, marginTop: 8, marginBottom: 2, backgroundColor: colors.hairline },
-  // `.shh`: 10 pt over, 6 under, 16 pt in, 10 between, the ✕ at the top
-  row: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingTop: 10, paddingBottom: 6, paddingHorizontal: 16 },
+  // `.grab`: 36 × 5, a step over the sheet, 8 pt over, 4 under
+  grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, marginTop: 8, marginBottom: 4, backgroundColor: colors.switchOff },
+  // `.sh`: 6 pt over, 10 under, 16 pt in, 10 between, the ✕ centred on the titles
+  row: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 6, paddingBottom: 10, paddingHorizontal: 16 },
   titles: { flex: 1, minWidth: 0 },
-  // `.shh p`: Geist 13, txt3, 3 pt under the title
-  subtitle: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17, marginTop: 3 },
+  // `.sh p`: Geist 13, muted, 2 pt under the title
+  subtitle: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17, marginTop: 2 },
   subtitleMono: { fontFamily: mono, fontSize: 13 },
   // `.x`: a 32 pt circle on the raised ground
   close: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },

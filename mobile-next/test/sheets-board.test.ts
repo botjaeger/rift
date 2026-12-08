@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { releaseName } from "../src/changelog";
 import { stubColors, themeStub } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
+import * as inView from "../src/ui/inView";
 
 // The Settings and Sheets boards (batch 7 of the pixel plan): every sheet's height and pinned
 // actions, Settings' rows and words, While the app is closed, Appearance's swatch grid, What's
@@ -21,19 +21,22 @@ const { SHEET_HEIGHTS, SHEET_TOP_ROOM, sheetHeight, sheetUnder } = load("ui/shee
 
 describe("sheet heights: the boards', to the screen's end", () => {
   it("each board sheet has its board's height on the 402 × 874 phone", () => {
-    expect(SHEET_HEIGHTS).toEqual({ attach: 484, folder: 645, block: 690, new: 574, confirm: 381, whatsNew: 484, connection: 541, localPage: 484, allTabs: 778, computers: 504, thisPane: 788 });
-    for (const board of Object.keys(SHEET_HEIGHTS)) expect(sheetHeight(board, 874, 62)).toBe(SHEET_HEIGHTS[board]);
+    expect(SHEET_HEIGHTS).toEqual({ attach: 400, folder: 700, block: 640, new: 640, confirm: 330, whatsNew: 640, connection: 700, localPage: 560, localPageBlocked: 260, allTabs: 790, computers: 560, thisPane: 788 });
+    // up to the room under the status bar (874 − 62 − 24 = 788): All tabs' 790 (an 844 pt board's) stops there
+    for (const board of Object.keys(SHEET_HEIGHTS)) expect(sheetHeight(board, 874, 62), board).toBe(Math.min(SHEET_HEIGHTS[board]!, 874 - 62 - SHEET_TOP_ROOM));
+    expect(sheetHeight("allTabs", 874, 62)).toBe(788);
   });
   it("a short screen keeps the sheet clear of the status bar", () => {
     // an iPhone SE: 667 tall, 20 pt status bar
     expect(sheetHeight("block", 667, 20)).toBe(667 - 20 - SHEET_TOP_ROOM);
-    expect(sheetHeight("confirm", 667, 20)).toBe(381);
+    // a short sheet keeps its board's height
+    expect(sheetHeight("confirm", 667, 20)).toBe(330);
     expect(sheetHeight("block", 100, 80)).toBe(0);
   });
   it("on iOS the content leaves the room the system adds under it (the home indicator's inset)", () => {
     expect(sheetUnder("ios", 34)).toBe(34);
     expect(sheetUnder("android", 48)).toBe(0);
-    expect(sheetHeight("connection", 874, 62, sheetUnder("ios", 34))).toBe(541 - 34);
+    expect(sheetHeight("connection", 874, 62, sheetUnder("ios", 34))).toBe(700 - 34);
   });
   it("every board sheet sizes to its content and draws no system grabber", () => {
     const layout = src("app/_layout.tsx");
@@ -61,6 +64,9 @@ describe("sheet heights: the boards', to the screen's end", () => {
     };
     for (const [file, board] of Object.entries(boards)) expect(src(file), file).toContain(`board="${board}"`);
   });
+  it("Open a local page: 560 with its port, 260 with only what blocks it (LocalPageOffline, ViewOnly, OldRift)", () => {
+    expect(src("app/local-page.tsx")).toContain('board={footer === null ? "localPageBlocked" : "localPage"}');
+  });
 });
 
 describe("SheetFrame: the header, the content scrolling, the actions pinned to the foot", () => {
@@ -78,7 +84,7 @@ describe("SheetFrame: the header, the content scrolling, the actions pinned to t
     const root = frame("ios", { type: "Button", props: { label: "Run again", children: [] } });
     expect(root.props.collapsable).toBe(false);
     // the render helper's insets: 47 over, 34 under
-    expect(style(root)).toMatchObject({ height: 690 - 34, backgroundColor: stubColors.sheet });
+    expect(style(root)).toMatchObject({ height: 640 - 34, backgroundColor: stubColors.sheet });
     expect(style(root).flex).toBeUndefined();
     expect(style(root).flexGrow).toBeUndefined();
   });
@@ -89,12 +95,13 @@ describe("SheetFrame: the header, the content scrolling, the actions pinned to t
     expect(body!.type).toBe("ScrollView");
     expect(style(body)).toMatchObject({ flex: 1 });
     expect(findAll(foot, (n) => n.type === "Button" && n.props.label === "Run again")).toHaveLength(1);
-    // iOS: the system's 34 pt under the content already passes the board's 24
-    expect(style(foot)).toMatchObject({ paddingTop: 12, paddingHorizontal: 16, paddingBottom: 0 });
+    // the board's `foot`: a hairline over it, 10 pt to the actions, 16 in; iOS: the system's 34 pt
+    // under the content is the board's 34
+    expect(style(foot)).toMatchObject({ paddingTop: 10, paddingHorizontal: 16, paddingBottom: 0, borderTopWidth: 1, borderTopColor: stubColors.soft });
   });
-  it("Android: the foot is 24 pt over the navigation bar", () => {
+  it("Android: the foot is 34 pt over the navigation bar", () => {
     const [, , foot] = parts(frame("android", { type: "Button", props: { label: "Done", children: [] } }));
-    expect(style(foot)).toMatchObject({ paddingBottom: 24 + 34 });
+    expect(style(foot)).toMatchObject({ paddingBottom: 34 + 34 });
   });
   it("no actions: no foot", () => {
     expect(parts(frame("ios", null))).toHaveLength(2);
@@ -103,8 +110,9 @@ describe("SheetFrame: the header, the content scrolling, the actions pinned to t
     for (const f of ["app/block.tsx", "app/confirm.tsx", "app/whats-new.tsx", "ui/ConnectionSheet.tsx"]) expect(src(f), f).toMatch(/footer=\{/);
     expect(src("ui/NewSheet.tsx")).toContain("footer = <ConfirmProgramButtons");
     expect(src("ui/NewSheet.tsx")).toContain("footer={footer}");
-    // equal halves 8 apart
+    // equal halves 8 apart; a column keeps each button's height (no flex: 1 in it)
     expect(src("ui/SheetFrame.tsx")).toContain('buttons: { flexDirection: "row", gap: 8 }');
+    expect(src("ui/SheetFrame.tsx")).toContain('column: { flexDirection: "column", gap: 8 }');
     expect(src("app/confirm.tsx").match(/style=\{styles\.flex\}/g)).toHaveLength(2);
     expect(src("app/block.tsx").match(/style=\{styles\.flex\}/g)).toHaveLength(3);
   });
@@ -126,10 +134,13 @@ describe("the sheets' contents", () => {
     expect(src("ui/NewSheet.tsx")).toContain("<Text style={{ color: colors.accent }}>› </Text>");
     expect(c).toContain("padding: 12,");
   });
-  it("Block: Geist title, grey subtitle with the duration (the folder on its own line), uppercase caption, 150 pt of output growing into the sheet when longer", () => {
+  it("Block (the BlockSheet board): the command as a mono title, grey subtitle with the duration (the folder on its own line), a mono caption, 150 pt of output growing into the sheet when longer", () => {
     const b = src("app/block.tsx");
-    expect(b).not.toContain("titleMono");
+    expect(b).toContain('titleMono={!!block && command !== ""}');
     expect(b).not.toContain("subtitleColor");
+    expect(b).toContain("outTitle: { flex: 1, fontFamily: mono, color: colors.textMuted, fontSize: 11");
+    // a block that is gone says so in the body, not as a subtitle
+    expect(b).toContain(">This block is gone.</Text>");
     expect(b).toContain("spacedDuration(block!.duration_ms)");
     // the subtitle no longer repeats the folder, cut at its end
     expect(b).not.toMatch(/spacedDuration\(block!\.duration_ms\),\s+place\[0\]/);
@@ -139,46 +150,16 @@ describe("the sheets' contents", () => {
     expect(b).toContain("size={12} lineHeight={18}");
     expect(b).toContain("SelectableText text={`$ ${command");
   });
-  it("Change folder: settings rows with a 28 pt grey tile and a ›; the field and its line 8 apart", () => {
+  it("Change folder (the ChangeFolder board): 52 pt rows with the kit's 30 pt tile, the name in mono, a ›; the field and its line 8 apart", () => {
     const c = src("app/chips.tsx");
-    expect(c).toMatch(/<NavRow\s+key=\{d\}/);
-    expect(c).toContain('tile: { width: 28, height: 28, borderRadius: 8, backgroundColor: colors.faint');
-    expect(c).toContain("fieldGroup: { gap: 8 }");
+    expect(c).toMatch(/<MenuRow\s+key=\{d\}/);
+    expect(c).toContain('leading={<RowIcon name={d === ".." ? "chevronUp" : "folder"} />}');
+    expect(c).toContain('row: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, paddingHorizontal: 14 }');
+    expect(c).toContain("fieldGroup: { gap: 8, paddingBottom: 8 }");
   });
 });
 
-describe("What's new", () => {
-  const notes = () => load("ui/ReleaseNotes.tsx", uiDeps("ios", { "@/changelog": { releaseName, releaseKey: (v: string, u: number) => `${v}-u${u}` } })) as {
-    releaseLabel: (r: object) => string;
-    releaseDay: (d: string) => string;
-    ReleaseList: (p: object) => unknown;
-  };
-  const release = { version: "0.8.0", update: 2, date: "2026-11-07", summary: "Themes.", groups: [{ title: "New", items: [{ title: "Themes", text: "the app takes your computer's theme." }] }] };
-  it("names a release as the board: 0.8.0 · update 2 · 7 Nov", () => {
-    expect(notes().releaseLabel(release)).toBe("0.8.0 · update 2 · 7 Nov");
-    expect(notes().releaseDay("2026-01-31")).toBe("31 Jan");
-    expect(notes().releaseDay("soon")).toBe("soon");
-  });
-  it("items 15/22 in the body colour, the dash too, led by the group's dot; no hanging indent", () => {
-    const tree = render({ type: notes().ReleaseList, props: { releases: [release], named: true, children: [] } });
-    const item = findAll(tree, (n) => n.type === "Text" && n.props.accessibilityLabel === "Themes — the app takes your computer's theme.")[0]!;
-    expect(style(item)).toMatchObject({ fontSize: 15, lineHeight: 22, color: stubColors.text });
-    expect(textOf(item)).toBe("Themes — the app takes your computer's theme.");
-    const dot = findAll(item, (n) => style(n).width === 6)[0]!;
-    expect(style(dot)).toMatchObject({ height: 6, borderRadius: 3, backgroundColor: stubColors.accent });
-    // the page's heading: the name, its day muted
-    const name = findAll(tree, (n) => n.props.accessibilityRole === "header" && style(n).fontSize === 17)[0]!;
-    expect(textOf(name)).toBe("0.8.0 · update 2 7 Nov");
-  });
-  it("the sheet: a straight apostrophe, one Done pinned, no All changes or lead line", () => {
-    const w = src("app/whats-new.tsx");
-    expect(w).toContain('title="What\'s new"');
-    expect(w).toContain('footer={<Button label="Done" variant="primary"');
-    expect(w).not.toContain("All changes");
-    expect(w).not.toContain("Rift was updated");
-    expect(src("app/changelog.tsx")).toContain('title="What\'s new"');
-  });
-});
+// What's new: test/start-boards.test.ts
 
 describe("Settings (the Settings board)", () => {
   const s = src("app/settings.tsx");
@@ -190,62 +171,107 @@ describe("Settings (the Settings board)", () => {
     expect(s).toContain('detail="Off: wide output scrolls sideways"');
     // the key row always shows (the UxKeys board): no "Keys under the command line" switch
     expect(s).not.toContain('label="Keys under the command line"');
-    expect(s).toContain('<NavRow label="What\'s new"');
+    expect(s).toContain('<NavRow label="What’s new"');
+    // "+ Pair a computer" in the accent, no tile, spoken without the plus
+    expect(s).toMatch(/label="\+ Pair a computer"\s+accessibilityLabel="Pair a computer"\s+accent\s+chevron=\{false\}/);
   });
-  it("Other commands is a row with its value; the choices open under it (no segmented control)", () => {
+  it("Other commands is a row with its value; the choices open under it, the › gone while open", () => {
     expect(s).toContain("<OtherCommands value={st.notifyPolicy}");
     expect(s).not.toContain("<Segmented");
     expect(s).toMatch(/label="Other commands"\s+value=\{POLICIES\.find/);
+    // both expanding rows (SettingsNotifyPolicy, SettingsNotifyDuration)
+    expect(s.match(/expanded=\{open\}\s+\/\/[^\n]*\n\s+chevron=\{!open\}/g)).toHaveLength(2);
   });
-  it("Keys: the keys as the row's value (Geist 15), not a mono line", () => {
-    expect(s).toMatch(/label="Keys"\s+value=\{st\.keySets\.shell/);
+  it("Keys: the keys as the row's value in mono (the SettingsLower board)", () => {
+    expect(s).toMatch(/label="Keys"\s+monoValue\s+value=\{st\.keySets\.shell/);
   });
-  it("Name: the value Geist 15 hugging the name, and a ›", () => {
-    expect(s).toContain("fontSize: 15,\n    textAlign: \"right\"");
+  it("Name: JetBrains Mono 14 hugging the name, and a ›; renaming: a 190 × 38 field, no line under the label", () => {
+    expect(s).toContain("fontFamily: mono,\n    minHeight: 44,\n    paddingVertical: 0,\n    paddingHorizontal: 0,\n    color: colors.textSoft,\n    fontSize: 14,\n    textAlign: \"right\"");
     expect(s).toContain("width: Math.min(NAME_MAX, Math.ceil(width) + 4)");
+    expect(s).toContain("const NAME_FIELD = { width: 190, height: 38 };");
+    expect(s).toContain("style={editing ? [styles.nameField, NAME_FIELD] :");
+    expect(s).toContain("{editing ? null : <Text style={styles.detail}>Computers show it in toasts and logs</Text>}");
     expect(s).toMatch(/<Icon name="forward" size=\{CHEVRON\}/);
+  });
+  it("Confirm with Face ID stays, dimmed, without biometrics (the SettingsNoBiometrics board)", () => {
+    const confirm = s.slice(s.indexOf("function ConfirmWithLock"), s.indexOf("function About"));
+    expect(confirm).not.toContain("return null");
+    expect(confirm).toContain('"Needs App lock and Ask before running"');
+    expect(confirm).toContain("disabled={!runReady}");
+  });
+  it("Updates: Restart now is the primary button; none while downloading; a failed check in the red", () => {
+    const about = s.slice(s.indexOf("function About"), s.indexOf("export default"));
+    expect(about).toMatch(/label="Restart now"\s+variant="primary"/);
+    expect(about).toContain(': check.state === "downloaded" ? null : (');
+    expect(about).toContain("line.failed && styles.failed");
+    expect(s).toContain("failed: { color: colors.error },");
   });
   it("While the app is closed: the caption over the card", () => {
     expect(src("app/settings-ntfy.tsx")).toContain('<Group title="Alerts through ntfy" footer={footer}>');
   });
+  it("What’s new page (the WhatsNewPage board): the board's title, every release named, 12 pt over and 20 pt in", () => {
+    const page = src("app/changelog.tsx");
+    expect(page).toContain('title="What’s new"');
+    expect(page).toContain("<ReleaseList releases={releases} named />");
+    expect(page).toContain("content: { paddingHorizontal: 20, paddingTop: 12,");
+  });
+  it("the save error: the red note 8 pt under the header and 20 pt in (the SettingsSaveError board)", () => {
+    const e = src("ui/SaveError.tsx");
+    expect(e).toContain("<ErrorText style={styles.error}>{error}</ErrorText>");
+    expect(e).toContain("error: { paddingTop: 8, paddingHorizontal: 20 },");
+  });
 });
 
-describe("Appearance (the Themes board)", () => {
+describe("Appearance (the Appearance boards)", () => {
   const set = vi.fn();
-  const deps = uiDeps("ios", {
-    "@/appearance": { computerDetail: () => "studio-mac uses Dracula now" },
-    "@/runtime": { fleet: { updateSettings: set }, useApp: () => ({ settings: { appearance: { mode: "computer" } }, hosts: [], lastView: null, lastTheme: null }) },
-    "@/themes.data": { BUILTIN_THEMES: Array.from({ length: 13 }, (_, i) => ({ name: `Theme ${i}`, dark: true })) },
-    "@/ui/Icon": { Icon: "Icon" },
-    "@/ui/Rows": { CardBox: "CardBox", CHEVRON: 8, ChoiceRow: "ChoiceRow", Group: "Group", SettingsPage: "SettingsPage" },
-    "@/ui/SaveError": { SaveError: "SaveError" },
-    "@/ui/theme": themeStub,
-  });
-  const { default: Appearance } = load("app/appearance.tsx", deps) as { default: () => unknown };
-  const tree = render({ type: Appearance, props: { children: [] } });
+  const page = (appearance: Record<string, string>) => {
+    const deps = uiDeps("ios", {
+      "@/appearance": { computerDetail: () => "studio-mac uses Dracula now" },
+      "@/runtime": { fleet: { updateSettings: set }, useApp: () => ({ settings: { appearance }, hosts: [], lastView: null, lastTheme: null }) },
+      "@/themes.data": { BUILTIN_THEMES: Array.from({ length: 13 }, (_, i) => ({ name: `Theme ${i}`, dark: true })) },
+      "@/ui/Rows": { CardBox: "CardBox", ChoiceRow: "ChoiceRow", Group: "Group", SettingsPage: "SettingsPage" },
+      "@/ui/SaveError": { SaveError: "SaveError" },
+      "@/ui/inView": inView,
+      "@/ui/theme": themeStub,
+    });
+    const { default: Appearance } = load("app/appearance.tsx", deps) as { default: () => unknown };
+    return render({ type: Appearance, props: { children: [] } });
+  };
+  const tree = page({ mode: "computer" });
 
-  it("the board's words; › on Choose a theme; no per-row Dark/Light lines, no 'stays on this phone' footer", () => {
+  it("the board's words; the settings rows' height and no › on Choose a theme (AppearanceChoose draws none)", () => {
     const rows = findAll(tree, (n) => n.type === "ChoiceRow");
     expect(rows.map((r) => [r.props.label, r.props.detail])).toEqual([
       ["Same as the computer", "studio-mac uses Dracula now"],
       ["Match this phone", "Light Default by day, Dark Default at night"],
       ["Choose a theme", "The same 13 themes as the terminal"],
     ]);
-    expect(rows[2]!.props.trailing).toBeTruthy();
-    for (const r of rows) expect(r.props.minHeight).toBe(76);
+    for (const r of rows) {
+      expect(r.props.trailing).toBeUndefined();
+      expect(r.props.minHeight).toBeUndefined();
+    }
     expect(textOf(tree)).not.toContain("stays on this phone");
-    expect(textOf(tree)).toContain("With several computers paired");
+    expect(textOf(tree)).toContain("With several computers paired, a pane uses its own computer’s theme");
   });
-  it("themes as a five-column grid of 40 pt swatches, each a choice", () => {
-    const cells = findAll(tree, (n) => style(n).width === "20%");
-    expect(cells).toHaveLength(13);
-    const swatches = findAll(tree, (n) => n.props.accessibilityRole === "radio");
+  it("no swatches until Choose a theme is chosen (the Appearance board)", () => {
+    expect(findAll(tree, (n) => n.props.accessibilityRole === "radio")).toHaveLength(0);
+  });
+  it("chosen: a five-column grid of 52 pt swatches with their names, each a choice (the AppearanceChoose board)", () => {
+    const grid = page({ mode: "theme", theme: "Theme 8" });
+    const swatches = findAll(grid, (n) => n.props.accessibilityRole === "radio");
     expect(swatches).toHaveLength(13);
-    expect(style(swatches[0])).toMatchObject({ height: 40, borderRadius: 10, borderWidth: 1, padding: 4, alignItems: "flex-end", justifyContent: "flex-end" });
+    for (const s of swatches) expect(style(s).width).toBe("20%");
+    const square = (s: Node) => (s.props.children as Node[])[0]!;
+    expect(style(square(swatches[0]!))).toMatchObject({ width: 52, height: 52, borderRadius: 12, borderWidth: 1, padding: 6, alignItems: "flex-end", justifyContent: "flex-end" });
+    // the chosen one ringed (2 pt) and its name bright
+    expect(style(square(swatches[8]!))).toMatchObject({ borderWidth: 2, borderColor: stubColors.accent });
+    expect(swatches[8]!.props.accessibilityState).toEqual({ checked: true });
+    expect(textOf(swatches[4])).toBe("Theme 4");
     (swatches[4]!.props.onPress as () => void)();
     expect(set).toHaveBeenCalledWith({ appearance: { mode: "theme", theme: "Theme 4" } });
   });
-  it("✓ weight 600", () => {
-    expect(src("ui/Rows.tsx")).toContain("check: { fontFamily: ui(600), color: colors.accent, fontSize: 16");
+  it("a choice leads with the radio's mark (the boards' `radio`): the accent filled with a check", () => {
+    expect(src("ui/Rows.tsx")).toContain("radioOn: { backgroundColor: colors.accent },");
+    expect(src("ui/Rows.tsx")).toContain('{on ? <Icon name="check" size={12} color={colors.onAccent} /> : null}');
   });
 });

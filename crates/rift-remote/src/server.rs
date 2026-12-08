@@ -1342,9 +1342,23 @@ fn poll_loop<S: Source>(shared: &Shared<S>) {
 }
 
 /// Queue the push alerts the `done`s in `msgs` call for.
-fn alert<S>(shared: &Shared<S>, msgs: &[ServerMsg]) {
+fn alert<S: Source>(shared: &Shared<S>, msgs: &[ServerMsg]) {
+    // no device takes alerts: nothing to word, and the tabs are not read (an IPC round to
+    // every window) for a command that tells nobody
+    if !msgs.iter().any(|m| matches!(m, ServerMsg::Done { .. }))
+        || !shared
+            .devices
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|d| d.alerts().is_some())
+    {
+        return;
+    }
     let now = Instant::now();
     let mut out = Vec::new();
+    // the tabs, read once and only when a command finished: the alert names the pane's tab
+    let mut windows: Option<Vec<crate::protocol::Window>> = None;
     for m in msgs {
         if let ServerMsg::Done {
             pane,
@@ -1354,11 +1368,18 @@ fn alert<S>(shared: &Shared<S>, msgs: &[ServerMsg]) {
             ..
         } = m
         {
+            let windows = windows.get_or_insert_with(|| shared.source.topology());
+            let tab = windows
+                .iter()
+                .flat_map(|w| &w.tabs)
+                .find(|t| t.panes.iter().any(|p| p.id == *pane))
+                .map(|t| crate::push::tab_name(&t.title, t.index));
             let done = crate::push::Finished {
                 pane: *pane,
                 command,
                 exit: *exit,
                 duration_ms: *duration_ms,
+                tab: tab.as_deref(),
             };
             let devices = shared.devices.lock().unwrap();
             let mut watches = shared.watches.lock().unwrap();

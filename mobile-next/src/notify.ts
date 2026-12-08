@@ -93,8 +93,8 @@ export const NTFY_ROTATED =
 export function ntfyFooter(server: string, showCommand = false): string {
   const who = server === NTFY_SERVER ? "ntfy.sh" : server.replace(/^https:\/\//, "");
   return showCommand
-    ? `${who} sees each alert's computer name, exit status, a link to the pane and, with “Show the command”, the command line. Never output.`
-    : `${who} sees each alert's computer name, exit status and a link to the pane. Never output.`;
+    ? `${who} sees each alert’s computer name, exit status, a link to the pane and, with “Show the command”, the command line. Never output.`
+    : `${who} sees each alert’s computer name, exit status and a link to the pane. Never output.`;
 }
 
 /** The default "Notify after": commands at least this long notify without being asked to. */

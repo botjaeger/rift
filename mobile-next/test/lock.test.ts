@@ -3,11 +3,15 @@ import {
   AppLock,
   LOCK_AFTER_BACKGROUND_MS,
   SubmitAuthHold,
+  answerReason,
   authOutcome,
   biometricLabel,
   isSubmitKey,
+  keyChord,
   keysNeedAuth,
+  keysReason,
   needsAuthBeforeRun,
+  openTabReason,
 } from "../src/lock";
 import { DEFAULT_SETTINGS, MemoryStore, loadSettings, saveSettings } from "../src/stores";
 
@@ -222,5 +226,26 @@ describe("SubmitAuthHold (the terminal view)", () => {
     const a = new SubmitAuthHold();
     a.grant(true);
     expect(new SubmitAuthHold().needs(["enter"], on, true)).toBe(true);
+  });
+});
+
+describe("Face ID reasons (FaceIdAnswer, FaceIdKeys, FaceIdOpenTab)", () => {
+  it("answering names the agent and the computer", () => {
+    expect(answerReason("claude", "MacBook Pro")).toBe("Answer Claude Code on MacBook Pro");
+    expect(answerReason("claude", null)).toBe("Answer Claude Code");
+    expect(answerReason("sudo", "MacBook Pro", false)).toBe("Answer sudo on MacBook Pro");
+    expect(answerReason(null, "MacBook Pro")).toBe("Answer the program on MacBook Pro");
+  });
+
+  it("keys as the key row writes them", () => {
+    expect(keysReason(["ctrl+c"])).toBe("Send ⌃C");
+    expect(keysReason(["esc", "enter"])).toBe("Send Esc Return");
+    expect(["shift+tab", "ctrl+alt+enter", "ctrl+j"].map(keyChord)).toEqual(["⇧Tab", "⌃⌥Return", "⌃J"]);
+    // the row's own labels, never a second spelling of them
+    expect(["up", "pageup", "f5", "home", "backspace"].map(keyChord)).toEqual(["↑", "PgUp", "F5", "Home", "Backspace"]);
+  });
+
+  it("opening a tab", () => {
+    expect(openTabReason("MacBook Pro")).toBe("Open a tab on MacBook Pro");
   });
 });

@@ -198,12 +198,16 @@ export class HostsStore {
     });
   }
 
+  /**
+   * Removes a host: its record and theme first, the index last. A keychain that fails part-way
+   * leaves the host listed (Unpair can be tried again), never a record no list names any more.
+   */
   async remove(key: string): Promise<void> {
     return this.write(async () => {
-      const index = await this.index();
-      await this.kv.set(HOSTS_INDEX, JSON.stringify(index.filter((k) => k !== key)));
       await this.kv.delete(hostEntry(key));
       await this.kv.delete(themeEntry(key));
+      const index = await this.index();
+      await this.kv.set(HOSTS_INDEX, JSON.stringify(index.filter((k) => k !== key)));
     });
   }
 }
@@ -390,6 +394,32 @@ export async function loadSeenRelease(kv: KeyValueStore): Promise<string | null>
 
 export async function saveSeenRelease(kv: KeyValueStore, key: string): Promise<void> {
   await kv.set(SEEN_RELEASE_KEY, key);
+}
+
+// --- spent pairing secrets -------------------------------------------------------------------
+
+const SPENT_PAIRINGS_KEY = "rift.pairing.spent";
+/** How many spent secrets are kept: the newest ones; a launching link is one of the last few. */
+export const SPENT_PAIRINGS_MAX = 16;
+
+/**
+ * The pairing secrets this phone paired with, newest first. iOS hands the link that launched the
+ * app to every JS start of that process (an update's Restart, a development reload), so a spent
+ * one must be known after a restart too: it leads to the computer, not to a second pairing that
+ * can only fail. The desktop's secrets are one-time: a spent one opens nothing.
+ */
+export async function loadSpentPairings(kv: KeyValueStore): Promise<string[]> {
+  try {
+    const raw = await kv.get(SPENT_PAIRINGS_KEY);
+    const list: unknown = raw === null ? [] : JSON.parse(raw);
+    return Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && s.length <= 128).slice(0, SPENT_PAIRINGS_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveSpentPairings(kv: KeyValueStore, secrets: string[]): Promise<void> {
+  await kv.set(SPENT_PAIRINGS_KEY, JSON.stringify(secrets.slice(0, SPENT_PAIRINGS_MAX)));
 }
 
 // --- last view -------------------------------------------------------------------------------

@@ -1,18 +1,18 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { needTabs, paneSummary, programName, runningProgram, switcherLine, switcherStep, type RowContext } from "../src/now";
-import { chipItems, contextParts } from "../src/promptChips";
+import { needTabs, paneSummary, programName, runningProgram, switcherDot, switcherLine, switcherStep, type RowContext } from "../src/now";
+import { chipItems, contextParts, rowChips } from "../src/promptChips";
 import type { Pane, PaneChip, Tab, Waiting } from "../src/protocol/types";
 
-// The pane's dock and context line (the UxPane, UxScaleOne and UxScale100 boards): the grid's
-// need count across computers, the switcher's second line, a swipe at the ends, the line's parts.
+// The pane's top (the Main, PaneAgent, PaneAsk and PaneProgram boards): Back's need count across
+// computers, the switcher's second line and dot, a step at the ends, the chips' parts.
 
 const asks: Waiting = { kind: "choice", prompt: "Edit?", choices: ["Yes", "No"], selected: 0, numbered: true, context: [] };
 const pane = (id: number, p: Partial<Pane> = {}): Pane => ({ id, active: id === 1, cwd: "/home/me/code/project1", job: null, last_command: null, last_exit: null, ...p });
 const tab = (index: number, panes: Pane[]): Tab => ({ index, title: `tab${index}`, active: index === 0, panes });
 const host = (tabs: Tab[][]) => ({ windows: tabs.map((t, pid) => ({ pid, tabs: t })) });
 
-describe("the grid's badge: tabs that need you, on every computer", () => {
+describe("Back's badge: tabs that need you, on every computer", () => {
   it("counts a tab once however many of its panes ask, across windows and computers", () => {
     const quiet = host([[tab(0, [pane(1)])]]);
     expect(needTabs([])).toBe(0);
@@ -28,26 +28,32 @@ describe("the grid's badge: tabs that need you, on every computer", () => {
 });
 
 describe("the switcher's second line", () => {
-  it("state · place · panes, as the boards write it", () => {
+  it("state · place · panes, as the boards write it (PaneAgent: Working · tab 1 of 3)", () => {
     const working = tab(2, [pane(1, { job: "claude", running: { started: null, line: null } as never }), pane(2)]);
-    expect(switcherLine(working, 3, 7)).toBe("Working · 3 of 7 · 2 panes");
-    // UxScale100: tab 37 of 100, 3 panes
-    expect(switcherLine(tab(36, [pane(1, { job: "claude" }), pane(2), pane(3)]), 37, 100)).toBe("Working · 37 of 100 · 3 panes");
+    expect(switcherLine(working, 3, 7)).toBe("Working · tab 3 of 7 · 2 panes");
+    expect(switcherLine(tab(0, [pane(1, { job: "claude" })]), 1, 3)).toBe("Working · tab 1 of 3");
+    // a hundred tabs, 3 panes
+    expect(switcherLine(tab(36, [pane(1, { job: "claude" }), pane(2), pane(3)]), 37, 100)).toBe("Working · tab 37 of 100 · 3 panes");
   });
-  it("one tab says so; one pane says nothing of panes", () => {
-    // UxScaleOne
-    expect(switcherLine(tab(0, [pane(1)]), 1, 1)).toBe("Idle · 1 tab");
-    expect(switcherLine(tab(0, [pane(1), pane(2)]), 1, 1)).toBe("Idle · 1 tab · 2 panes");
-    expect(switcherLine(tab(1, [pane(1)]), 2, 8)).toBe("Idle · 2 of 8");
+  it("an idle tab says its place alone (Main: tab 2 of 3); one pane says nothing of panes", () => {
+    expect(switcherLine(tab(1, [pane(1)]), 2, 3)).toBe("tab 2 of 3");
+    expect(switcherLine(tab(0, [pane(1)]), 1, 1)).toBe("tab 1 of 1");
+    expect(switcherLine(tab(0, [pane(1), pane(2)]), 1, 1)).toBe("tab 1 of 1 · 2 panes");
   });
-  it("needs you first, then working, then failed", () => {
-    expect(switcherLine(tab(4, [pane(1, { job: "claude", waiting: asks })]), 5, 8)).toBe("Needs you · 5 of 8");
-    expect(switcherLine(tab(3, [pane(1, { last_exit: 1 })]), 4, 8)).toBe("1 failed · 4 of 8");
+  it("needs you first, then working, then failed; the dot by the same order, none idle", () => {
+    const asking = tab(4, [pane(1, { job: "claude", waiting: asks })]);
+    const failed = tab(3, [pane(1, { last_exit: 1 })]);
+    expect(switcherLine(asking, 5, 8)).toBe("Needs you · tab 5 of 8");
+    expect(switcherLine(failed, 4, 8)).toBe("1 failed · tab 4 of 8");
+    expect(switcherDot(asking)).toBe("needs");
+    expect(switcherDot(tab(0, [pane(1, { job: "claude" })]))).toBe("working");
+    expect(switcherDot(failed)).toBe("failed");
+    expect(switcherDot(tab(0, [pane(1)]))).toBeNull();
   });
-  it("a full-screen program with its own keys says its name for the state (UxTui)", () => {
+  it("a full-screen program with its own keys says no state: the tab's name says it (PaneProgram: tab 3 of 3)", () => {
     const vim = tab(2, [pane(1, { job: "vim", running: { started: null, line: null } as never })]);
-    expect(switcherLine(vim, 3, 7, "vim")).toBe("vim · 3 of 7");
-    expect(switcherLine(vim, 3, 7)).toBe("Working · 3 of 7");
+    expect(switcherLine(vim, 3, 3, "vim")).toBe("tab 3 of 3");
+    expect(switcherLine(vim, 3, 3)).toBe("Working · tab 3 of 3");
   });
 });
 
@@ -70,11 +76,11 @@ describe("the switcher's mark follows what runs now", () => {
   });
   it("the pane screen hands the switcher the running program", () => {
     const screen = readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8");
-    expect(screen).toContain("program: switcherFocus ? runningProgram(switcherFocus) : null,");
+    expect(screen).toContain("program={switcherFocus ? runningProgram(switcherFocus) : null}");
   });
 });
 
-describe("a swipe on the switcher: next or previous, no wrap", () => {
+describe("a step on the switcher (its arrows, a swipe): next or previous, no wrap", () => {
   it("steps inside the window's tabs", () => {
     expect(switcherStep(2, 7, 1)).toBe(3);
     expect(switcherStep(2, 7, -1)).toBe(1);
@@ -91,7 +97,7 @@ describe("a swipe on the switcher: next or previous, no wrap", () => {
   });
 });
 
-describe("the context line's parts", () => {
+describe("the chips' parts and the row's chips", () => {
   const features = { git: true, menus: true, promptChips: true };
   const wire = (kind: string, full: [string, string][]): PaneChip => ({ kind, icon: "accent", full: full.map(([text, tone]) => ({ text, tone })), short: [] }) as never;
   it("folder, branch with ↑, the changed lines; the file count and the dirty mark stay out", () => {
@@ -108,6 +114,8 @@ describe("the context line's parts", () => {
       features,
     );
     expect(contextParts(items)).toEqual({ folder: "~/code/project1", branch: "main ↑1", added: "+14", removed: "−2" });
+    // the row over the command line: folder, branch and changes only (docker stays in This pane)
+    expect(rowChips(items).map((c) => c.id)).toEqual(["cwd", "git_branch", "git_diff"]);
   });
   it("no git repo: the folder alone; no chips: nothing", () => {
     const items = chipItems(pane(1, { chips: [wire("cwd", [["~/notes", "bright"]])] }), null, features);

@@ -93,8 +93,8 @@ export const CONTROL_KEYS: readonly ControlKey[] = [
   ...fkeys,
 ];
 
-/** What Settings › Keys names a key ("Interrupt", "Up arrow"). */
-export const keyName = (k: ControlKey) => k.name ?? k.spoken;
+/** What Settings › Keys names a key: "Interrupt", "History" (the Keys board), "Escape". */
+export const keyName = (k: ControlKey) => k.name ?? k.short ?? k.spoken;
 
 const BY_ID = new Map(CONTROL_KEYS.map((k) => [k.id, k]));
 
@@ -135,8 +135,18 @@ export function keySetFor(p: { agent: boolean; alt: boolean }): KeySetName {
   return p.agent ? "agent" : p.alt ? "screen" : "shell";
 }
 
-/** Keys a set holds at most: the nub and the keyboard key take the row's other two places. */
-export const MAX_ROW_KEYS = 7;
+/**
+ * Whether the key row shows under the command line (decision 3 of the phone redesign, the Main,
+ * PaneTyping and PaneProgram boards): always under a full-screen program (the alternate screen,
+ * which is typed into with keys), else only while the command line's Control keys toggle is on
+ * (`on`): at a shell's prompt and beside an agent alike.
+ */
+export function keyRowShown(p: { on: boolean; alt: boolean }): boolean {
+  return p.alt || p.on;
+}
+
+/** Keys a set holds at most (the KeysFull board: "8 keys · the row is full"); the nub and the keyboard key come on top. */
+export const MAX_ROW_KEYS = 8;
 
 /** Settings › Keys' subtitle: the keys the set holds and the room left ("5 keys · room for 2 more"). */
 export function keysSubtitle(count: number): string {
@@ -277,8 +287,8 @@ export function editKeys(e: KeyEdit, a: KeyEditAction): KeyEdit {
   return sameIds(next, ids) ? e : { ...e, sets: { ...e.sets, [e.set]: next } };
 }
 
-/** What a key is called in its long-press tip: "⌃C · Interrupt". */
-export const keyTipTitle = (k: ControlKey) => `${k.label} · ${k.name ?? k.short ?? k.spoken}`;
+/** What a key is called in its long-press tip, as Settings › Keys lists it: "Interrupt" (the KeysTip board). */
+export const keyTipTitle = (k: ControlKey) => keyName(k);
 
 /**
  * One touch on a key: a press that lasted long enough to show the tip (or start the edit mode) is

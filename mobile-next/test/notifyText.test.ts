@@ -99,9 +99,9 @@ describe("doneText", () => {
 describe("askText", () => {
   const ask = { program: "claude", kind: "choice" as const, host: "studio-mac", tab: "rift", pane: 2, prompt: "Allow edit to src/a.ts?" };
 
-  it("an agent's question", () => {
+  it("an agent's question, by the agent's name (NotifyQuestion)", () => {
     expect(askText(ask)).toEqual({
-      title: "claude is asking",
+      title: "Claude Code is asking",
       subtitle: "studio-mac · rift · pane 2",
       body: "Allow edit to src/a.ts?",
     });
@@ -110,6 +110,9 @@ describe("askText", () => {
   it("a password, other input, an unknown program, no tab, no prompt", () => {
     expect(askText({ ...ask, kind: "password", program: "sudo" }).title).toBe("sudo needs a password");
     expect(askText({ ...ask, kind: "input", program: "build" }).title).toBe("build needs your input");
+    // NotifyPassword: the program as it runs, never renamed
+    expect(askText({ ...ask, kind: "password", program: "claude" }).title).toBe("claude needs a password");
+    expect(askText({ ...ask, program: "codex" }).title).toBe("Codex is asking");
     const bare = askText({ ...ask, program: null, tab: null, prompt: "" });
     expect(bare).toEqual({ title: "The command is asking", subtitle: "studio-mac · pane 2" });
   });

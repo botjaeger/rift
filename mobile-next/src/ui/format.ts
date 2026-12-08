@@ -105,14 +105,18 @@ export function updateStatusText(
 /**
  * A screen reader's label from its parts: the empty ones dropped, a part equal to one already said
  * dropped, and a part that opens with one already said ("Idle · last: make") said without it
- * ("project1, Idle, last: make", never "project1, Idle, Idle · last: make").
+ * ("project1, Idle, last: make", never "project1, Idle, Idle · last: make"). Case does not make
+ * a part new ("in use" then "In use · 1 ms" reads "in use, 1 ms").
  */
 export function spokenLabel(...parts: (string | null | undefined | false)[]): string {
   const said: string[] = [];
+  // compared in place, never on a lower-cased copy: "İ" lower-cases to two units, and a slice by
+  // the copy's length cut the next part ("İzmir, uild")
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   for (const part of parts) {
     let p = part || "";
-    for (const s of said) if (p.startsWith(`${s} · `)) p = p.slice(s.length + 3);
-    if (p && !said.includes(p)) said.push(p);
+    for (const s of said) if (p.startsWith(" · ", s.length) && same(p.slice(0, s.length), s)) p = p.slice(s.length + 3);
+    if (p && !said.some((s) => same(s, p))) said.push(p);
   }
   return said.join(", ");
 }

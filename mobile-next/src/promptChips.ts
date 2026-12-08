@@ -329,7 +329,13 @@ export function elapsedBody(line: string): string {
   return line.startsWith("Counted") ? `${line}. Counts only while a command runs in this tab.` : line;
 }
 
-/** The pane's context line (the UxPane board): its folder, branch (with ↑/↓, no dirty mark) and changed lines, each null when the pane has none. */
+/** The chips over a shell pane's command line (the Main board): the folder, the branch and the changes, in the pane's order; every other chip stays in This pane. */
+const ROW_CHIPS: readonly string[] = ["cwd", "git_branch", "git_diff"];
+export function rowChips(items: readonly ChipItem[]): ChipItem[] {
+  return items.filter((c) => ROW_CHIPS.includes(c.id));
+}
+
+/** A chip's parts as This pane reads them: its folder, branch (with ↑/↓, no dirty mark) and changed lines, each null when the pane has none. */
 export interface ContextParts {
   folder: string | null;
   branch: string | null;
@@ -337,7 +343,7 @@ export interface ContextParts {
   removed: string | null;
 }
 
-/** The context line's parts from the pane's chips: only folder, branch and changes; every other chip stays in This pane. */
+/** The parts of the pane's folder, branch and changes chips (This pane's rows, `paneRow`). */
 export function contextParts(items: readonly ChipItem[]): ContextParts {
   const text = (id: string) => items.find((c) => c.id === id)?.full ?? null;
   const folder = text("cwd");

@@ -6,9 +6,9 @@ import { runCryptoBench, type BenchResult } from "@/bench";
 import { randomBytes } from "@/runtime";
 import { Button } from "@/ui/Button";
 import { ErrorText } from "@/ui/Notice";
-import { CardBox, Group, InfoRow, Row } from "@/ui/Rows";
+import { CardBox, Group, NavRow, Row } from "@/ui/Rows";
 import { PageHeader } from "@/ui/Screen";
-import { mono, ui, makeStyles } from "@/ui/theme";
+import { ui, makeStyles } from "@/ui/theme";
 
 /**
  * Hidden diagnostics (rift://diagnostics): how fast this device's JavaScript engine runs the
@@ -53,25 +53,23 @@ export default function DiagnosticsScreen() {
             </Row>
           </CardBox>
         </Group>
-        <Button label={busy ? "Running…" : "Run"} accessibilityLabel="Run the crypto benchmark" disabled={busy} onPress={run} />
-        {error ? <ErrorText>{error}</ErrorText> : null}
+        <View style={styles.run}>
+          <Button variant="primary" label={busy ? "Running…" : "Run"} accessibilityLabel={busy ? "Running the crypto benchmark" : "Run the crypto benchmark"} disabled={busy} onPress={run} />
+        </View>
+        {error ? <ErrorText style={styles.error}>{error}</ErrorText> : null}
+        {/* the board's RUN 1 · RUST: label/value rows, the numbers in JetBrains Mono */}
         {runs.map((r, n) => (
-          <Group key={n} title={`Run ${n + 1} · ${r.engine}`}>
+          <Group key={n} title={`Run ${n + 1} · ${r.engine}`} style={styles.result}>
             <CardBox>
-              <InfoRow label="Handshake" first>
-                <Text style={styles.value} accessibilityLabel={`handshake ${r.handshakeMs.toFixed(1)} ms`}>{r.handshakeMs.toFixed(1)} ms</Text>
-              </InfoRow>
-              <InfoRow label="Seal 1 MiB">
-                <Text style={styles.value} accessibilityLabel={`seal ${r.sealMs.toFixed(0)} ms`}>{r.sealMs.toFixed(0)} ms</Text>
-              </InfoRow>
-              <InfoRow label="Open 1 MiB">
-                <Text style={styles.value} accessibilityLabel={`open ${r.openMs.toFixed(0)} ms`}>{r.openMs.toFixed(0)} ms</Text>
-              </InfoRow>
-              <InfoRow label="Throughput">
-                <Text style={styles.value} accessibilityLabel={`throughput ${r.mibPerSecond.toFixed(1)} MiB per second`}>
-                  {r.mibPerSecond.toFixed(1)} MiB/s
-                </Text>
-              </InfoRow>
+              <NavRow first label="Handshake" value={`${r.handshakeMs.toFixed(1)} ms`} monoValue accessibilityLabel={`handshake ${r.handshakeMs.toFixed(1)} ms`} />
+              <NavRow label="Seal 1 MiB" value={`${r.sealMs.toFixed(1)} ms`} monoValue accessibilityLabel={`seal ${r.sealMs.toFixed(1)} ms`} />
+              <NavRow label="Open 1 MiB" value={`${r.openMs.toFixed(1)} ms`} monoValue accessibilityLabel={`open ${r.openMs.toFixed(1)} ms`} />
+              <NavRow
+                label="Throughput"
+                value={`${r.mibPerSecond.toFixed(0)} MiB/s`}
+                monoValue
+                accessibilityLabel={`throughput ${r.mibPerSecond.toFixed(0)} MiB per second`}
+              />
             </CardBox>
           </Group>
         ))}
@@ -82,11 +80,14 @@ export default function DiagnosticsScreen() {
 
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
-  // the Diagnostics board: the caption 18 under the header, Run 14 under the card
-  content: { paddingTop: 18, paddingHorizontal: 16, gap: 14, maxWidth: 720, width: "100%", alignSelf: "center" },
+  // the Diagnostics board, in a 12 pt gutter (captions 20 in): the caption 18 under the header,
+  // Run 16 pt from the page's edge and 12 under the card, a run's caption 18 under Run
+  content: { paddingTop: 18, paddingHorizontal: 12, maxWidth: 720, width: "100%", alignSelf: "center" },
   text: { flex: 1, gap: 2 },
-  label: { fontFamily: ui(400), color: colors.text, fontSize: 16, lineHeight: 21 },
+  // `.row .a` and `.s`
+  label: { fontFamily: ui(400), color: colors.textBright, fontSize: 15, lineHeight: 20 },
   lead: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
-  // measured numbers: tabular, as output
-  value: { color: colors.textBright, fontFamily: mono, fontSize: 14 },
+  run: { paddingTop: 12, paddingHorizontal: 4 },
+  error: { paddingTop: 8, paddingHorizontal: 8 },
+  result: { marginTop: 18 },
 }));

@@ -4,7 +4,6 @@ import { Animated, type AccessibilityActionEvent } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { dragLift } from "@/haptics";
 import { dragRange, shiftOf, shiftOfHeights, slotAt, slotAtHeights, stepTo } from "@/reorder";
-import { useColors } from "./theme";
 
 /** How long a press holds before the row lifts (the platform's long press). */
 const LIFT_MS = 400;
@@ -126,6 +125,8 @@ interface Props {
   holdGrip?: boolean;
   /** Rows of different heights (in order, this list's): read when dragging, in place of `rowH`. */
   heightsOf?: () => readonly number[];
+  /** Lifted, the row turns 1.2° (All tabs, the AllTabsReorder board). */
+  tilt?: boolean;
   /** Called with the pressable's props. */
   children: (handle: RowHandle) => ReactNode;
 }
@@ -140,7 +141,6 @@ interface Props {
  * once this pan activates (after the long press) it still prevents the scroll view's.
  */
 export function ReorderRow(props: Props) {
-  const colors = useColors();
   const [row] = useState(() => makeRow(props));
   useEffect(() => {
     row.update(props);
@@ -160,7 +160,10 @@ export function ReorderRow(props: Props) {
     <Animated.View
       style={[
         props.horizontal && styleFlex,
-        lifted ? { zIndex: 2, elevation: 6, shadowColor: colors.bg, shadowOpacity: 0.5, shadowRadius: 8, transform: [move(row.dy)] } : { zIndex: 0, transform: [move(shift)] },
+        // lifted (the AllTabsReorder board): a deep soft shadow under it, `tilt` turns it 1.2°
+        lifted
+          ? { zIndex: 2, elevation: 6, shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 20, shadowOffset: { width: 0, height: 18 }, transform: [move(row.dy), { rotate: props.tilt ? "-1.2deg" : "0deg" }] }
+          : { zIndex: 0, transform: [move(shift)] },
       ]}
     >
       {props.children(row.handle(props, wrapGrip))}
