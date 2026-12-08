@@ -8,6 +8,22 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.42.0 — 2026-12-08
+
+### New
+
+- **Rift Helper's Full Disk Access** — when Rift has Full Disk Access but
+  Rift Helper, which runs your shells, does not, a notice at start says so;
+  a click on it opens Settings › Permissions.
+
+### Improved
+
+- **Files and Changes buttons** — the toolbar shows them as the icon
+  buttons again, and each panel opens on the side of the window its button
+  sits on.
+- **Phone alerts name the tab** — a finished command's alert on the phone
+  says which tab it ran in ("Finished in 8.4s · MacBook Pro · api").
+
 ## 0.41.0 — 2026-12-07
 
 ### New

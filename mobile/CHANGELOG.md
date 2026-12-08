@@ -6,6 +6,15 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.10.0 · update 6 — 2026-12-08
+
+What's New shows command names as plain text.
+
+### Fixed
+
+- **What's New** — names written as code in the release notes show as
+  plain text, without their backticks.
+
 ## 0.10.0 · update 5 — 2026-12-07
 
 Folders and branches with a quote or a backslash work in fish.
