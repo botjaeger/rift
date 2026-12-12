@@ -4,9 +4,10 @@
 //! removed rows with the changed words highlighted, and "N unmodified lines"
 //! rows between hunks that open the file's unchanged lines (Warp's diff
 //! view). Each file can be staged, unstaged or reverted from its header, each
-//! hunk from the toolbar a hovered line shows. Revert goes through the
-//! confirm dialog (it discards work). Long lines scroll sideways per file.
-//! Maximized, the panel covers the panes and lists the files on its right.
+//! hunk from the buttons on its band (Stage hunk, Discard hunk, Copy). Revert
+//! goes through the confirm dialog (it discards work). Long lines scroll
+//! sideways per file. The commit box sits on top. Maximized, the panel
+//! covers the panes and lists the files on its left.
 //! The model loads on a background thread; the panel draws only the rows on
 //! screen.
 
@@ -21,34 +22,36 @@ use rift_core::{Color, Theme};
 use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, TextBounds, Weight};
 use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family};
 
+use crate::views::components::{self as ui, ButtonKind};
 use crate::views::icons::{self, Icon};
 
 use crate::views::explorer::status_color;
 
-pub const REVIEW_W: f32 = 460.0;
-pub const HEADER_H: f32 = 38.0;
+/// The panel's width (spec: the Changes card, `w-96`).
+pub const REVIEW_W: f32 = 384.0;
+pub const HEADER_H: f32 = 32.0;
 const SECTION_H: f32 = 30.0;
 const FILE_H: f32 = 32.0;
-const HUNK_H: f32 = 24.0;
-const LINE_H: f32 = 18.0;
-const ROW_H: f32 = LINE_H + 4.0;
-/// File cards: inset from the panel edges, corner radius, gap below.
-const CARD_X: f32 = 10.0;
-const CARD_R: f32 = 6.0;
-const CARD_GAP: f32 = 8.0;
+const HUNK_H: f32 = 32.0;
+/// A diff line (spec: `term-md`, `leading-6`).
+const ROW_H: f32 = 24.0;
+/// File rows: inset from the panel edges (spec `px-1.5`), gap below.
+const CARD_X: f32 = 6.0;
+const CARD_GAP: f32 = 0.0;
 /// Unmodified lines one click on a gap row opens; a gap of up to
 /// `REVEAL_ALL` lines opens whole.
 const REVEAL_STEP: u32 = 20;
 const REVEAL_ALL: u32 = 40;
 /// Columns a code line shows before it is cut with `…` (scrolled sideways).
 const MAX_COLS: usize = 1000;
-/// A hovered line's hunk toolbar: button size; the gutter fits three.
-const TOOL_W: f32 = 20.0;
-const GUTTER_MIN: f32 = 3.0 * TOOL_W + 12.0;
-/// Maximized: the file list on the right, its rows, and the narrowest
+/// The narrowest of the two line-number columns (spec: `w-10`).
+const GUTTER_COL: f32 = 40.0;
+/// Maximized: the file list on the left, its rows, and the narrowest
 /// panel that still shows it.
-const SIDEBAR_W: f32 = 300.0;
-const SIDE_ROW_H: f32 = 26.0;
+const SIDEBAR_W: f32 = 256.0;
+const SIDE_ROW_H: f32 = 30.0;
+/// The file list's head: CHANGES (n) and the totals.
+const SIDE_HEAD_H: f32 = 36.0;
 const SIDEBAR_MIN_PANEL_W: f32 = 760.0;
 
 #[derive(Default)]
@@ -86,8 +89,8 @@ pub struct ReviewPanelState {
     pub maximized: bool,
     /// Sideways scroll of each expanded file's code: (staged, path) → px.
     pub scroll_x: HashMap<(bool, String), f32>,
-    /// Pointer in window coordinates (`None` outside the window): a hovered
-    /// line shows its hunk's toolbar, a hovered file-list row lights.
+    /// Pointer in window coordinates (`None` outside the window): hovered
+    /// buttons and file-list rows light.
     pub pointer: Option<(f32, f32)>,
     /// File list scroll (maximized).
     pub side_scroll: f32,
@@ -98,8 +101,8 @@ pub struct ReviewPanelState {
     pub side_rect: [f32; 4],
     side_max: f32,
     pub hover_rows: Vec<[f32; 4]>,
-    /// Per frame: each hunk's toolbar actions on its band, for the
-    /// accessibility tree (on screen they show only on a hovered line).
+    /// Per frame: actions the accessibility tree lists that are not drawn
+    /// as targets (none since the hunk actions sit on their band).
     pub latent: Vec<([f32; 4], ReviewHit)>,
     /// The panel has the keyboard (⌥⌘G): arrows move `focus`, s / u / r act
     /// on it, Esc hands the keys back to the command line.
@@ -619,9 +622,10 @@ pub enum ReviewHit {
     Stage(String, Option<HunkId>),
     Unstage(String, Option<HunkId>),
     Revert(String, Option<HunkId>),
-    /// An unstaged file row's ⋮: open, stage, discard (out of Stage's
-    /// reach: the destructive one is never a click beside it).
+    /// An unstaged file row's ⋮: open, stage, discard.
     Menu(String),
+    /// The header's ×: close the panel.
+    Close,
     StageAll,
     UnstageAll,
     /// Cover the panes / back beside them.
@@ -918,51 +922,62 @@ fn visible<'a>(all: Vec<RowKind<'a>>, top: f32, bottom: f32) -> Layout<'a> {
     out
 }
 
-/// A small text button; returns its rect.
+/// The shared button ending at `right`, centred in the row `y`..`y + h`;
+/// returns its rect.
 #[allow(clippy::too_many_arguments)]
 fn button(
     layer: &mut Layer,
     engine: &mut TextEngine,
     theme: &Theme,
     label: &str,
+    kind: ButtonKind,
+    disabled: bool,
     right: f32,
     y: f32,
     h: f32,
-    color: Color,
 ) -> [f32; 4] {
-    let tw = engine.measure(label, 11.0, FONT_SANS, Weight::MEDIUM);
-    let bw = tw + 14.0;
-    let r = [right - bw, y + (h - 20.0) / 2.0, bw, 20.0];
-    // a lift of the panel in either theme (white on light was invisible)
-    layer.rect(
-        [r[0], r[1]],
-        [r[2], r[3]],
-        super::palette::lift(theme, 0.06),
-        4.0,
-    );
-    layer.text(
-        text(engine, label, 11.0, FONT_SANS, Weight::MEDIUM),
-        r[0] + 7.0,
-        r[1] + 3.0,
-        color,
-    );
-    r
+    let b = ui::Button::new(label, kind);
+    let bw = ui::button_width(engine, &b);
+    let at = [right - bw, y + (h - ui::BUTTON_H) / 2.0];
+    ui::button(
+        layer,
+        engine,
+        theme,
+        at,
+        &b,
+        ui::State::default().disabled(disabled),
+    )
 }
 
-/// Digits in the file's largest new-side line number (at least 2).
+/// Digits in the file's largest line number, either side (at least 2).
 fn number_digits(f: &FileDiff) -> usize {
     let last = f
         .hunks
         .last()
-        .map_or(0, |h| hunk_span(&h.id).1)
+        .map_or(0, |h| {
+            hunk_span(&h.id).1.max(h.id.old_start + h.id.old_lines)
+        })
         .max(f.source.as_ref().map_or(0, |s| s.len() as u32 + 1));
     last.to_string().len().max(2)
 }
 
-/// A code row's left gutter: the line number, and room for the hunk
-/// toolbar a hovered line shows there.
+/// The old-side number of new-side line `n` outside every hunk: `n` less
+/// the lines the hunks above it added on balance.
+fn old_line_of(f: &FileDiff, n: u32) -> u32 {
+    let shift: i64 = f
+        .hunks
+        .iter()
+        .filter(|h| hunk_span(&h.id).1 <= n)
+        .map(|h| h.id.new_lines as i64 - h.id.old_lines as i64)
+        .sum();
+    (n as i64 - shift).max(1) as u32
+}
+
+/// A code row's left gutter: two line-number columns, old side then new
+/// side (`num_w` is both).
 struct Gutter {
     adv: f32,
+    col_w: f32,
     num_w: f32,
 }
 
@@ -971,9 +986,11 @@ impl Gutter {
         let adv = engine
             .measure("0", 12.0, mono_family(), Weight::NORMAL)
             .max(1.0);
+        let col_w = (number_digits(f) as f32 * adv + 16.0).max(GUTTER_COL);
         Gutter {
             adv,
-            num_w: (number_digits(f) as f32 * adv + 18.0).max(GUTTER_MIN),
+            col_w,
+            num_w: 2.0 * col_w,
         }
     }
 
@@ -1096,7 +1113,7 @@ fn code_row(
     theme: &Theme,
     f: &FileDiff,
     kind: LineKind,
-    number: Option<u32>,
+    (old_no, new_no): (Option<u32>, Option<u32>),
     line: &str,
     emph: Option<&Range<usize>>,
     (cx, cw, ry, sx): (f32, f32, f32, f32),
@@ -1104,28 +1121,25 @@ fn code_row(
 ) {
     let mono = mono_family();
     let g = Gutter::new(engine, f);
-    let (adv, num_w) = (g.adv, g.num_w);
+    let (adv, col_w) = (g.adv, g.col_w);
     let tint = match kind {
         LineKind::Added => Some(theme.success),
         LineKind::Removed => Some(theme.error),
         LineKind::Context => None,
     };
+    // added and removed lines on a wash of their colour (no edge bar)
     if let Some(t) = tint {
-        layer.rect([cx + 1.0, ry], [cw - 2.0, ROW_H], t.with_alpha(0.13), 0.0);
-        layer.rect([cx + 1.0, ry], [num_w, ROW_H], t.with_alpha(0.12), 0.0);
-        layer.rect([cx + 1.0, ry], [3.0, ROW_H], t, 0.0);
+        layer.rect([cx + 1.0, ry], [cw - 2.0, ROW_H], t.with_alpha(0.10), 0.0);
     }
-    if let Some(n) = number {
+    // old side, then new side, each right-aligned in its column
+    for (i, n) in [old_no, new_no].into_iter().enumerate() {
+        let Some(n) = n else { continue };
         let s = n.to_string();
         layer.text_clipped(
             text(engine, &s, 12.0, mono, Weight::NORMAL),
-            cx + num_w - 8.0 - s.len() as f32 * adv,
-            ry + 3.0,
-            if tint.is_some() {
-                theme.text_dim
-            } else {
-                theme.text_muted
-            },
+            cx + (i + 1) as f32 * col_w - 8.0 - s.len() as f32 * adv,
+            ui::text_top(ry, ROW_H, 12.0),
+            tint.unwrap_or(theme.text_muted),
             bounds,
         );
     }
@@ -1146,7 +1160,7 @@ fn code_row(
     layer.text_clipped(
         rich(engine, &spans, 12.0, mono),
         code_x - sx,
-        ry + 3.0,
+        ui::text_top(ry, ROW_H, 12.0),
         theme.fg,
         TextBounds {
             left: (code_x - 2.0) as i32,
@@ -1168,12 +1182,7 @@ fn gap_band(
     (cx, cw, ry): (f32, f32, f32),
     bounds: TextBounds,
 ) {
-    layer.rect(
-        [cx + 1.0, ry],
-        [cw - 2.0, HUNK_H],
-        theme.fg.with_alpha(0.04),
-        0.0,
-    );
+    layer.rect([cx + 1.0, ry], [cw - 2.0, HUNK_H], theme.band(), 0.0);
     if hidden == 0 {
         return;
     }
@@ -1201,16 +1210,16 @@ fn gap_band(
         format!("{hidden} unmodified lines")
     };
     layer.text_clipped(
-        text(engine, &label, 11.5, FONT_SANS, Weight::NORMAL),
+        text(engine, &label, ui::UI_SM, FONT_SANS, Weight::NORMAL),
         cx + num_w + 8.0,
-        ry + 4.5,
+        ui::text_top(ry, HUNK_H, ui::UI_SM),
         theme.text_dim,
         bounds,
     );
 }
 
-/// The toolbar a hovered line shows over the gutter for its hunk: stage or
-/// unstage, revert (unstaged), copy; only copy against a branch
+/// A hunk's actions on its band: stage or unstage, revert (unstaged),
+/// copy; only copy against a branch
 /// (`read_only`). Its actions; empty for a hunk the line cap cut (hunk
 /// operations refuse it).
 fn hunk_actions(staged: bool, f: &FileDiff, hi: usize, read_only: bool) -> Vec<(Icon, ReviewHit)> {
@@ -1260,62 +1269,111 @@ pub fn render(
         }
     }
 
-    // ── header ── (cards: titled Changes, as its button is named)
-    let title = if framed { "CHANGES" } else { "CODE REVIEW" };
+    // ── header (a pane card head): icon, "Changes" and its file count,
+    // the branch, the base chip, the counts, then maximize, refresh, close ──
+    let cy = y + HEADER_H / 2.0;
+    let failed = matches!(state.load, Load::NotARepo | Load::Failed(_));
+    if failed {
+        ui::alert_circle(layer, [x + 12.0 + 6.0, cy], 12.0, theme.error);
+    } else {
+        icons::draw(
+            layer,
+            Icon::Compare,
+            [x + 12.0 + 6.0, cy],
+            12.0,
+            theme.text_dim,
+        );
+    }
+    let title = "Changes";
+    let title_x = x + 32.0;
     layer.text(
-        text(engine, title, 11.0, FONT_SANS, Weight::SEMIBOLD),
-        x + 16.0,
-        y + 12.0,
-        theme.text_dim,
+        text(engine, title, 12.0, FONT_SANS, Weight::MEDIUM),
+        title_x,
+        ui::text_top(y, HEADER_H, 12.0),
+        theme.text_bright,
     );
-    let refresh = [x + w - 34.0, y + 7.0, 24.0, 24.0];
-    icons::draw(
-        layer,
-        Icon::Refresh,
-        [refresh[0] + 12.0, refresh[1] + 12.0],
-        14.0,
-        theme.text_dim,
-    );
-    hits.push((refresh, ReviewHit::Refresh));
-    let maximize = [refresh[0] - 28.0, y + 7.0, 24.0, 24.0];
-    icons::draw(
+    let mut chip_x = title_x + engine.measure(title, 12.0, FONT_SANS, Weight::MEDIUM) + 8.0;
+    if let Some(review) = state.model().cloned() {
+        let n = review.staged.len() + review.unstaged.len();
+        if n > 0 {
+            // the file count in a round pill (`bg-selected`, tabular)
+            let label = n.to_string();
+            let bw = (ui::tnum_width(engine, &label, ui::UI_XS, Weight::MEDIUM) + 12.0).max(18.0);
+            layer.rect([chip_x, cy - 9.0], [bw, 18.0], theme.selected(), 9.0);
+            layer.text(
+                ui::tnum(engine, &label, ui::UI_XS, Weight::MEDIUM),
+                (chip_x + (bw - ui::tnum_width(engine, &label, ui::UI_XS, Weight::MEDIUM)) / 2.0)
+                    .round(),
+                ui::text_top(cy - 9.0, 18.0, ui::UI_XS),
+                theme.text_dim,
+            );
+            chip_x += bw + 10.0;
+        }
+    }
+    let mut right = x + w - 12.0;
+    let mut tool = |layer: &mut Layer, icon: Icon, hit: ReviewHit, hits: &mut Vec<_>| {
+        let r = ui::icon_button(
+            layer,
+            theme,
+            [right - ui::ICON_BUTTON / 2.0, cy],
+            icon,
+            12.0,
+            ui::State::at(
+                [
+                    right - ui::ICON_BUTTON,
+                    cy - ui::ICON_BUTTON / 2.0,
+                    ui::ICON_BUTTON,
+                    ui::ICON_BUTTON,
+                ],
+                state.pointer,
+            ),
+        );
+        hits.push((r, hit));
+        right = r[0] - 4.0;
+        r
+    };
+    tool(layer, Icon::Close, ReviewHit::Close, &mut hits);
+    tool(layer, Icon::Refresh, ReviewHit::Refresh, &mut hits);
+    let maximize = tool(
         layer,
         if state.maximized {
             Icon::Restore
         } else {
             Icon::Maximize
         },
-        [maximize[0] + 12.0, maximize[1] + 12.0],
-        14.0,
-        theme.text_dim,
+        ReviewHit::Maximize,
+        &mut hits,
     );
-    hits.push((maximize, ReviewHit::Maximize));
-    let title_w = engine.measure(title, 11.0, FONT_SANS, Weight::SEMIBOLD);
     // the counts' left edge: the base chip stops before it
-    let mut header_room = maximize[0] - 10.0;
-    if let Some(review) = state.model().cloned() {
-        let (add, del) = review
-            .staged
-            .iter()
-            .chain(&review.unstaged)
-            .fold((0, 0), |(a, d), f| (a + f.added, d + f.removed));
+    let mut header_room = maximize[0] - 8.0;
+    // (a clean tree shows no `+0 −0`)
+    let totals = state
+        .model()
+        .filter(|r| !(r.staged.is_empty() && r.unstaged.is_empty()))
+        .map(|review| {
+            review
+                .staged
+                .iter()
+                .chain(&review.unstaged)
+                .fold((0, 0), |(a, d), f| (a + f.added, d + f.removed))
+        });
+    if let Some((add, del)) = totals {
         let both = format!("+{add}−{del}");
-        header_room -= engine.measure(&both, 11.5, mono_family(), Weight::NORMAL) + 8.0 + 12.0;
+        header_room -= ui::tnum_width(engine, &both, ui::UI_SM, Weight::NORMAL) + 8.0 + 8.0;
     }
-    let mut chip_x = x + 16.0 + title_w + 12.0;
     if let Some(review) = state.model().cloned() {
         // the branch, cut so the chip still fits
         let room = (header_room - chip_x - 110.0).max(40.0);
-        let branch = super::palette::elide_to(engine, &review.branch, 11.5, mono_family(), room);
+        let branch = super::palette::elide_to(engine, &review.branch, 12.0, mono_family(), room);
         layer.text(
-            text(engine, &branch, 11.5, mono_family(), Weight::NORMAL),
+            text(engine, &branch, 12.0, mono_family(), Weight::NORMAL),
             chip_x,
-            y + 11.5,
-            theme.success,
+            ui::text_top(y, HEADER_H, 12.0),
+            theme.text_dim,
         );
-        chip_x += engine.measure(&branch, 11.5, mono_family(), Weight::NORMAL) + 8.0;
+        chip_x += engine.measure(&branch, 12.0, mono_family(), Weight::NORMAL) + 8.0;
     }
-    if !matches!(state.load, Load::NotARepo) {
+    if !failed {
         // the base chip: what the review compares against (a menu)
         let label = match (&state.base, state.model().and_then(|m| m.base.as_ref())) {
             (_, Some(b)) => format!("vs {}", b.name),
@@ -1326,26 +1384,22 @@ pub fn render(
         let room = (header_room - chip_x - 26.0).max(30.0);
         let label = super::palette::elide_to(engine, &label, 11.0, FONT_SANS, room);
         let lw = engine.measure(&label, 11.0, FONT_SANS, Weight::MEDIUM);
-        let chip = [chip_x, y + 9.0, lw + 26.0, 20.0];
+        let chip = [chip_x, cy - 10.0, lw + 26.0, 20.0];
         let lit = state.pointer.is_some_and(|(px, py)| {
             px >= chip[0] && px < chip[0] + chip[2] && py >= chip[1] && py < chip[1] + chip[3]
         });
         layer.bordered(
             [chip[0], chip[1]],
             [chip[2], chip[3]],
-            if lit {
-                theme.fg.with_alpha(0.08)
-            } else {
-                theme.fg.with_alpha(0.04)
-            },
+            if lit { theme.selected() } else { theme.band() },
             theme.border,
-            4.0,
+            ui::RADIUS,
             1.0,
         );
         layer.text(
             text(engine, &label, 11.0, FONT_SANS, Weight::MEDIUM),
             chip[0] + 8.0,
-            chip[1] + 3.0,
+            ui::text_top(chip[1], chip[3], 11.0),
             theme.text_ui,
         );
         super::chevron(
@@ -1358,31 +1412,27 @@ pub fn render(
         );
         hits.push((chip, ReviewHit::Base));
     }
-    if let Some(review) = state.model().cloned() {
-        let (add, del) = review
-            .staged
-            .iter()
-            .chain(&review.unstaged)
-            .fold((0, 0), |(a, d), f| (a + f.added, d + f.removed));
+    if let Some((add, del)) = totals {
         let del_s = format!("−{del}");
         let add_s = format!("+{add}");
-        let del_w = engine.measure(&del_s, 11.5, mono_family(), Weight::NORMAL);
-        let add_w = engine.measure(&add_s, 11.5, mono_family(), Weight::NORMAL);
-        let dx = maximize[0] - 10.0 - del_w;
+        let del_w = ui::tnum_width(engine, &del_s, ui::UI_SM, Weight::NORMAL);
+        let add_w = ui::tnum_width(engine, &add_s, ui::UI_SM, Weight::NORMAL);
+        let dx = maximize[0] - 8.0 - del_w;
+        let ty = ui::text_top(y, HEADER_H, ui::UI_SM);
         layer.text(
-            text(engine, &del_s, 11.5, mono_family(), Weight::NORMAL),
+            ui::tnum(engine, &del_s, ui::UI_SM, Weight::NORMAL),
             dx,
-            y + 11.5,
+            ty,
             theme.error,
         );
         layer.text(
-            text(engine, &add_s, 11.5, mono_family(), Weight::NORMAL),
-            dx - 8.0 - add_w,
-            y + 11.5,
+            ui::tnum(engine, &add_s, ui::UI_SM, Weight::NORMAL),
+            dx - 6.0 - add_w,
+            ty,
             theme.success,
         );
     }
-    layer.hline(x + 1.0, y + HEADER_H, w - 1.0, 1.0, theme.border);
+    layer.hline(x + 1.0, y + HEADER_H, w - 1.0, 1.0, theme.hairline());
 
     let mut body_top = y + HEADER_H + 1.0;
     if let Some(notice) = state.notice.clone() {
@@ -1435,25 +1485,33 @@ pub fn render(
         }
         body_top += 26.0;
     }
-    // maximized: the file list takes the right side when there is room
+    // maximized: the file list takes the left side when there is room
+    // (spec: a 256 px Changes list beside the diff)
     let side = state.maximized && w >= SIDEBAR_MIN_PANEL_W;
     let main_w = if side { w - SIDEBAR_W } else { w };
-    // the commit bar at the foot, whenever there is a repository
+    let side_x = x;
+    // the main column starts right of the list
+    let x = if side { x + SIDEBAR_W } else { x };
+    // the commit box on top, whenever there is a repository (a clean tree
+    // still pushes)
     let bar_h = if state.model().is_some() {
         commit_bar_h(state)
     } else {
         0.0
     };
-    let body_bottom = y + h - bar_h;
+    let body_bottom = y + h;
+    // the file list runs from under the header, beside the commit box
+    let side_top = body_top;
     if bar_h > 0.0 {
         commit_bar(
             layer,
             engine,
             theme,
             state,
-            [x, body_bottom, main_w, bar_h],
+            [x, body_top, main_w, bar_h],
             &mut hits,
         );
+        body_top += bar_h;
     }
     state.view_h = body_bottom - body_top;
 
@@ -1470,12 +1528,76 @@ pub fn render(
     if let Some(m) = message {
         state.content_h = 0.0;
         state.scroll = 0.0;
-        layer.text(
-            text(engine, &m, 12.5, FONT_SANS, Weight::NORMAL),
-            x + 16.0,
-            body_top + 16.0,
-            theme.text_muted,
-        );
+        let area = [x, body_top, main_w, body_bottom - body_top];
+        let retry = ui::Button::new("Retry", ButtonKind::Secondary).icon(Icon::Refresh);
+        match &state.load {
+            Load::NotARepo => {
+                if let Some(r) = ui::empty_state(
+                    layer,
+                    engine,
+                    theme,
+                    area,
+                    Icon::Alert,
+                    theme.error,
+                    "Not a git repository",
+                    "Run git init or open a tracked folder to view changes.",
+                    Some(&retry),
+                ) {
+                    hits.push((r, ReviewHit::Refresh));
+                }
+            }
+            Load::Failed(e) => {
+                if let Some(r) = ui::empty_state(
+                    layer,
+                    engine,
+                    theme,
+                    area,
+                    Icon::Alert,
+                    theme.error,
+                    "Couldn't read changes",
+                    e,
+                    Some(&retry),
+                ) {
+                    hits.push((r, ReviewHit::Refresh));
+                }
+            }
+            Load::Ready(r) => {
+                let (title, detail) = match &r.base {
+                    Some(b) => (
+                        "No changes".to_string(),
+                        format!("Nothing differs from {}.", b.name),
+                    ),
+                    None => (
+                        "Working tree clean".to_string(),
+                        format!(
+                            "No uncommitted changes in {}.",
+                            super::editor::shorten_home(
+                                r.root.to_string_lossy().trim_end_matches('/')
+                            )
+                        ),
+                    ),
+                };
+                ui::empty_state(
+                    layer,
+                    engine,
+                    theme,
+                    area,
+                    Icon::Check,
+                    theme.success,
+                    &title,
+                    &detail,
+                    None,
+                );
+            }
+            Load::Idle | Load::Loading => {
+                layer.text(
+                    text(engine, &m, 12.0, FONT_SANS, Weight::NORMAL),
+                    x + 12.0,
+                    body_top + 12.0,
+                    theme.text_muted,
+                );
+            }
+        }
         return hits;
     }
     let Some(review) = state.model().cloned() else {
@@ -1504,11 +1626,6 @@ pub fn render(
     // buttons are drawn (and clickable) only fully inside the body
     let fully = |top: f32, rh: f32| top >= body_top && top + rh <= body_bottom;
     let pointer = state.pointer;
-    let over = |r: [f32; 4]| {
-        pointer.is_some_and(|(px, py)| {
-            px >= r[0] && px < r[0] + r[2] && py >= r[1] && py < r[1] + r[3]
-        })
-    };
     let mono = mono_family();
     let scroll = state.scroll;
     let to_screen = move |cy: f32| body_top + 4.0 + cy - scroll;
@@ -1525,33 +1642,19 @@ pub fn render(
         [x + 1.0, body_top, main_w - 1.0, body_bottom - body_top],
         0.0,
     )));
-    // solid cards: the header on `surface`, the code on `bg_chrome`
+    // flat file rows (the open one on `selected`), the code under it on the
+    // terminal ground
     for card in &layout.cards {
         let (t, b) = (to_screen(card.top), to_screen(card.bottom));
-        layer.bordered(
-            [cx, t],
-            [cw, b - t],
-            theme.surface,
-            theme.border,
-            CARD_R,
-            1.0,
-        );
+        let head = [cx, t, cw, FILE_H];
+        let lit = pointer.is_some_and(|(px, py)| {
+            px >= head[0] && px < head[0] + head[2] && py >= head[1] && py < head[1] + head[3]
+        });
+        ui::row(layer, theme, head, card.open, lit);
         let code_top = t + FILE_H;
         let code_h = b - 1.0 - code_top;
         if card.open && code_h > 0.0 {
-            // rounded at the card's bottom corners, square under the header
-            layer.rect(
-                [cx + 1.0, code_top],
-                [cw - 2.0, code_h],
-                theme.bg_chrome,
-                CARD_R - 1.0,
-            );
-            layer.rect(
-                [cx + 1.0, code_top],
-                [cw - 2.0, code_h.min(CARD_R)],
-                theme.bg_chrome,
-                0.0,
-            );
+            layer.rect([cx, code_top], [cw, code_h], theme.bg, ui::RADIUS);
             // sideways scroll: as far as the widest line shown
             let g = Gutter::new(engine, card.file);
             let code_w = cx + cw - 8.0 - g.code_x(cx);
@@ -1576,13 +1679,11 @@ pub fn render(
     };
     let mut hover_rows = Vec::new();
     let mut send_rows = Vec::new();
-    let mut latent = Vec::new();
+    let latent = Vec::new();
     // the row the keyboard stands on gets the focus ring (DESIGN.md)
     let focus = state.keyed.then(|| state.focus.clone()).flatten();
     let mut focus_rect = None;
 
-    // the hovered code line: its hunk's toolbar draws over the gutter
-    let mut toolbar: Option<(f32, bool, &FileDiff, usize)> = None;
     for (cy, row) in &layout.rows {
         let ry = to_screen(*cy);
         let rh = row.height();
@@ -1596,17 +1697,18 @@ pub fn render(
                 }
                 let open = !state.collapsed_sections.contains(staged);
                 let title = if *staged { "STAGED" } else { "CHANGES" };
+                let n = format!("({n})");
                 chevron(layer, theme, open, [x + 17.5, ry + 15.0]);
                 layer.text_clipped(
                     text(
                         engine,
-                        &format!("{title}  {n}"),
-                        11.0,
+                        &format!("{title} {n}"),
+                        ui::UI_XS,
                         FONT_SANS,
-                        Weight::SEMIBOLD,
+                        Weight::MEDIUM,
                     ),
                     x + 28.0,
-                    ry + 8.0,
+                    ui::text_top(ry, rh, ui::UI_XS),
                     theme.text_dim,
                     bounds,
                 );
@@ -1625,10 +1727,11 @@ pub fn render(
                         engine,
                         theme,
                         label,
+                        ButtonKind::Secondary,
+                        false,
                         x + main_w - 12.0,
                         ry,
                         rh,
-                        theme.text_ui,
                     );
                     hits.push((r, hit));
                 }
@@ -1639,15 +1742,12 @@ pub fn render(
                 if focus == Some(ReviewStop::File(*staged, f.path.clone())) {
                     focus_rect = Some([cx, ry, cw, rh]);
                 }
-                if open {
-                    layer.hline(cx + 1.0, ry + rh - 1.0, cw - 2.0, 1.0, theme.border);
-                }
                 chevron(layer, theme, open, [cx + 14.0, ry + rh / 2.0]);
                 let letter = if f.status == '?' { 'U' } else { f.status };
                 layer.text_clipped(
-                    text(engine, &letter.to_string(), 11.0, mono, Weight::SEMIBOLD),
+                    text(engine, &letter.to_string(), ui::UI_XS, mono, Weight::MEDIUM),
                     cx + 26.0,
-                    ry + 9.0,
+                    ui::text_top(ry, rh, ui::UI_XS),
                     status_color(theme, f.status),
                     card_bounds,
                 );
@@ -1656,14 +1756,28 @@ pub fn render(
                     None => ("", f.path.as_str()),
                 };
                 let name_x = cx + 40.0;
-                let name_w = engine.measure(name, 12.5, FONT_SANS, Weight::MEDIUM);
+                let name_w = engine.measure(name, 12.0, mono, Weight::NORMAL);
                 // buttons first so the counts sit left of them
                 let mut right = cx + cw - 8.0;
                 let mut actions = Vec::new();
                 if fully(ry, rh) {
-                    let mut add = |icon: Icon, hit: ReviewHit, color: Color| {
-                        let r = [right - 22.0, ry + (rh - 22.0) / 2.0, 22.0, 22.0];
-                        icons::draw(layer, icon, [r[0] + 11.0, r[1] + 11.0], 14.0, color);
+                    let mut add = |icon: Icon, hit: ReviewHit, _color: Color| {
+                        let r = ui::icon_button(
+                            layer,
+                            theme,
+                            [right - ui::ICON_BUTTON / 2.0, ry + rh / 2.0],
+                            icon,
+                            12.0,
+                            ui::State::at(
+                                [
+                                    right - ui::ICON_BUTTON,
+                                    ry + (rh - ui::ICON_BUTTON) / 2.0,
+                                    ui::ICON_BUTTON,
+                                    ui::ICON_BUTTON,
+                                ],
+                                pointer,
+                            ),
+                        );
                         right = r[0] - 2.0;
                         actions.push((r, hit));
                     };
@@ -1689,7 +1803,7 @@ pub fn render(
                         add(Icon::Open, ReviewHit::Open(f.path.clone()), theme.text_dim);
                     }
                 }
-                // +added −removed in a pill, colored per side
+                // +added −removed, colored per side, tabular
                 // a zero side is left out (`+4`, not `+4 −0`); a file with
                 // neither (a mode change) shows `±0`
                 let mut sides: Vec<(String, Color)> = Vec::new();
@@ -1704,22 +1818,16 @@ pub fn render(
                 }
                 let widths: Vec<f32> = sides
                     .iter()
-                    .map(|(s, _)| engine.measure(s, 11.0, mono, Weight::NORMAL))
+                    .map(|(s, _)| engine.measure(s, 12.0, mono, Weight::NORMAL))
                     .collect();
-                let pill_w = widths.iter().sum::<f32>() + 6.0 * (sides.len() - 1) as f32 + 12.0;
+                let pill_w = widths.iter().sum::<f32>() + 6.0 * (sides.len() - 1) as f32;
                 let pill_x = right - 6.0 - pill_w;
-                layer.rect(
-                    [pill_x, ry + (rh - 18.0) / 2.0],
-                    [pill_w, 18.0],
-                    theme.bg_chrome,
-                    4.0,
-                );
-                let mut sx = pill_x + 6.0;
+                let mut sx = pill_x;
                 for ((s, c), w) in sides.iter().zip(&widths) {
                     layer.text_clipped(
-                        text(engine, s, 11.0, mono, Weight::NORMAL),
+                        text(engine, s, 12.0, mono, Weight::NORMAL),
                         sx,
-                        ry + 9.0,
+                        ui::text_top(ry, rh, 12.0),
                         *c,
                         card_bounds,
                     );
@@ -1728,14 +1836,14 @@ pub fn render(
                 // a long name stops before the counts, ending in `…`
                 let name_room = (pill_x - 8.0 - name_x).max(10.0);
                 let name_shown = if name_w > name_room {
-                    super::palette::elide_to(engine, name, 12.5, FONT_SANS, name_room)
+                    super::palette::elide_to(engine, name, 12.0, mono, name_room)
                 } else {
                     name.to_string()
                 };
                 layer.text_clipped(
-                    text(engine, &name_shown, 12.5, FONT_SANS, Weight::MEDIUM),
+                    text(engine, &name_shown, 12.0, mono, Weight::NORMAL),
                     name_x,
-                    ry + 8.0,
+                    ui::text_top(ry, rh, 12.0),
                     theme.text_bright,
                     TextBounds {
                         right: (pill_x - 8.0) as i32,
@@ -1744,9 +1852,9 @@ pub fn render(
                 );
                 if !dir.is_empty() && name_x + name_w + 8.0 < pill_x - 20.0 {
                     layer.text_clipped(
-                        text(engine, dir, 11.5, FONT_SANS, Weight::NORMAL),
+                        text(engine, dir, ui::UI_XS, FONT_SANS, Weight::NORMAL),
                         name_x + name_w + 8.0,
-                        ry + 9.0,
+                        ui::text_top(ry, rh, ui::UI_XS),
                         theme.text_muted,
                         TextBounds {
                             right: (pill_x - 10.0) as i32,
@@ -1804,9 +1912,69 @@ pub fn render(
                     }
                     right -= 4.0;
                 } else if fully(ry, rh) {
-                    // the hover toolbar's actions, for screen readers
-                    for (_, hit) in hunk_actions(*staged, f, *hi, read_only) {
-                        latent.push(([cx, ry, cw, rh], hit));
+                    // the hunk's actions on its band, right to left: Stage
+                    // (or Unstage), Discard, Copy
+                    let mut actions = hunk_actions(*staged, f, *hi, read_only);
+                    actions.sort_by_key(|(_, hit)| match hit {
+                        ReviewHit::Stage(..) | ReviewHit::Unstage(..) => 0,
+                        ReviewHit::Revert(..) => 1,
+                        _ => 2,
+                    });
+                    for (icon, hit) in actions {
+                        let r = match &hit {
+                            ReviewHit::Stage(..) => button(
+                                layer,
+                                engine,
+                                theme,
+                                "Stage hunk",
+                                ButtonKind::Primary,
+                                false,
+                                right,
+                                ry,
+                                rh,
+                            ),
+                            ReviewHit::Unstage(..) => button(
+                                layer,
+                                engine,
+                                theme,
+                                "Unstage hunk",
+                                ButtonKind::Secondary,
+                                false,
+                                right,
+                                ry,
+                                rh,
+                            ),
+                            ReviewHit::Revert(..) => button(
+                                layer,
+                                engine,
+                                theme,
+                                "Discard hunk",
+                                ButtonKind::Secondary,
+                                false,
+                                right,
+                                ry,
+                                rh,
+                            ),
+                            _ => {
+                                let c = [right - ui::ICON_BUTTON / 2.0, ry + rh / 2.0];
+                                let at = [
+                                    c[0] - ui::ICON_BUTTON / 2.0,
+                                    c[1] - ui::ICON_BUTTON / 2.0,
+                                    ui::ICON_BUTTON,
+                                    ui::ICON_BUTTON,
+                                ];
+                                ui::icon_button(
+                                    layer,
+                                    theme,
+                                    c,
+                                    icon,
+                                    12.0,
+                                    ui::State::at(at, pointer),
+                                )
+                            }
+                        };
+                        right = r[0] - 6.0;
+                        hits.push((r, hit));
                     }
                 }
                 if *hidden > 0 {
@@ -1818,11 +1986,11 @@ pub fn render(
                     // nothing hidden above: the hunk's own range
                     let code_x = Gutter::new(engine, f).code_x(cx);
                     let room = (right - 6.0 - code_x).max(10.0);
-                    let header = super::palette::elide_to(engine, &hunk.header, 11.0, mono, room);
+                    let header = super::palette::elide_to(engine, &hunk.header, 12.0, mono, room);
                     layer.text_clipped(
-                        text(engine, &header, 11.0, mono, Weight::NORMAL),
+                        text(engine, &header, 12.0, mono, Weight::NORMAL),
                         code_x,
-                        ry + 5.0,
+                        ui::text_top(ry, rh, 12.0),
                         theme.text_dim,
                         TextBounds {
                             right: (right - 6.0) as i32,
@@ -1855,20 +2023,13 @@ pub fn render(
                     row_rect,
                     ReviewHit::Send(*staged, f.path.clone(), Some(f.hunks[*hi].id)),
                 ));
-                let hovered = fully(ry, rh)
-                    && over(row_rect)
-                    && !hunk_actions(*staged, f, *hi, read_only).is_empty();
-                if hovered {
-                    toolbar = Some((ry, *staged, f, *hi));
-                }
                 code_row(
                     layer,
                     engine,
                     theme,
                     f,
                     line.kind,
-                    // the toolbar covers the number
-                    line.new_no.filter(|_| !hovered),
+                    (line.old_no, line.new_no),
                     &line.text,
                     line.emph.as_ref(),
                     (cx, cw, ry, scroll_x(*staged, f)),
@@ -1887,7 +2048,7 @@ pub fn render(
                     theme,
                     f,
                     LineKind::Context,
-                    Some(*n),
+                    (Some(old_line_of(f, *n)), Some(*n)),
                     line,
                     None,
                     (cx, cw, ry, scroll_x(*staged, f)),
@@ -1907,56 +2068,7 @@ pub fn render(
         }
     }
     if let Some(r) = focus_rect {
-        layer.bordered(
-            [r[0] - 2.0, r[1] - 2.0],
-            [r[2] + 4.0, r[3] + 4.0],
-            theme.accent.with_alpha(0.0),
-            theme.accent,
-            6.0,
-            2.0,
-        );
-    }
-    if let Some((ry, staged, f, hi)) = toolbar {
-        let actions = hunk_actions(staged, f, hi, read_only);
-        let bar = [
-            cx + 5.0,
-            ry + 1.0,
-            actions.len() as f32 * TOOL_W + 4.0,
-            ROW_H - 2.0,
-        ];
-        layer.bordered(
-            [bar[0], bar[1]],
-            [bar[2], bar[3]],
-            theme.surface,
-            theme.border,
-            4.0,
-            1.0,
-        );
-        for (i, (icon, hit)) in actions.into_iter().enumerate() {
-            let r = [bar[0] + 2.0 + i as f32 * TOOL_W, bar[1], TOOL_W, bar[3]];
-            if over(r) {
-                layer.rect(
-                    [r[0] + 1.0, r[1] + 2.0],
-                    [r[2] - 2.0, r[3] - 4.0],
-                    theme.fg.with_alpha(0.08),
-                    3.0,
-                );
-            }
-            let color = if matches!(hit, ReviewHit::Revert(..)) {
-                theme.error
-            } else {
-                theme.text_ui
-            };
-            icons::draw(
-                layer,
-                icon,
-                [r[0] + TOOL_W / 2.0, r[1] + r[3] / 2.0],
-                13.0,
-                color,
-            );
-            // ahead of the row's other targets, in order
-            hits.insert(i, (r, hit));
-        }
+        ui::focus_ring(layer, theme, r);
     }
     layer.set_clip(None);
     state.hover_rows = hover_rows;
@@ -1971,6 +2083,7 @@ pub fn render(
             if matches!(
                 hit,
                 ReviewHit::Refresh
+                    | ReviewHit::Close
                     | ReviewHit::Maximize
                     | ReviewHit::Base
                     | ReviewHit::CommitField
@@ -2009,7 +2122,7 @@ pub fn render(
             theme,
             state,
             &review,
-            [x + main_w, body_top, SIDEBAR_W, body_bottom - body_top],
+            [side_x, side_top, SIDEBAR_W, body_bottom - side_top],
             &mut hits,
         );
     }
@@ -2020,15 +2133,16 @@ pub fn render(
 const COMMIT_LINES: usize = 4;
 const COMMIT_LINE_H: f32 = 17.0;
 
-/// Height of the commit bar: the message field (one to four lines) and the
-/// button row.
+/// Height of the commit box: the message field (one to four lines), the
+/// branch-and-buttons row, and the hairline under it.
 fn commit_bar_h(state: &ReviewPanelState) -> f32 {
     let lines = state.commit_msg.split('\n').count().clamp(1, COMMIT_LINES);
-    8.0 + lines as f32 * COMMIT_LINE_H + 10.0 + 6.0 + 24.0 + 8.0
+    12.0 + lines as f32 * COMMIT_LINE_H + 10.0 + 8.0 + ui::BUTTON_H + 12.0 + 1.0
 }
 
-/// The commit bar at the panel's foot: the message field, Commit and Push,
-/// and why Commit is off (or what is running).
+/// The commit box at the panel's top: the message field, then the branch
+/// and its counts (or why Commit is off, or what is running) beside Push
+/// and Commit.
 fn commit_bar(
     layer: &mut Layer,
     engine: &mut TextEngine,
@@ -2038,27 +2152,22 @@ fn commit_bar(
     hits: &mut Vec<([f32; 4], ReviewHit)>,
 ) {
     let [x, y, w, h] = rect;
-    layer.rect([x + 1.0, y], [w - 1.0, h], theme.bg, 0.0);
-    layer.hline(x + 1.0, y, w - 1.0, 1.0, theme.border);
+    layer.hline(x + 1.0, y + h - 1.0, w - 1.0, 1.0, theme.hairline());
     let lines: Vec<&str> = state.commit_msg.split('\n').collect();
     let shown = lines.len().clamp(1, COMMIT_LINES);
     let field = [
-        x + 10.0,
-        y + 8.0,
-        w - 20.0,
+        x + 12.0,
+        y + 12.0,
+        w - 24.0,
         shown as f32 * COMMIT_LINE_H + 10.0,
     ];
-    layer.bordered(
-        [field[0], field[1]],
-        [field[2], field[3]],
-        theme.bg_chrome,
-        if state.commit_focus {
-            theme.accent
-        } else {
-            theme.border
-        },
-        5.0,
-        1.0,
+    ui::input(
+        layer,
+        engine,
+        theme,
+        field,
+        ui::State::default().focused(state.commit_focus),
+        None,
     );
     hits.push((field, ReviewHit::CommitField));
     let bounds = TextBounds {
@@ -2074,7 +2183,7 @@ fn commit_bar(
         layer.text_clipped(
             text(
                 engine,
-                &format!("Commit message  ·  {commit_keys} commits"),
+                &format!("Commit message…  {commit_keys}"),
                 12.0,
                 FONT_SANS,
                 Weight::NORMAL,
@@ -2112,7 +2221,7 @@ fn commit_bar(
     }
 
     // buttons, right-aligned: Commit at the right edge, Push left of it
-    let by = field[1] + field[3] + 6.0;
+    let by = field[1] + field[3] + 8.0;
     let reason = state.commit_reason();
     let commit_on = reason.is_none() && state.busy.is_none();
     let r = button(
@@ -2120,14 +2229,11 @@ fn commit_bar(
         engine,
         theme,
         "Commit",
-        x + w - 10.0,
+        ButtonKind::Primary,
+        !commit_on,
+        x + w - 12.0,
         by,
-        24.0,
-        if commit_on {
-            theme.text_bright
-        } else {
-            theme.text_muted
-        },
+        ui::BUTTON_H,
     );
     if commit_on {
         hits.push((r, ReviewHit::Commit));
@@ -2139,38 +2245,79 @@ fn commit_bar(
         engine,
         theme,
         if pushing { "Pushing…" } else { "Push" },
+        ButtonKind::Secondary,
+        !push_on,
         r[0] - 6.0,
         by,
-        24.0,
-        if push_on {
-            theme.text_ui
-        } else {
-            theme.text_muted
-        },
+        ui::BUTTON_H,
     );
     if push_on {
         hits.push((p, ReviewHit::Push));
     }
-    // what runs, else why Commit is off
-    let mut tx = x + 14.0;
+    // what runs, else why Commit is off, else the branch and its counts
+    let mut tx = x + 12.0;
     if state.busy.is_some() {
-        super::glyphs::draw_spinner(layer, [tx + 6.0, by + 12.0], 12.0, theme.text_dim);
+        super::glyphs::draw_spinner(
+            layer,
+            [tx + 6.0, by + ui::BUTTON_H / 2.0],
+            12.0,
+            theme.text_dim,
+        );
         tx += 18.0;
     }
     let note = match state.busy {
         Some(GitBusy::Push) => Some("Pushing…"),
         _ => reason,
     };
+    let room = p[0] - 10.0 - tx;
     if let Some(note) = note {
-        let room = p[0] - 10.0 - tx;
         if room > 30.0 {
-            let note = super::palette::elide_to(engine, note, 11.5, FONT_SANS, room);
+            let note = super::palette::elide_to(engine, note, ui::UI_SM, FONT_SANS, room);
             layer.text(
-                text(engine, &note, 11.5, FONT_SANS, Weight::NORMAL),
+                text(engine, &note, ui::UI_SM, FONT_SANS, Weight::NORMAL),
                 tx,
-                by + 4.5,
-                theme.text_muted,
+                ui::text_top(by, ui::BUTTON_H, ui::UI_SM),
+                theme.text_dim,
             );
+        }
+    } else if let Some(review) = state.model()
+        && room > 30.0
+    {
+        let (add, del) = review
+            .staged
+            .iter()
+            .chain(&review.unstaged)
+            .fold((0, 0), |(a, d), f| (a + f.added, d + f.removed));
+        let mono = mono_family();
+        let ty = ui::text_top(by, ui::BUTTON_H, 12.0);
+        let tail = [
+            (" · ".to_string(), theme.text_dim),
+            (format!("+{add}"), theme.success),
+            (" ".to_string(), theme.text_dim),
+            (format!("−{del}"), theme.error),
+        ];
+        let tail_w: f32 = tail
+            .iter()
+            .map(|(s, _)| engine.measure(s, 12.0, mono, Weight::NORMAL))
+            .sum();
+        let branch = super::palette::elide_to(
+            engine,
+            &review.branch,
+            12.0,
+            mono,
+            (room - tail_w).max(20.0),
+        );
+        layer.text(
+            text(engine, &branch, 12.0, mono, Weight::NORMAL),
+            tx,
+            ty,
+            theme.text_dim,
+        );
+        tx += engine.measure(&branch, 12.0, mono, Weight::NORMAL);
+        // the separators stay dim, the counts take their side's colour
+        for (s, c) in &tail {
+            layer.text(text(engine, s, 12.0, mono, Weight::NORMAL), tx, ty, *c);
+            tx += engine.measure(s, 12.0, mono, Weight::NORMAL);
         }
     }
 }
@@ -2188,106 +2335,100 @@ fn file_list(
 ) {
     let [x, y, w, h] = rect;
     state.side_rect = rect;
-    layer.rect([x, y], [1.0, h], theme.border, 0.0);
+    layer.rect([x + w - 1.0, y], [1.0, h], theme.border, 0.0);
     let files: Vec<(bool, &FileDiff)> = review
         .staged
         .iter()
         .map(|f| (true, f))
         .chain(review.unstaged.iter().map(|f| (false, f)))
         .collect();
-    let content = files.len() as f32 * SIDE_ROW_H + 16.0;
+    // its head: CHANGES (n) and the totals
+    let head = format!("CHANGES ({})", files.len());
+    layer.text(
+        text(engine, &head, ui::UI_XS, FONT_SANS, Weight::MEDIUM),
+        x + 12.0,
+        ui::text_top(y, SIDE_HEAD_H, ui::UI_XS),
+        theme.text_dim,
+    );
+    let (add, del) = files
+        .iter()
+        .fold((0, 0), |(a, d), (_, f)| (a + f.added, d + f.removed));
+    let totals = format!("+{add} −{del}");
+    let tw = ui::tnum_width(engine, &totals, ui::UI_SM, Weight::NORMAL);
+    layer.text(
+        ui::tnum(engine, &totals, ui::UI_SM, Weight::NORMAL),
+        x + w - 13.0 - tw,
+        ui::text_top(y, SIDE_HEAD_H, ui::UI_SM),
+        theme.text_dim,
+    );
+    layer.hline(x, y + SIDE_HEAD_H, w - 1.0, 1.0, theme.hairline());
+    let (y, h) = (y + SIDE_HEAD_H + 1.0, h - SIDE_HEAD_H - 1.0);
+    let content = files.len() as f32 * SIDE_ROW_H + 12.0;
     state.side_max = (content - h).max(0.0);
     state.side_scroll = state.side_scroll.clamp(0.0, state.side_max);
     let bounds = TextBounds {
-        left: (x + 1.0) as i32,
+        left: x as i32,
         top: y as i32,
         right: (x + w - 8.0) as i32,
         bottom: (y + h) as i32,
     };
     let mono = mono_family();
-    layer.set_clip(Some(([x + 1.0, y, w - 1.0, h], 0.0)));
+    layer.set_clip(Some(([x, y, w - 1.0, h], 0.0)));
     for (i, (staged, f)) in files.iter().enumerate() {
-        let ry = y + 8.0 + i as f32 * SIDE_ROW_H - state.side_scroll;
+        let ry = y + 6.0 + i as f32 * SIDE_ROW_H - state.side_scroll;
         if ry + SIDE_ROW_H <= y || ry >= y + h {
             continue;
         }
-        let row = [x + 8.0, ry, w - 16.0, SIDE_ROW_H];
+        let row = [x + 6.0, ry + 1.0, w - 13.0, SIDE_ROW_H - 2.0];
         state.hover_rows.push(row);
         let lit = state.pointer.is_some_and(|(px, py)| {
             px >= row[0] && px < row[0] + row[2] && py >= row[1] && py < row[1] + row[3]
         });
-        if lit {
-            layer.rect(
-                [row[0], row[1]],
-                [row[2], row[3]],
-                theme.fg.with_alpha(0.06),
-                4.0,
-            );
-        }
-        // counts at the right: only the sides that changed
-        let mut right = row[0] + row[2] - 8.0;
-        let mut counts = Vec::new();
-        if f.removed > 0 {
-            counts.push((format!("−{}", f.removed), theme.error));
-        }
-        if f.added > 0 || f.removed == 0 {
-            counts.push((format!("+{}", f.added), theme.success));
-        }
-        for (s, color) in &counts {
-            let cw = engine.measure(s, 11.0, mono, Weight::NORMAL);
-            right -= cw;
-            layer.text_clipped(
-                text(engine, s, 11.0, mono, Weight::NORMAL),
-                right,
-                ry + 6.0,
-                *color,
-                bounds,
-            );
-            right -= 6.0;
-        }
-        let (dir, name) = match f.path.rsplit_once('/') {
-            Some((d, n)) => (d, n),
-            None => ("", f.path.as_str()),
-        };
-        let name_x = row[0] + 8.0;
-        let room = (right - 6.0 - name_x).max(10.0);
-        let name_w = engine.measure(name, 12.0, FONT_SANS, Weight::NORMAL);
-        let shown = if name_w > room {
-            super::palette::elide_to(engine, name, 12.0, FONT_SANS, room)
+        // an open file's row is selected (its diff shows)
+        let open = state.expanded.contains(&(*staged, f.path.clone()));
+        ui::row(layer, theme, row, open, lit);
+        // the status letter at the right
+        let letter = if f.status == '?' { 'U' } else { f.status };
+        let letter = letter.to_string();
+        let lw = engine.measure(&letter, ui::UI_XS, mono, Weight::MEDIUM);
+        let right = row[0] + row[2] - 10.0 - lw;
+        layer.text_clipped(
+            text(engine, &letter, ui::UI_XS, mono, Weight::MEDIUM),
+            right,
+            ui::text_top(row[1], row[3], ui::UI_XS),
+            status_color(theme, f.status),
+            bounds,
+        );
+        let name_x = row[0] + 10.0;
+        let room = (right - 8.0 - name_x).max(10.0);
+        let path = if *staged {
+            format!("{} · staged", f.path)
         } else {
-            name.to_string()
+            f.path.clone()
         };
-        let clip = TextBounds {
-            right: (right - 6.0) as i32,
-            ..bounds
+        let pw = engine.measure(&path, 12.0, mono, Weight::NORMAL);
+        // a long path keeps its end (the file name)
+        let shown = if pw > room {
+            super::editor::elide_head(&path, room, |t| {
+                engine.measure(t, 12.0, mono, Weight::NORMAL)
+            })
+        } else {
+            path
         };
         layer.text_clipped(
-            text(engine, &shown, 12.0, FONT_SANS, Weight::NORMAL),
+            text(engine, &shown, 12.0, mono, Weight::NORMAL),
             name_x,
-            ry + 5.0,
-            theme.text_bright,
-            clip,
+            ui::text_top(row[1], row[3], 12.0),
+            if lit || open {
+                theme.text_bright
+            } else {
+                theme.text_ui
+            },
+            TextBounds {
+                right: (right - 8.0) as i32,
+                ..bounds
+            },
         );
-        let mut after = name_x + name_w.min(room) + 6.0;
-        if *staged {
-            layer.text_clipped(
-                text(engine, "staged", 11.0, FONT_SANS, Weight::NORMAL),
-                after,
-                ry + 6.0,
-                theme.success,
-                clip,
-            );
-            after += engine.measure("staged", 11.0, FONT_SANS, Weight::NORMAL) + 6.0;
-        }
-        if !dir.is_empty() && after < right - 20.0 {
-            layer.text_clipped(
-                text(engine, dir, 11.0, FONT_SANS, Weight::NORMAL),
-                after,
-                ry + 6.0,
-                theme.text_muted,
-                clip,
-            );
-        }
         let top = ry.max(y);
         let bottom = (ry + SIDE_ROW_H).min(y + h);
         hits.push((
@@ -2552,6 +2693,20 @@ mod tests {
     }
 
     #[test]
+    fn unmodified_lines_get_their_old_side_number() {
+        // @@ -5,2 +5,4 @@ (two lines added), then @@ -20,3 +22,1 @@ (two gone)
+        let mut grow = hunk(5, 4);
+        grow.id.old_lines = 2;
+        let mut shrink = hunk(22, 1);
+        shrink.id.old_start = 20;
+        shrink.id.old_lines = 3;
+        let f = file(vec![grow, shrink], 40);
+        assert_eq!(old_line_of(&f, 3), 3, "above every hunk");
+        assert_eq!(old_line_of(&f, 12), 10, "below the first: two lines on");
+        assert_eq!(old_line_of(&f, 30), 30, "below both: even again");
+    }
+
+    #[test]
     fn hunk_patch_is_a_unified_diff_and_jump_scrolls_to_the_card() {
         let mut f = file(vec![hunk(5, 1)], 9);
         f.hunks[0].header = "@@ -5 +5 @@ fn main".into();
@@ -2576,7 +2731,7 @@ mod tests {
             hunk_patch(&f, &id).as_deref(),
             Some("--- a/a.rs\n+++ b/a.rs\n@@ -5 +5 @@ fn main\n-old\n+new\n")
         );
-        // the toolbar: stage, revert, copy (unstaged); unstage, copy (staged)
+        // the band: stage, revert, copy (unstaged); unstage, copy (staged)
         let kinds = |staged| -> Vec<Icon> {
             hunk_actions(staged, &f, 0, false)
                 .into_iter()

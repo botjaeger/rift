@@ -11,6 +11,7 @@ use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family, text_color};
 
 use crate::state::{ClickTarget, Hit};
 use crate::views::completion::key_hints;
+use crate::views::components::{self as ui, sans};
 use crate::views::icons::{self, Icon};
 
 /// Which commands the pane lists.
@@ -247,9 +248,43 @@ fn saved_age(finished: Option<u64>, now: SystemTime) -> String {
         .unwrap_or_else(|| "date unknown".into())
 }
 
-const HEADER_H: f32 = 32.0;
-const ROW_H: f32 = 28.0;
-const FOOTER_H: f32 = 30.0;
+const HEADER_H: f32 = 36.0;
+const ROW_H: f32 = 32.0;
+const FOOTER_H: f32 = 32.0;
+/// The empty state's height (spec: History · empty, `py-10`).
+const EMPTY_H: f32 = 40.0 + 17.0 + 6.0 + 18.0 + 6.0 + 16.0 + 40.0;
+/// Cards: the sheet is an inset card this far from the pane's sides and
+/// the command line (spec: `mx-chrome-x mb-2`).
+const INSET_X: f32 = 12.0;
+const INSET_Y: f32 = 8.0;
+
+fn cards() -> bool {
+    crate::views::terminal::CARDS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The empty state's title and hint for `hp`'s scope and query.
+fn empty_copy(hp: &HistoryPane) -> (&'static str, &'static str) {
+    if !hp.query.trim().is_empty() {
+        return (
+            "No matching commands",
+            "Try fewer letters, or switch the scope.",
+        );
+    }
+    match hp.scope {
+        Scope::Failed => (
+            "No failed commands",
+            "Commands that exit with an error will appear here.",
+        ),
+        Scope::All => (
+            "No history yet",
+            "Commands you run in any shell will appear here for quick re-run.",
+        ),
+        _ => (
+            "No history yet",
+            "Commands you run in this pane will appear here for quick re-run.",
+        ),
+    }
+}
 const MAX_ROWS: usize = 8;
 const PAD_X: f32 = 16.0;
 /// Results scope: the filter line under the header, the rows shown and
@@ -293,26 +328,6 @@ pub fn preview_heading(f: &rift_core::result_search::Found) -> String {
     s
 }
 
-fn sans(engine: &mut TextEngine, text: &str, size: f32, weight: Weight) -> Buffer {
-    let mut b = Buffer::new(&mut engine.font_system, Metrics::new(size, size * 1.35));
-    b.set_text(
-        &mut engine.font_system,
-        text,
-        &Attrs::new().family(Family::Name(FONT_SANS)).weight(weight),
-        Shaping::Advanced,
-        None,
-    );
-    b
-}
-
-fn lift(theme: &Theme, alpha: f32) -> Color {
-    if theme.is_light() {
-        Color::BLACK.with_alpha(alpha)
-    } else {
-        Color::WHITE.with_alpha(alpha)
-    }
-}
-
 /// Height of the open pane: the terminal output moves out from under it.
 pub fn panel_height(hp: &HistoryPane) -> f32 {
     if hp.scope == Scope::Results {
@@ -322,9 +337,20 @@ pub fn panel_height(hp: &HistoryPane) -> f32 {
             + PREVIEW_HEAD_H
             + PREVIEW_SHOWN as f32 * PREVIEW_LINE_H
             + 8.0
-            + FOOTER_H;
+            + FOOTER_H
+            + inset_y();
     }
-    HEADER_H + hp.results.len().clamp(1, MAX_ROWS) as f32 * ROW_H + FOOTER_H
+    let list = if hp.results.is_empty() {
+        EMPTY_H
+    } else {
+        hp.results.len().min(MAX_ROWS) as f32 * ROW_H
+    };
+    HEADER_H + list + FOOTER_H + inset_y()
+}
+
+/// Cards: the gap between the sheet and the command line.
+fn inset_y() -> f32 {
+    if cards() { INSET_Y } else { 0.0 }
 }
 
 /// A row's command as drawn: on one line, secrets masked while
@@ -362,13 +388,17 @@ pub fn render(
     } else {
         hp.results.len().clamp(1, MAX_ROWS)
     };
-    let panel_h = panel_height(hp);
-    let (x, w) = (pane[0], pane[2]);
+    // Cards: an inset card over the command line; Classic: a sheet docked
+    // across the pane (spec: History · idle)
+    let cards = cards();
+    let panel_h = panel_height(hp) - inset_y();
+    let inset_x = if cards { INSET_X } else { 0.0 };
+    let (x, w) = (pane[0] + inset_x, pane[2] - 2.0 * inset_x);
     let at_bottom = zone[1] + zone[3] >= pane[1] + pane[3] - 2.0;
     let y = if at_bottom {
-        (zone[1] - panel_h).max(pane[1])
+        (zone[1] - panel_h - inset_y()).max(pane[1])
     } else {
-        zone[1] + zone[3]
+        zone[1] + zone[3] + inset_y()
     };
     let hot = |r: [f32; 4]| {
         mouse.is_some_and(|(mx, my)| {
@@ -376,12 +406,31 @@ pub fn render(
         })
     };
 
-    layer.rect([x, y], [w, panel_h], theme.bg, 0.0);
-    layer.hline(x, y, w, 1.0, lift(theme, 0.1));
-    if !at_bottom {
-        layer.hline(x, y + panel_h - 1.0, w, 1.0, lift(theme, 0.1));
+    let radius = if cards { 8.0 } else { 0.0 };
+    if cards {
+        layer.shadow(
+            [x, y + 8.0],
+            [w, panel_h],
+            Color::BLACK.with_alpha(0.45),
+            radius,
+            18.0,
+        );
+        layer.bordered(
+            [x, y],
+            [w, panel_h],
+            theme.surface,
+            theme.border,
+            radius,
+            1.0,
+        );
+    } else {
+        layer.rect([x, y], [w, panel_h], theme.surface, 0.0);
+        layer.hline(x, y, w, 1.0, theme.border);
+        if !at_bottom {
+            layer.hline(x, y + panel_h - 1.0, w, 1.0, theme.border);
+        }
     }
-    layer.set_clip(Some(([x, y, w, panel_h], 0.0)));
+    layer.set_clip(Some(([x, y, w, panel_h], radius)));
 
     // header: icon, HISTORY, scope chips, count, ×
     let cy = y + HEADER_H / 2.0;
@@ -410,19 +459,12 @@ pub fn render(
         let lw = engine.measure(label, 11.5, FONT_SANS, Weight::MEDIUM);
         let r = [cx, cy - 11.0, lw + 18.0, 22.0];
         let on = hp.scope == scope;
-        let (fill, edge) = if on {
-            (theme.accent.with_alpha(0.16), theme.accent.with_alpha(0.5))
-        } else if hot(r) {
-            (lift(theme, 0.05), lift(theme, 0.12))
-        } else {
-            (Color::TRANSPARENT, lift(theme, 0.1))
-        };
-        layer.bordered([r[0], r[1]], [r[2], r[3]], fill, edge, 4.0, 1.0);
+        let ink = ui::choice(layer, theme, r, on, hot(r));
         layer.text(
             sans(engine, label, 11.5, Weight::MEDIUM),
             r[0] + 9.0,
             cy - 7.8,
-            if on { theme.text_ui } else { theme.text_dim },
+            ink,
         );
         hits.push(Hit {
             rect: r,
@@ -431,15 +473,13 @@ pub fn render(
         cx += r[2] + 4.0;
     }
     let close = [x + w - 8.0 - 24.0, cy - 12.0, 24.0, 24.0];
-    if hot(close) {
-        layer.rect([close[0], close[1]], [24.0, 24.0], lift(theme, 0.08), 4.0);
-    }
-    icons::draw(
+    ui::icon_button(
         layer,
-        Icon::Close,
+        theme,
         [close[0] + 12.0, cy],
+        Icon::Close,
         11.0,
-        theme.text_dim,
+        ui::State::hovered(hot(close)),
     );
     hits.push(Hit {
         rect: close,
@@ -461,10 +501,10 @@ pub fn render(
             sans(engine, &count, 11.5, Weight::NORMAL),
             close[0] - 10.0 - cw,
             cy - 7.8,
-            theme.text_muted,
+            theme.text_dim,
         );
     }
-    layer.hline(x, y + HEADER_H, w, 1.0, theme.border);
+    layer.hline(x, y + HEADER_H, w, 1.0, theme.hairline());
     if results {
         render_results(
             layer,
@@ -487,17 +527,19 @@ pub fn render(
     let cwd_w = (w * 0.22).clamp(80.0, 240.0);
     let scroll = hp.selected.saturating_sub(MAX_ROWS - 1);
     if hp.results.is_empty() {
-        let msg = if hp.query.trim().is_empty() {
-            "No commands yet"
-        } else {
-            "No matching commands"
-        };
-        layer.text(
-            sans(engine, msg, 12.5, Weight::NORMAL),
-            x + PAD_X,
-            rows_top + (ROW_H - 16.9) / 2.0,
-            theme.text_muted,
+        let (title, hint) = empty_copy(hp);
+        ui::overlay_empty(
+            layer,
+            engine,
+            theme,
+            [x, rows_top, w, EMPTY_H],
+            Icon::History,
+            title,
+            hint,
         );
+        empty_footer(layer, engine, theme, x, y + panel_h - FOOTER_H, w);
+        layer.set_clip(None);
+        return;
     }
     let q = hp.query.trim().to_lowercase();
     for (row, &idx) in hp.results.iter().skip(scroll).take(shown).enumerate() {
@@ -506,12 +548,13 @@ pub fn render(
         let ry = rows_top + row as f32 * ROW_H;
         let rect = [x, ry, w, ROW_H];
         let selected = i == hp.selected;
-        if selected {
-            layer.rect([x, ry], [w, ROW_H], lift(theme, 0.07), 0.0);
-            layer.rect([x, ry], [2.0, ROW_H], theme.accent, 0.0);
-        } else if hot(rect) {
-            layer.rect([x, ry], [w, ROW_H], lift(theme, 0.04), 0.0);
-        }
+        ui::row(
+            layer,
+            theme,
+            [x + 4.0, ry, w - 8.0, ROW_H],
+            selected,
+            hot(rect),
+        );
         hits.push(Hit {
             rect,
             target: ClickTarget::HistoryRow(i),
@@ -587,7 +630,7 @@ pub fn render(
                 Shaping::Advanced,
                 None,
             );
-            layer.text(cb, right + 16.0, rcy - 8.0, theme.text_muted);
+            layer.text(cb, right + 16.0, rcy - 8.0, theme.text_dim);
         }
         // an imported line (no time, no folder) shows nothing here: every
         // such row would repeat the same word
@@ -601,13 +644,35 @@ pub fn render(
                 sans(engine, &when, 12.0, Weight::NORMAL),
                 x + w - PAD_X - aw,
                 rcy - 8.1,
-                theme.text_muted,
+                theme.text_dim,
             );
         }
     }
 
     footer(layer, engine, theme, x, y + panel_h - FOOTER_H, w, false);
     layer.set_clip(None);
+}
+
+/// The footer of an empty list: nothing to move to or run.
+fn empty_footer(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    x: f32,
+    fy: f32,
+    w: f32,
+) {
+    layer.rect([x, fy], [w, FOOTER_H], theme.card(), 0.0);
+    layer.hline(x, fy, w, 1.0, theme.hairline());
+    key_hints(
+        layer,
+        engine,
+        theme,
+        &[(&["⌃", "R"], "switch scope"), (&["esc"], "close")],
+        x + PAD_X,
+        fy + FOOTER_H / 2.0,
+        x + w - PAD_X,
+    );
 }
 
 fn footer(
@@ -619,7 +684,8 @@ fn footer(
     w: f32,
     results: bool,
 ) {
-    layer.hline(x, fy, w, 1.0, theme.border);
+    layer.rect([x, fy], [w, FOOTER_H], theme.card(), 0.0);
+    layer.hline(x, fy, w, 1.0, theme.hairline());
     // ⌘⏎, Ctrl+Enter off macOS (`input::primary`)
     let primary = rift_core::keybindings::Platform::current().primary_name();
     key_hints(
@@ -711,26 +777,19 @@ fn render_results(
             ),
             fx,
             fcy - 7.8,
-            theme.text_muted,
+            theme.text_dim,
         );
     }
     for label in &labels {
-        let lw = engine.measure(label, 11.5, FONT_SANS, Weight::MEDIUM);
-        layer.bordered(
-            [fx, fcy - 10.0],
-            [lw + 16.0, 20.0],
-            theme.accent.with_alpha(0.12),
-            theme.accent.with_alpha(0.4),
-            4.0,
-            1.0,
+        let cw = ui::status_chip(
+            layer,
+            engine,
+            [fx, fcy - ui::CHIP_H / 2.0],
+            label,
+            None,
+            theme.accent,
         );
-        layer.text(
-            sans(engine, label, 11.5, Weight::MEDIUM),
-            fx + 8.0,
-            fcy - 7.8,
-            theme.text_ui,
-        );
-        fx += lw + 22.0;
+        fx += cw + 6.0;
     }
     let state = if hp.searching {
         "Searching…"
@@ -747,10 +806,10 @@ fn render_results(
             sans(engine, state, 11.5, Weight::NORMAL),
             x + w - PAD_X - sw,
             fcy - 7.8,
-            theme.text_muted,
+            theme.text_dim,
         );
     }
-    layer.hline(x, top + FILTER_H, w, 1.0, lift(theme, 0.06));
+    layer.hline(x, top + FILTER_H, w, 1.0, theme.hairline());
 
     let rows_top = top + FILTER_H + 1.0;
     let shown = hp.found.len().clamp(1, RESULT_ROWS);
@@ -770,7 +829,7 @@ fn render_results(
             sans(engine, msg, 12.5, Weight::NORMAL),
             x + PAD_X,
             rows_top + (ROW_H - 16.9) / 2.0,
-            theme.text_muted,
+            theme.text_dim,
         );
     }
     for (row, f) in hp.found.iter().enumerate().skip(scroll).take(shown) {
@@ -778,12 +837,13 @@ fn render_results(
         let ry = rows_top + (row - scroll) as f32 * ROW_H;
         let rect = [x, ry, w, ROW_H];
         let selected = i == hp.selected;
-        if selected {
-            layer.rect([x, ry], [w, ROW_H], lift(theme, 0.07), 0.0);
-            layer.rect([x, ry], [2.0, ROW_H], theme.accent, 0.0);
-        } else if hot(rect) {
-            layer.rect([x, ry], [w, ROW_H], lift(theme, 0.04), 0.0);
-        }
+        ui::row(
+            layer,
+            theme,
+            [x + 4.0, ry, w - 8.0, ROW_H],
+            selected,
+            hot(rect),
+        );
         hits.push(Hit {
             rect,
             target: ClickTarget::HistoryRow(i),
@@ -829,14 +889,14 @@ fn render_results(
             Shaping::Advanced,
             None,
         );
-        layer.text(cb, right + 16.0, rcy - 8.0, theme.text_muted);
+        layer.text(cb, right + 16.0, rcy - 8.0, theme.text_dim);
         let when = saved_age(f.finished, now);
         let aw = engine.measure(&when, 12.0, FONT_SANS, Weight::NORMAL);
         layer.text(
             sans(engine, &when, 12.0, Weight::NORMAL),
             x + w - PAD_X - aw,
             rcy - 8.1,
-            theme.text_muted,
+            theme.text_dim,
         );
     }
 
@@ -849,7 +909,7 @@ fn render_results(
             w,
             PREVIEW_HEAD_H + PREVIEW_SHOWN as f32 * PREVIEW_LINE_H + 8.0 - 1.0,
         ],
-        lift(theme, 0.025),
+        theme.band(),
         0.0,
     );
     let Some(f) = hp.current_found() else {

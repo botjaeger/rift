@@ -1,22 +1,20 @@
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Linking, Platform, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ntfyUnsupported } from "@/fleet";
 import { NTFY_ROTATED, normalizeNtfyServer, ntfyFooter, ntfyServerChanged, ntfySubscribeFallback, ntfySubscribeLink, pushFooter } from "@/notify";
 import { fleet, useApp } from "@/runtime";
 import { confirmDestructive } from "@/ui/confirm";
 import { Note } from "@/ui/Notice";
 import { Button } from "@/ui/Button";
-import { CardBox, Group, Row, SettingsPage, SwitchRow } from "@/ui/Rows";
+import { NavRow, PageGroup, RowCard, SettingsPage, SwitchRow } from "@/ui/Rows";
 import { SaveError } from "@/ui/SaveError";
-import { Toast } from "@/ui/useToast";
-import { mono, radius, ui, makeStyles, useColors } from "@/ui/theme";
+import { Toast, TOAST_MS } from "@/ui/useToast";
+import { mono, ui, makeStyles, useColors } from "@/ui/theme";
 
-/** How long "Topic copied" stays (as the pane's toasts). */
-const TOAST_MS = 1600;
-
-/** Where the toast hangs: the NtfyCopied board's 110 pt from the screen's top. */
-const TOAST_TOP = 110;
+/** Where the toast hangs (R11): 12 pt over the screen's bottom, past the home indicator. */
+const TOAST_BOTTOM = 12;
 
 /**
  * Settings › While the app is closed › "Alerts through ntfy" (the Ntfy boards): a random topic on
@@ -25,6 +23,7 @@ const TOAST_TOP = 110;
  */
 export default function NtfyScreen() {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
   const styles = useStyles();
   const s = useApp();
   const st = s.settings;
@@ -107,8 +106,8 @@ export default function NtfyScreen() {
   return (
     <View style={styles.fill}>
       <SettingsPage title="While the app is closed" notice={<SaveError />}>
-        <Group title="Alerts through ntfy" footer={footer}>
-          <CardBox>
+        <PageGroup title="ntfy push" footer={footer}>
+          <RowCard>
             <SwitchRow
               first
               label="Alerts through ntfy"
@@ -119,66 +118,67 @@ export default function NtfyScreen() {
                 void fleet.setNtfy(v);
               }}
             />
-          </CardBox>
-        </Group>
+          </RowCard>
+        </PageGroup>
 
         {on && topic !== null ? (
-          <Group title="Where alerts go">
-            <CardBox>
-              <Row first>
-                <Text style={[styles.label, styles.text]}>Server</Text>
-                <TextInput
-                  keyboardAppearance={colors.dark ? "dark" : "light"}
-                  value={draft ?? server}
-                  onChangeText={setDraft}
-                  // an unusable draft stays to be corrected
-                  onFocus={() => {
-                    setFocused(true);
-                    setDraft((d) => d ?? server);
-                  }}
-                  onBlur={() => {
-                    setFocused(false);
-                    void saveServer();
-                  }}
-                  onSubmitEditing={() => void saveServer()}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  spellCheck={false}
-                  keyboardType="url"
-                  returnKeyType="done"
-                  placeholder="https://ntfy.sh"
-                  placeholderTextColor={colors.placeholder}
-                  accessibilityLabel="ntfy server"
-                  accessibilityHint="ntfy.sh, or the address of your own ntfy server"
-                  style={[styles.server, focused && styles.serverFocused, serverError !== null && styles.serverError]}
-                />
-              </Row>
-              <View style={styles.topicBlock} accessible accessibilityLabel={`Topic, keep it secret, ${topic}`}>
-                <Text style={styles.label}>Topic · keep it secret</Text>
-                <Text style={styles.topic} selectable>
-                  {topic}
-                </Text>
-              </View>
-            </CardBox>
-            <View style={styles.buttons}>
-              <Button
-                variant="primary"
-                size="small"
-                label="Subscribe in ntfy"
-                accessibilityHint="Opens the ntfy app on this topic"
-                onPress={() => void subscribe()}
-                style={styles.subscribe}
-              />
-              <Button size="small" label="Copy topic" accessibilityHint="Copies the topic" onPress={() => void copy()} style={styles.flex1} />
-              <Button
-                variant="destructive"
-                size="small"
-                label="New topic…"
-                accessibilityHint="Makes a new topic; the ntfy app must subscribe again. Asks first"
-                onPress={() => void rotate()}
-                style={styles.flex1}
-              />
-            </View>
+          <View style={styles.group}>
+            <PageGroup title="Where alerts go">
+              <RowCard>
+                {/* the render's Server row: the address at the right in JetBrains Mono, edited in place */}
+                <View style={styles.row}>
+                  <Text style={styles.label}>Server</Text>
+                  <TextInput
+                    keyboardAppearance={colors.dark ? "dark" : "light"}
+                    value={draft ?? server}
+                    onChangeText={setDraft}
+                    // an unusable draft stays to be corrected
+                    onFocus={() => {
+                      setFocused(true);
+                      setDraft((d) => d ?? server);
+                    }}
+                    onBlur={() => {
+                      setFocused(false);
+                      void saveServer();
+                    }}
+                    onSubmitEditing={() => void saveServer()}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    spellCheck={false}
+                    keyboardType="url"
+                    returnKeyType="done"
+                    placeholder="https://ntfy.sh"
+                    placeholderTextColor={colors.placeholder}
+                    accessibilityLabel="ntfy server"
+                    accessibilityHint="ntfy.sh, or the address of your own ntfy server"
+                    style={[styles.server, focused && styles.serverFocused, serverError !== null && styles.serverError]}
+                  />
+                </View>
+              </RowCard>
+              <RowCard>
+                {/* the render's Topic row: the topic in JetBrains Mono and a small neutral Copy (R4) */}
+                <View style={styles.row}>
+                  <View style={styles.topicText} accessible accessibilityLabel={`Topic, keep it secret, ${topic}`}>
+                    <Text style={styles.label}>Topic</Text>
+                    <Text style={styles.secret}>Keep it secret</Text>
+                  </View>
+                  <Text style={styles.topic} selectable numberOfLines={1} ellipsizeMode="middle">
+                    {topic}
+                  </Text>
+                  <Button size="small" label="Copy" accessibilityLabel="Copy topic" accessibilityHint="Copies the topic" onPress={() => void copy()} />
+                </View>
+              </RowCard>
+              <RowCard>
+                <NavRow first label="Subscribe in ntfy" hint="Opens the ntfy app on this topic" onPress={() => void subscribe()} />
+              </RowCard>
+            </PageGroup>
+            {/* R5: red words on the neutral fill, as Remove this computer; it asks first */}
+            <Button
+              variant="destructive"
+              label="New topic…"
+              accessibilityHint="Makes a new topic; the ntfy app must subscribe again. Asks first"
+              onPress={() => void rotate()}
+            />
             {note ? <Note style={styles.step}>{note}</Note> : null}
             {/* the NtfyBadServer board: the server's error takes the caution's place */}
             {failure ? (
@@ -193,11 +193,11 @@ export default function NtfyScreen() {
               ))
             )}
             <Text style={styles.foot}>A new topic stops alerts until the ntfy app subscribes to it.</Text>
-          </Group>
+          </View>
         ) : null}
       </SettingsPage>
       {toast ? (
-        <View pointerEvents="none" style={styles.toast}>
+        <View pointerEvents="none" style={[styles.toast, { bottom: insets.bottom + TOAST_BOTTOM }]}>
           <Toast text="Topic copied" />
         </View>
       ) : null}
@@ -205,55 +205,33 @@ export default function NtfyScreen() {
   );
 }
 
-// The Ntfy board, in the page's 12 pt gutter (a Group's parts 8 apart): the buttons 12 under the
-// card; the step 10 under them and 20 in, the caution 8 under and 20 in, the last note 12 under
-// and 24 in.
+// The render, in the page's 16 pt gutter: rows 52 pt in their cards (R13), the server and the
+// topic in JetBrains Mono at the right (R9); the notes under the group, 4 in.
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
-  flex1: { flex: 1 },
-  text: { flex: 1 },
+  group: { gap: 8 },
+  row: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 8 },
   label: { fontFamily: ui(400), color: colors.textBright, fontSize: 15, lineHeight: 20 },
-  foot: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 12, marginTop: 4 },
-  step: { paddingHorizontal: 8, marginTop: 2 },
-  caution: { paddingHorizontal: 8 },
-  // `.field` at 200 × 38: the card's ground and its line, the address in JetBrains Mono
+  secret: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16 },
+  topicText: { gap: 1 },
+  foot: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18, paddingHorizontal: 4 },
+  step: { paddingHorizontal: 4 },
+  caution: { paddingHorizontal: 4 },
+  // the server, edited in place: no box, an underline while focused or wrong
   server: {
-    width: 200,
-    height: 38,
+    flex: 1,
+    minWidth: 0,
+    height: 36,
     paddingVertical: 0,
-    paddingHorizontal: 12,
-    borderRadius: radius.field,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    backgroundColor: colors.surface,
+    textAlign: "right",
     fontFamily: mono,
-    color: colors.textBright,
-    fontSize: 14.5,
+    color: colors.textMuted,
+    fontSize: 13.5,
+    borderBottomWidth: 1,
+    borderBottomColor: "transparent",
   },
-  serverFocused: { borderColor: colors.accent },
-  serverError: { borderColor: colors.error },
-  topicBlock: {
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderTopWidth: 1,
-    borderTopColor: colors.soft,
-  },
-  // the topic's box: on the page's ground with the card's line, JetBrains Mono 13
-  topic: {
-    fontFamily: mono,
-    color: colors.textBright,
-    fontSize: 13,
-    lineHeight: 18,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    backgroundColor: colors.bg,
-    overflow: "hidden",
-  },
-  buttons: { flexDirection: "row", gap: 8, marginTop: 4 },
-  subscribe: { flex: 1.4 },
-  toast: { position: "absolute", top: TOAST_TOP, left: 0, right: 0, alignItems: "center" },
+  serverFocused: { color: colors.textBright, borderBottomColor: colors.accent },
+  serverError: { color: colors.textBright, borderBottomColor: colors.error },
+  topic: { flex: 1, minWidth: 0, textAlign: "right", fontFamily: mono, color: colors.textBright, fontSize: 13, lineHeight: 18 },
+  toast: { position: "absolute", left: 0, right: 0, alignItems: "center" },
 }));

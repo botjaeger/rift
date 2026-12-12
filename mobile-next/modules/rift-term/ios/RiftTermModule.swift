@@ -69,7 +69,11 @@ public class RiftTermModule: Module {
     AsyncFunction("screenDelete") { (name: String) in ScreenFiles.remove(name) }
 
     View(RiftTermView.self) {
-      Events("onStats", "onLink", "onTapCell", "onCopy", "onWheel", "onScreen", "onZoom", "onSelection")
+      Events("onStats", "onLink", "onTapCell", "onCopy", "onWheel", "onScreen", "onZoom", "onSelection", "onFollow", "onTabSwipe", "onFindResult")
+
+      Prop("findQuery") { (view: RiftTermView, query: String?) in
+        view.findQuery = query ?? ""
+      }
 
       Prop("palette") { (view: RiftTermView, tokens: String?) in
         view.palette = tokens
@@ -81,6 +85,10 @@ public class RiftTermModule: Module {
 
       Prop("demoFullScreen") { (view: RiftTermView, on: Bool) in
         view.demoFullScreen = on
+      }
+
+      Prop("haptics") { (view: RiftTermView, on: Bool?) in
+        view.haptics = on ?? true
       }
 
       Prop("zoom") { (view: RiftTermView, z: Double) in
@@ -101,6 +109,8 @@ public class RiftTermModule: Module {
 
       AsyncFunction("selectAll") { (view: RiftTermView) in view.selectAll() }
       AsyncFunction("clearSelection") { (view: RiftTermView) in view.clearSelection() }
+      AsyncFunction("scrollToEnd") { (view: RiftTermView) in view.scrollToEnd() }
+      AsyncFunction("findStep") { (view: RiftTermView, delta: Int) in view.findStep(delta) }
       AsyncFunction("copyScreen") { (view: RiftTermView) in view.copyScreen() }
       AsyncFunction("widen") { (view: RiftTermView, kind: String) in view.widen(kind) }
       AsyncFunction("snapshot") { (view: RiftTermView, maxBytes: Int) -> String? in view.snapshot(maxBytes) }

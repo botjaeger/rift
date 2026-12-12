@@ -9,7 +9,7 @@ import { localLinksIn } from "@/tunnel/url";
 import { Button } from "@/ui/Button";
 import { Field } from "@/ui/Field";
 import { Note } from "@/ui/Notice";
-import { CardBox, Group, NavRow } from "@/ui/Rows";
+import { NavRow, PageGroup, RowCard, RowStack } from "@/ui/Rows";
 import { SheetFrame } from "@/ui/SheetFrame";
 import { makeStyles } from "@/ui/theme";
 
@@ -68,16 +68,18 @@ export default function LocalPageSheet() {
     body = (
       <>
         {found.length > 0 ? (
-          <Group title="In this pane">
-            <CardBox>
-              {found.map((l, i) => (
-                // the board: the address and its path in JetBrains Mono, "/" shown too
-                <NavRow key={l.port} first={i === 0} monoLabel monoValue label={`localhost:${l.port}`} value={l.path} hint={`Opens ${l.url}`} onPress={() => open(l.port, l.path)} />
+          <PageGroup title="In this pane" bare>
+            <RowStack>
+              {found.map((l) => (
+                // the board: the address and its path in JetBrains Mono, "/" shown too; each its own card (R13)
+                <RowCard key={l.port}>
+                  <NavRow first monoLabel monoValue label={`localhost:${l.port}`} value={l.path} hint={`Opens ${l.url}`} onPress={() => open(l.port, l.path)} />
+                </RowCard>
               ))}
-            </CardBox>
-          </Group>
+            </RowStack>
+          </PageGroup>
         ) : null}
-        <Group title="Port" footer={`Opens http://localhost:PORT of ${name} in the browser. It reaches what runs on ${name}, nothing else on its network.`}>
+        <PageGroup title="Port" bare footer={`Opens http://localhost:PORT of ${name} in the browser. It reaches what runs on ${name}, nothing else on its network.`}>
           <View style={styles.field}>
             <Field
               icon="globe"
@@ -91,7 +93,7 @@ export default function LocalPageSheet() {
               onSubmitEditing={() => valid && open(n)}
             />
           </View>
-        </Group>
+        </PageGroup>
       </>
     );
     footer = <Button label={valid ? `Open localhost:${n}` : "Open"} variant="primary" disabled={!valid} onPress={() => open(n)} />;
@@ -114,7 +116,7 @@ export default function LocalPageSheet() {
 // the boards: lists 12 in from the sheet's edge; the field 4 further (16, the board's PORT field);
 // a blocking note 20 in, 6 over
 const useStyles = makeStyles(() => ({
-  body: { paddingHorizontal: 12 },
-  field: { paddingHorizontal: 4 },
-  blocked: { paddingHorizontal: 8, paddingTop: 6 },
+  body: { paddingHorizontal: 16 },
+  field: {},
+  blocked: { paddingHorizontal: 4, paddingTop: 6 },
 }));

@@ -4,6 +4,7 @@ pub use rift_renderer::box_drawing;
 pub mod chip_menu;
 pub mod compare;
 pub mod completion;
+pub mod components;
 pub mod composer;
 pub mod confirm;
 pub mod context_menu;

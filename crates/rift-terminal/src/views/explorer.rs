@@ -8,17 +8,32 @@ use std::path::{Path, PathBuf};
 
 use rift_core::fs_tree::{self, Listing};
 use rift_core::{Color, Theme};
-use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, TextBounds, Weight};
+use rift_renderer::glyphon::{TextBounds, Weight};
 use rift_renderer::{FONT_SANS, Layer, TextEngine};
 
+use crate::views::components as ui;
 use crate::views::icons::{self, Icon};
 
 pub const EXPLORER_W: f32 = 260.0;
-pub const HEADER_H: f32 = 38.0;
-pub const ROW_H: f32 = 24.0;
-/// Space above the first row (and below the last) inside the body.
-const LIST_PAD: f32 = 4.0;
-const INDENT: f32 = 14.0;
+/// The panel's title row (spec: `h-8`, a pane card head).
+pub const HEADER_H: f32 = 32.0;
+/// The folder-and-branch row under it (`py-2`, 12 px mono).
+const SUB_H: f32 = 32.0;
+/// A tree row's pitch: a 28 px row (`h-7`) and 2 px between rows.
+pub const ROW_H: f32 = 30.0;
+const ROW_FILL: f32 = 28.0;
+/// Space around the rows inside the body (`py-1.5 px-1.5`).
+const LIST_PAD: f32 = 6.0;
+/// One tree level (a file inside a folder: `pl-5` → `pl-7`).
+const INDENT: f32 = 8.0;
+/// A folder row's chevron and a file row's icon, from the row's left.
+const DIR_X: f32 = 8.0;
+const FILE_X: f32 = 20.0;
+const ICON_GAP: f32 = 6.0;
+/// The chrome's side inset (`px-chrome-x`).
+const CHROME_X: f32 = 12.0;
+/// The title's size (`title-pane`).
+const TITLE: f32 = 12.0;
 
 #[derive(Default)]
 pub struct ExplorerState {
@@ -51,6 +66,9 @@ pub struct ExplorerState {
     dirty_dirs: HashSet<String>,
     /// List dotfiles (`explorer_hidden_files`).
     show_hidden: bool,
+    /// The repository's current branch, beside the folder (none outside a
+    /// repository or on a detached head).
+    branch: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +100,7 @@ pub enum ExplorerHit {
     Row(usize),
     Refresh,
     Collapse,
+    Close,
 }
 
 impl ExplorerState {
@@ -97,6 +116,7 @@ impl ExplorerState {
             return false;
         }
         self.repo = git2::Repository::discover(&root).ok();
+        self.branch = branch_of(self.repo.as_ref());
         self.root = Some(root);
         self.expanded.clear();
         self.children.clear();
@@ -116,6 +136,17 @@ impl ExplorerState {
         self.children.clear();
         if let Some(root) = &self.root {
             self.repo = git2::Repository::discover(root).ok();
+            self.branch = branch_of(self.repo.as_ref());
+        }
+    }
+
+    /// The root folder itself could not be read: why ("Permission denied").
+    pub fn root_error(&self) -> Option<&str> {
+        match self.lines.as_slice() {
+            [Line::Notice { depth: 0, text }] if self.rows.is_empty() && self.root.is_some() => {
+                Some(text)
+            }
+            _ => None,
         }
     }
 
@@ -311,16 +342,13 @@ impl ExplorerState {
     }
 }
 
-fn label(engine: &mut TextEngine, text: &str, size: f32, weight: Weight) -> Buffer {
-    let mut b = Buffer::new(&mut engine.font_system, Metrics::new(size, size * 1.35));
-    b.set_text(
-        &mut engine.font_system,
-        text,
-        &Attrs::new().family(Family::Name(FONT_SANS)).weight(weight),
-        Shaping::Advanced,
-        None,
-    );
-    b
+/// The branch `repo` is on.
+fn branch_of(repo: Option<&git2::Repository>) -> Option<String> {
+    let head = repo?.head().ok()?;
+    if !head.is_branch() {
+        return None;
+    }
+    head.shorthand().ok().map(str::to_string)
 }
 
 /// Git status color (meaning, not decoration).
@@ -333,6 +361,8 @@ pub fn status_color(theme: &Theme, status: char) -> Color {
 }
 
 /// Draw the panel into `rect` = [x, y, w, h]; returns click targets.
+/// `framed`: the caller drew its card (the cards layout); Classic docks it
+/// flush with a 1 px edge toward the panes.
 #[allow(clippy::too_many_arguments)]
 pub fn render(
     layer: &mut Layer,
@@ -344,48 +374,160 @@ pub fn render(
 ) -> Vec<([f32; 4], ExplorerHit)> {
     let [x, y, w, h] = rect;
     let mut hits = Vec::new();
-    // framed: the caller drew its card (the cards layout)
     if !framed {
-        layer.rect([x, y], [w, h], theme.ground(theme.bg_chrome), 0.0);
+        layer.rect([x, y], [w, h], theme.card(), 0.0);
         let edge = if state.on_right { x } else { x + w - 1.0 };
         layer.rect([edge, y], [1.0, h], theme.border, 0.0);
     }
+    // the edge line's side stays clear of the content
+    let (x, w) = if framed {
+        (x, w)
+    } else if state.on_right {
+        (x + 1.0, w - 1.0)
+    } else {
+        (x, w - 1.0)
+    };
+    state.rebuild_rows();
+    let loading = state.root.is_none();
+    let root_error = state.root_error().map(str::to_string);
 
-    // ── header: project name, collapse-all, refresh ──
-    let title = state
-        .root
-        .as_ref()
-        .and_then(|r| r.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Explorer".into());
+    // ── header: icon, "Files", collapse all, refresh, close ──
+    let cy = y + HEADER_H / 2.0;
+    let px = x + CHROME_X;
+    if loading {
+        super::glyphs::draw_spinner(layer, [px + 6.0, cy], 14.0, theme.accent);
+    } else if root_error.is_some() {
+        icons::draw(layer, Icon::Lock, [px + 6.0, cy], 12.0, theme.error);
+    } else {
+        icons::draw(layer, Icon::Folder, [px + 6.0, cy], 12.0, theme.text_dim);
+    }
     layer.text(
-        label(engine, &title.to_uppercase(), 11.0, Weight::SEMIBOLD),
-        x + 14.0,
-        y + 12.0,
-        theme.text_dim,
+        ui::sans(engine, "Files", TITLE, Weight::MEDIUM),
+        px + 20.0,
+        ui::text_top(y, HEADER_H, TITLE),
+        theme.text_bright,
     );
-    let refresh = [x + w - 34.0, y + 7.0, 24.0, 24.0];
-    let collapse = [refresh[0] - 26.0, y + 7.0, 24.0, 24.0];
-    for (r, icon, hit) in [
-        (collapse, Icon::ChevronUp, ExplorerHit::Collapse),
-        (refresh, Icon::Refresh, ExplorerHit::Refresh),
-    ] {
-        icons::draw(
-            layer,
-            icon,
-            [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0],
-            14.0,
-            theme.text_dim,
-        );
+    let close_c = [x + w - CHROME_X - ui::ICON_BUTTON / 2.0, cy];
+    let mut buttons = vec![(Icon::Close, ExplorerHit::Close)];
+    if !loading && root_error.is_none() {
+        buttons.push((Icon::Refresh, ExplorerHit::Refresh));
+        if !state.expanded.is_empty() {
+            buttons.push((Icon::ChevronUp, ExplorerHit::Collapse));
+        }
+    }
+    for (k, (icon, hit)) in buttons.into_iter().enumerate() {
+        let c = [close_c[0] - k as f32 * (ui::ICON_BUTTON + 4.0), cy];
+        let r = ui::icon_button(layer, theme, c, icon, 12.0, ui::State::default());
         hits.push((r, hit));
     }
-    layer.hline(x, y + HEADER_H, w - 1.0, 1.0, theme.border);
+    layer.hline(x, y + HEADER_H, w, 1.0, theme.hairline());
+
+    // ── where: the folder and its branch ──
+    let sub_y = y + HEADER_H + 1.0;
+    let mono = rift_renderer::mono_family();
+    let branch = if loading {
+        Some(("Reading…".to_string(), theme.accent))
+    } else if root_error.is_none() {
+        state.branch.clone().map(|b| (b, theme.text_muted))
+    } else {
+        None
+    };
+    let branch_w = branch.as_ref().map_or(0.0, |(b, _)| {
+        engine.measure(b, ui::UI_XS, FONT_SANS, Weight::MEDIUM)
+    });
+    let where_ = state
+        .root
+        .as_deref()
+        .or(state.last_cwd.as_deref())
+        .map(|p| super::editor::shorten_home(&p.to_string_lossy()))
+        .unwrap_or_default();
+    let room = (w - 2.0 * CHROME_X - branch_w - 8.0).max(0.0);
+    let where_ = super::editor::elide_head(&where_, room, |t| {
+        engine.measure(t, ui::UI_SM, mono, Weight::NORMAL)
+    });
+    layer.text(
+        ui::mono(engine, &where_, ui::UI_SM, Weight::NORMAL),
+        px,
+        ui::text_top(sub_y, SUB_H, ui::UI_SM),
+        theme.text_dim,
+    );
+    if let Some((b, ink)) = &branch {
+        layer.text(
+            ui::sans(engine, b, ui::UI_XS, Weight::MEDIUM),
+            (x + w - CHROME_X - branch_w).round(),
+            ui::text_top(sub_y, SUB_H, ui::UI_XS),
+            *ink,
+        );
+    }
+    layer.hline(x, sub_y + SUB_H, w, 1.0, theme.hairline());
+
+    let body_top = sub_y + SUB_H + 1.0;
+    let body_h = (y + h - body_top).max(0.0);
+    state.view_h = body_h;
+    let body = [x, body_top, w, body_h];
+
+    // ── states the tree cannot show ──
+    if loading {
+        // the shell has not reported its folder yet: 20 px skeleton rows
+        for (k, (indent, bw)) in [
+            (0.0, 173.0),
+            (16.0, 153.0),
+            (0.0, 184.0),
+            (0.0, 115.0),
+            (0.0, 138.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let ry = body_top + LIST_PAD + 6.0 + k as f32 * ROW_H;
+            if ry + 20.0 > y + h {
+                break;
+            }
+            let bw = f32::min(bw, w - 2.0 * CHROME_X - indent);
+            let pulse = 0.7 + 0.3 * (super::glyphs::anim_secs() * std::f32::consts::PI).sin();
+            layer.rect(
+                [px + indent, ry],
+                [bw, 20.0],
+                theme.band().with_alpha(theme.band().a * pulse),
+                ui::RADIUS,
+            );
+        }
+        return hits;
+    }
+    if let Some(error) = root_error {
+        let retry = ui::Button::new("Retry", ui::ButtonKind::Secondary).icon(Icon::Refresh);
+        let message = format!("{error} reading this directory.");
+        if let Some(r) = ui::empty_state(
+            layer,
+            engine,
+            theme,
+            body,
+            Icon::Alert,
+            theme.error,
+            "Folder can't be read",
+            &message,
+            Some(&retry),
+        ) {
+            hits.push((r, ExplorerHit::Refresh));
+        }
+        return hits;
+    }
+    if state.lines.is_empty() {
+        ui::empty_state(
+            layer,
+            engine,
+            theme,
+            body,
+            Icon::Folder,
+            theme.text_dim,
+            "Empty folder",
+            "This directory has no files or subdirectories yet.",
+            None,
+        );
+        return hits;
+    }
 
     // ── tree: only rows on screen are shaped ──
-    state.rebuild_rows();
-    let body_top = y + HEADER_H + 1.0;
-    let body_h = h - HEADER_H - 1.0;
-    state.view_h = body_h;
     state.scroll_by(0.0);
     let bounds = TextBounds {
         left: x as i32,
@@ -397,17 +539,22 @@ pub fn render(
     let first = (state.scroll / ROW_H).floor() as usize;
     let last = ((state.scroll + body_h) / ROW_H).ceil() as usize + 1;
     // rows scrolled half under the header are cut at the body's edge
-    layer.set_clip(Some(([x, body_top, w - 1.0, body_h], 0.0)));
+    layer.set_clip(Some(([x, body_top, w, body_h], 0.0)));
+    let rx = x + LIST_PAD;
+    let rw = w - 2.0 * LIST_PAD;
+    let status_right = rx + rw - 8.0;
     for (li, line) in state.lines.iter().enumerate().take(last).skip(first) {
         let ry = body_top + LIST_PAD + li as f32 * ROW_H - state.scroll;
+        let ty = ui::text_top(ry, ROW_FILL, ui::UI_SM);
+        let cy = ry + ROW_FILL / 2.0;
         let i = match line {
             Line::Row(i) => *i,
             // muted, no hit: never actionable as a file
             Line::Notice { depth, text, .. } => {
                 layer.text_clipped(
-                    label(engine, text, 12.0, Weight::NORMAL),
-                    x + 26.0 + *depth as f32 * INDENT,
-                    ry + 5.0,
+                    ui::sans(engine, text, ui::UI_SM, Weight::NORMAL),
+                    rx + FILE_X + *depth as f32 * INDENT,
+                    ty,
                     theme.text_muted,
                     bounds,
                 );
@@ -415,123 +562,106 @@ pub fn render(
             }
         };
         let row = &state.rows[i];
-        let row_rect = [x, ry, w - 1.0, ROW_H];
-        if state.selected.as_ref() == Some(&row.path) {
-            let wash = if state.focused { 0.22 } else { 0.12 };
-            // quads can't be clipped: keep the wash inside the body
+        let row_rect = [rx, ry, rw, ROW_FILL];
+        let selected = state.selected.as_ref() == Some(&row.path);
+        if selected {
+            // quads can't be clipped: keep the row inside the body; the
+            // shared selected row, the hover fill while the tree is unfocused
             let top = ry.max(body_top);
-            let bottom = (ry + ROW_H).min(y + h);
+            let bottom = (ry + ROW_FILL).min(y + h);
             if bottom > top {
-                layer.rect(
-                    [x, top],
-                    [w - 1.0, bottom - top],
-                    theme.accent.with_alpha(wash),
-                    0.0,
-                );
+                let r = [rx, top, rw, bottom - top];
+                ui::row(layer, theme, r, state.focused, !state.focused);
             }
         }
-        let ix = x + 12.0 + row.depth as f32 * INDENT;
         let key = fs_tree::rel_key(&root, &row.path).unwrap_or_default();
         let status = state.statuses.get(&key).copied();
         let dirty = row.is_dir && state.dirty_dirs.contains(&key);
-        if row.more {
-            // "Show more": an accent action line, no file icon
-            layer.text_clipped(
-                label(engine, &row.name, 12.5, Weight::SEMIBOLD),
-                ix + 14.0 + 20.0,
-                ry + 4.0,
-                theme.accent,
-                bounds,
-            );
-            if ry + ROW_H > body_top {
+        let indent = row.depth as f32 * INDENT;
+        let push_hit = |hits: &mut Vec<([f32; 4], ExplorerHit)>| {
+            if ry + ROW_FILL > body_top {
                 let top = ry.max(body_top);
                 hits.push((
-                    [row_rect[0], top, row_rect[2], ry + ROW_H - top],
+                    [row_rect[0], top, row_rect[2], ry + ROW_FILL - top],
                     ExplorerHit::Row(i),
                 ));
             }
-            continue;
-        }
-        if row.is_dir {
-            let dir = if state.expanded.contains(&row.path) {
-                super::Dir::Down
-            } else {
-                super::Dir::Right
-            };
-            super::chevron(
-                layer,
-                [ix + 3.5, ry + ROW_H / 2.0],
-                3.0,
-                dir,
-                1.3,
-                theme.text_muted,
+        };
+        if row.more {
+            // "Show more": an accent action line, no file icon
+            layer.text_clipped(
+                ui::sans(engine, &row.name, ui::UI_SM, Weight::MEDIUM),
+                rx + FILE_X + indent,
+                ty,
+                theme.accent,
+                bounds,
             );
+            push_hit(&mut hits);
+            continue;
         }
         let name_color = match status {
             Some(s) => status_color(theme, s),
-            None if row.is_dir => theme.text_ui,
-            None => theme.text_dim,
+            None if row.is_dir || selected => theme.text_bright,
+            None => theme.text_ui,
         };
-        // folder / file icon (tinted with the file's git status)
-        let cy = ry + ROW_H / 2.0;
-        if cy - 7.0 >= body_top && cy + 7.0 <= y + h {
+        let icon_visible = cy - 6.0 >= body_top && cy + 6.0 <= y + h;
+        // a folder: chevron, folder icon; a file: its icon at the file inset
+        let icon_x = if row.is_dir {
+            if icon_visible {
+                icons::draw(
+                    layer,
+                    if state.expanded.contains(&row.path) {
+                        Icon::ChevronDown
+                    } else {
+                        Icon::ChevronRight
+                    },
+                    [rx + DIR_X + indent + 6.0, cy],
+                    11.0,
+                    theme.text_dim,
+                );
+            }
+            rx + DIR_X + indent + 12.0 + ICON_GAP
+        } else {
+            rx + FILE_X + indent
+        };
+        if icon_visible {
             icons::draw(
                 layer,
                 if row.is_dir { Icon::Folder } else { Icon::File },
-                [ix + 14.0 + 7.0, cy],
-                14.0,
+                [icon_x + 6.0, cy],
+                12.0,
                 if row.is_dir {
-                    theme.text_dim
-                } else {
+                    theme.ansi[4]
+                } else if status.is_some() {
                     name_color
+                } else {
+                    theme.text_dim
                 },
             );
         }
         layer.text_clipped(
-            label(engine, &row.name, 12.5, Weight::NORMAL),
-            ix + 14.0 + 20.0,
-            ry + 4.0,
+            ui::mono(engine, &row.name, ui::UI_SM, Weight::NORMAL),
+            icon_x + 12.0 + ICON_GAP,
+            ty,
             name_color,
             bounds,
         );
         if let Some(s) = status {
-            let letter = if s == '?' { 'U' } else { s };
+            let letter = if s == '?' { 'U' } else { s }.to_string();
+            let lw = engine.measure(&letter, ui::UI_XS, mono, Weight::NORMAL);
             layer.text_clipped(
-                label(engine, &letter.to_string(), 11.0, Weight::SEMIBOLD),
-                x + w - 24.0,
-                ry + 5.0,
+                ui::mono(engine, &letter, ui::UI_XS, Weight::NORMAL),
+                (status_right - lw).round(),
+                ui::text_top(ry, ROW_FILL, ui::UI_XS),
                 status_color(theme, s),
                 bounds,
             );
-        } else if dirty {
-            let cy = ry + ROW_H / 2.0;
-            if cy - 3.0 > body_top {
-                layer.circle([x + w - 20.0, cy], 5.0, theme.warning.with_alpha(0.7));
-            }
+        } else if dirty && cy - 3.0 > body_top && cy + 3.0 < y + h {
+            layer.circle([status_right - 3.0, cy], 6.0, theme.warning);
         }
-        if ry + ROW_H > body_top {
-            let top = ry.max(body_top);
-            hits.push((
-                [row_rect[0], top, row_rect[2], ry + ROW_H - top],
-                ExplorerHit::Row(i),
-            ));
-        }
+        push_hit(&mut hits);
     }
     layer.set_clip(None);
-    if state.lines.is_empty() {
-        // no root yet: the shell has not reported its directory
-        let msg = if state.root.is_some() {
-            "Empty folder"
-        } else {
-            "Waiting for the shell…"
-        };
-        layer.text(
-            label(engine, msg, 12.0, Weight::NORMAL),
-            x + 14.0,
-            body_top + 12.0,
-            theme.text_muted,
-        );
-    }
     hits
 }
 

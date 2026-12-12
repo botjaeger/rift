@@ -4,10 +4,9 @@ import { isDoubleTap } from "../src/paneView";
 import { stubColors } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
-// The key row (the UxKeys board) and its edit mode (the UxKeyEdit board), run as the app's own
-// ControlRow and KeyEditor: the nub, the set's keys and the keyboard key in order, the latched and
-// locked modifier, a held key opening edit mode, and edit mode's ✕, chips and tray. Pixels, the
-// nub's slide and drags stay device checks.
+// The key row (phone plan §4, the Stitch key row), run as the app's own ControlRow: the arrow key,
+// the set's keys in six equal slots, fn last; the latched and locked modifier, a held key opening
+// the Edit row sheet. Pixels, the arrow key's slide and its pad stay device checks.
 
 const announce = vi.fn();
 const tick = vi.fn();
@@ -17,184 +16,135 @@ function deps(edit?: (s: string) => string) {
     "@/haptics": { latch: tick },
     "@/paneView": { isDoubleTap },
     "./ArrowNub": { ArrowNub: "ArrowNub" },
-    "./Button": { Button: "Button" },
-    "./FilterChip": { FilterChip: "FilterChip" },
-    "./ReorderRow": {
-      ReorderRow: (p: { children: (h: object) => unknown }) => p.children({ accessibilityActions: [], onAccessibilityAction: () => {}, grip: (n: unknown) => n }),
-      useReorder: () => ({ drag: { active: null, slot: 0 }, setDrag: () => {}, scrollEnabled: true }),
-    },
   });
   d["react-native"] = {
     ...(d["react-native"] as object),
     AccessibilityInfo: { announceForAccessibility: announce },
   };
-  return load("ui/ControlRow.tsx", d, edit) as { ControlRow: (p: object) => unknown; KeyEditor: (p: object) => unknown };
+  return load("ui/ControlRow.tsx", d, edit) as { ControlRow: (p: object) => unknown };
 }
 function draw(props: Record<string, unknown>, edit?: (s: string) => string) {
   const { ControlRow } = deps(edit);
   const onKey = vi.fn();
   const onChar = vi.fn();
   const onMods = vi.fn();
+  const onFn = vi.fn();
   const tree = render({
     type: ControlRow,
-    props: { ids: controlKeys.DEFAULT_KEY_SETS.shell, mods: controlKeys.NO_MODS, disabled: false, onMods, onKey, onChar, onPaste: () => {}, onShowKeyboard: () => {}, children: [], ...props },
+    props: { ids: controlKeys.DEFAULT_KEY_SETS.shell, mods: controlKeys.NO_MODS, disabled: false, onMods, onKey, onChar, onFn, onPaste: () => {}, children: [], ...props },
   });
-  return { tree, onKey, onChar, onMods };
+  return { tree, onKey, onChar, onMods, onFn };
 }
 const row = (tree: unknown) => findAll(tree, (n) => n.props.accessibilityRole === "toolbar" && n.props.accessibilityLabel === "Keys")[0]!;
+const cells = (tree: unknown) => (row(tree).props.children as Node[]).flat();
 const labels = (tree: unknown) =>
-  (row(tree).props.children as Node[]).flat().map((n) => (n.type === "ArrowNub" ? "nub" : (n.props.accessibilityLabel as string)));
+  cells(tree).map((n) => (n.type === "ArrowNub" ? "nub" : n.props.accessibilityElementsHidden ? "empty" : (n.props.accessibilityLabel as string)));
 const byLabel = (tree: unknown, label: string) => findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityLabel === label)[0]!;
 const press = (n: Node) => {
-  (n.props.onPressIn as () => void)();
+  (n.props.onPressIn as (() => void) | undefined)?.();
   (n.props.onPress as () => void)();
 };
 
 describe("the key row", () => {
-  it("is one line: the nub, the set's keys, the keyboard key last", () => {
-    expect(labels(draw({}).tree)).toEqual(["nub", "Tab", "Control C, interrupt", "Control R, search history", "Pipe", "Tilde", "Dash", "Show keyboard"]);
-    expect(labels(draw({ ids: controlKeys.DEFAULT_KEY_SETS.screen }).tree)).toEqual([
-      "nub", "Escape", "Colon", "Control, held for the next key", "Tab", "Q", "Control C, interrupt", "Show keyboard",
-    ]);
-    // no keys at all: the nub and the keyboard key stay
-    expect(labels(draw({ ids: [] }).tree)).toEqual(["nub", "Show keyboard"]);
+  it("is one line of eight cells: the arrow key, six slots, fn last; a shorter set leaves its slots empty", () => {
+    expect(labels(draw({}).tree)).toEqual(["nub", "Escape", "Tab", "Control", "Alt", "Pipe", "Tilde", "All keys"]);
+    expect(labels(draw({ ids: controlKeys.DEFAULT_KEY_SETS.agent }).tree)).toEqual(["nub", "Escape", "Control", "Tab", "Slash", "At", "empty", "All keys"]);
+    // no keys at all: the arrow key, six empty slots and fn stay where they were
+    expect(labels(draw({ ids: [] }).tree)).toEqual(["nub", "empty", "empty", "empty", "empty", "empty", "empty", "All keys"]);
+    // more than six stored (never saved so, but an old build's): the first six only, never a seventh cell
+    expect(cells(draw({ ids: [...controlKeys.DEFAULT_KEY_SETS.shell, "f5", "f6"] }).tree)).toHaveLength(8);
   });
 
-  it("draws the board's 42 pt keys, 5 pt apart, 9 pt corners; wide keys take 1.35 shares, the keyboard key muted", () => {
+  it("every cell takes the same share: equal widths at any screen width, never scrolling sideways (4.2)", () => {
+    const { tree } = draw({ ids: controlKeys.DEFAULT_KEY_SETS.screen });
+    expect(flat(row(tree).props.style)).toMatchObject({ flexDirection: "row", gap: 5, height: 36 });
+    const shares = cells(tree).map((n) => {
+      const s = flat(typeof n.props.style === "function" ? (n.props.style as (p: object) => unknown)({ pressed: false }) : n.props.style);
+      return [s.flexGrow, s.flexShrink, s.flexBasis];
+    });
+    expect(shares).toHaveLength(8);
+    for (const s of shares) expect(s).toEqual([1, 1, 0]);
+    expect(findAll(tree, (n) => n.type === "ScrollView")).toHaveLength(0);
+  });
+
+  it("keys are flat (no rim), 10 pt corners, the label in mono", () => {
     const { tree } = draw({});
-    expect(flat(row(tree).props.style)).toMatchObject({ flexDirection: "row", gap: 5, height: 42 });
-    const cell = (label: string) => flat(byLabel(tree, label).props.style);
-    expect(cell("Tab")).toMatchObject({ height: 42, flexGrow: 1.35 });
-    expect(cell("Pipe")).toMatchObject({ height: 42, flexGrow: 1 });
-    const face = findAll(byLabel(tree, "Tab"), (n) => n.type === "View")[0]!;
-    expect(flat(face.props.style)).toMatchObject({ borderRadius: 9, borderWidth: 1, borderColor: stubColors.hairline, backgroundColor: stubColors.surface });
-    expect(findAll(byLabel(tree, "Show keyboard"), (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.textMuted);
+    const face = findAll(byLabel(tree, "Escape"), (n) => n.type === "View")[0]!;
+    expect(flat(face.props.style)).toMatchObject({ borderRadius: 10, backgroundColor: stubColors.surface });
+    expect(flat(face.props.style).borderWidth ?? 0).toBe(0);
   });
 
-  it("⌃C is one key; a character key types its character; the keyboard key hides the keyboard while it is up", () => {
-    const hide = vi.fn();
-    const { tree, onKey, onChar } = draw({ onHideKeyboard: hide });
-    press(byLabel(tree, "Control C, interrupt"));
+  it("⌃C is one key; a character key types its character; fn opens the panel", () => {
+    const { tree, onKey, onChar, onFn } = draw({ ids: ["ctrl+c", "|"] });
+    press(byLabel(tree, "Interrupt"));
     expect(onKey).toHaveBeenCalledWith("ctrl+c");
     press(byLabel(tree, "Pipe"));
     expect(onChar).toHaveBeenCalledWith("|");
     expect(onKey).toHaveBeenCalledTimes(1);
-    expect(labels(tree).at(-1)).toBe("Hide keyboard");
-    press(byLabel(tree, "Hide keyboard"));
-    expect(hide).toHaveBeenCalledTimes(1);
+    const fn = byLabel(tree, "All keys");
+    expect(fn.props.accessibilityRole).toBe("button");
+    press(fn);
+    expect(onFn).toHaveBeenCalledTimes(1);
+    expect(textOf(fn)).toBe("fn");
+  });
+
+  it("no keyboard key: fn is the row's only way to other keys (one keyboard button, 4.7)", () => {
+    const { tree } = draw({});
+    expect(labels(tree)).not.toContain("Show keyboard");
+    expect(labels(tree)).not.toContain("Hide keyboard");
+    expect(findAll(tree, (n) => n.type === "Icon" && (n.props.name === "keyboard" || n.props.name === "hideKeyboard"))).toHaveLength(0);
   });
 
   it("a tap latches a modifier with a tick: filled with the accent, its ink dark (PaneKeysLatched), announced; a locked one is underlined", () => {
     tick.mockClear();
-    const ids = controlKeys.DEFAULT_KEY_SETS.screen;
-    const off = draw({ ids });
-    const ctrl = byLabel(off.tree, "Control, held for the next key");
+    const off = draw({});
+    const ctrl = byLabel(off.tree, "Control");
     expect(ctrl.props.accessibilityState).toMatchObject({ checked: false, selected: false });
     press(ctrl);
     expect(off.onMods).toHaveBeenCalledWith({ ctrl: "once", alt: "off", shift: "off" });
     expect(tick).toHaveBeenCalledTimes(1);
     expect(announce).toHaveBeenLastCalledWith("Control held for the next key");
 
-    const on = draw({ ids, mods: { ctrl: "once", alt: "off", shift: "off" } });
-    const lit = byLabel(on.tree, "Control, held for the next key");
+    const on = draw({ mods: { ctrl: "once", alt: "off", shift: "off" } });
+    const lit = byLabel(on.tree, "Control");
     expect(lit.props.accessibilityState).toMatchObject({ checked: true, selected: true });
     const face = findAll(lit, (n) => n.type === "View")[0]!;
-    expect(flat(face.props.style)).toMatchObject({ backgroundColor: stubColors.accent, borderColor: stubColors.accent });
-    expect(findAll(lit, (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.onAccent);
+    expect(flat(face.props.style)).toMatchObject({ backgroundColor: stubColors.accent });
+    expect(findAll(lit, (n) => n.type === "Text")[0]!.props.style).toContainEqual({ color: stubColors.onAccent });
     // latched, not locked: no bar
     expect(findAll(lit, (n) => n.type === "View")).toHaveLength(1);
-    // the others stay plain
     const esc = findAll(byLabel(on.tree, "Escape"), (n) => n.type === "View")[0]!;
     expect(flat(esc.props.style).backgroundColor).toBe(stubColors.surface);
 
-    const locked = byLabel(draw({ ids, mods: { ctrl: "locked", alt: "off", shift: "off" } }).tree, "Control, held for the next key, locked");
+    const locked = byLabel(draw({ mods: { ctrl: "locked", alt: "off", shift: "off" } }).tree, "Control, locked");
     const bar = findAll(locked, (n) => n.type === "View")[1]!;
     expect(flat(bar.props.style)).toMatchObject({ width: 12, height: 2, backgroundColor: stubColors.onAccent });
   });
 
-  it("in a pane a held key opens edit mode and sends nothing; every key offers Edit keys to a screen reader", () => {
+  it("a held key opens the Edit row sheet when the finger lifts and sends nothing; every key offers it to a screen reader", () => {
     const onEdit = vi.fn();
     const { tree, onKey } = draw({ onEdit });
     const tab = byLabel(tree, "Tab");
     (tab.props.onPressIn as () => void)();
     (tab.props.onLongPress as () => void)();
+    // the sheet waits for the finger to lift
+    expect(onEdit).not.toHaveBeenCalled();
+    (tab.props.onPressOut as () => void)();
     (tab.props.onPress as () => void)();
     expect(onEdit).toHaveBeenCalledTimes(1);
     expect(onKey).not.toHaveBeenCalled();
-    for (const label of ["Tab", "Pipe", "Show keyboard"]) {
+    for (const label of ["Tab", "Pipe"]) {
       const k = byLabel(tree, label);
-      expect(k.props.accessibilityActions).toEqual([{ name: "editKeys", label: "Edit keys" }]);
+      expect(k.props.accessibilityActions).toEqual([{ name: "editKeys", label: "Edit the key row" }]);
       (k.props.onAccessibilityAction as (e: object) => void)({ nativeEvent: { actionName: "editKeys" } });
     }
-    expect(onEdit).toHaveBeenCalledTimes(4);
-    // Settings › Keys' preview has no edit mode: a hold shows the tip
-    expect(byLabel(draw({}).tree, "Tab").props.accessibilityActions).toBeUndefined();
+    expect(onEdit).toHaveBeenCalledTimes(3);
   });
 
-  it("a disabled row sends nothing", () => {
+  it("a disabled row sends nothing; fn still opens the panel", () => {
     const { tree } = draw({ disabled: true });
     for (const label of ["Tab", "Pipe"]) expect(byLabel(tree, label).props.disabled).toBe(true);
     expect(findAll(row(tree), (n) => n.type === "ArrowNub")[0]!.props.disabled).toBe(true);
-  });
-});
-
-describe("the row's edit mode", () => {
-  function edit(inUse: controlKeys.KeySetName, sets = controlKeys.defaultKeySets()) {
-    const { KeyEditor } = deps();
-    const onSets = vi.fn();
-    const onDone = vi.fn();
-    const tree = render({ type: KeyEditor, props: { sets, inUse, onSets, onDone, children: [] } });
-    return { tree, onSets, onDone };
-  }
-  const texts = (tree: unknown) => findAll(tree, (n) => n.type === "Text").map((n) => (n.props.children as unknown[]).join(""));
-
-  it("says which set it edits, the one in use chosen; Done ends it", () => {
-    const { tree, onDone } = edit("agent");
-    expect(texts(tree)).toEqual(expect.arrayContaining(["· drag to move, ✕ to remove"]));
-    // the PaneKeyEdit board's head: › in the accent before the set's name in the bright text
-    const head = findAll(tree, (n) => n.type === "Text" && n.props.accessibilityRole === "header")[0]!;
-    expect(textOf(head)).toBe("› Agent keys");
-    expect(flat(head.props.style)).toMatchObject({ color: stubColors.textBright, fontSize: 13 });
-    expect(findAll(tree, (n) => n.type === "FilterChip").map((n) => [n.props.label, n.props.selected])).toEqual([
-      ["Shell", false],
-      ["Agent", true],
-      ["Full screen", false],
-    ]);
-    const done = findAll(tree, (n) => n.type === "Button")[0]!;
-    expect(done.props).toMatchObject({ label: "Done", variant: "primary" });
-    (done.props.onPress as () => void)();
-    expect(onDone).toHaveBeenCalledTimes(1);
-  });
-
-  it("a stored id this build does not know is left out, never a crash", () => {
-    const sets = { ...controlKeys.defaultKeySets(), shell: ["tab", "no-such-key", "ctrl+c"] };
-    expect(controlKeys.validKeySets(sets).shell).toEqual(["tab", "ctrl+c"]); // loading drops it already
-    const { tree } = edit("shell", sets);
-    const cells = findAll(tree, (n) => n.props.accessible === true && Array.isArray(n.props.accessibilityActions));
-    expect(cells.map((n) => n.props.accessibilityLabel)).toEqual(["Tab, 1 of 2", "Interrupt, 2 of 2"]);
-  });
-
-  it("every key has its ✕, which saves the set without it; the tray holds every other key, a tap adds it", () => {
-    const { tree, onSets } = edit("shell");
-    // the ✕ is for the finger (hidden from VoiceOver); the cell's Remove action says it
-    const removes = findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityElementsHidden === true && n.props.importantForAccessibility === "no-hide-descendants");
-    expect(removes.length).toBe(6);
-    const cells = findAll(tree, (n) => n.props.accessible === true && Array.isArray(n.props.accessibilityActions) && (n.props.accessibilityActions as { name: string }[]).some((a) => a.name === "remove"));
-    expect(cells.map((n) => (n.props.accessibilityActions as { name: string; label: string }[]).find((a) => a.name === "remove")!.label)).toEqual(["Remove Tab", "Remove Interrupt", "Remove History", "Remove Pipe", "Remove Tilde", "Remove Dash"]);
-    (removes[3]!.props.onPress as () => void)();
-    expect(onSets).toHaveBeenLastCalledWith({ ...controlKeys.defaultKeySets(), shell: ["tab", "ctrl+c", "ctrl+r", "~", "-"] });
-    const tray = findAll(tree, (n) => n.type === "Pressable" && String(n.props.accessibilityLabel).startsWith("Add "));
-    expect(tray.slice(0, 3).map((n) => n.props.accessibilityLabel)).toEqual(["Add Escape", "Add Control D, end of input", "Add Control Z, suspend"]);
-    expect(tray.some((n) => n.props.accessibilityLabel === "Add Tab")).toBe(false);
-    (tray[0]!.props.onPress as () => void)();
-    expect(onSets).toHaveBeenLastCalledWith({ ...controlKeys.defaultKeySets(), shell: [...controlKeys.DEFAULT_KEY_SETS.shell, "esc"] });
-  });
-
-  it("a full set adds nothing; an empty set says so", () => {
-    const full = { ...controlKeys.defaultKeySets(), shell: ["tab", "ctrl+c", "ctrl+r", "|", "~", "-", "esc", "ctrl+z"] };
-    const { tree, onSets } = edit("shell", full);
-    (findAll(tree, (n) => n.props.accessibilityLabel === "Add Control D, end of input")[0]!.props.onPress as () => void)();
-    expect(onSets).not.toHaveBeenCalled();
-    expect(texts(edit("shell", { ...full, shell: [] }).tree)).toContain("No keys: add one from below.");
+    expect(byLabel(tree, "All keys").props.disabled).toBeUndefined();
   });
 });

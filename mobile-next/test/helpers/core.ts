@@ -8,8 +8,15 @@ import type { ConnConfig, ConnEvent } from "../../modules/rift-term/connection";
 import { fromBase64Url } from "../../src/noise/bytes";
 import type { ConnState, CoreConn, CoreFactory, Failure, PathStatus } from "../../src/protocol/client";
 import { MAX_RETRIES, NO_ANSWER } from "../../src/protocol/client";
-import { endpointsFor, relayConnectUrl, type Endpoint } from "../../src/protocol/relay";
+import { relayConnectUrl, type Endpoint } from "../../src/protocol/relay";
 import { MAX_CLIENT_MESSAGE_BYTES, MAX_UPLOAD_MESSAGE_BYTES, isClientMsg, type ClientHello, type ClientMsg } from "../../src/protocol/types";
+
+/** Every path in the core's trying order: the LAN addresses, then the relay (crates/rift-mobile `conn`). */
+function endpointsFor(addresses: string[], relay: string | null): Endpoint[] {
+  const out: Endpoint[] = addresses.map((address) => ({ kind: "lan", address }));
+  if (relay) out.push({ kind: "relay", url: relay });
+  return out;
+}
 
 /** The fake's fixed wait before the next round (the core's backoff is tested on the host). */
 export const FAKE_RETRY_MS = 500;
@@ -195,7 +202,7 @@ export class FakeCore implements CoreConn {
       return;
     }
     if (msg.t === "closing") {
-      this.set({ closing: { reason: msg.reason as "quit" | "update", backInS: (msg.back_in_s as number | null) ?? null, at: this.now() } });
+      this.set({ closing: { reason: msg.reason as "quit" | "update" | "remote_off", backInS: (msg.back_in_s as number | null) ?? null, at: this.now() } });
       this.emit({ e: "msg", msg });
       return;
     }
@@ -210,12 +217,14 @@ export class FakeCore implements CoreConn {
     this.current = null;
     const wasOpen = s.authed;
     const quit = this.state.closing?.reason === "quit";
+    const off = this.state.closing?.reason === "remote_off";
     const update = this.state.closing?.reason === "update";
     if (provenKey) this.answeredBy = provenKey;
     if (mismatch) this.mismatched.add(this.index);
     const error = wasOpen ? null : mismatch ? "key mismatch" : NO_ANSWER;
     this.set({ paths: this.pathsWith(this.index, { state: wasOpen ? "idle" : "failed", error, reached: !wasOpen && mismatch }) });
     if (quit) return this.fail("host_quit", "Rift quit on the computer");
+    if (off) return this.fail("remote_off", "Remote access is off on the computer");
     // the relay answering with another key, or every path: key mismatch
     const path = this.paths[this.index]!;
     if (mismatch && (path.kind === "relay" || this.mismatched.size === this.paths.length)) return this.fail("key_mismatch", "key mismatch");
@@ -256,7 +265,7 @@ export class FakeCore implements CoreConn {
 
   restart(lanFirst: boolean) {
     const f = this.state.failure;
-    if (this.state.status === "failed" && f !== "key_mismatch" && f !== "gave_up" && f !== "host_quit") return;
+    if (this.state.status === "failed" && f !== "key_mismatch" && f !== "gave_up" && f !== "host_quit" && f !== "remote_off") return;
     this.teardown();
     this.stopped = false;
     this.round = 0;
@@ -278,7 +287,7 @@ export class FakeCore implements CoreConn {
 
   probe() {
     const f = this.state.failure;
-    if (this.state.status !== "failed" || (f !== "gave_up" && f !== "host_quit")) return;
+    if (this.state.status !== "failed" || (f !== "gave_up" && f !== "host_quit" && f !== "remote_off")) return;
     this.teardown();
     this.stopped = false;
     this.round = MAX_RETRIES;

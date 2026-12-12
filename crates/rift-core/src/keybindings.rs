@@ -151,13 +151,21 @@ impl Binding {
 
     /// [`Binding::label`] for `platform`.
     pub fn label_for(&self, platform: Platform) -> String {
-        let chips = self.chips_for(platform);
-        if platform == Platform::Mac {
-            chips.concat()
-        } else {
-            chips.join("+")
-        }
+        caps_label_for(&self.chips_for(platform), platform)
     }
+}
+
+/// Key caps (as [`Binding::chips`] gives them) written as one shortcut on
+/// this platform: `⇧⌘O` on macOS, `Ctrl+Shift+O` elsewhere. Never
+/// `concat()` caps by hand: off macOS that reads "CtrlShiftO".
+pub fn caps_label<S: AsRef<str>>(caps: &[S]) -> String {
+    caps_label_for(caps, Platform::current())
+}
+
+/// [`caps_label`] for `platform`.
+pub fn caps_label_for<S: AsRef<str>>(caps: &[S], platform: Platform) -> String {
+    let sep = if platform == Platform::Mac { "" } else { "+" };
+    caps.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(sep)
 }
 
 /// How a fixed chord the app handles itself (not a keymap action) reads on
@@ -890,6 +898,16 @@ mod tests {
         assert_eq!(all.label_for(Platform::Mac), "⌃⌥⇧⌘⏎");
         assert_eq!(all.label_for(Platform::Windows), "Ctrl+Alt+Shift+Win+Enter");
         assert_eq!(all.label_for(Platform::Linux), "Ctrl+Alt+Shift+Super+Enter");
+        // caps kept apart (a conflict's, a welcome row's) join the same way
+        let k = b("cmd+k");
+        assert_eq!(
+            caps_label_for(&k.chips_for(Platform::Mac), Platform::Mac),
+            "⌘K"
+        );
+        assert_eq!(
+            caps_label_for(&k.chips_for(Platform::Linux), Platform::Linux),
+            "Super+K"
+        );
         for (chord, mac, pc) in [
             ("alt+backspace", "⌥⌫", "Alt+Backspace"),
             ("delete", "⌦", "Del"),

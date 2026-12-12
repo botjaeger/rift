@@ -23,10 +23,13 @@ import { liveActivities } from "../modules/rift-live";
 import { livePlan, liveState, type LiveState } from "./live";
 import { interruptionLevel, pushTokenProblem } from "./notify";
 import { OTA_CHECK_INTERVAL_MS, OtaChecks, otaChecker, type OtaStatus } from "./ota";
-import { Connection } from "../modules/rift-term/connection";
+import { Connection, stopLeftBehind } from "../modules/rift-term/connection";
 import type { CoreFactory } from "./protocol/client";
 import { MemoryStore, type KeyValueStore } from "./stores";
 import { lastScreens } from "./ui/useLastScreen";
+import { hapticsSetting } from "./haptics";
+import { onKeptZoom, setKeptZoom } from "./paneView";
+import { keepTextZoom } from "./textZoom";
 
 /** Cryptographic randomness: expo-crypto (the OS generator), or Web Crypto. Never Math.random. */
 export function randomBytes(n: number): Uint8Array {
@@ -180,6 +183,9 @@ export const kv: KeyValueStore = Platform.OS === "web" ? new MemoryStore() : sec
 /** The connections to the computers: the Rust core's (modules/rift-term), on its own thread. */
 const core: CoreFactory = (config, onEvent) => new Connection(config, onEvent);
 
+// a reload ("Restart now" after an update, a dev reload) drops the old runtime's connection
+// objects unfreed, each still holding one of the computer's 8 slots: stop them first
+stopLeftBehind();
 export const fleet = new Fleet({
   core,
   kv,
@@ -207,6 +213,25 @@ fleet.store.subscribe(() => {
     void lastScreens.keepHosts(hosts.map((h) => h.record.key));
   }
 });
+
+// Settings › Haptics and Text size, applied where they act (haptics.ts, paneView.ts `keptZoom`)
+fleet.store.subscribe(() => {
+  hapticsSetting.on = fleet.store.getSnapshot().settings.haptics;
+});
+const stopTextZoom = keepTextZoom({
+  subscribe: fleet.store.subscribe,
+  snapshot: () => {
+    const s = fleet.store.getSnapshot();
+    return { ready: s.ready, textZoom: s.settings.textZoom };
+  },
+  save: (textZoom) => void fleet.updateSettings({ textZoom }),
+  setKept: setKeptZoom,
+  onKept: onKeptZoom,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+});
+// paneView.ts outlives an edit of this file: its zoom listener goes with this fleet
+(module as { hot?: { dispose(f: () => void): void } }).hot?.dispose(stopTextZoom);
 
 /** The app state, re-rendering at most once per publish interval. */
 export function useApp(): AppState {

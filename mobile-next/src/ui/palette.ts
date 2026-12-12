@@ -80,7 +80,8 @@ export type TintName =
   | "diffRemoved"
   | "answerAdded"
   | "answerRemoved"
-  | "match";
+  | "match"
+  | "group";
 
 /** What `useColors()` gives: every colour by name, the tints, and the theme it came from. */
 export type Palette = Readonly<Record<ColorName, string>> & {
@@ -144,7 +145,7 @@ export const TEXT_ON: Readonly<Record<Exclude<Ground, "camera">, readonly ColorN
   bone: ["onBone"],
 };
 
-/** What a camera page (Pair a computer) draws on the camera's black, in Dark Default. */
+/** What a camera page (Add a computer) draws on the camera's black, in Dark Default. */
 export const CAMERA_TEXT: readonly ColorName[] = ["textBright", "text", "textMuted", "warning"];
 
 /** The Search output's match colour: the boards' gold in every theme (no theme token holds it). */
@@ -176,6 +177,8 @@ const TINT_OF: Readonly<Record<TintName, readonly [ColorName | typeof MATCH_GOLD
   diffRemoved: ["error", 0x2e],
   answerAdded: ["success", 0x2e],
   answerRemoved: ["error", 0x2e],
+  /** A pushed page's list group (R13: Computers, a computer, Connection), round its row cards: text_bright at 4 % over the page. */
+  group: ["textBright", 0x0a],
 };
 
 /** Text on a tint over a ground; `under`: a second tint between them (a mark on the running card). */
@@ -209,6 +212,12 @@ export const TINTED_TEXT: readonly { fg: ColorName; tint: TintName; ground: "bg"
   { fg: "success", tint: "diffAdded", ground: "chrome" },
   { fg: "fg", tint: "diffRemoved", ground: "chrome" },
   { fg: "textBright", tint: "diffRemoved", ground: "chrome" },
+  // the Diff sheet's removed lines in red, every line's number muted (Stitch top-bar-diff)
+  { fg: "error", tint: "diffRemoved", ground: "chrome" },
+  { fg: "textMuted", tint: "diffAdded", ground: "chrome" },
+  { fg: "textMuted", tint: "diffRemoved", ground: "chrome" },
+  // Changes' D on its tint (Stitch top-bar-changes)
+  { fg: "error", tint: "errorBadge", ground: "surface" },
   { fg: "textBright", tint: "answerAdded", ground: "chrome" },
   { fg: "textBright", tint: "answerRemoved", ground: "chrome" },
   // a Search output match on a block card, and on the running card (its tint over the page)
@@ -218,6 +227,9 @@ export const TINTED_TEXT: readonly { fg: ColorName; tint: TintName; ground: "bg"
 
 /** The least contrast every text and ground pair keeps (WCAG AA). */
 export const MIN_CONTRAST = 4.5;
+
+/** Below this ratio to the page a theme's `surface` is the page itself (paletteFrom lifts it). */
+export const FLAT_SURFACE = 1.05;
 
 const HEX = /^[0-9a-f]{6}([0-9a-f]{2})?$/i;
 
@@ -318,8 +330,13 @@ export function paletteFrom(theme: Theme): Palette {
   );
   // every token opaque: one with alpha is laid over the page (a border over a card)
   const bg = opaque(tok("bg"), "#000000");
-  const surface = opaque(tok("surface"), bg);
   const textBright = opaque(tok("text_bright"), bg);
+  // A card, a round button, the message box and the key row stand on the page by their fill. Light
+  // Default, Catppuccin Latte, Gruvbox Light and Solarized Light give `surface` the page's own
+  // colour (the desktop draws its cards with lines): there every one of them vanished into the
+  // page, so a flat theme's cards are text_bright at 8 % over it, a step the sheet's ground keeps too.
+  const surfaceTok = opaque(tok("surface"), bg);
+  const surface = contrast(surfaceTok, bg) < FLAT_SURFACE ? over(withAlpha(textBright, 0x14), bg) : surfaceTok;
   const text = opaque(tok("text_ui"), bg);
   const muted = opaque(tok("text_muted"), bg);
   const accent = opaque(tok("accent"), bg);

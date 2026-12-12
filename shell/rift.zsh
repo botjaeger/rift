@@ -111,6 +111,11 @@ __rift_precmd_end() {
     # B marker: end of prompt / start of user input.
     [[ $PS1 == *$'\e]133;B\a'* ]] || PS1+=$'%{\e]133;B\a%}'
     __rift_report_widgets
+    # Rift ends a partial output line itself (rift-pty end_partial_line):
+    # zsh's PROMPT_SP would add a stray inverse `%` and a row of padding
+    # spaces after output without a newline (and a `%` alone on a row
+    # before the first prompt)
+    unsetopt PROMPT_SP
     # keep this hook last even if something registered after us
     precmd_functions=(${precmd_functions:#__rift_precmd_end} __rift_precmd_end)
 }

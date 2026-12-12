@@ -2,6 +2,7 @@ use rift_core::{Color, Theme};
 use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, Weight};
 use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family};
 
+use crate::views::components::{self as ui, ButtonKind, lift};
 use crate::views::icons::{self, Icon};
 
 fn text(
@@ -97,12 +98,25 @@ pub struct ToastHit {
     pub close: Option<[f32; 4]>,
 }
 
-/// A toast's height; they stack 6 px apart.
-pub const TOAST_H: f32 = 30.0;
+/// A toast's height (spec: `h-9`); they stack 6 px apart.
+pub const TOAST_H: f32 = 36.0;
 
-/// Status toasts as chips in the pane they are about (DESIGN.md "Toasts"),
-/// right-aligned at `right` and stacked up from `bottom`, the newest
-/// lowest; none wider than `max_w`. `items` is newest first.
+/// The layout's card radius: 8 in Cards, 4 in Classic (spec: overlay shells).
+pub fn card_radius() -> f32 {
+    if crate::views::terminal::CARDS.load(std::sync::atomic::Ordering::Relaxed) {
+        8.0
+    } else {
+        ui::RADIUS
+    }
+}
+
+/// Status toasts at the bottom right of the pane they are about (spec:
+/// Toast · success, Dialog · error): the surface with a 1 px border (the
+/// error colour on a failure), a 20 px status disc, 12 px bright text, the
+/// action as a small quiet button (Retry: quiet destructive; Open and the
+/// rest: quiet accent) and ✕ on a toast that stays. Right-aligned at
+/// `right`, stacked up from `bottom`, the newest lowest; none wider than
+/// `max_w`. `items` is newest first.
 pub fn toasts(
     layer: &mut Layer,
     engine: &mut TextEngine,
@@ -112,8 +126,12 @@ pub fn toasts(
     bottom: f32,
     max_w: f32,
 ) -> Vec<ToastHit> {
-    const SIZE: f32 = 12.5;
-    const DISC: f32 = 18.0;
+    const SIZE: f32 = ui::UI_SM;
+    const DISC: f32 = 20.0;
+    const PAD: f32 = 12.0;
+    const GAP: f32 = 10.0;
+    const CLOSE: f32 = 20.0;
+    let radius = card_radius();
     let mut hits = Vec::new();
     let mut y = bottom - TOAST_H;
     for t in items {
@@ -123,77 +141,87 @@ pub fn toasts(
             ToastKind::Info => (Icon::Info, theme.accent),
             ToastKind::Phone => (Icon::Phone, theme.accent),
         };
-        let action_w = t.action.map_or(0.0, |a| {
-            engine.measure(a, SIZE, FONT_SANS, Weight::MEDIUM) + 10.0
-        });
-        let close_w = if t.sticky { 26.0 } else { 0.0 };
-        // left pad, disc, gap … text … action, ✕ or right pad
-        let chrome = 6.0 + DISC + 8.0 + action_w + if t.sticky { close_w + 2.0 } else { 12.0 };
+        let action_w = t
+            .action
+            .map_or(0.0, |a| ui::small_button_width(engine, a) + GAP);
+        let close_w = if t.sticky { CLOSE + GAP } else { 0.0 };
+        // pad, disc, gap … text … action, ✕, pad
+        let chrome = PAD + DISC + GAP + action_w + close_w + PAD;
         let text_w = engine.measure(t.text, SIZE, FONT_SANS, Weight::NORMAL);
         // +2: the elision measures a hair wider than the plain text
         let w = (chrome + text_w + 2.0).min(max_w.max(chrome + 40.0)).ceil();
         let x = (right - w).round();
-        let r = TOAST_H / 2.0;
+        let y0 = y.round();
         layer.shadow(
-            [x, y + 4.0],
+            [x, y0 + 6.0],
             [w, TOAST_H],
-            Color::BLACK.with_alpha(0.45),
-            r,
-            10.0,
+            Color::BLACK.with_alpha(0.5),
+            radius,
+            16.0,
         );
-        let edge = if t.kind == ToastKind::Error {
-            theme.error.with_alpha(0.45)
-        } else {
-            lift(theme, 0.12)
-        };
-        layer.bordered([x, y], [w, TOAST_H], theme.surface, edge, r, 1.0);
-        let c = [x + 6.0 + DISC / 2.0, y + TOAST_H / 2.0];
-        layer.circle(c, DISC, color.with_alpha(0.14));
+        // every toast has the hairline edge: an error is carried by its
+        // icon and text, never a coloured outline (DESIGN.md, Principles)
+        layer.bordered(
+            [x, y0],
+            [w, TOAST_H],
+            theme.surface,
+            theme.border,
+            radius,
+            1.0,
+        );
+        let cy = y0 + TOAST_H / 2.0;
+        let c = [x + PAD + DISC / 2.0, cy];
+        layer.circle(c, DISC, color.with_alpha(0.15));
         icons::draw(layer, icon, c, 11.0, color);
-        let tx = x + 6.0 + DISC + 8.0;
+        let tx = x + PAD + DISC + GAP;
         let room = w - chrome;
         let shown = elide(engine, t.text, SIZE, FONT_SANS, room);
-        let ty = y + (TOAST_H - SIZE * 1.35) / 2.0;
         layer.text(
             text(engine, &shown, SIZE, FONT_SANS, Weight::NORMAL),
             tx,
-            ty,
-            theme.text_ui,
+            ui::text_top(y0, TOAST_H, SIZE),
+            theme.text_bright,
         );
         let mut hit = ToastHit {
             id: t.id,
-            rect: [x, y, w, TOAST_H],
+            rect: [x, y0, w, TOAST_H],
             action: None,
             close: None,
         };
-        let mut ax = tx + room + 4.0;
+        let mut ax = tx + room + GAP;
         if let Some(a) = t.action {
-            layer.text(
-                text(engine, a, SIZE, FONT_SANS, Weight::MEDIUM),
-                ax + 2.0,
-                ty,
-                theme.accent,
+            let kind = if t.kind == ToastKind::Error {
+                ButtonKind::QuietDestructive
+            } else {
+                ButtonKind::QuietAccent
+            };
+            let r = ui::small_button(
+                layer,
+                engine,
+                theme,
+                [ax, cy - ui::BUTTON_SM_H / 2.0],
+                a,
+                kind,
+                ui::State::default(),
             );
-            hit.action = Some([ax - 2.0, y, action_w + 2.0, TOAST_H]);
+            hit.action = Some(r);
             ax += action_w;
         }
         if t.sticky {
-            let cr = [ax, y + 4.0, 22.0, 22.0];
-            super::close_icon(layer, [cr[0] + 11.0, cr[1] + 11.0], 3.5, theme.text_muted);
+            let cr = [ax, cy - CLOSE / 2.0, CLOSE, CLOSE];
+            icons::draw(
+                layer,
+                Icon::Close,
+                [cr[0] + CLOSE / 2.0, cy],
+                10.0,
+                theme.text_dim,
+            );
             hit.close = Some(cr);
         }
         hits.push(hit);
         y -= TOAST_H + 6.0;
     }
     hits
-}
-
-fn lift(theme: &Theme, alpha: f32) -> Color {
-    if theme.is_light() {
-        Color::BLACK.with_alpha(alpha)
-    } else {
-        Color::WHITE.with_alpha(alpha)
-    }
 }
 
 /// Contents of the confirm modal.
@@ -227,7 +255,6 @@ pub struct Dialog<'a> {
 const ROW_PROCESS: f32 = 36.0;
 const ROW_CODE: f32 = 20.0;
 const FOOTER_H: f32 = 56.0;
-const BUTTON_H: f32 = 30.0;
 
 /// Confirmation modal (close with running processes, multiline paste,
 /// revert, remote install, update): title and description, the affected lines in
@@ -289,7 +316,7 @@ pub fn render(
         [x, y],
         [modal_w, modal_h],
         theme.surface,
-        lift(theme, 0.1),
+        theme.border,
         12.0,
         1.0,
     );
@@ -320,7 +347,7 @@ pub fn render(
                 text(engine, line, 12.0, FONT_SANS, Weight::NORMAL),
                 tx,
                 ty,
-                theme.text_muted,
+                theme.text_dim,
             );
             ty += 17.0;
         }
@@ -334,7 +361,7 @@ pub fn render(
             [list[0], list[1]],
             [list[2], list[3]],
             theme.bg.with_alpha(0.6),
-            lift(theme, 0.07),
+            theme.border,
             8.0,
             1.0,
         );
@@ -347,7 +374,7 @@ pub fn render(
             };
             if dialog.processes {
                 if i > 0 {
-                    layer.hline(tx + 1.0, ry, inner_w - 2.0, 1.0, lift(theme, 0.06));
+                    layer.hline(tx + 1.0, ry, inner_w - 2.0, 1.0, theme.hairline());
                 }
                 let cy = ry + ROW_PROCESS / 2.0;
                 let ic = [tx + 12.0 + 10.0, cy];
@@ -367,7 +394,7 @@ pub fn render(
                         text(engine, a.name(), 12.0, FONT_SANS, Weight::NORMAL),
                         tx + inner_w - 12.0 - nw,
                         cy - 8.0,
-                        theme.text_muted,
+                        theme.text_dim,
                     );
                     nw + 12.0
                 });
@@ -398,14 +425,14 @@ pub fn render(
         }
         if more {
             if dialog.processes {
-                layer.hline(tx + 1.0, ry, inner_w - 2.0, 1.0, lift(theme, 0.06));
+                layer.hline(tx + 1.0, ry, inner_w - 2.0, 1.0, theme.hairline());
             }
             let more = format!("and {} more…", commands.len() - shown);
             layer.text(
                 text(engine, &more, 12.0, FONT_SANS, Weight::NORMAL),
                 tx + 12.0,
                 ry + 5.0,
-                theme.text_muted,
+                theme.text_dim,
             );
         }
     }
@@ -416,116 +443,62 @@ pub fn render(
         [x + 1.0, y + 1.0, modal_w - 2.0, modal_h - 2.0],
         11.0,
     )));
-    layer.rect([x, fy], [modal_w, FOOTER_H], lift(theme, 0.025), 0.0);
+    layer.rect([x, fy], [modal_w, FOOTER_H], theme.card(), 0.0);
     layer.set_clip(None);
-    layer.hline(x + 1.0, fy, modal_w - 2.0, 1.0, lift(theme, 0.08));
+    layer.hline(x + 1.0, fy, modal_w - 2.0, 1.0, theme.hairline());
 
-    let by = fy + (FOOTER_H - BUTTON_H) / 2.0;
-    let label_y = by + (BUTTON_H - 13.0 * 1.35) / 2.0;
-    let hint_w =
-        |engine: &mut TextEngine, k: &str| engine.measure(k, 11.5, FONT_SANS, Weight::NORMAL);
-    let label_w = engine.measure(dialog.confirm_label, 13.0, FONT_SANS, Weight::MEDIUM);
-    // ⏎ and esc: Enter and Esc off macOS
+    let by = fy + (FOOTER_H - ui::BUTTON_H) / 2.0;
+    // ⏎ and esc read Enter and Esc off macOS
     let platform = rift_core::keybindings::Platform::current();
     let enter_key = rift_core::keybindings::cap_for("⏎", platform);
     let esc_key = rift_core::keybindings::cap_for("esc", platform);
-    let confirm_w = 14.0 + label_w + 8.0 + hint_w(engine, enter_key) + 14.0;
-    let cancel_lw = engine.measure(dialog.cancel_label, 13.0, FONT_SANS, Weight::MEDIUM);
-    let cancel_w = 14.0 + cancel_lw + 8.0 + hint_w(engine, esc_key) + 14.0;
-    let confirm = [x + modal_w - pad - confirm_w, by, confirm_w, BUTTON_H];
-    let cancel = [confirm[0] - 8.0 - cancel_w, by, cancel_w, BUTTON_H];
-
-    layer.bordered(
-        [cancel[0], cancel[1]],
-        [cancel[2], cancel[3]],
-        lift(theme, 0.05),
-        lift(theme, 0.12),
-        6.0,
-        1.0,
+    let cancel_b = ui::Button::new(dialog.cancel_label, ButtonKind::Secondary).key(esc_key);
+    // red for discarding work, else the accent
+    let confirm_b = ui::Button::new(
+        dialog.confirm_label,
+        if dialog.destructive {
+            ButtonKind::Destructive
+        } else {
+            ButtonKind::Primary
+        },
+    )
+    .key(enter_key);
+    let confirm_w = ui::button_width(engine, &confirm_b);
+    let cancel_w = ui::button_width(engine, &cancel_b);
+    let confirm_x = x + modal_w - pad - confirm_w;
+    let cancel_x = confirm_x - 8.0 - cancel_w;
+    // keyboard focus: the shared 1 px accent ring
+    let cancel = ui::button(
+        layer,
+        engine,
+        theme,
+        [cancel_x, by],
+        &cancel_b,
+        ui::State::default().focused(dialog.focus_cancel),
     );
-    layer.text(
-        text(engine, dialog.cancel_label, 13.0, FONT_SANS, Weight::MEDIUM),
-        cancel[0] + 14.0,
-        label_y,
-        theme.text_ui,
-    );
-    layer.text(
-        text(engine, esc_key, 11.5, FONT_SANS, Weight::NORMAL),
-        cancel[0] + 14.0 + cancel_lw + 8.0,
-        label_y + 1.5,
-        theme.text_muted,
-    );
-
-    // red for discarding work (darkened so white text reads), else accent
-    let (fill, ink) = if dialog.confirm_disabled {
-        (lift(theme, 0.05), theme.text_muted)
-    } else if dialog.destructive {
-        (theme.error.mix(Color::BLACK, 0.18), Color::WHITE)
-    } else {
-        (theme.accent, theme.bg)
-    };
-    layer.rect(
-        [confirm[0], confirm[1]],
-        [confirm[2], confirm[3]],
-        fill,
-        6.0,
-    );
-    layer.text(
-        text(
-            engine,
-            dialog.confirm_label,
-            13.0,
-            FONT_SANS,
-            Weight::MEDIUM,
-        ),
-        confirm[0] + 14.0,
-        label_y,
-        ink,
-    );
-    layer.text(
-        text(engine, enter_key, 11.5, FONT_SANS, Weight::NORMAL),
-        confirm[0] + 14.0 + label_w + 8.0,
-        label_y + 1.5,
-        ink.with_alpha(0.7),
-    );
-
-    // keyboard focus (DESIGN.md): a 2 px accent ring, 2 px outside
-    let at = if dialog.focus_cancel { cancel } else { confirm };
-    layer.bordered(
-        [at[0] - 2.0, at[1] - 2.0],
-        [at[2] + 4.0, at[3] + 4.0],
-        theme.accent.with_alpha(0.0),
-        theme.accent,
-        6.0,
-        2.0,
+    let confirm = ui::button(
+        layer,
+        engine,
+        theme,
+        [confirm_x, by],
+        &confirm_b,
+        ui::State::default()
+            .disabled(dialog.confirm_disabled)
+            .focused(!dialog.focus_cancel),
     );
 
     // the third button (Discard) at the footer's left
     let mut check = [0.0; 4];
     if let Some(label) = dialog.extra_label {
-        let lw = engine.measure(label, 13.0, FONT_SANS, Weight::MEDIUM);
         let hint = &rift_core::keybindings::primary_hint("backspace");
-        let ew = 14.0 + lw + 8.0 + hint_w(engine, hint) + 14.0;
-        check = [x + pad, by, ew, BUTTON_H];
-        layer.bordered(
-            [check[0], check[1]],
-            [check[2], check[3]],
-            lift(theme, 0.05),
-            lift(theme, 0.12),
-            6.0,
-            1.0,
-        );
-        layer.text(
-            text(engine, label, 13.0, FONT_SANS, Weight::MEDIUM),
-            check[0] + 14.0,
-            label_y,
-            theme.text_ui,
-        );
-        layer.text(
-            text(engine, hint, 11.5, FONT_SANS, Weight::NORMAL),
-            check[0] + 14.0 + lw + 8.0,
-            label_y + 1.5,
-            theme.text_muted,
+        let extra = ui::Button::new(label, ButtonKind::Secondary).key(hint);
+        check = ui::button(
+            layer,
+            engine,
+            theme,
+            [x + pad, by],
+            &extra,
+            ui::State::default(),
         );
     }
 

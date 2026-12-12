@@ -31,12 +31,22 @@ export type TapCell = { row: number; col: number; x: number; y: number; fullScre
  *  screen's text (not its history; its last 120 rows with text). */
 export type ScreenInfo = { alt: boolean; wheel: boolean; text: string; /** The pane's columns as the computer has them (iOS; 0 before any). */ cols?: number };
 
+/** The selection as the view tells it: whether there is one, and (iOS) its text and box. */
+export type SelectionInfo = { on: boolean; text?: string; left?: number; top?: number; right?: number; bottom?: number };
+
+/** Find's matches as the view tells them: how many, and the current one (1-based; 0 with none). */
+export type FindResult = { count: number; current: number };
+
 export type RiftTermViewRef = {
   selectAll(): Promise<void>;
   clearSelection(): Promise<void>;
+  /** Back to the newest output, following it again (the ↓ button). iOS only. */
+  scrollToEnd?(): Promise<void>;
+  /** Find's next match (1) or previous (-1), round past the ends, scrolled into view. iOS only. */
+  findStep?(delta: 1 | -1): Promise<void>;
   /** Copy the rows on screen (the screen reader's "Copy the screen"). */
   copyScreen(): Promise<void>;
-  /** Grow the selection to whole words or whole rows, and copy it (onCopy). */
+  /** Grow the selection to whole words or whole rows (iOS: onSelection; Android: copied, onCopy). */
   widen(kind: "word" | "line"): Promise<void>;
   /** The terminal as a stored snapshot of at most `maxBytes` (src/lastScreen.ts); null while it
    *  holds nothing from the computer (empty, or itself a stored screen). iOS only. */
@@ -76,17 +86,27 @@ export type RiftTermViewProps = ViewProps & {
    *  times the zoom: fitted to the width and zoomed again, the zoom would count twice. */
   fitCols?: number;
   fitFont?: number;
+  /** Settings › Haptics: false, a hold that selects a word gives no tick (default true). */
+  haptics?: boolean;
   /** Spike and benches: feed a busy document of this many rows. */
   demoRows?: number;
   /** Spike only: show (or leave) a full-screen program's screen. */
   demoFullScreen?: boolean;
   /** Benches only: every frame sleeps this long (the counters' negative control). */
   debugStallMs?: number;
+  /** Find: every match of this text in the output and its history (any case) tinted, the
+   *  current one on the solid accent; the newest is current at first, and in view. Empty: Find
+   *  closed, no marks. iOS only. */
+  findQuery?: string;
+  /** Find's matches: how many, and which is current (1-based; 0 with none). Told when either
+   *  changes, output included (at most 4 a second). iOS only. */
+  onFindResult?: (e: { nativeEvent: FindResult }) => void;
   onStats?: (e: { nativeEvent: FrameStats }) => void;
   /** A tap on a link (OSC 8 or an http(s) URL). */
   onLink?: (e: { nativeEvent: { url: string } }) => void;
   onTapCell?: (e: { nativeEvent: TapCell }) => void;
-  /** Text the view put on the clipboard (a hold, a handle let go, select all). */
+  /** Text the view put on the clipboard: Copy the screen (a screen reader's action); on
+   *  Android also a selection (a hold, a handle let go, select all). */
   onCopy?: (e: { nativeEvent: { text: string } }) => void;
   /** A full-screen program at its own size scrolls itself: drags and flings
    *  arrive as wheel steps, `lines` up (negative: down), at most 50 and 40 a
@@ -97,8 +117,14 @@ export type RiftTermViewProps = ViewProps & {
   onScreen?: (e: { nativeEvent: ScreenInfo }) => void;
   /** A pinch ended or a double tap reset the zoom: the new one (0.6–2). */
   onZoom?: (e: { nativeEvent: { zoom: number } }) => void;
-  /** A selection began (a hold, select all) or ended (a tap, Back, clearSelection). */
-  onSelection?: (e: { nativeEvent: { on: boolean } }) => void;
+  /** A selection began (a hold, select all), changed, moved or ended (a tap, Back,
+   *  clearSelection). iOS also sends its text and its box in view points (the floating bar
+   *  goes above it, or under it near the top); Android sends `on` alone (and the text as onCopy). */
+  onSelection?: (e: { nativeEvent: SelectionInfo }) => void;
+  /** The view left the newest output (a finger scrolled it up: `away`) or came back to it. iOS only. */
+  onFollow?: (e: { nativeEvent: { away: boolean } }) => void;
+  /** A two-finger sideways swipe: `dir` 1 leftward (the next tab), -1 rightward (the previous). iOS only. */
+  onTabSwipe?: (e: { nativeEvent: { dir: number } }) => void;
 };
 
 export const RiftTermView = requireNativeView<RiftTermViewProps>("RiftTerm");

@@ -1,5 +1,5 @@
 import * as Clipboard from "expo-clipboard";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   AppState,
@@ -12,10 +12,11 @@ import {
   type HostInstance,
   type LayoutChangeEvent,
 } from "react-native";
-import { clipboardFiles, KeyCaptureView, type KeyCaptureHandle, type KeyEvent } from "../../modules/rift-keys";
-import { RiftTermView, type RiftTermViewRef, type ScreenInfo, type TapCell } from "../../modules/rift-term";
+import { clipboardFiles, dismissKeyboard, KeyCaptureView, type KeyCaptureHandle, type KeyEvent } from "../../modules/rift-keys";
+import { RiftTermView, type RiftTermViewRef, type ScreenInfo, type SelectionInfo, type TapCell } from "../../modules/rift-term";
 import { showsDeskWidth } from "@/deskWide";
 import { draftKey } from "@/fleet";
+import { findQueryOf, type FindCount } from "@/find";
 import { SCREEN_MAX_BYTES, SCREEN_SAVE_EVERY_MS, type StoredScreen } from "@/lastScreen";
 import { applySticky, keyEventToAction, stickyKey, terminalInput, textToActions, type InputAction, type InputBatcher } from "@/keyboard";
 import { openLink as openTappedLink } from "@/links";
@@ -24,6 +25,7 @@ import {
   FIT_BASE_FONT,
   FIT_DEBOUNCE_MS,
   FIT_REFRESH_MS,
+  fitArea,
   fitFontSize,
   fitSize,
   keptZoom,
@@ -37,12 +39,14 @@ import {
 } from "@/paneView";
 import { pending, PENDING_FULL, readClipboard, type AttachRules, type Attached } from "@/pending";
 import { authenticate, fleet, useApp } from "@/runtime";
-import { promptText } from "@/selection";
-import { notTracking, tapAction } from "@/terminal";
+import { promptText, selectionBarSpot, type SelectionBox } from "@/selection";
+import { NOT_TRACKING_MS, dropNotTracking, notTracking, tapAction } from "@/terminal";
 import { anyHeld, heldMods, spendMods, type Mods } from "@/controlKeys";
 import { ErrorText, WarningText } from "./Notice";
 import { Toast } from "./useToast";
 import { SelectionBar } from "./SelectionBar";
+import { Icon } from "./Icon";
+import { glyph } from "./Screen";
 import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors } from "./theme";
 import { useActionScope } from "./useActionScope";
 import { useFlash } from "./useFlash";
@@ -61,10 +65,14 @@ const ATTACH_RETRY_MS = 100;
 const ATTACH_TRIES = 50;
 
 /**
- * The followed pane's terminal: the Rust core draws the pane's byte stream (feature `stream`) in
- * a native view, scrolls its history at the display's rate, selects (a hold, the handles), opens
- * links and zooms (pinch, double tap). Mounted while the pane is followed, `shown` or not: hidden
- * under the blocks it still tells the pane what shows (`onScreen`: a full-screen program or not).
+ * The followed pane's terminal, the pane's one view (a shell's prompt and output, a full-screen
+ * program, an agent): the Rust core draws the pane's byte stream (feature `stream`) in a native
+ * view, keeps its history (as many rows as the desktop pane: `stream_start`'s `scrollback`),
+ * scrolls it at the display's rate, opens at the newest output and follows it, selects (a hold and
+ * a drag, the handles, with the system's loupe), opens links and zooms (pinch, double tap). A ↓
+ * shows while scrolled up from the newest output. Find (`findQuery`) marks its matches in the
+ * output and its history, and ↑ ↓ (`findStep`) bring each into view. Mounted while the pane is
+ * followed, `shown` or not: hidden, it still tells the pane what shows (`onScreen`).
  *
  * Shown, on an operate device it takes typing for a program with its own keys (`ownKeys`: a tap
  * brings the keyboard; keyboard.ts, as `text` and `keys`, with the key row's latched modifiers
@@ -90,15 +98,28 @@ export function StreamTerminal({
   canMouse,
   keepHeight,
   covered,
-  onBar,
+  onSelecting,
+  onFind,
   onWide,
   tapKeys = false,
   mods,
   onMods,
-  editing,
-  onEditing,
+  onTouch,
+  panelOpen = false,
   stored,
+  onTabSwipe,
+  selectAll = 0,
+  keyboardAsk = 0,
+  findQuery = null,
+  findStep,
+  onFindResult,
 }: {
+  /** Find's query (null: Find closed): its matches marked on the screen; closing it goes back to the newest output. */
+  findQuery?: string | null;
+  /** Raised (`seq`) for each ↑ or ↓: the previous (-1) or next (1) match, in view. */
+  findStep?: { seq: number; dir: 1 | -1 };
+  /** The terminal's count of matches and the current one. */
+  onFindResult?: (found: FindCount) => void;
   /** The pane's last screen kept on the phone: painted first, until the computer's own comes (the UxReconnect board). */
   stored?: StoredScreen | null;
   hostKey: string;
@@ -126,8 +147,10 @@ export function StreamTerminal({
   keepHeight?: boolean;
   /** A menu is open over the view: the keyboard goes away. */
   covered?: boolean;
-  /** The selection bar while text is selected, else null (over the pane's controls). */
-  onBar?: (bar: ReactNode | null) => void;
+  /** Text is selected (the pane turns off its Back swipe: a handle dragged sideways took the pane away). */
+  onSelecting?: (on: boolean) => void;
+  /** The selection bar's Find: the pane's search with the selected text. */
+  onFind?: (text: string) => void;
   /** The pane shows wider than the fit asked (the computer's window is in use, so it keeps its own width), or not. */
   onWide?: (wide: boolean) => void;
   /** On its side, no key row under the screen (the PaneLandscape board): a tap a program does not take as a click brings the keyboard. */
@@ -135,9 +158,16 @@ export function StreamTerminal({
   /** The key row's latched modifiers (the key row's): the next key or letter typed here takes them. */
   mods: Mods;
   onMods: (mods: Mods) => void;
-  /** The key row is in edit mode (a hold on it; Done or a tap on the terminal ends it). */
-  editing: boolean;
-  onEditing: (on: boolean) => void;
+  /** A touch on the screen (before the screen takes it): the key panel and the arrow pad go. */
+  onTouch?: () => void;
+  /** The key panel (fn) is up: a tap on the screen only puts it away. */
+  panelOpen?: boolean;
+  /** A two-finger sideways swipe on the screen: the next tab (1, leftward) or the previous (-1). */
+  onTabSwipe?: (dir: 1 | -1) => void;
+  /** Raised by one: select all of the output (the ⋯ menu's Select all output). */
+  selectAll?: number;
+  /** Raised by one: the keyboard for a program with its own keys (the key panel's ABC). */
+  keyboardAsk?: number;
 }) {
   const colors = useColors();
   const styles = useStyles();
@@ -148,8 +178,33 @@ export function StreamTerminal({
   useEffect(() => {
     if (covered || !shown) capture.current?.blur();
   }, [covered, shown]);
+  // the ⋯ menu's Select all output: each raise selects the whole output (its bar then shows)
+  useEffect(() => {
+    if (selectAll > 0) void term.current?.selectAll();
+  }, [selectAll]);
+  // Find's ↑ ↓: each raise steps once
+  const findSeq = findStep?.seq ?? 0;
+  const findDir = findStep?.dir ?? 1;
+  useEffect(() => {
+    if (findSeq > 0) void term.current?.findStep?.(findDir);
+  }, [findSeq, findDir]);
+  // Find closed (Done): its marks go (the empty query) and the view is back at the newest output
+  const findOpen = findQuery !== null;
+  const wasFinding = useRef(findOpen);
+  useEffect(() => {
+    if (wasFinding.current && !findOpen) void term.current?.scrollToEnd?.();
+    wasFinding.current = findOpen;
+  }, [findOpen]);
   const [error, setError] = useState<string | null>(null);
+  // a not-tracking refusal says why one tap did nothing, then goes (htop that takes no clicks)
+  useEffect(() => {
+    if (!error || !notTracking(error)) return;
+    const t = setTimeout(() => setError((cur) => (cur === error ? null : cur)), NOT_TRACKING_MS);
+    return () => clearTimeout(t);
+  }, [error]);
   const [atPrompt, setAtPrompt] = useState(false);
+  // set as a finger comes down on the screen: a tap from it only puts the keyboard or panel away
+  const tapDismisses = useRef(false);
   const [hold] = useState(() => new SubmitAuthHold());
   const live = useRef({ settings: s.settings, online, running, hostKey, paneId });
   useEffect(() => {
@@ -254,6 +309,8 @@ export function StreamTerminal({
       const info = { alt: e.nativeEvent.alt, wheel: e.nativeEvent.wheel, text: e.nativeEvent.text };
       setPaneCols(e.nativeEvent.cols ?? 0);
       setScreen((cur) => (cur && cur.alt === info.alt && cur.wheel === info.wheel ? cur : info));
+      // a program that left the screen takes its refusal with it: the shell under it never sent it
+      if (!info.alt && !info.wheel) setError(dropNotTracking);
       fleet.setScreen(hostKey, paneId, info);
       // the computer's screen changed (a stored one sends no event): kept on the phone soon
       if (live.current.online) keepSoon();
@@ -364,13 +421,34 @@ export function StreamTerminal({
     if (current()) deliver(a);
   };
   const typing = operate && canType && ownKeys;
+  // the key panel's ABC under a program with its own keys: the screen takes the keyboard
+  const typingNow = useRef(typing && shown);
+  useEffect(() => {
+    typingNow.current = typing && shown;
+  });
+  useEffect(() => {
+    if (keyboardAsk > 0 && typingNow.current) capture.current?.focus();
+  }, [keyboardAsk]);
 
-  // A tap: a click for a program that tracks the mouse (at its own size), else the keyboard.
+  // A tap: a click for a program that tracks the mouse (at its own size), else the keyboard for a
+  // program with its own keys; on output that takes no typing (a shell's, an agent's) it puts the
+  // keyboard away (a tap that ends a selection never comes here).
   const onTapCell = (e: { nativeEvent: TapCell }) => {
     const t = e.nativeEvent;
+    // the last tap's refusal goes with the next tap (it comes back if this one is refused too)
+    setError(dropNotTracking);
+    // the keyboard or the key panel was up when the finger came down: the tap only puts them
+    // away (never a click, nor the keyboard back for a program with its own keys)
+    if (tapDismisses.current) {
+      tapDismisses.current = false;
+      capture.current?.blur();
+      dismissKeyboard();
+      return;
+    }
     const own = tapAction(t);
-    // with no key row to open it, a click the program refuses opens the keyboard
-    const action = tapKeys && own === "click" ? "click-or-keyboard" : own;
+    // with no key row to open it, or under a program typed into from the screen, a click the
+    // program refuses opens the keyboard
+    const action = (tapKeys || typing) && own === "click" ? "click-or-keyboard" : own;
     if (action !== "keyboard" && canMouse && operate) {
       void fleet.sendMouse(hostKey, paneId, t.col, t.row).then((r) => {
         if (r.ok) return;
@@ -384,6 +462,7 @@ export function StreamTerminal({
       return;
     }
     if (typing) capture.current?.focus();
+    else dismissKeyboard();
   };
   // A program at its own size scrolls itself: the view's drags arrive as wheel steps.
   const onWheel = (e: { nativeEvent: { lines: number } }) => {
@@ -418,29 +497,64 @@ export function StreamTerminal({
     return () => sub.remove();
   }, []);
 
-  // Selection: the core selects and copies (a hold, the handles); the bar says what was copied and
-  // grows it (Word, Line, All), puts it in the command line, or ends it.
+  // Selection: the core selects (a hold and a drag, the handles) and tells its text and box; the
+  // floating bar over it copies it, puts it in the command line, finds it or selects all.
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState("");
+  const [selBox, setSelBox] = useState<SelectionBox | null>(null);
+  const [barSize, setBarSize] = useState({ width: 0, height: 0 });
   const [copied, flashCopied] = useFlash();
+  // a program on the computer copied to this phone (OSC 52, fleet's `copiedAt`): the same Copied toast
+  const programCopy = s.hosts.find((h) => h.record.key === hostKey)?.copiedAt;
+  const seenCopy = useRef(programCopy);
+  useEffect(() => {
+    if (programCopy === seenCopy.current) return;
+    seenCopy.current = programCopy;
+    AccessibilityInfo.announceForAccessibility("Copied from the computer");
+    flashCopied();
+  }, [programCopy, flashCopied]);
+  // Copy the screen (a screen reader's action), and on Android a selection: on the clipboard already
   const onCopy = (e: { nativeEvent: { text: string } }) => {
-    setSelected(e.nativeEvent.text);
-    AccessibilityInfo.announceForAccessibility("Copied");
-    if (!selecting) {
-      // Copy the screen: no selection to show, only that it went
-      flashCopied();
+    if (selecting) {
+      setSelected(e.nativeEvent.text);
+      return;
     }
+    AccessibilityInfo.announceForAccessibility("Copied");
+    flashCopied();
   };
-  const onSelection = (e: { nativeEvent: { on: boolean } }) => {
-    setSelecting(e.nativeEvent.on);
-    if (!e.nativeEvent.on) setSelected("");
+  const onSelection = (e: { nativeEvent: SelectionInfo }) => {
+    const { on, text, left, top, right, bottom } = e.nativeEvent;
+    setSelecting(on);
+    if (!on) {
+      setSelected("");
+      setSelBox(null);
+      return;
+    }
+    if (text !== undefined) setSelected(text);
+    setSelBox(left !== undefined && top !== undefined && right !== undefined && bottom !== undefined ? { left, top, right, bottom } : null);
   };
+  useEffect(() => {
+    onSelecting?.(selecting && shown);
+  }, [selecting, shown, onSelecting]);
+  useEffect(() => () => onSelecting?.(false), [onSelecting]);
   const endSelection = useCallback(() => void term.current?.clearSelection(), []);
   const latest = useRef({ selected, hostKey, paneId });
   useEffect(() => {
     latest.current = { selected, hostKey, paneId };
   });
-  const toPrompt = useCallback(() => {
+  const copySelection = () => {
+    const text = latest.current.selected;
+    if (text.trim() === "") return;
+    void Clipboard.setStringAsync(text).then(
+      () => {
+        AccessibilityInfo.announceForAccessibility("Copied");
+        flashCopied();
+      },
+      () => setError("Could not copy."),
+    );
+    endSelection();
+  };
+  const toPrompt = () => {
     const { selected: sel, hostKey: h, paneId: p } = latest.current;
     const text = promptText(sel);
     if (text === "") return;
@@ -448,45 +562,35 @@ export function StreamTerminal({
     fleet.setDraft(h, p, draft === "" || /\s$/.test(draft) ? draft + text : `${draft} ${text}`);
     AccessibilityInfo.announceForAccessibility("Added to the command line");
     endSelection();
-  }, [endSelection]);
-  // the message box is always under the screen (the UxTui board)
+  };
+  const findSelection = () => {
+    const text = findQueryOf(latest.current.selected);
+    if (text === "" || !onFind) return;
+    endSelection();
+    onFind(text);
+  };
+  // the command line is always under the screen (the UxTui board)
   const prompts = operate;
-  const selectionBar = useMemo(
-    () =>
-      selecting && shown ? (
-        <SelectionBar
-          selected={selected}
-          copied={selected !== ""}
-          of="screen"
-          note="Screen held"
-          onWord={() => void term.current?.widen("word")}
-          onLine={() => void term.current?.widen("line")}
-          onAll={() => void term.current?.selectAll()}
-          onPrompt={prompts ? toPrompt : undefined}
-          promptOff="This device cannot type here."
-          onCancel={endSelection}
-        />
-      ) : null,
-    [selecting, shown, selected, prompts, toPrompt, endSelection],
-  );
-  useEffect(() => {
-    onBar?.(selectionBar);
-  }, [selectionBar, onBar]);
-  useEffect(() => () => onBar?.(null), [onBar]);
+  // ↓: shown while a finger took the view up from the newest output (iOS tells it)
+  const [away, setAway] = useState(false);
+  const onFollow = (e: { nativeEvent: { away: boolean } }) => setAway(e.nativeEvent.away);
+  const toEnd = () => {
+    setAway(false);
+    void term.current?.scrollToEnd?.();
+  };
 
   // Fit (feature `fit`, operate): the program sized to the view at the zoomed font, sent once the
   // size settles and again while held, released when the screen closes. Under the keyboard, a
   // docked card or the selection bar the program keeps its size.
+  // the view's size as last laid out, and the size the fit counts (`fitArea`): a smaller one
+  // measured while something holds the height is taken once that lets go, with no new layout
+  const [measured, setMeasured] = useState({ width: 0, height: 0 });
   const [area, setArea] = useState({ width: 0, height: 0 });
-  const keyboardUp = useRef(false);
+  const [keyboardUp, setKeyboardUp] = useState(false);
   useEffect(() => {
     const ios = Platform.OS === "ios";
-    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => {
-      keyboardUp.current = true;
-    });
-    const hide = Keyboard.addListener("keyboardDidHide", () => {
-      keyboardUp.current = false;
-    });
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setKeyboardUp(true));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardUp(false));
     return () => {
       show.remove();
       hide.remove();
@@ -494,8 +598,14 @@ export function StreamTerminal({
   }, []);
   const onArea = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
-    setArea((a) => (a.width === width && (height >= a.height || !(keyboardUp.current || keepHeight || selecting)) ? { width, height } : a.width !== width ? { width, height } : a));
+    setMeasured((m) => (m.width === width && m.height === height ? m : { width, height }));
   };
+  const holdsHeight = keyboardUp || !!keepHeight || selecting;
+  // counted on every render, so a hold that ends (the keyboard told gone) takes the measured size
+  const counted = fitArea(area, measured, holdsHeight);
+  if (counted !== area) setArea(counted);
+  // the floating selection bar: over the selection, inside the terminal's area
+  const barSpot = selectionBarSpot(selBox, barSize, area);
   const fitting = !!canFit && operate && online && shown;
   const size = fitting ? fitSize(area.width - PADDING_X * 2, area.height - PADDING * 2, fitFontSize(zoom)) : null;
   const cols = size?.cols;
@@ -570,6 +680,7 @@ export function StreamTerminal({
       zoom={zoom}
       fitCols={cols ?? 0}
       fitFont={cols === undefined ? 0 : FIT_BASE_FONT}
+      haptics={s.settings.haptics}
       accessibilityLabel={screen?.alt ? "Terminal screen, full-screen program" : "Terminal screen"}
       onScreen={onScreen}
       onTapCell={onTapCell}
@@ -578,6 +689,10 @@ export function StreamTerminal({
       onCopy={onCopy}
       onZoom={onZoom}
       onSelection={onSelection}
+      onFollow={onFollow}
+      onTabSwipe={onTabSwipe ? (e) => onTabSwipe(e.nativeEvent.dir === 1 ? 1 : -1) : undefined}
+      findQuery={findQuery ?? ""}
+      onFindResult={onFindResult ? (e) => onFindResult({ count: e.nativeEvent.count, current: e.nativeEvent.current }) : undefined}
     />
   );
 
@@ -585,13 +700,14 @@ export function StreamTerminal({
     // never flattened (nor the one under it): a change of these props at the switch would
     // reparent the terminal, whose Android surface then starts over empty
     <View collapsable={false} style={[styles.fill, { backgroundColor: colors.bg }]} pointerEvents={shown ? "auto" : "none"} accessibilityElementsHidden={!shown} importantForAccessibility={shown ? "auto" : "no-hide-descendants"}>
-      {/* a touch on the screen ends the key row's edit mode, and goes on to the screen */}
+      {/* a touch on the screen puts the key panel and the arrow pad away, and goes on to the screen */}
       <View
         collapsable={false}
         style={styles.fill}
         onLayout={onArea}
         onStartShouldSetResponderCapture={() => {
-          if (editing) onEditing(false);
+          tapDismisses.current = keyboardUp || !!panelOpen;
+          onTouch?.();
           return false;
         }}
       >
@@ -610,6 +726,33 @@ export function StreamTerminal({
           {view}
         </KeyCaptureView>
         {shown && (zoomShown || readerOn) && !selecting ? zoomRow : null}
+        {shown && selecting ? (
+          <SelectionBar
+            onCopy={copySelection}
+            onInsert={prompts ? toPrompt : undefined}
+            onFind={onFind ? findSelection : undefined}
+            onAll={() => void term.current?.selectAll()}
+            onCancel={endSelection}
+            onLayout={(e) => {
+              const { width, height } = e.nativeEvent.layout;
+              setBarSize((b) => (b.width === width && b.height === height ? b : { width, height }));
+            }}
+            // unmeasured, it waits unseen for its size
+            style={[{ left: barSpot.left, top: barSpot.top }, barSize.width === 0 && styles.unmeasured]}
+          />
+        ) : null}
+        {shown && away && !selecting ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Newest output"
+            accessibilityHint="Scrolls to the end of the output"
+            onPress={toEnd}
+            hitSlop={6}
+            style={({ pressed }) => [styles.toEnd, pressed && styles.pressed]}
+          >
+            <Icon name="toEnd" size={glyph(18, 15)} color={colors.textBright} />
+          </Pressable>
+        ) : null}
         {shown && !selecting && copied ? (
           // the PaneCopied board: the toast, under the header
           <View style={styles.copiedBar} pointerEvents="none">
@@ -631,11 +774,26 @@ const useStyles = makeStyles((colors) => ({
   fill: { flex: 1 },
   // the PaneZoom board: − the size + on the raised ground, 4 pt in and apart, radius 10, 16 pt from
   // the right; − and + small buttons (34 pt), the size in mono 13, 48 pt wide
-  zoomRow: { position: "absolute", top: 6, right: 16, flexDirection: "row", alignItems: "center", gap: 4, padding: 4, borderRadius: 10, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.borderStrong, elevation: 8 },
-  zoomButton: { width: 34, height: 34, borderRadius: 8, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  zoomRow: { position: "absolute", top: 6, right: 16, flexDirection: "row", alignItems: "center", gap: 4, padding: 4, borderRadius: 10, backgroundColor: colors.raised, elevation: 8 },
+  zoomButton: { width: 34, height: 34, borderRadius: 8, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
   zoomGlyph: { fontFamily: ui(500), color: colors.textBright, fontSize: 13.5 },
   zoomValue: { fontFamily: mono, color: colors.textBright, fontSize: 13, width: 48, textAlign: "center" },
-  copiedBar: { position: "absolute", top: 14, left: 0, right: 0, alignItems: "center" },
+  // the toast (R11): 12 pt over the command line, which sits right under the terminal
+  copiedBar: { position: "absolute", bottom: 12, left: 0, right: 0, alignItems: "center" },
+  unmeasured: { opacity: 0 },
+  // ↓ (newest output): a 40 pt round floating control, 12 pt from the right and the bottom, on the
+  // floating ground; flat (a soft shadow is only for sheets, toasts and menus), no rim
+  toEnd: {
+    position: "absolute",
+    right: 12,
+    bottom: 12,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.floating,
+  },
   // a note over the command line (the PaneAtPrompt board): 20 pt in, 6 under
   bareError: { paddingHorizontal: 20, paddingBottom: 6 },
   disabled: { opacity: 0.45 },

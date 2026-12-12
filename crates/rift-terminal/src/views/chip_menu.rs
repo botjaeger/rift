@@ -17,9 +17,9 @@ use rift_pty::PaneId;
 use rift_renderer::glyphon::Weight;
 use rift_renderer::{FONT_SANS, Layer, TextEngine};
 
+use crate::views::components::{self as ui, sans};
 use crate::views::glyphs;
 use crate::views::icons::{self, Icon};
-use crate::views::palette::{lift, sans};
 
 pub const MENU_W: f32 = 360.0;
 /// The container list is a table: wider, with a column header.
@@ -561,7 +561,7 @@ fn ports_cell(item: &Item) -> String {
 /// starting with `-` — `git checkout -x` would read it as an option, and
 /// `--` would make it a path. git refuses such a name
 /// (`git check-ref-format --branch`), but plumbing can still make one. The
-/// phone's `branchRows` (mobile/src/chips.ts) applies the same rule.
+/// phone's `branchRows` (mobile-next/src/chips.ts) applies the same rule.
 fn checkout_ok(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('-')
@@ -631,7 +631,7 @@ pub fn render(
         [mx, my],
         [menu_w, card_h],
         theme.surface,
-        lift(theme, 0.1),
+        theme.border,
         8.0,
         1.0,
     );
@@ -654,7 +654,7 @@ pub fn render(
             sans(engine, placeholder, 13.0, Weight::NORMAL),
             qx + 4.0,
             cy - 9.0,
-            theme.text_muted,
+            theme.text_dim,
         );
     } else {
         layer.text(
@@ -680,7 +680,7 @@ pub fn render(
             sans(engine, &empty, 12.5, Weight::NORMAL),
             mx + 14.0,
             y0 + (ROW_H - 17.0) / 2.0,
-            theme.text_muted,
+            theme.text_dim,
         );
     }
     let inside = |r: &[f32; 4]| {
@@ -708,7 +708,7 @@ pub fn render(
                 sans(engine, title, 11.5, Weight::MEDIUM),
                 x,
                 y0 + 3.0,
-                theme.text_muted,
+                theme.text_dim,
             );
         }
         (x0, name_w, x1, ports_w, x2)
@@ -729,16 +729,7 @@ pub fn render(
         }
         let hit = [r[0], top, r[2], bottom - top];
         let selected = vi == menu.selected;
-        if selected {
-            layer.rect(
-                [r[0], r[1]],
-                [r[2], r[3]],
-                theme.accent.with_alpha(0.16),
-                4.0,
-            );
-        } else if inside(&hit) {
-            layer.rect([r[0], r[1]], [r[2], r[3]], lift(theme, 0.05), 4.0);
-        }
+        ui::row(layer, theme, r, selected, inside(&hit));
         // the chip's own Nerd Font mark; ↑ and + are UI icons
         let mark = match &item.action {
             ChipAction::Cd(n) if n == ".." => Err(Icon::ChevronUp),
@@ -750,11 +741,7 @@ pub fn render(
             ChipAction::Logs(..) => Ok(glyphs::DOCKER),
         };
         let rcy = ry + ROW_H / 2.0;
-        let mark_color = if selected {
-            theme.text_ui
-        } else {
-            theme.text_dim
-        };
+        let mark_color = ui::row_icon_ink(theme, selected);
         match mark {
             Ok(g) => glyphs::draw(layer, engine, g, [r[0] + 16.0, rcy], 13.0, mark_color),
             Err(icon) => icons::draw(layer, icon, [r[0] + 16.0, rcy], 13.0, mark_color),
@@ -762,10 +749,8 @@ pub fn render(
         let parent = matches!(&item.action, ChipAction::Cd(n) if n == "..");
         let color = if parent {
             theme.text_dim
-        } else if selected {
-            theme.text_bright
         } else {
-            theme.text_ui
+            ui::row_ink(theme, selected)
         };
         if let (Some((x0, name_w, x1, ports_w, x2)), Some(c)) = (cols, &item.container) {
             let elide = |engine: &mut TextEngine, t: &str, size: f32, room: f32| {
@@ -809,7 +794,7 @@ pub fn render(
                 sans(engine, &uptime, 12.0, Weight::NORMAL),
                 x2,
                 rcy - 8.0,
-                if up { theme.text_ui } else { theme.text_muted },
+                if up { theme.text_ui } else { theme.text_dim },
             );
             if let Some((t, tone)) = health {
                 let hx = x2 + engine.measure(&uptime, 12.0, FONT_SANS, Weight::NORMAL) + 10.0;
@@ -842,7 +827,7 @@ pub fn render(
                 sans(engine, &detail, 12.0, Weight::NORMAL),
                 r[0] + 32.0 + label_w + 10.0,
                 rcy - 8.0,
-                theme.text_muted,
+                theme.text_dim,
             );
         }
         if item.current {

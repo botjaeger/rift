@@ -11,7 +11,18 @@ describe.each(BUILTIN_THEMES.map((t) => [t.name, t] as const))("the terminal pal
 
   it("is the desktop's own tokens, in the core's order, its cursor last (the phone's screen is the desktop's)", () => {
     expect(theme.cursor).toBeDefined();
-    expect(tokens).toEqual([theme.fg, theme.bg, theme.accent, theme.text_dim, theme.selection, ...theme.ansi, theme.cursor]);
+    expect(tokens).toEqual([
+      theme.fg,
+      theme.bg,
+      theme.accent,
+      theme.text_dim,
+      theme.selection,
+      ...theme.ansi,
+      theme.cursor,
+      theme.text_muted,
+      theme.success,
+      theme.error,
+    ]);
   });
 
   it("selected text reads on the selection (3:1), the handles' accent on the ground and on their black ring (the cursor is the desktop's own, above)", () => {
@@ -29,10 +40,17 @@ describe("terminalPalette", () => {
     expect(terminalPalette({ ...DARK_DEFAULT, cursor: "nope" })).toBe("");
   });
 
-  it("a desktop that sends no cursor gets 21 tokens: the core draws the cursor in the accent", () => {
+  it("a desktop that sends no cursor: the core draws the cursor in the accent", () => {
     const { cursor: _, ...older } = BUILTIN_THEMES[0]!;
-    expect(terminalPalette(older).split(" ")).toHaveLength(21);
-    expect(terminalPalette(BUILTIN_THEMES[0]!).split(" ")).toHaveLength(22);
+    const tokens = terminalPalette(older).split(" ");
+    expect(tokens).toHaveLength(25);
+    expect(tokens[21]).toBe(older.accent);
+    expect(terminalPalette(BUILTIN_THEMES[0]!).split(" ")).toHaveLength(25);
+  });
+
+  it("a theme with a block colour the core cannot read is none", () => {
+    expect(terminalPalette({ ...DARK_DEFAULT, error: "nope" })).toBe("");
+    expect(terminalPalette({ ...DARK_DEFAULT, success: "nope" })).toBe("");
   });
 });
 

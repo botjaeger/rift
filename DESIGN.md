@@ -16,10 +16,15 @@ chrome where they differ, and `layout = "classic"` keeps the Runway look
 
 - **Content first.** Terminal output is the product. Chrome is quiet: one
   hairline, muted labels, color only where it carries state.
-- **State lives on edges and badges.** A block's result is its 2 px left
-  border, plus a badge where it needs one (`✕ 1`, `running`; a success has
-  none, so a failure stands out). Failed blocks are not tinted; only the
-  selected block gets a wash.
+- **State lives in the gutter and the status column.** A block's result is
+  its gutter mark (`❯` green, `✕` red, a spinner while it runs) and the
+  status at its row's right end (`exit 1 · 26ms`, `^C 130 · 1.74s`; a
+  success shows only its time). Failed and interrupted blocks get a faint
+  red wash; the selected block is lifted and labelled *Selected*.
+- **No side stripes, no selection rings.** A selected row, tab, block or
+  choice is the `selected` fill (radius 4) with bright text, in every
+  view and both layouts (owner ruling 2026-12-11). The only ring is
+  keyboard focus (1 px accent, 2 px outside the control).
 - **Everything is reachable by keyboard** and has a palette entry. The mouse
   is a shortcut, never the only path.
 - **One look across themes.** Views read colors from the active `Theme`, so a
@@ -48,8 +53,8 @@ contrast floor is it darkened along its hue (noted in the theme files).
 | `bg_chrome` | `#000000` | Tab bar, vertical rail, settings sidebar |
 | `bg_gutter` | `#000000` | Space between split panes |
 | `surface` | `#1e1e1e` | Modals, dropdowns, menus (Warp surface 2) |
-| `border` | `#ffffff1a` | Hairlines (white 10 %, Warp outline) |
-| `pane_border_inactive` | `#ffffff21` | Split pane divider (white 13 % over the panes, Warp) |
+| `border` | `#262629` | Card, menu and control borders |
+| `pane_border_inactive` | `#262629` | Split pane divider |
 | `fg` | `#ffffff` | Default terminal text |
 | `text_bright` | `#ffffff` | Commands, emphasized text |
 | `text_ui` | `#e6e6e6` | Chrome labels (Warp main text, 90 %) |
@@ -64,6 +69,17 @@ contrast floor is it darkened along its hue (noted in the theme files).
 | `search_match` / `search_active` | `#ffd700` / `#ff8000` | Find highlights |
 | `syntax.command` / `flag` / `string` / `ghost` | `#19aad8` / `#a5d5fe` / `#fefdc2` / `#696969` | the command line in the editor and block headers (command, flags, strings; `ghost` the suggestion); keywords and numbers in the file viewer and review diff |
 | `ansi[0..16]` | Warp Dark (`#616161` `#ff8272` `#b4fa72` `#fefdc2` `#a5d5fe` `#ff8ffd` `#d0d1fe` `#f1f1f1`, bright `#8e8e8e` `#ffc4bd` `#d6fcb9` `#fefdd5` `#c1e3fe` `#ffb1fe` `#e5e6fe` `#feffff`) | Program colors |
+
+Both themes pin the derived roles in a `[colors]` table. `dark-default`:
+`card` `#0b0b0c`, `band` `#141416`, `selected` `#1a1a1d`, `selected_band`
+`#1e1e1e`, `hairline` `#1c1c1f`. `light-default` follows the spec's light
+column: `bg` `#f8f8fa`, `bg_chrome` / `bg_gutter` `#ececef`, `surface`
+`#ffffff`, `border` `#d4d4d8`, `fg` / `text_bright` `#09090b`, `text_ui`
+`#18181b`, `text_dim` `#52525b`, `text_muted` `#71717a`, `accent` /
+`cursor` / `syntax.command` `#0369a1`, `success` `#166534`, `error`
+`#991b1b`, `warning` `#b45309`; `[colors]` `card` `#ffffff`, `band`
+`#f1f1f4`, `selected` `#e4e4e9`, `selected_band` `#f1f1f4`, `hairline`
+`#e4e4e7`.
 
 Builtin themes: `graphite` (default dark), `paper` (default light),
 `dark-default`, `light-default`, `catppuccin-mocha`,
@@ -94,7 +110,7 @@ card stop 1 px short of each side so they never cross the border.
 
 | Role | Face | Size |
 |---|---|---|
-| Terminal grid | Hack (default) or JetBrains Mono, both embedded; any installed monospace family via `font_family` | 13 px default (`font_size`), line height 1.2 (Warp; the spec drew 1.65) |
+| Terminal grid | Hack (default) or JetBrains Mono, both embedded; any installed monospace family via `font_family` | 13 px default (`font_size`), line height 19/13 (19 px lines, the spec's `term-md`) |
 | Command editor | JetBrains Mono | 13 px, 20 px lines (Warp's size) |
 | UI chrome, palette, settings | Geist (variable, embedded; `FONT_SANS`) | per spec per surface |
 | Emphasis | JetBrains Mono Medium, SemiBold, Bold, Italic, Bold Italic; Hack Bold, Italic, Bold Italic (static faces) | — |
@@ -110,8 +126,16 @@ A theme file needs four colors and the sixteen ANSI ones: `background`,
 `background` key without `bg`). Every other token is derived
 (`Theme::derive`, mix constants in `theme::mix`), and a `[colors]` table
 overrides any of them by name (`card`, `selected`, `band`, `focus`,
-`working`, `diff_added`, `diff_removed`, the legacy tokens, `syntax.<key>`;
-an unknown name is an error).
+`working`, `diff_added`, `diff_removed`, `hairline`, `selected_band`,
+`error_wash`, the legacy tokens, `syntax.<key>`; an unknown name is an
+error). After parsing (a Rift theme file or an imported Warp theme),
+`Theme::settle` lifts each colour that falls short on any surface it is
+drawn on (`Theme::text_surfaces`: `card`, `surface`, `band`, `selected`,
+`selected_band`, `bg_chrome`, `bg` and the error wash over `card`): text
+(`text_bright`, `text_ui`, `text_dim`) to 4.5:1, `text_muted` and the
+status colours (`success`, `error`, `warning`: glyphs, icons, dots) to
+3:1. A colour that already reaches it is unchanged; `accent` is the
+scheme's identity and is left as it is.
 
 | Derived | Dark | Light |
 |---|---|---|
@@ -120,9 +144,13 @@ an unknown name is an error).
 | `selected` (active row, pill) | `bg` 9 % toward `fg` | 7 % |
 | `border` | 11 % | 9 % |
 | `band` (block command row) | `bg` 7 % toward `fg` | `card` 5 % toward `fg` |
+| `hairline` (the rule above a block, under heads and rows) | `bg` 9 % toward `fg` | `bg` 8 % toward `fg` |
+| `selected_band` (a selected block's command row, the inline filter bar) | `bg` 10 % toward `fg` | `band` |
+| `error_wash` (failed and interrupted blocks) | `error` at 10 % | same |
+| `layout_ground(cards)` (the window ground) | `bg_chrome` in Cards, `bg` in Classic | same |
 | `text_bright` | `fg` 60 % toward white | `fg` 60 % toward black |
-| `text_dim` / `text_muted` | `fg` toward `bg`, at least 4.5:1 on `card` | same |
-| `focus` (focused card border, selected block ring) | `card` 55 % toward accent and ANSI blue | `card` 65 % toward accent |
+| `text_dim` / `text_muted` | `fg` toward `bg`, then settled (above): 4.5:1 / 3:1 on every surface | same |
+| `focus` (focused card border) | `card` 55 % toward accent and ANSI blue | `card` 65 % toward accent |
 | `accent` | `cursor`, else ANSI blue desaturated to 60 % | same |
 | `warning` (needs you) | ANSI yellow 33 % toward ANSI red | same |
 | `diff_added` / `diff_removed` | `bg` 20 % toward ANSI green / red | same |
@@ -140,47 +168,66 @@ the derivation to the canvas.
 | Element | Value | Constant |
 |---|---|---|
 | Pane card radius / border / gap (between cards and to the window edge) | 8 px / 1 px `border` (`focus` on the focused pane of a split) / 6 px | `pane::CARD_RADIUS`, `CARD_GAP` |
-| Card head (every pane) | 32 px, icon at 17 px, title `text_bright` at 32 px, `selected` hairline below | `CARD_HEADER_H` |
+| Card head (every pane) | 32 px, icon at 17 px, title `text_bright` at 32 px, a hairline below, a solid `accent` *Focused* pill on the focused pane of a split | `CARD_HEADER_H` |
 | Card fill | `card`, at the window's opacity while translucent | `Theme::card_fill` |
-| Tabs | on top by default: pills 28 px, radius 7, padding 10, a 16 px icon tile, gap 7, the active one `selected` fill and border, in a 44 px strip on the window ground (`tabbar::CARD_TAB_H`). Side (`tab_layout = "vertical"`): rows inset 6 px, radius 7, `selected` fill when active, shell tile, status at the right end; line 2 folder and branch, PR, panes; line 3 `+a −d` on the active tab | `rail::ROW_INSET`, `ROW_RADIUS` |
+| Tabs | on top by default: pills 28 px, radius 7, padding 10, a 16 px icon tile, gap 7, the active one `selected` fill and border, in a 44 px strip on the window ground (`tabbar::CARD_TAB_H`). Side (`tab_layout = "vertical"`): a 240 px rail card headed *Tabs* + (32 px); rows inset 6 px with the shared selected-row fill when active (no edge), status at the left, the last run's time or `exit N` at the right end of line 1 (else `+a −d` on the active tab and `#PR`); line 2 folder (mono, muted) left, panes and branch right | `rail::ROW_INSET`, `HEAD_H` |
 | Rail search | 28 px, radius 7, shortcut on the right | `rail::SEARCH_H` |
 | Top bar Files / Changes buttons | the classic icon buttons (26 px; explorer sidebar icon, review ±), no labelled pills (user decision 2026-12-08) | `tabbar::TOOLBAR_ITEM_W` |
 | Files and Changes panels | on their toolbar buttons' side (default right; on the right Changes outermost, on the left Files), each a card with the gap on its outer side and below | `App::panel_rects`, `Config::panel_on_left` |
-| Block command row | `band` across the block; ✓ in `success` after the duration of a successful block, which has no rule; failed keeps its 2 px `error` rule, running its accent rule | `terminal::CARDS`, `desk_rule` |
-| Selected block | 1 px `focus` ring (`error` on a failed block), radius 6, no wash | — |
+| Blocks | the same anatomy as Classic ([Block anatomy](#block-anatomy)); only the sticky header's backdrop differs (the card) | `terminal::CARDS` |
+| Classic chrome | a 36 px flat tab strip of 140 px tabs, the active one with a 2 px accent top rule; a 28 px pane title bar only while the tab is split; the rail docked on `bg_chrome` with a hairline under each row | `TAB_BAR_H`, `TAB_W` |
+
+## Block anatomy
+
+One anatomy in Cards and Classic (`views/terminal.rs`):
+
+| Part | Value | Constant |
+|---|---|---|
+| Hairline above each block | 1 px `hairline` (`border` with `block_dividers`), then a 4 px gap | `HAIRLINE`, `BLOCK_GAP` |
+| Command band | `band` (`selected_band` when selected), at least 28 px (the line height when taller) | `HEADER_MIN`, `header_band_h` |
+| Gutter | 16 px, then 8 px: `❯` `success` after exit 0, `✕` `error` after a failure or `^C`, an accent spinner (9 dots, 0.8 s) while running, `❯` `text_muted` with no status; a click collapses | `GUTTER_W`, `GUTTER_GAP` |
+| Indent | 14 px | `BLOCK_INDENT` |
+| Command | syntax colours (program in `accent`), cut by cells; then the context `~/path git:(branch)` 12 px `text_dim` (only where it changed, only if it fits whole), `▸ N lines hidden` when collapsed, or the filter pill in `warning` | `render_header` |
+| Status column | 12 px mono from the right edge: copy and ⋮ buttons (24 px; on hover, selection or just copied), the duration (accent while running, else `text_dim`, after a failure and `^C` too: 12 px text needs 4.5:1), a failure label in `error` and a muted `·` (`exit 1 · 26ms`, `^C 130 · 1.74s`), *Selected* 11 px Geist medium in `accent` | `header_status` |
+| Error wash | `error_wash` behind a block with a non-zero exit (130 included); none for running, exit 0 or unknown | `block_ground` |
+| Selected block | lifted: the `selected` fill, radius 4, across the whole block (instead of its wash); no side rule, no ring | `block_ground` |
+| Inline filter bar | 44 px under the header (+22 px for an invalid regex's line), `selected_band`, hairline under it | `FILTER_BAR_H`, `FILTER_ERROR_H` |
+| No-match row | 48 px: a struck funnel in `error`, `No output lines match "q".` in `text_dim` | `FILTER_EMPTY_H`, `render_filter_empty` |
 
 ## Metrics
 
 | Element | Value | Constant |
 |---|---|---|
-| Tab bar height (Warp) / detailed tab style | 34 px / 44 px | `TAB_BAR_H`, `DETAILED_BAR_H` (`tabbar::bar_h()`) |
+| Tab bar height (Classic) / detailed tab style / Cards | 36 px / 44 px / 44 px | `TAB_BAR_H`, `DETAILED_BAR_H` (`tabbar::bar_h()`) |
 | Tab end slots (status, × / ⌘ number), inset | 22 px, 6 px from the tab's edge | `SLOT`, `SLOT_INSET` |
 | Traffic light centres (x; y = strip middle) | 20 / 40 / 60 px | `TRAFFIC_X`, `TRAFFIC_GAP` |
 | First tab x (after traffic lights) | 78 px (Windows, no traffic lights: 8 px) | `TABS_X` |
 | Windows admin badge | shield 14 px + "Admin" 12 px semibold in `warning`, 10 px padding each side, 1 px `border` divider; the word drops below a 720 px strip | `tabbar::admin_badge`, `ADMIN_WORD_MIN_W` |
 | Windows window buttons (minimize, maximize, close) | 46 px × strip height each, 10 px glyph, 1 px strokes; hover `text_ui` at 10 % (pressed 16 %), close `#c42b1c` with a white glyph | `win_frame::BUTTON_W`, `tabbar::window_buttons` |
-| Tab width (fixed, Warp / squeezed minimum) | 200 px / 120 px | `TAB_W`, `MIN_TAB_W` |
+| Tab width (Classic fixed / squeezed minimum) | 140 px / 120 px | `TAB_W`, `MIN_TAB_W` |
 | Chrome icon button | 26 px, icon 16 px | `tabbar::icon_button` |
-| Vertical rail width / row height | 220 px / 54 px | `RAIL_W`, `rail::ROW_H` |
+| Vertical rail width / head / search / row height / folded | 240 px / 32 px / 28 px / 54 px / 76 px | `RAIL_W`, `rail::HEAD_H`, `SEARCH_H`, `ROW_H`, `RAIL_FOLDED_W` |
 | Split pane padding | 8 px | `PANE_PAD` |
-| Split pane title bar (and file viewer header) | 28 px | `PANE_HEADER_H`, `viewer::HEADER_H` |
+| Split pane title bar, Classic (only while split) | 28 px | `PANE_HEADER_H` |
 | Split divider / grab width | 1 px / +4 px each side | `HANDLE`, `HANDLE_GRAB` |
-| Block left border / gap between blocks | 2 px / 2 px | `BLOCK_GAP` |
-| Selected block border | 3 px accent (error on a failed block) | — |
-| Block indent | 16 px | `BLOCK_INDENT` |
+| Blocks | see [Block anatomy](#block-anatomy) | — |
 | Editor height / shell-prompt mode | 72 px / 42 px | `EDITOR_H`, `EDITOR_COMPACT_H` |
 | Editor extra line | +20 px per line | `LINE_H` |
 | Palette width / search / mode chips / row | 640 px / 48 px / 40 px / 36 px | `MODAL_W`, `SEARCH_H`, `MODES_H`, `ROW_H` |
-| Completion panel header / row / footer | 32 px / 28 px / 30 px (pane width, ≤ 8 rows) | `HEADER_H`, `ROW_H`, `FOOTER_H` |
-| History pane header / row / footer | 32 px / 28 px / 30 px (pane width, ≤ 8 rows) | `history::HEADER_H`, `ROW_H`, `FOOTER_H` |
-| Context menu width / row | 240 px (up to 320 px for a long label) / 28 px | `MENU_W`, `MENU_MAX_W`, `ROW_H` |
-| Settings sidebar width / row / body | 232 px / 52 px / ≤ 720 px | `SIDEBAR_W`, `ROW_H`, `BODY_MAX_W` |
-| Settings controls | 28 px tall; toggle 34 × 20; select 220 px | `CONTROL_H` |
+| Completion panel header / row / footer | 32 px / 28 px / 30 px (pane width, ≤ 8 rows) | `completion::HEADER_H`, `ROW_H`, `FOOTER_H` |
+| History pane header / row / footer | 36 px / 32 px / 32 px (≤ 8 rows; Cards: an inset card 12 px from the pane's sides, 8 px above the command line) | `history::HEADER_H`, `ROW_H`, `FOOTER_H`, `INSET_X`, `INSET_Y` |
+| Context menu width / row | 224 px (up to 320 px for a long label) / 32 px | `MENU_W`, `MENU_MAX_W`, `ROW_H` |
+| Notifications popover / toast width | 384 px / 360 px | `notifications::CARD_W`, `TOAST_W` |
+| Recent tabs card / row | 448 px, radius 6 / 44 px | `tab_switcher::CARD_W`, `ROW_H` |
+| Find bar padding / row / query | 10 px / 24 px / 176 px | `search::PAD`, `ROW`, `QUERY_W` |
+| Settings sidebar width / page row / setting row / body | 224 px / 32 px / 52 px / ≤ 1024 px | `SIDEBAR_W`, `NAV_ROW_H`, `ROW_H`, `BODY_MAX_W` |
+| Settings controls | 28 px tall; toggle 36 × 20; select 45 % of the card, 140–220 px | `CONTROL_H`, `ui::TOGGLE_W`, `TOGGLE_H` |
 | Welcome list width / row | 560 px / 36 px | `welcome::WIDTH`, `ROW_H` |
-| File explorer width / row | 260 px / 24 px | `EXPLORER_W`, `ROW_H` |
-| Code review width / diff line / file card | 460 px / 22 px / inset 10, radius 6 | `REVIEW_W`, `CARD_X` |
+| File explorer width / header, path row / row pitch, fill | 260 px / 32 px, 32 px / 30 px, 28 px | `EXPLORER_W`, `HEADER_H`, `SUB_H`, `ROW_H`, `ROW_FILL` |
+| Code review width / header / diff line / hunk band / file row inset | 384 px / 32 px / 24 px / 32 px / 6 px | `REVIEW_W`, `HEADER_H`, `ROW_H`, `HUNK_H`, `CARD_X` |
+| File viewer head / toolbar / line / line-number column | 32 px / 40 px / 24 px / ≥ 48 px | `viewer::HEADER_H`, `TOOL_H`, `LINE`, `NUM_W` |
 | Arranger card (Edit prompt, Edit toolbar) / item × / bucket gap, padding / toolbar item / chip picker width, row | 600 px, padding 24 / 18 px / 10 px, 12 px / 28 px / 360 px, 26 px | `arranger::MODAL_W`, `X_W`, `BUCKET_GAP`, `BUCKET_PAD`, `toolbar_editor::ITEM_H`, `chip_menu::MENU_W` |
-| Code review gutter / hunk toolbar button / maximized file list | ≥ 72 px / 20 px / 300 px, 26 px rows (panel ≥ 760 px) | `GUTTER_MIN`, `TOOL_W`, `SIDEBAR_W` |
+| Code review gutter (old + new columns) / maximized file list | 2 × ≥ 40 px / 256 px on the left, 30 px rows (panel ≥ 760 px) | `review_panel::GUTTER_COL`, `SIDEBAR_W` |
 | Block cursor | 8 × 17 px; bar and underline 2 px | `CURSOR_H` |
 | Terminal scrollbar width / inset from the pane edge / shortest thumb / tick | 6 px (pill) / 1 px / 16 px / 2 px | `scrollbar::WIDTH`, `INSET`, `MIN_THUMB`, `TICK_H` |
 
@@ -217,7 +264,7 @@ they follow its corners instead of squaring them off.
 | 6 | Confirm dialog buttons |
 | 8 | Floating cards: palette, notifications popover and toasts, find bar, What's New |
 | 12 | Confirm dialogs |
-| Pill | Toggles, block status badges |
+| Pill | Toggles, badges |
 
 Nothing is rounder than 12, and only the confirm dialog is.
 
@@ -238,7 +285,9 @@ diff, user, laptop, Python, PHP, GitHub, Docker,
 calendar, clock; notification badges use its bell and bell outline. A glyph added there must be added to the embedded subset
 too. The running spinner in tabs and title bars is drawn, not a glyph: a
 third-of-a-turn arc (radius 0.36 × size, stroke 0.13 × size) turning once
-per 0.7 s, redrawn every output frame (≤ 120 Hz) so it moves smoothly.
+per 0.7 s, redrawn every output frame (≤ 120 Hz) so it moves smoothly;
+it holds still with Reduce motion. Every animation reads one clock
+(`glyphs::anim_secs`), which stands still with Reduce motion.
 
 ## Motion
 
@@ -246,9 +295,10 @@ per 0.7 s, redrawn every output frame (≤ 120 Hz) so it moves smoothly.
 |---|---|
 | Cursor blink | 1.1 s period |
 | Visual bell flash | 120 ms, full window |
-| Running badge | spinning ring, live elapsed time |
+| Running block | gutter spinner (9 dots, 0.8 s), live elapsed time in `accent`; the spinner still with Reduce motion |
 | A tab that needs you | its dot pulses, 1.4 s (steady with Reduce motion) |
 | A working tab, underline style | an accent third sweeps its underline, 1.4 s; still with Reduce motion |
+| Loading rows (file explorer, file viewer) | a `band` skeleton whose opacity pulses between 40 % and 100 %, 2 s; steady at 70 % with Reduce motion |
 | Synchronized output stall | shown after 150 ms |
 | Indeterminate tab progress (OSC 9;4) | 2 px `accent` third of the tab width sweeping across, 1.4 s; still with Reduce motion |
 
@@ -256,12 +306,27 @@ No other animation. Motion never delays input.
 
 ## Components
 
-- **Block header**: chevron, command (`text_bright`), prompt-time
-  `~/path git:(branch)` (`text_dim`; only where it changed from the block
-  before), then right-aligned badge pill (none for a success), duration,
-  copy button and ⋮ menu button (both `text_muted`, on hover; the copy
-  button a `success` check after a copy). A long command is cut with `…` before the badge group; the
-  context shows only when it fits.
+- **Shared components** (`views/components.rs`, one home for each control;
+  colours from theme roles only): buttons 28 px (padding 12, radius 4) —
+  Primary `accent` fill, Secondary `selected` fill with a border
+  (`surface` on hover), Destructive `error` fill, QuietAccent /
+  QuietDestructive (accent or error text on a 15 % wash, 25 % on hover:
+  a paired phone's Revoke, the spec's toast Retry / Open), Ghost, Selected; disabled at 50 % opacity; icon
+  buttons 24 px; inputs 32 px on `card` (accent border focused, error
+  border and a message 4 px below when invalid); segmented control 28 px
+  of 24 px pills; key caps 18 px (radius 3; an `error` cap for a
+  conflicting binding); status chips and badges 20 px; toggles 36 × 20,
+  knob 16; list rows 32 px (36 px in the palette and lists); empty states
+  (16 px icon, 13 px title, 12 px dim message, an optional Secondary
+  button; 17 px muted icon in overlays). Type: 13 / 12 / 11 px.
+- **Selected rows**: `row()` draws every selected list row, menu row, rail
+  row and switcher row the same way: the `selected` fill, radius 4, bright
+  text, the icon in `accent`; hover is `band`. A picked chip or tab is
+  `choice()`: the `selected` fill with a border. Never a side stripe, ring
+  or outline; only keyboard focus has a ring.
+- **Block header**: see [Block anatomy](#block-anatomy). The copy button
+  turns a `success` check after a copy; a long command is cut with `…`
+  before the status column.
 - **Editor**: context chips (18 px tall, 5 px padding, 12 px glyph, `fg` 4 % fill,
   `border` hairline, radius 4, 6 px apart, 12 px mono label centred):
   folder icon + cwd in `text_bright`, branch icon in `success` + branch in
@@ -283,32 +348,29 @@ No other animation. Motion never delays input.
   11 px second line of words after a 6 px dot or 10 px spinner, the
   words in the status colour (working and new output `text_muted`), the
   idle line `text_muted`. The sync icon (`accent`), lock and Settings icon
-  sit in the status slot when it holds no status. The active tab sits on
-  the pane ground (no rule under it) with a 2 px `accent` top edge (a tab
-  color wins); a hovered tab lifts 3 %; tabs are divided by 1 px `border`.
+  sit in the status slot when it holds no status. Classic: the active tab
+  sits on the pane ground (no rule under it) with a 2 px `accent` top edge
+  (a tab color wins) and, in the dot style, a 2 px `accent` underline under
+  its title; a hovered tab lifts 3 %; tabs are divided by 1 px `border`.
+  Cards: 28 px pills (radius 7) as wide as their content — a 16 px tile
+  (the tab colour at 45 %), the title (≤ 180 px), `N panes` muted, the
+  status dot, × on the active one — the active pill `choice()` (`selected`
+  fill and border), a hovered one a 6 % lift, on `bg` with no hairline.
   × shows on the hovered tab only (`tab_close_button = "hover"`). While ⌘
   is held, every tab's number sits in the × slot: Inter 11 medium on a
   16 px pill at 9 % white, radius 3, `text_ui` on the active tab and
   `text_dim` on the others. A dragged tab lifts onto the pane ground with a
   shadow and follows the pointer; its slot shows a 2 px `accent` caret.
   Settings › *Tab style* draws three picture cards (radius 8, 1 px 12 %
-  hairline, the chosen one a 1.5 px `accent` border and a filled radio),
+  hairline, the chosen one the `selected` fill and an `accent` check; no ring),
   each a 58 px picture of two tabs on `bg_chrome`.
 - **Update chip** (Warp's "Update Warp"): a 22 px pill (radius 11) left of
   the inbox, 1 px `warning` outline and `warning` text (Inter 12 medium, 10
   px padding), no fill; hover lifts 8 %. The **remote chip** (a phone is
   connected) is the same pill in `accent`.
-- **Buttons**: 28 px, radius 4, Inter 12.5 medium. Primary `accent` fill
-  with `bg` text; secondary 6 % white with a 12 % hairline; ghost text only;
-  destructive `error` darkened 18 % with white text; outline (a quiet
-  destructive action beside a row's other controls: Revoke) an `error` label
-  and a 55 % `error` hairline, no fill, 10 % `error` on hover; disabled 3 % white with
-  an 8 % hairline and a `text_muted` label; selected (the picked one of a
-  row of choices: a tab color rule's named color) 11 % white, as a segmented
-  control's active option, with an `accent` hairline and a `text_bright`
-  label. Icon buttons are 24–26
-  px with a 8 % hover lift. Key caps (`⏎`, `esc`) sit inside buttons that
-  have a key.
+- **Buttons**: the kinds under *Shared components*. Text on a solid fill
+  is the theme's dark or light extreme, whichever reads better
+  (`on_color`). Key caps (`⏎`, `esc`) sit inside buttons that have a key.
 - **Selects** (Settings): 220 × 28 px field, value and a chevron; a click
   opens a list under it (above when there is no room): 28 px rows, a check
   on the current value, theme rows with their ground ringed in their accent,
@@ -316,7 +378,7 @@ No other animation. Motion never delays input.
   outside closes it. Selects never cycle on click.
 - **Segmented controls, steppers, toggles** (Settings): 28 px bordered
   groups (radius 4), the selected segment on 11 % white in `text_bright`;
-  steppers are − value + with hairline dividers; toggles 34 × 20, knob 14.
+  steppers are − value + with hairline dividers; toggles 36 × 20, knob 16.
   Check boxes 16 px, radius 3: a 1.5 px `text_muted` edge, checked an
   `accent` fill with a `bg` check; the label and its line sit 10 px right.
   A folded section is a 40 px row: a 12 px chevron (› shut, ⌄ open), the
@@ -333,12 +395,13 @@ No other animation. Motion never delays input.
   `accent`-edged panel (5 % fill, 35 % edge, radius 8).
 - **Theme cards** (Settings › Themes): three per row (at least 190 px each,
   14 px apart), 150 px tall, radius 8, 2 % white with a 10 % hairline (28 %
-  hovered; the active one a 2 px `accent` ring and an `accent` check): a 104
+  hovered; the active one the `selected` fill, no ring): a 104
   px small window in the theme's own tokens (`bg`, an 18 px `bg_chrome`
-  strip with three dots, an active tab with a 1.5 px `accent` edge, success
-  and error blocks with 2 px edges, the prompt's `accent` chevron and a
-  `cursor` block), then the name (Inter 13 medium) and a `Dark` / `Light`
-  tag. The last card is dashed: Add your own with Open themes folder.
+  strip with three dots, an active tab with a 1.5 px `accent` edge, a passed
+  block (❯ in the gutter) and a failed one (✕ in `error`) parted by a
+  hairline, the prompt's `accent` chevron and a `cursor` block), then the
+  name (Inter 13 medium) and a `Dark` / `Light` tag, or an `accent` check
+  and *Active* on the active card. The last card is dashed: Add your own with Open themes folder.
 - **Modals** (palette and its modes): `surface` ground, hairline border,
   soft shadow, 40 % black backdrop, radius 8. Rows show a fuzzy match
   highlight and right-aligned key caps resolved from the live keymap.
@@ -365,15 +428,17 @@ No other animation. Motion never delays input.
   layer 7 with a soft shadow. Footer: `Cancel` with an `esc` key cap and
   `Save changes` with `⏎` (accent fill once something changed, else a 3 %
   lift with a hairline and `text_muted`). The settings rows that open it
-  are previews in a hairline box (accent border and 6 % lift on hover) with
+  are previews in a hairline box (a 6 % lift on hover, no accent border) with
   `✎ Edit` (pencil icon, Inter 12, `text_muted`, `text_ui` on hover) at
   the right end.
-- **Docked panels** (completion, history): opaque `bg`, pane width, square,
-  a hairline on the edge toward the output. Header 32 px (the panel's name
-  and count, or scope chips, in small caps), rows 28 px with a 7 % selection (history adds a
-  2 px `accent` edge), a key-hint footer of caps and labels.
-- **Context menus**: 240 px `surface` (wider, up to 320 px, when a label and its shortcut need it), radius 4, 28 px rows: icon column,
-  label, the shortcut in `text_muted` at the right; rows that close
+- **Docked panels** (completion, history): pane width, a hairline on the
+  edge toward the output, a key-hint footer of caps and labels. The
+  history pane is `surface`: in Cards an inset card (radius 8, shadow), in
+  Classic square across the pane; header 36 px (icon, `HISTORY`, scope
+  chips as `choice()`, count), rows 32 px with the shared selected-row
+  fill, footer 32 px on `card`.
+- **Context menus**: 224 px `surface` (wider, up to 320 px, when a label and its shortcut need it), radius 4, 32 px rows (the shared selected-row fill): icon column,
+  label, the shortcut in `text_dim` at the right; rows that close
   something are `error`; separators are hairlines.
 - **Tooltips**: 24 px `surface` card, radius 4, hairline edge and a soft
   shadow like a context menu; 12 px Inter `text_bright`, then the shortcut
@@ -381,7 +446,7 @@ No other animation. Motion never delays input.
   6 px under the control, above it at the window bottom, 8 px inside the
   window edges.
 - **Chips and pills**: radius 4 (badges keep their pill), muted text, used
-  for shortcuts, counts (`3`, `All tabs (N)`), and modes (`NORMAL`).
+  for shortcuts, counts (`3`, `All (N)`), and modes (`NORMAL`).
 - **Notifications popover**: `surface` card (radius 8, hairline border,
   soft shadow) right-aligned under the inbox button, no backdrop. Kind colors
   carry meaning: finished `success`, failed `error`, waiting on you
@@ -392,9 +457,25 @@ No other animation. Motion never delays input.
   ringed in `surface`. Sizes follow Warp's inbox: header medium 13.5, chips
   and the meta line (agent, `⎇ branch`, age) 12, titles `text_bright`
   semibold 13 on 18 px lines, details `text_dim` 12.5. Unread is a 6 px
-  `accent` dot.
-- **Toasts** (status): 30 px pills (radius 15, `surface`, 12 % hairline;
-  a failure's edge `error` at 45 %, 10 px soft shadow) right-aligned in the
+  `accent` dot. 384 px wide; header 46 px (`Notifications` 13 semibold,
+  `Mark all as read` 11 `text_dim`, ✕); filter chips `All (N)`, `Unread
+  (N)`, `Errors (N)` in 11 px tabular figures as `choice()` chips, 24 px
+  tall in a 34 px row.
+- **Recent tabs** (⌃Tab): a 448 px `surface` card (radius 6, border) over a
+  40 % black scrim, centred; head `RECENT TABS (MRU)` 11 medium
+  `text_dim` with a ⌃Tab cap; 44 px rows with the shared selected-row fill:
+  status dot, title, `cwd · last command` mono 11, age (`2s ago`) 11
+  medium `text_dim` at the right.
+- **Find bar**: Cards an inset card at the pane's top right (radius 8,
+  shadow), Classic docked to the corner (left and bottom borders); 10 px
+  padding, 24 px controls 8 px apart: magnifier, a 176 px query, the
+  tabular counter (`1 of 3`; `error` at zero or invalid), a divider, `Aa`
+  `.*` (accent fill while on), previous / next / close. An invalid regex
+  turns the border, magnifier and caret `error` and adds a second line
+  (alert icon, `Invalid regex: …`). The block filter uses the same bar
+  inline under its block's header ([Block anatomy](#block-anatomy)).
+- **Toasts** (status): 30 px pills (radius 15, `surface`, 12 % hairline
+  on every kind, a failure's too: its icon and text carry it; 10 px soft shadow) right-aligned in the
   pane's command-line chip row, 14 px from its right edge, stacking up 6 px
   apart. An 18 px disc of the kind's color at 14 % holds its 11 px icon
   (`success` check, `error` `!`, `accent` info or phone), then the text
@@ -407,13 +488,16 @@ No other animation. Motion never delays input.
   badge (Nerd Font `fa-bell`; a terminal bell `fa-bell_o`). Tabs show it as their
   status (see **Tabs**).
 - **Split panes** (Warp style): flush, square-cornered panes divided by a
-  1 px `pane_border_inactive` line; the focused pane's title bar carries a
-  2 px `accent` top edge; the others wash lighter under 10 % white
-  (`INACTIVE_LIFT`, as Warp's inactive panes; 5 % black on a light theme),
-  so the focused pane is the dark one. Each title bar is the pane ground shaded 8 % black: a
-  terminal icon (`accent` when focused), the title centered in Inter 12
-  (`text_bright` when focused, `text_dim` otherwise), and split, ⋮ and × at
-  the right while the pane is focused or hovered. While a pane is dragged by
+  1 px `pane_border_inactive` line; the focused pane of a split shows a
+  solid `accent` *Focused* pill after its title (Classic also a 2 px
+  `accent` top edge on its title bar); with `dim_inactive_panes` (off by
+  default) the others wash lighter under 10 % white (`INACTIVE_LIFT`, as
+  Warp's inactive panes; 5 % black on a light theme). Title bar: Cards a
+  32 px card head on every pane, Classic 28 px only while the tab is
+  split; an `accent` spinner while running, else the terminal mark (a
+  lock when read-only), the title (`text_bright` when focused), a
+  hairline under it; split, ⋮ and × at the right (Cards on every pane of a
+  split and when focused or hovered, Classic on hover). While a pane is dragged by
   its bar, it fades under 60 % `bg`, a 220 × 34 `surface` chip (grip, icon,
   title) follows the pointer, and the drop zone (half of the target pane,
   its whole rect for a swap, a tab, or a tab-sized slot at `+`) shows a 16 %
@@ -432,8 +516,8 @@ No other animation. Motion never delays input.
   `text_dim` description, key caps); hover lifts a row 5 %. It sits on a
   94 % `bg` backing (radius 8) so it stays readable over a background
   image or a translucent window.
-- **Settings tab**: a 232 px `bg_chrome` sidebar (search field, page rows
-  with icons, *Open config.toml* at the foot) and a body at most 720 px wide, centred in the room right of the sidebar:
+- **Settings tab**: a 224 px `bg_chrome` sidebar (search field, page rows
+  with icons, *Open config.toml* at the foot) and a body at most 1024 px wide, centred in the room right of the sidebar:
   title Inter 22 semibold, subtitle `text_dim`, group labels in small caps,
   flat 52 px rows divided by 6 % hairlines, label left (description
   `text_muted` under it), control right. A setting changed from its default
@@ -444,8 +528,8 @@ No other animation. Motion never delays input.
   in the mono font on 8 % white (radius 4); code blocks mono 12.5/19 on
   4.5 % white (radius 4); quotes `text_dim` beside a 3 px `border` bar;
   tables bordered in `border`, header row semibold on 4.5 % white.
-- **Keyboard focus** (Settings controls): a 2 px `accent` ring, radius 6,
-  2 px outside the control; no fill.
+- **Keyboard focus** (every shared control, `components::focus_ring`): a
+  1 px `accent` ring, radius 6, 2 px outside the control; no fill.
 - **Terminal scrollbar** (Windows Terminal's marks): an overlay in the pane's
   right padding, never over text. Thumb `text_muted` at 45 %; under the
   pointer or dragged `text_dim` at 70 % over a 6 % `fg` track. Ticks across
@@ -491,8 +575,8 @@ colours into `assets/icon/` (each `app_icon` colourway into
 | Linux | Launcher, dock, taskbar (via `rift.desktop`, app id `rift`) | `hicolor/*/apps/rift.png` |
 | Linux X11, Windows | Window title bar, taskbar, Alt-Tab | `rift-window.png` (embedded window icon) |
 | Windows | Executable file | `rift.ico` (reserved: Windows is not shipped yet) |
-| iOS | Home screen (companion app) | `mobile/assets/icon.png`: opaque `surface` square, the tile's area of the grid filling it (iOS masks the corners) |
-| Android | Launcher (companion app) | `mobile/assets/adaptive-icon.png` foreground (the tile's area in the central 62 %) on a `surface` background |
+| iOS | Home screen (companion app) | `mobile-next/assets/icon.png`: opaque `surface` square, the tile's area of the grid filling it (iOS masks the corners) |
+| Android | Launcher (companion app) | `mobile-next/assets/adaptive-icon.png` foreground (the tile's area in the central 62 %) on a `surface` background |
 
 Design explorations: the Rift App Icon canvas (Claude Design artifact).
 

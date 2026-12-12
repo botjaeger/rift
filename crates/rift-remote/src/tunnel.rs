@@ -657,7 +657,7 @@ mod tests {
     }
 
     /// The frames the phone's code is tested against too
-    /// (`mobile/src/tunnel/frames.test.ts`): each decodes to its fields and
+    /// (`mobile-next/test/tunnelFrames.test.ts`): each decodes to its fields and
     /// encodes back byte for byte; the bad ones are refused.
     #[test]
     fn every_tunnel_fixture_round_trips() {

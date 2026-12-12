@@ -1,6 +1,6 @@
 import * as Notifications from "expo-notifications";
 import * as SplashScreen from "expo-splash-screen";
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter } from "expo-router";
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRootNavigationState, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
 import * as Updates from "expo-updates";
@@ -27,6 +27,8 @@ import { LockGate } from "@/ui/LockGate";
 import { useReduceMotion } from "@/ui/useReduceMotion";
 import { openOnTop } from "@/ui/openOnTop";
 import { Splash } from "@/ui/Splash";
+import { watchHostPanes } from "@/ui/hostPanes";
+import { pagePresentation, rootStack } from "@/pagePresentation";
 import { DARK_DEFAULT } from "@/ui/palette";
 import { PaletteProvider, paletteOf, type Palette } from "@/ui/theme";
 import { useAppPalette } from "@/ui/useAppPalette";
@@ -40,7 +42,7 @@ void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 // A link straight to a screen (a notification tap, rift://host/…/pane/…) keeps the root below
 // it, so Back leads to All tabs instead of out of the app.
-export const unstable_settings = { initialRouteName: "index" };
+export const unstable_settings = { anchor: "index" };
 
 // a tapped `localhost` link opens the computer's page through the tunnel (src/tunnel/open)
 setLinkHandler(openLinkThroughTunnel);
@@ -181,6 +183,19 @@ export default function RootLayout() {
   // Settings › Appearance: the computer's theme, the phone's light or dark, or a chosen one
   const colors = useAppPalette();
   const nav = useMemo(() => navTheme(colors), [colors]);
+  // the root stack, from its state hook: reading the navigation's state inside options runs during render
+  // and may be stale (a Metro warning). A page being pushed is not in it yet, and pagePresentation
+  // counts every route below then, so a stack one render behind still presents it right.
+  const stack = rootStack(useRootNavigationState());
+  // a pushed page's options: no header (each draws its own), a card, or full screen over a sheet
+  const page =
+    (title: string, more: object = {}) =>
+    ({ route }: { route: { key?: string } }) => ({
+      headerShown: false,
+      title,
+      presentation: pagePresentation(stack, route.key ?? ""),
+      ...more,
+    });
   // the native ground behind the pages (a sheet's corners, a page sliding in)
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(colors.bg).catch(() => undefined);
@@ -189,10 +204,12 @@ export default function RootLayout() {
     void fleet.init();
     return startPlatformWatchers();
   }, []);
+  // the pane last shown on each computer: where Computers' switch lands (src/computers.ts)
+  useEffect(() => watchHostPanes(), []);
   useNotificationTaps();
   useUpdatePrompt();
   useWhatsNew();
-  // the tab-to-tab slide fades instead with Reduce Motion (paneAnimation)
+  // with Reduce Motion every page fades instead of sliding (paneAnimation, the Stack's options)
   const reduceMotion = useReduceMotion();
   const [splash, setSplash] = useState(!splashPlayed);
   const splashDone = useCallback(() => {
@@ -220,24 +237,29 @@ export default function RootLayout() {
               // iOS asks the screen on top for its status bar (UIViewControllerBasedStatusBarAppearance,
               // which the iOS 27 SDK needs): it follows the app's theme (dark or light), not the phone's setting
               statusBarStyle: colors.dark ? "light" : "dark",
+              // Reduce Motion: every page crossfades in and out, none slides (phone plan §9)
+              ...(reduceMotion ? { animation: "fade" as const } : null),
             }}
           >
             {/* Every page draws its own header, as the boards do (src/ui/Screen.tsx PageHeader). */}
-            <Stack.Screen name="index" options={{ headerShown: false, title: "All tabs" }} />
+            <Stack.Screen name="index" options={{ headerShown: false, title: "Tabs" }} />
             <Stack.Screen name="settings" options={{ headerShown: false, title: "Settings" }} />
-            <Stack.Screen name="settings-ntfy" options={{ headerShown: false, title: "While the app is closed" }} />
-            <Stack.Screen name="appearance" options={{ headerShown: false, title: "Appearance" }} />
-            <Stack.Screen name="computer" options={{ headerShown: false, title: "Computer" }} />
-            {/* All tabs (the UxTabs board): a sheet over the pane, as tall as the board's; the old
-                Panes route lands in it too (ui/AllTabs.tsx) */}
+            {/* R1's pushed pages: a card from a page, full screen over a sheet (src/pagePresentation.ts) */}
+            <Stack.Screen name="settings-ntfy" options={page("While the app is closed")} />
+            <Stack.Screen name="appearance" options={page("Appearance")} />
+            <Stack.Screen name="computer" options={page("Computer")} />
+            <Stack.Screen name="computers" options={page("Computers")} />
+            <Stack.Screen name="connection" options={page("Connection")} />
+            {/* Tabs (the Stitch Tab list render): a sheet over the pane, as tall as the board's; the
+                old Panes route lands in it too (ui/AllTabs.tsx) */}
             <Stack.Screen
               name="tabs"
               options={{
-                title: "All tabs",
+                title: "Tabs",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
@@ -245,23 +267,11 @@ export default function RootLayout() {
             <Stack.Screen
               name="panes"
               options={{
-                title: "All tabs",
+                title: "Tabs",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
-                headerShown: false,
-                contentStyle: { backgroundColor: colors.sheet },
-              }}
-            />
-            <Stack.Screen
-              name="computers"
-              options={{
-                title: "Computers",
-                presentation: "formSheet",
-                sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
@@ -274,7 +284,7 @@ export default function RootLayout() {
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
@@ -286,7 +296,7 @@ export default function RootLayout() {
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
@@ -298,7 +308,7 @@ export default function RootLayout() {
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
@@ -310,7 +320,7 @@ export default function RootLayout() {
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
@@ -322,15 +332,15 @@ export default function RootLayout() {
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
             />
-            <Stack.Screen name="add" options={{ headerShown: false, title: "Paste a pairing link" }} />
-            <Stack.Screen name="scan" options={{ headerShown: false, title: "Pair a computer", contentStyle: { backgroundColor: colors.camera }, statusBarStyle: "light" }} />
-            <Stack.Screen name="pair" options={{ headerShown: false, title: "Pair" }} />
-            <Stack.Screen name="host/[key]/index" options={{ headerShown: false, title: "All tabs" }} />
+            <Stack.Screen name="add" options={page("Paste a pairing link")} />
+            <Stack.Screen name="scan" options={page("Add a computer", { contentStyle: { backgroundColor: colors.camera }, statusBarStyle: "light" })} />
+            <Stack.Screen name="pair" options={page("Pair")} />
+            <Stack.Screen name="host/[key]/index" options={{ headerShown: false, title: "Tabs" }} />
             {/* Back by the edge swipe only: iOS 26 takes a swipe anywhere as Back, which the dock's
                 swipe between tabs and the pane's sideways-scrolling blocks need. */}
             {/* The tab row's ‹ and › replace the pane (pane/[id].tsx, `dir`): the previous tab
@@ -344,15 +354,26 @@ export default function RootLayout() {
                 animation: paneAnimation((route.params as { dir?: string } | undefined)?.dir, reduceMotion),
               })}
             />
-            <Stack.Screen name="control-keys" options={{ headerShown: false, title: "Keys" }} />
+            {/* the Edit row sheet: the key panel's Edit row, a hold on a key, Settings › Keys */}
+            <Stack.Screen
+              name="control-keys"
+              options={{
+                title: "Key row",
+                presentation: "formSheet",
+                sheetAllowedDetents: "fitToContents",
+                sheetGrabberVisible: false,
+                sheetCornerRadius: 28,
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.sheet },
+              }}
+            />
             <Stack.Screen name="answer" options={{ headerShown: false, title: "Answer" }} />
             {/* a question card's Full diff (AskCard.tsx): its own page, not a sheet */}
             <Stack.Screen name="change" options={{ headerShown: false, title: "A change in full" }} />
             <Stack.Screen name="diagnostics" options={{ headerShown: false, title: "Diagnostics" }} />
             {/* the Debug board draws its own page header */}
             <Stack.Screen name="debug" options={{ headerShown: false, title: "Debug" }} />
-            {/* above the Connection sheet it is opened from */}
-            <Stack.Screen name="speed" options={{ headerShown: false, title: "Connection speed", presentation: "fullScreenModal" }} />
+            <Stack.Screen name="speed" options={page("Speed test")} />
             <Stack.Screen name="changelog" options={{ headerShown: false, title: "What's New" }} />
             <Stack.Screen
               name="whats-new"
@@ -361,19 +382,7 @@ export default function RootLayout() {
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
-                headerShown: false,
-                contentStyle: { backgroundColor: colors.sheet },
-              }}
-            />
-            <Stack.Screen
-              name="block"
-              options={{
-                title: "Command",
-                presentation: "formSheet",
-                sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
@@ -387,7 +396,7 @@ export default function RootLayout() {
                 // Change folder has its board's height (chips.tsx)
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
@@ -401,7 +410,7 @@ export default function RootLayout() {
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
@@ -413,7 +422,7 @@ export default function RootLayout() {
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
@@ -425,19 +434,7 @@ export default function RootLayout() {
                 presentation: "formSheet",
                 sheetAllowedDetents: [1],
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
-                headerShown: false,
-                contentStyle: { backgroundColor: colors.sheet },
-              }}
-            />
-            <Stack.Screen
-              name="connection"
-              options={{
-                title: "Connection",
-                presentation: "formSheet",
-                sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
@@ -449,7 +446,7 @@ export default function RootLayout() {
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,
-                sheetCornerRadius: 20,
+                sheetCornerRadius: 28,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}

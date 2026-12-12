@@ -59,7 +59,7 @@ describe("server fixtures", () => {
       "update",
       "welcome",
     ]);
-    expect(server).toHaveLength(44);
+    expect(server).toHaveLength(45);
   });
 
   it.each(server.map((f) => [f.name, f.json] as const))("decodes %s", (_name, json) => {
@@ -141,6 +141,9 @@ describe("handshake fixtures", () => {
     expect(isClientHello({ v: 2, name: "n", platform: "ios", pair: 5 })).toBe(false);
     expect(isClientHello({ v: 2, name: "n", platform: "ios", role: "session" })).toBe(false);
     expect(isClientHello({ v: "2", name: "n", platform: "ios" })).toBe(false);
+    // when the connection object was made: a whole number of ms, or absent
+    expect(isClientHello({ v: 2, name: "n", platform: "ios", started: 1_765_400_000_000 })).toBe(true);
+    expect(isClientHello({ v: 2, name: "n", platform: "ios", started: "now" })).toBe(false);
   });
 });
 

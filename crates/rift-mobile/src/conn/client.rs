@@ -1,5 +1,5 @@
 //! The connection logic, ported 1:1 from the app's
-//! `mobile/src/protocol/client.ts` (`RiftClient`), without I/O: the caller
+//! `mobile-next/src/protocol/client.ts` (`RiftClient`), without I/O: the caller
 //! opens sockets ([`Net`]), reports what they do ([`Client::on_socket`]),
 //! passes the clock into every call and fires the timers
 //! ([`Client::tick`] at [`Client::next_deadline`]).
@@ -46,6 +46,10 @@ pub const BACKOFF_CAP_MS: u64 = 10_000;
 /// Reconnect rounds after a failed one, before the client stops and waits
 /// for the user.
 pub const MAX_RETRIES: u32 = 5;
+/// Panes whose selected blocks are kept while their view is gone, at most.
+const MAX_KEPT_SELECTIONS: usize = 64;
+/// Selected blocks kept for one pane, at most.
+const MAX_KEPT_SELECTED: usize = 64;
 /// After a `closing` for an update (Rift restarts on the computer), how long
 /// the client keeps reconnecting at [`UPDATE_RETRY_MS`] without counting the
 /// rounds against [`MAX_RETRIES`].
@@ -162,6 +166,22 @@ pub enum Failure {
     GaveUp,
     /// Rift quit on the computer.
     HostQuit,
+    /// Rift runs on the computer, but `remote_access` was turned off there.
+    RemoteOff,
+}
+
+impl Failure {
+    /// A gateway that said why it stops (`closing`): nothing answers until
+    /// the computer's person acts, so no run of retries.
+    fn of_closing(reason: ClosingReason) -> Option<(Failure, &'static str)> {
+        match reason {
+            ClosingReason::Quit => Some((Failure::HostQuit, "Rift quit on the computer")),
+            ClosingReason::RemoteOff => {
+                Some((Failure::RemoteOff, "Remote access is off on the computer"))
+            }
+            ClosingReason::Update => None,
+        }
+    }
 }
 
 /// `trying`: connecting now; `failed`: this path ended the last round
@@ -334,6 +354,12 @@ pub struct HelloInfo {
     pub platform: String,
     /// The pairing secret, on the first connection only.
     pub pair: Option<String>,
+    /// When this connection object was made (epoch ms; [`Conn::new`] sets
+    /// it): the gateway ends the device's sessions of objects made before it,
+    /// which a reloaded app leaves connected.
+    ///
+    /// [`Conn::new`]: super::runtime::Conn::new
+    pub started: Option<u64>,
 }
 
 pub struct Options {
@@ -433,7 +459,7 @@ pub struct Client {
     probing: bool,
     /// The probe out is of a computer where Rift quit: no answer keeps
     /// saying so (it is not "can't reach it": nothing there is broken).
-    probe_quit: bool,
+    probe_quit: Option<Failure>,
     /// An image going out: its request id and until when it keeps the
     /// connection alive.
     upload: Option<(String, u64)>,
@@ -466,6 +492,9 @@ pub struct Client {
     traffic_next: u64,
     follow: Option<Follow>,
     sinks: HashMap<u64, SharedPane>,
+    /// The blocks selected in a pane's terminal when its view went (the
+    /// app shows another pane): selected again in the next one's repaint.
+    selected: HashMap<u64, Vec<(String, usize)>>,
     events: Vec<Event>,
 }
 
@@ -529,7 +558,7 @@ impl Client {
             answered_by: None,
             lan_probes: Vec::new(),
             probing: false,
-            probe_quit: false,
+            probe_quit: None,
             upload: None,
             features: Vec::new(),
             echo_at: None,
@@ -546,6 +575,7 @@ impl Client {
             traffic_next: 0,
             follow: None,
             sinks: HashMap::new(),
+            selected: HashMap::new(),
             events: Vec::new(),
         })
     }
@@ -712,7 +742,9 @@ impl Client {
         if self.state.status == ConnStatus::Failed
             && !matches!(
                 f,
-                Some(Failure::KeyMismatch | Failure::GaveUp | Failure::HostQuit)
+                Some(
+                    Failure::KeyMismatch | Failure::GaveUp | Failure::HostQuit | Failure::RemoteOff
+                )
             )
         {
             return;
@@ -737,12 +769,15 @@ impl Client {
         self.now = now;
         let f = self.state.failure;
         if self.state.status != ConnStatus::Failed
-            || !matches!(f, Some(Failure::GaveUp | Failure::HostQuit))
+            || !matches!(
+                f,
+                Some(Failure::GaveUp | Failure::HostQuit | Failure::RemoteOff)
+            )
         {
             return;
         }
         self.probing = true;
-        self.probe_quit = matches!(f, Some(Failure::HostQuit));
+        self.probe_quit = f.filter(|f| matches!(f, Failure::HostQuit | Failure::RemoteOff));
         self.teardown(net);
         self.stopped = false;
         self.set(None, |s| {
@@ -871,7 +906,20 @@ impl Client {
     }
 
     pub fn detach(&mut self, pane: u64) {
-        self.sinks.remove(&pane);
+        if let Some(sink) = self.sinks.remove(&pane) {
+            let keys = sink
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .marks
+                .selection();
+            if keys.is_empty() {
+                self.selected.remove(&pane);
+            } else if self.selected.len() < MAX_KEPT_SELECTIONS || self.selected.contains_key(&pane)
+            {
+                self.selected
+                    .insert(pane, keys.into_iter().take(MAX_KEPT_SELECTED).collect());
+            }
+        }
         if let Some(f) = self.follow.as_mut().filter(|f| f.pane == pane) {
             f.pos = None;
             f.staged = None;
@@ -999,6 +1047,12 @@ impl Client {
         let mut held = sink.lock().unwrap_or_else(|e| e.into_inner());
         // the view redraws on a changed generation: never the old one again
         pane.generation = held.generation + pane.generation + 1;
+        // the blocks the person selected stay selected (in this view, or
+        // the one before it)
+        pane.marks.carry_selection(&held.marks);
+        if let Some(keys) = self.selected.remove(&f.pane) {
+            pane.marks.select(&keys);
+        }
         *held = pane;
         f.pos = Some(staged.seq);
         f.repaint_next = Some(staged.next);
@@ -1039,7 +1093,9 @@ impl Client {
                     let Some(sink) = self.sinks.get(&pane) else {
                         return;
                     };
-                    sink.lock().unwrap_or_else(|e| e.into_inner()).feed(bytes);
+                    sink.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .feed_repaint(bytes);
                     f.repaint_next = Some(end);
                     return;
                 };
@@ -1051,7 +1107,7 @@ impl Client {
                     self.request_fresh(net);
                     return;
                 };
-                st.pane.feed(bytes);
+                st.pane.feed_repaint(bytes);
                 st.next = end;
                 st.deadline = self.now + REPAINT_SETTLE_MS;
             }
@@ -1447,6 +1503,7 @@ impl Client {
             platform: self.hello.platform.clone(),
             pair: self.hello.pair.clone(),
             role: None,
+            started: self.hello.started,
         };
         let body = serde_json::to_vec(&ours).unwrap_or_default();
         let sent = hs.write_message(&body, &mut buf).map(|n| buf[..n].to_vec());
@@ -1882,14 +1939,15 @@ impl Client {
             return;
         }
         if was_open
-            && self
+            && let Some((failure, why)) = self
                 .state
                 .closing
                 .as_ref()
-                .is_some_and(|c| c.reason == ClosingReason::Quit)
+                .and_then(|c| Failure::of_closing(c.reason))
         {
-            // Rift quit on the computer: nothing answers until it is opened again
-            self.fail(net, Failure::HostQuit, "Rift quit on the computer".into());
+            // Rift quit on the computer, or its remote access was turned off:
+            // nothing answers until it is opened, or turned on, again
+            self.fail(net, failure, why.into());
             return;
         }
         if was_open {
@@ -1940,14 +1998,18 @@ impl Client {
     }
 
     fn fail(&mut self, net: &mut dyn Net, failure: Failure, error: String) {
-        // a quiet round for a computer where Rift quit that found nothing: Rift is still not
-        // running there, not a computer that stopped answering
-        let (failure, error) =
-            if self.probing && self.probe_quit && matches!(failure, Failure::GaveUp) {
-                (Failure::HostQuit, "Rift quit on the computer".to_string())
-            } else {
-                (failure, error)
-            };
+        // a quiet round for a computer where Rift quit (or remote access was turned off) that
+        // found nothing: still so there, not a computer that stopped answering
+        let (failure, error) = match self.probe_quit {
+            Some(kept) if self.probing && matches!(failure, Failure::GaveUp) => {
+                let why = match kept {
+                    Failure::RemoteOff => "Remote access is off on the computer",
+                    _ => "Rift quit on the computer",
+                };
+                (kept, why.to_string())
+            }
+            _ => (failure, error),
+        };
         self.stopped = true;
         self.teardown(net);
         self.fail_path(Some(error.clone()));

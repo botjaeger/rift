@@ -66,15 +66,20 @@ describe("the class: a spoken name without the visible words", () => {
 });
 
 // The same answer named two ways: the reply box's head said "3 · No" under a button that said
-// "No, say why" (the PaneAskReply board: "3 · No, say why"). An answer is shown by answerLabel only.
+// "No, say why". Since R8 an option is shown in Claude's own words, through optionText only (its
+// key hint cut), in the one component both the pane's card and the Answer page draw it with.
 describe("the class: an answer shown by its raw words beside its button's name", () => {
-  it("AskCard shows answers only through answerLabel", () => {
-    const text = readFileSync(new URL("../src/ui/AskCard.tsx", import.meta.url), "utf8");
-    // JSX text children that interpolate a raw choice (`choice`, `c`, `w.choices[…]`)
-    const shownRaw = /`[^`]*\$\{(choice|c|w\.choices\[[^\]]*\])\}[^`]*`|\{\s*(choice|c)\s*\}(?!\s*\))/;
-    // spoken words (labels, hints) may name the program's own answer; shown ones may not
-    const raw = text.split("\n").filter((l) => shownRaw.test(l) && !/accessibility(Label|Hint)=/.test(l));
-    expect(raw).toEqual([]);
+  it("the question's options are shown only through optionText, in AskOptions.tsx alone", () => {
+    const shownRaw = /`[^`]*\$\{(choice|c|w\.choices\[[^\]]*\])\}[^`]*`|\{\s*(choice|c)\s*\}(?!\s*\))|label=\{c(\.trim\(\))?\}/;
+    for (const f of ["ui/AskOptions.tsx", "ui/AskCard.tsx", "app/answer.tsx"]) {
+      const text = readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+      // spoken words (labels, hints) may name the program's own answer; shown ones may not
+      const raw = text.split("\n").filter((l) => shownRaw.test(l) && !/accessibility(Label|Hint)=/.test(l));
+      expect(raw, f).toEqual([]);
+    }
+    expect(readFileSync(new URL("../src/ui/AskOptions.tsx", import.meta.url), "utf8")).toContain("label={optionText(c)}");
+    // neither surface draws its own option rows
+    for (const f of ["ui/AskCard.tsx", "app/answer.tsx"]) expect(readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8"), f).not.toMatch(/<AskOption\b|w\.choices\.map/);
   });
 });
 
@@ -99,21 +104,6 @@ describe("the class: Reduce Motion read once by an ongoing animation", () => {
       .map((f) => relative(src, f))
       .filter((f) => !ONE_SHOT.includes(f) && !readFileSync(join(src, f), "utf8").includes('"reduceMotionChanged"'));
     expect(once).toEqual([]);
-  });
-});
-
-// The ledger's "row text crushed beside a growing control", the block card's head: at the
-// accessibility sizes the status (✓ 25.0s, the running clock, ✕ 1) went beside the command and left
-// "slee…" of `sleep 25; echo B-done` on a 375 pt phone. Stacked, the command takes the whole first
-// line and the status wraps under it.
-describe("the class: a card's command crushed by its status at the accessibility sizes", () => {
-  it("CardFrame's head wraps and CommandText takes its whole first line when stacked", () => {
-    const text = readFileSync(new URL("../src/ui/BlockCards.tsx", import.meta.url), "utf8");
-    expect(text).toMatch(/<View key=\{stacked \? "stacked" : "row"\} style=\{\[styles\.head, stacked && styles\.headStacked\]\}>\s*\{head\}\s*<\/View>/);
-    expect(text).toMatch(/headStacked: \{ flexWrap: "wrap"/);
-    expect(text).toMatch(/const whole = useStacked\(\) \? styles\.commandWhole : null;/);
-    expect(text.match(/\[styles\.command(Row)?, whole\]/g)?.length).toBe(2);
-    expect(text).toMatch(/commandWhole: \{ flexBasis: "100%" \}/);
   });
 });
 
@@ -146,11 +136,14 @@ describe("the class: one spoken name for every item's control", () => {
     };
     walk(src);
     const OUTSIDE = new Set([
-      "app/control-keys.tsx: Function keys, F1 to F12",
+      "app/appearance.tsx: Theme",
+      "app/control-keys.tsx: Arrows, always first",
       "app/index.tsx: Loading",
-      "app/settings.tsx: Pair a computer",
+      "ui/ArrowNub.tsx: Arrows",
       "ui/Composer.tsx: Send",
-      "ui/ControlRow.tsx: Other keys",
+      "ui/Composer.tsx: Stop",
+      "ui/KeyPanel.tsx: Edit row",
+      "ui/NewSheet.tsx: Browse…",
     ]);
     const hits = new Set<string>();
     for (const f of files) {

@@ -5,14 +5,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { parsePairLink } from "@/pairing";
 import { Button } from "@/ui/Button";
 import { Field } from "@/ui/Field";
-import { Icon } from "@/ui/Icon";
 import { ErrorText } from "@/ui/Notice";
 import { PageHeader, SectionTitle } from "@/ui/Screen";
-import { CONTROL_FONT_SCALE, ui, makeStyles, useColors } from "@/ui/theme";
+import { CONTROL_FONT_SCALE, ui, makeStyles } from "@/ui/theme";
 
-/** "Paste a pairing link" (the AddEmpty, AddTyping and AddError boards). */
+/**
+ * "Paste a pairing link" (the AddEmpty, AddTyping and AddError boards, R1 page), from Add a
+ * computer: the link field, its error under it, Continue (the one primary) over "Scan the code
+ * instead" (neutral, R4) at the foot.
+ */
 export default function AddScreen() {
-  const colors = useColors();
   const styles = useStyles();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -67,12 +69,7 @@ export default function AddScreen() {
       <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
         {/* dimmed until there is something to check (AddEmpty) */}
         <Button label="Continue" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="primary" disabled={text.trim() === ""} onPress={next} />
-        <Button
-          label="Scan the code instead" maxFontSizeMultiplier={CONTROL_FONT_SCALE}
-          variant="text"
-          icon={<Icon name="scan" size={16} color={colors.accent} />}
-          onPress={() => router.replace("/scan")}
-        />
+        <Button label="Scan the code instead" maxFontSizeMultiplier={CONTROL_FONT_SCALE} onPress={() => router.replace("/scan")} />
       </View>
     </KeyboardAvoidingView>
   );
@@ -86,5 +83,6 @@ const useStyles = makeStyles((colors) => ({
   bold: { fontFamily: ui(500), color: colors.textBright },
   caption: { paddingTop: 22, paddingBottom: 8 },
   error: { paddingTop: 8, paddingHorizontal: 6 },
-  actions: { paddingTop: 10, paddingHorizontal: 16, gap: 8, borderTopWidth: 1, borderTopColor: colors.soft },
+  // R4: pinned to the foot, 16 in, no rule over it (flat)
+  actions: { paddingTop: 10, paddingHorizontal: 16, gap: 8 },
 }));

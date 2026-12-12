@@ -11,9 +11,9 @@ import { useColors } from "@/ui/theme";
 let restored = false;
 
 /**
- * The root. The terminal is the app: a cold start opens the pane open last; with none, the All
- * tabs list (the UxTabs board), under every pane, so leaving a pane lands there. With no paired
- * computer: first run.
+ * The root. The terminal is the app: a cold start opens the pane open last; with none, Home (the
+ * Stitch Home render: the computer's tabs as live cards), under every pane, so leaving a pane
+ * lands there. With no paired computer: first run.
  */
 export default function Root() {
   const router = useRouter();
@@ -38,7 +38,7 @@ export default function Root() {
     router.push({ pathname: "/host/[key]/pane/[id]", params: { key: target.host, id: String(target.pane), restored: "1" } });
   }, [s.ready, s.lastView, s.hosts, router, path]);
 
-  // still reading the pairings (the keychain): the ground alone, never All tabs with "0 computers"
+  // still reading the pairings (the keychain): the ground alone, never Home with no computer
   // before first run (seen on a fresh install whose read outlasted the splash)
   if (!s.ready && !s.loadError) return <View style={{ flex: 1, backgroundColor: colors.bg }} accessibilityLabel="Loading" />;
   if (s.hosts.length === 0 && !s.loadError) return <FirstRun />;

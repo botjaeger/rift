@@ -19,6 +19,12 @@
 //! resize 900 600           # logical window size
 //! move 400 300             # pointer to logical coords
 //! click 400 300            # left click (move + press + release)
+//! click tab:2              # any pointer step (move, click, dblclick,
+//!                          # rclick, mclick, press, release) at the
+//!                          # centre of tab 2 as last drawn (`tab:2+30`:
+//!                          # 30 px right of it), whatever the tab widths
+//! dblclick on:Group 1 group, 2 tabs  # a pointer step at the centre of the
+//!                          # control the accessibility tree names
 //! click_on Restart         # left click at the centre of the control
 //!                          # the accessibility tree labels so
 //!                          # (layout-proof; a real pointer click)
@@ -69,7 +75,12 @@
 //!                          # VoiceOver or Orca sends it
 //! fault clipboard          # headless only: the clipboard backend is
 //!                          # unavailable (`opener`: the OS opener is
-//!                          # missing; `none` clears both)
+//!                          # missing; `slow_load MS`: the file viewer's
+//!                          # background read takes MS longer, so its
+//!                          # loading state can be shot; `slow_palette MS`:
+//!                          # the palette's listing of other windows takes
+//!                          # MS longer, so its loading state can be shot;
+//!                          # `none` clears all)
 //! quit                     # exit the app
 //! ```
 //!
@@ -148,9 +159,52 @@ pub enum Step {
     Link(String),
     /// An accessibility action request on the node with this label.
     A11y(accesskit::Action, String),
-    /// Headless fault injection: `clipboard`, `opener` or `none`.
+    /// Headless fault injection: `clipboard`, `opener`, `slow_load MS`,
+    /// `slow_palette MS` or `none`.
     Fault(String),
+    /// A pointer step at tab `tab`'s centre as last drawn, `dx` px across
+    /// (`click tab:2`): the step's own point is replaced when it runs.
+    AtTab {
+        step: Box<Step>,
+        tab: usize,
+        dx: f32,
+    },
+    /// A pointer step at the centre of the control the accessibility tree
+    /// names (`dblclick on:Label`).
+    AtLabel {
+        step: Box<Step>,
+        label: String,
+    },
     Quit,
+}
+
+impl Step {
+    /// This pointer step at another point (other steps unchanged).
+    pub fn at(self, x: f32, y: f32) -> Step {
+        match self {
+            Step::Move(..) => Step::Move(x, y),
+            Step::Click(..) => Step::Click(x, y),
+            Step::DoubleClick(..) => Step::DoubleClick(x, y),
+            Step::RightClick(..) => Step::RightClick(x, y),
+            Step::MiddleClick(..) => Step::MiddleClick(x, y),
+            Step::Press(..) => Step::Press(x, y),
+            Step::Release(..) => Step::Release(x, y),
+            other => other,
+        }
+    }
+}
+
+/// `tab:N`, `tab:N+D` or `tab:N-D`: the tab index and the offset.
+fn tab_anchor(rest: &str) -> Option<(usize, f32)> {
+    let a = rest.strip_prefix("tab:")?;
+    let cut = a.find(['+', '-']).unwrap_or(a.len());
+    let tab = a[..cut].parse().ok()?;
+    let dx = if cut < a.len() {
+        a[cut..].parse().ok()?
+    } else {
+        0.0
+    };
+    Some((tab, dx))
 }
 
 /// Delay between consecutive input steps so the app (and the shell behind
@@ -249,6 +303,35 @@ pub fn parse(src: &str) -> Result<Vec<Step>, String> {
             }
             Ok(v)
         };
+        // a pointer step anchored on a tab (`click tab:2`)
+        if matches!(
+            cmd,
+            "move" | "click" | "dblclick" | "rclick" | "mclick" | "press" | "release"
+        ) && (rest.starts_with("tab:") || rest.starts_with("on:"))
+        {
+            let step = match cmd {
+                "move" => Step::Move(0.0, 0.0),
+                "click" => Step::Click(0.0, 0.0),
+                "dblclick" => Step::DoubleClick(0.0, 0.0),
+                "rclick" => Step::RightClick(0.0, 0.0),
+                "mclick" => Step::MiddleClick(0.0, 0.0),
+                "press" => Step::Press(0.0, 0.0),
+                _ => Step::Release(0.0, 0.0),
+            };
+            let step = Box::new(step);
+            steps.push(match rest.strip_prefix("on:") {
+                Some(label) if !label.trim().is_empty() => Step::AtLabel {
+                    step,
+                    label: label.trim().to_string(),
+                },
+                Some(_) => return Err(bad("expected on:LABEL")),
+                None => {
+                    let (tab, dx) = tab_anchor(rest).ok_or_else(|| bad("expected tab:N[+D]"))?;
+                    Step::AtTab { step, tab, dx }
+                }
+            });
+            continue;
+        }
         let step = match cmd {
             "wait" => Step::Wait(rest.parse().map_err(|_| bad("expected ms"))?),
             "key" => {
@@ -401,9 +484,20 @@ pub fn parse(src: &str) -> Result<Vec<Step>, String> {
                 };
                 Step::A11y(action, label.trim().to_string())
             }
-            "fault" => match rest {
-                "clipboard" | "opener" | "none" => Step::Fault(rest.to_string()),
-                _ => return Err(bad("expected clipboard, opener or none")),
+            "fault" => match rest.split_once(' ') {
+                Some((kind @ ("slow_load" | "slow_palette"), ms))
+                    if ms.trim().parse::<u64>().is_ok() =>
+                {
+                    Step::Fault(format!("{kind} {}", ms.trim()))
+                }
+                _ if matches!(rest, "clipboard" | "opener" | "none") => {
+                    Step::Fault(rest.to_string())
+                }
+                _ => {
+                    return Err(bad(
+                        "expected clipboard, opener, slow_load MS, slow_palette MS or none",
+                    ));
+                }
             },
             "quit" => Step::Quit,
             other => return Err(bad(&format!("unknown command {other:?}"))),
@@ -554,6 +648,41 @@ mod tests {
             ]
         );
         assert!(parse("wait_file\n").is_err());
+    }
+
+    #[test]
+    fn pointer_steps_anchor_on_a_tab() {
+        let steps = parse("click tab:2\nrclick tab:0+30\npress tab:1-4\n").unwrap();
+        assert_eq!(
+            steps,
+            [
+                Step::AtTab {
+                    step: Box::new(Step::Click(0.0, 0.0)),
+                    tab: 2,
+                    dx: 0.0
+                },
+                Step::AtTab {
+                    step: Box::new(Step::RightClick(0.0, 0.0)),
+                    tab: 0,
+                    dx: 30.0
+                },
+                Step::AtTab {
+                    step: Box::new(Step::Press(0.0, 0.0)),
+                    tab: 1,
+                    dx: -4.0
+                },
+            ]
+        );
+        assert_eq!(Step::Click(0.0, 0.0).at(5.0, 6.0), Step::Click(5.0, 6.0));
+        assert!(parse("click tab:x\n").is_err());
+        assert_eq!(
+            parse("dblclick on:Group 1 group, 2 tabs\n").unwrap(),
+            [Step::AtLabel {
+                step: Box::new(Step::DoubleClick(0.0, 0.0)),
+                label: "Group 1 group, 2 tabs".into()
+            }]
+        );
+        assert!(parse("click on:\n").is_err());
     }
 
     #[test]

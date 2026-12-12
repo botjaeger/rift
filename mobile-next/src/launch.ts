@@ -16,22 +16,34 @@ export interface Program {
 }
 
 /**
- * The sheet's tiles, in the board's order (UxNew). The computer reports no list of what it has
- * installed, so all four are offered, as the rows were before.
+ * The New tab sheet's tiles, in the Stitch "Top bar · New tab" render's order: Shell (chosen
+ * first), then Claude, typed into the new shell.
  */
 export const PROGRAMS: readonly Program[] = [
-  { id: "claude", title: "Claude Code", command: "claude" },
-  { id: "codex", title: "Codex", command: "codex" },
-  { id: "opencode", title: "OpenCode", command: "opencode" },
   { id: "shell", title: "Shell", command: null },
+  { id: "claude", title: "Claude", command: "claude" },
 ];
 
 /** A folder's last name ("/Users/me/code/project1" → "project1"; "/" stays "/"). */
 export const folderName = (path: string): string => path.replace(/\/+$/, "").split("/").pop() || "/";
 
-/** A tile's second line: where it starts ("starts in project1"); with the folder unknown, what it is. */
-export const tileLine = (p: Program, folder: string | null): string =>
-  folder !== null ? `starts in ${folderName(folder)}` : p.command === null ? "A plain shell" : `Runs ${p.command}`;
+/**
+ * A tile's second line, one pattern for every tile: what it starts, then where: "shell · MacBook
+ * Pro", "agent · MacBook Pro"; a shell asked to run a command (Home's search), what it runs:
+ * "shell · runs pnpm dev".
+ */
+export const tileLine = (p: Program, computer: string, run: string | null = null): string =>
+  `${p.command === null ? "shell" : "agent"} · ${p.command === null && run ? `runs ${run}` : computer}`;
+
+/**
+ * What a shell started to run `run` types (Home's search, "run a command"): `run` alone, or after
+ * the cd joined with `&&`, so a cd that fails runs nothing in the wrong folder. No `run`: `cds`.
+ */
+export function withRun(cds: readonly string[], run: string | null | undefined): string[] {
+  const r = run?.trim();
+  if (!r) return [...cds];
+  return cds.length === 0 ? [r] : [`${cds[0]} && ${r}`];
+}
 
 /**
  * Whether a typed `cd` can carry `folder` in every shell the computer may run: single quotes mean

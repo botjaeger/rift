@@ -87,18 +87,18 @@ describe("the command line's order", () => {
     expect(i, s).toBeGreaterThan(0);
     return i;
   };
-  it("the completions, then +, Control keys and the field on one line, then the key row (the Main and PaneTyping boards)", () => {
-    // the pane's chips (ChipRow, test/pane-board.test.ts) come in as `chips`; the completions take their place (PaneCompletions)
-    expect(view.slice(0, view.indexOf("\nexport function ChipRow"))).not.toContain("<ChipRow");
-    expect(pos("{completions ?? (chips ?")).toBeLessThan(pos("styles.inputRow"));
-    expect(pos('accessibilityLabel="Attach"')).toBeLessThan(pos('accessibilityLabel="Control keys"'));
-    expect(pos('accessibilityLabel="Control keys"')).toBeLessThan(pos("<TextInput"));
+  it("the completions, then + and the field on one line, then the key row; no ⌨ button (phone plan §4)", () => {
+    // the pane's chips live in its top bar now (ui/TabBar.tsx TopChips): none over the line
+    expect(source).not.toMatch(/ChipRow|\bchips\?: ReactNode/);
+    expect(pos("{completions}")).toBeLessThan(pos("styles.inputRow"));
+    expect(pos('accessibilityLabel="Attach"')).toBeLessThan(pos("<TextInput"));
+    expect(view).not.toContain('accessibilityLabel="Control keys"');
     expect(pos("<TextInput")).toBeLessThan(pos('accessibilityLabel="Send"'));
     expect(pos('accessibilityLabel="Send"')).toBeLessThan(pos("<ControlRow"));
   });
-  it("draws the board's metrics: 44 pt round + and Control keys, the 44 pt pill field (radius 22), mono 14/20, the 34 pt round send button", () => {
-    expect(source).toMatch(/round: \{\s*width: TOUCH,\s*height: TOUCH,\s*borderRadius: TOUCH \/ 2,[\s\S]*?borderColor: colors\.hairline,\s*backgroundColor: colors\.surface,/);
-    expect(source).toContain("roundOn: { backgroundColor: colors.accent, borderColor: colors.accent },");
+  it("draws the board's metrics: the 44 pt round + flat on the surface, the 44 pt pill field (radius 22), mono 14/20, the 34 pt round send button", () => {
+    expect(source).toMatch(/round: \{\s*width: TOUCH,\s*height: TOUCH,\s*borderRadius: TOUCH \/ 2,\s*backgroundColor: colors\.surface,/);
+    expect(source).not.toContain("roundOn");
     expect(source).toMatch(/field: \{[\s\S]*?minHeight: TOUCH,[\s\S]*?paddingLeft: 16,\s*paddingRight: 4,\s*borderRadius: TOUCH \/ 2,[\s\S]*?backgroundColor: colors\.surface,/);
     expect(source).toContain("fieldOn: { borderColor: colors.accent }");
     expect(source).toContain("fontFamily: mono, fontSize: 14, lineHeight: 20");
@@ -112,20 +112,22 @@ describe("the command line's order", () => {
     expect(source).toContain("chipRest: { color: colors.textMuted },");
     expect(source).toContain("firstSuggestion: { borderColor: colors.accent },");
   });
-  it("the key row shows per Control keys (always under a full-screen program), the pane's set; a hardware keyboard hides it", () => {
-    expect(source).toContain("const rowShown = keyRowShown({ on: keysOn, alt });");
+  it("the key row shows over the keyboard, or closed per its switch, never under the panel; the pane's set; a hardware keyboard hides it", () => {
+    expect(source).toContain("const rowShown = keyRowShown({ keyboard: keyboardUp, closedRow: s.settings.keyRowClosed, panel });");
     expect(source).toContain("const hardware = useHardwareKeyboard();");
     expect(view.slice(pos("{hardware ? ("), pos("<ControlRow"))).toContain(") : rowShown ? (");
-    // edit mode takes the whole command line's place (the PaneKeyEdit board)
-    expect(pos("{editing ? (")).toBeLessThan(pos("<KeyEditor"));
-    expect(pos("<KeyEditor")).toBeLessThan(pos("styles.inputRow"));
+    // the key panel comes after the row, in the keyboard's place; no in-place editor any more
+    expect(pos("<ControlRow")).toBeLessThan(pos("<KeyPanel"));
+    expect(source).not.toContain("KeyEditor");
     expect(view).toContain("ids={s.settings.keySets[keySet]}");
     // nothing reads the dropped "Keys under the command line" switch
     expect(source).not.toContain("showKeys");
   });
-  it("no Stop button on the command line, running or not", () => {
+  it("Stop only in Send's place (a working Claude), never another Stop on the command line", () => {
     expect(source).not.toContain("Stop ⌃C");
     expect(view.slice(0, pos('accessibilityLabel="Attach"'))).not.toContain('sendKeys(["ctrl+c"])');
+    expect(view.match(/sendKeys\(\["ctrl\+c"\]\)/g)).toHaveLength(1);
+    expect(pos('accessibilityLabel="Stop"')).toBeLessThan(pos('accessibilityLabel="Send"'));
   });
   it("an empty field says Command, in the command's mono; an agent's in Geist", () => {
     expect(source).toContain(': "Command"');

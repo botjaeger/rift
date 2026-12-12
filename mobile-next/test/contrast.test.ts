@@ -7,6 +7,7 @@ import {
   MARK_CONTRAST,
   avatarInk,
   DARK_DEFAULT,
+  FLAT_SURFACE,
   LIGHT_DEFAULT,
   MIN_CONTRAST,
   TEXT_ON,
@@ -16,6 +17,7 @@ import {
   luminance,
   over,
   paletteFrom,
+  withAlpha,
   type Ground,
 } from "../src/ui/palette";
 
@@ -31,8 +33,8 @@ describe("the app wears the theme's own colours (decision 1: no colour set of th
       surface: "#1e1e1e",
       sheet: "#000000",
       menu: "#1e1e1e",
-      // border #ffffff1a over a card
-      hairline: over("#ffffff1a", "#1e1e1e"),
+      // border #262629 (the desktop spec's, opaque)
+      hairline: "#262629",
       textBright: "#ffffff",
       text: "#e6e6e6",
       textSoft: "#9b9b9b",
@@ -53,9 +55,9 @@ describe("the app wears the theme's own colours (decision 1: no colour set of th
   });
 
   it("Light Default keeps its tokens where they read, lifting only what falls short", () => {
-    expect(light).toMatchObject({ bg: "#ffffff", surface: "#ffffff", sheet: "#f3f3f3", textBright: "#000000", text: "#292929" });
-    // text_muted #888888 is 3.5:1 on white: lifted
-    expect(light.textMuted).not.toBe("#888888");
+    // the desktop spec's light column: an #f8f8fa page, white cards, an #ececef chrome
+    expect(light).toMatchObject({ bg: "#f8f8fa", surface: "#ffffff", sheet: "#ececef", textBright: "#09090b", text: "#18181b" });
+    // text_muted reads on the page (lifted where it would not)
     expect(contrast(light.textMuted, light.bg)).toBeGreaterThanOrEqual(MIN_CONTRAST);
   });
 
@@ -63,7 +65,10 @@ describe("the app wears the theme's own colours (decision 1: no colour set of th
     for (const t of BUILTIN_THEMES) {
       const p = paletteFrom(t);
       expect(p.bg, t.name).toBe(over(`#${t.bg}`, "#000000"));
-      expect(p.surface, t.name).toBe(over(`#${t.surface}`, p.bg));
+      const own = over(`#${t.surface}`, p.bg);
+      // a flat theme (its surface is its page) gets its cards a step off the page (FLAT_SURFACE)
+      expect(p.surface, t.name).toBe(contrast(own, p.bg) < FLAT_SURFACE ? over(withAlpha(p.textBright, 0x14), p.bg) : own);
+      expect(contrast(p.surface, p.bg), t.name).toBeGreaterThan(1.05);
       expect(p.sheet, t.name).toBe(over(`#${t.bg_chrome}`, p.bg));
       expect(p.ansi[1], t.name).toBe(`#${t.ansi[1]}`);
     }
@@ -168,7 +173,7 @@ describe("avatars", () => {
     expect(avatar).toContain('logo === "claude" ? `${CLAUDE_COLOR}1f`');
     const tabs = readFileSync(new URL("../src/ui/AllTabs.tsx", import.meta.url), "utf8");
     expect(tabs).toContain("<Tile agent={r.agent} program={r.program}");
-    expect(tabs).toContain("<Tile agent={p.agent} program={p.program}");
+    expect(readFileSync(new URL("../src/ui/NewSheet.tsx", import.meta.url), "utf8")).toContain('<Tile agent={program.id === "claude"} program={program.command}');
     expect(tabs).not.toContain("CLAUDE_COLOR");
   });
 });
@@ -182,18 +187,21 @@ describe("other grounds", () => {
     expect(over("#ffffff80", "#000000")).toBe("#808080");
   });
 
-  it("a Search output match reads on every card: the plain card and the running one (its tint over the page)", () => {
+  it("Find's marks read on the terminal in every theme: a match under the accent's tint, the current one the page's colour on the accent", () => {
+    // the core draws them (crates/rift-mobile/src/render.rs): the tint's alpha, the current match's ink
+    const render = readFileSync(new URL("../../crates/rift-mobile/src/render.rs", import.meta.url), "utf8");
+    const tint = Number(/pub const FIND_TINT: f32 = ([\d.]+);/.exec(render)?.[1]);
+    expect(Number(/pub const FIND_CONTRAST: f32 = ([\d.]+);/.exec(render)?.[1])).toBe(MIN_CONTRAST);
+    // the current match's ink: the page's colour, moved toward white or black until it reads
+    expect(render).toContain("pal.bg.with_min_contrast(pal.accent, FIND_CONTRAST)");
+    expect(render).toContain(".map(|c| (c, current_ink));");
+    // the tint thins in 0.02 steps until the text reads: every builtin theme keeps a visible one
+    expect(render).toContain(".map(|step| FIND_TINT - step as f32 * 0.02)");
+    const hex = (a: number) => Math.round(a * 255).toString(16).padStart(2, "0");
     for (const t of BUILTIN_THEMES) {
-      const c = paletteFrom(t);
-      expect(contrast(c.textBright, over(c.tints.match, c.surface)), `${t.name} surface`).toBeGreaterThanOrEqual(MIN_CONTRAST);
-      expect(contrast(c.textBright, over(c.tints.match, over(c.tints.running, c.bg))), `${t.name} running`).toBeGreaterThanOrEqual(MIN_CONTRAST);
-    }
-    // the mark fills the match amber, its text the fill's ink (ui/Marked.tsx, the PaneSearch board)
-    const marked = readFileSync(new URL("../src/ui/Marked.tsx", import.meta.url), "utf8");
-    expect(marked).toMatch(/mark: \{ backgroundColor: colors\.warning, color: colors\.onAccent \}/);
-    for (const t of BUILTIN_THEMES) {
-      const c = paletteFrom(t);
-      expect(contrast(c.onAccent, c.warning), `${t.name} mark`).toBeGreaterThanOrEqual(MIN_CONTRAST);
+      const [fg, bg, accent] = [`#${t.fg}`, `#${t.bg}`, `#${t.accent}`];
+      const alpha = [...Array(11).keys()].map((s) => tint - s * 0.02).find((a) => contrast(fg, over(`${accent}${hex(a)}`, bg)) >= MIN_CONTRAST);
+      expect(alpha, `${t.name} match`).toBeGreaterThanOrEqual(0.12);
     }
   });
 

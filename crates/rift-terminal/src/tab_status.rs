@@ -204,7 +204,7 @@ pub fn titles(tabs: &[TitleInput]) -> Vec<String> {
 }
 
 /// Joins a repeated title and its number (`src · 2`).
-const NUMBER_MARK: &str = " \u{b7} ";
+pub(crate) const NUMBER_MARK: &str = " \u{b7} ";
 
 /// The part of `cwd` the shown `title` leaves out (`~/zzz` under `rift`):
 /// the detailed style's idle second line. Empty for home itself.

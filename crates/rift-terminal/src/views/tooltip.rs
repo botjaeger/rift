@@ -11,6 +11,8 @@ use rift_core::{Color, Theme};
 use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, Weight, Wrap};
 use rift_renderer::{FONT_SANS, Layer, TextEngine};
 
+use crate::views::components::{self as ui, ButtonKind};
+
 /// Rest time before a tooltip shows.
 pub const DELAY: Duration = Duration::from_millis(600);
 /// After one hides, a tooltip for the next control shows without delay
@@ -28,8 +30,7 @@ const CARD_W: f32 = 300.0;
 const BODY_GAP: f32 = 4.0;
 const MARGIN: f32 = 8.0;
 /// A card's button: height, label padding, gap above it.
-const BTN_H: f32 = 24.0;
-const BTN_PAD_X: f32 = 12.0;
+const BTN_H: f32 = ui::BUTTON_H;
 const BTN_GAP: f32 = 8.0;
 
 /// One control's tooltip: `rect` is the control, `text` what it does or its
@@ -189,12 +190,7 @@ fn plate(layer: &mut Layer, theme: &Theme, [x, y]: [f32; 2], size: [f32; 2]) {
         4.0,
         10.0,
     );
-    let edge = if theme.is_light() {
-        Color::BLACK.with_alpha(0.12)
-    } else {
-        Color::WHITE.with_alpha(0.1)
-    };
-    layer.bordered([x, y], size, theme.surface, edge, 4.0, 1.0);
+    layer.bordered([x, y], size, theme.surface, theme.border, 4.0, 1.0);
 }
 
 /// A hover card: the title in medium weight, the body wrapped under it.
@@ -225,7 +221,7 @@ fn render_card(
     let btn_w = tip
         .action
         .as_ref()
-        .map(|a| engine.measure(a, FONT, FONT_SANS, Weight::MEDIUM) + 2.0 * BTN_PAD_X);
+        .map(|a| ui::button_width(engine, &ui::Button::new(a, ButtonKind::Secondary)));
     let foot = if btn_w.is_some() {
         BTN_GAP + BTN_H + 6.0 - pad_y
     } else {
@@ -244,29 +240,19 @@ fn render_card(
         theme.text_bright,
     );
     layer.text(b, x + PAD_X, y + pad_y + line_h + BODY_GAP, theme.text_dim);
-    // a secondary button (DESIGN.md): 6 % lift, 12 % hairline, medium label
+    // the shared secondary button
     let action = btn_w.zip(tip.action.as_deref()).map(|(bw, label)| {
         let r = [x + PAD_X, y + size[1] - 6.0 - BTN_H, bw, BTN_H];
         let on =
             mouse.0 >= r[0] && mouse.0 < r[0] + r[2] && mouse.1 >= r[1] && mouse.1 < r[1] + r[3];
-        let lift = if theme.is_light() {
-            Color::BLACK.with_alpha(if on { 0.14 } else { 0.06 })
-        } else {
-            Color::WHITE.with_alpha(if on { 0.14 } else { 0.06 })
-        };
-        let edge = if theme.is_light() {
-            Color::BLACK.with_alpha(0.12)
-        } else {
-            Color::WHITE.with_alpha(0.12)
-        };
-        layer.bordered([r[0], r[1]], [r[2], r[3]], lift, edge, 4.0, 1.0);
-        layer.text(
-            sans(engine, label, Weight::MEDIUM),
-            r[0] + BTN_PAD_X,
-            r[1] + (BTN_H - FONT * 1.35) / 2.0,
-            theme.text_bright,
-        );
-        r
+        ui::button(
+            layer,
+            engine,
+            theme,
+            [r[0], r[1]],
+            &ui::Button::new(label, ButtonKind::Secondary),
+            ui::State::hovered(on),
+        )
     });
     Drawn {
         rect: [x, y, size[0], size[1]],

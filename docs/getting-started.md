@@ -199,23 +199,26 @@ send-text.
    camera). The code works once, for 2 minutes; *Cancel* withdraws it. Tick
    *The new phone can only watch* first for a phone that should not run
    commands.
-3. On the phone, *All tabs* lists every tab of every paired computer, what
-   needs you first: tap one and its pane follows live. A pane's header has
-   *Back*, the computer's name (tap it to switch computers), *Search output*
-   and ⋯ for *This pane* (folder, branch, notifications, split, close). Under
-   it the tab switcher: ‹ and › (or a swipe on the tab's card) go to the
-   previous or next tab, a tap on the card opens *All tabs*. Type in the
-   message box and tap *Send* to run a command at the prompt or send words to
-   a program; on a shell pane the chips above it (folder, branch, changes)
-   open their menus. The *Control keys* toggle beside the field shows the key
-   row under it (⌃C, Esc, Tab, `|`, an arrow nub you hold and slide); under a
-   full-screen program such as vim it always shows. The row changes with what
-   runs (shell, coding agent, full-screen program) and a hold on it edits its
-   keys. A coding agent's question shows above the message box with its
+3. On the phone, *Home* shows the computer's tabs as live cards, what needs
+   you on its own card over them with its answers: tap one and its pane
+   follows live. A pane's top bar has
+   *Back*, the computer's name (tap it to switch computers), *Find* (a field
+   with the count of matches, ↑ ↓ and *Done* in the message box's place)
+   and ⋯ (new tab, split, close, find, select all, text size, settings); that
+   row hides while the keyboard is up. Under it the tab pill: a swipe on it
+   (or two fingers sideways on the output) goes to the previous or next tab,
+   a tap opens *Tabs*; on a shell pane the chips beside it (folder,
+   branch, changes) open their menus. Type in the message box and tap *Send*
+   to run a command at the prompt or send words to a program; while a coding
+   agent works, *Send* becomes ■ *Stop* (⌃C). The key row under the box holds
+   the arrow key (hold and slide, or tap for a round pad), six keys (esc, tab,
+   ctrl, alt, `|`, `~` at a shell) and *fn*, which swaps the keyboard for every
+   key (*ABC* brings the keyboard back). The row changes with what runs (shell,
+   Claude, full-screen program); a hold on a key, or the key panel's *Edit row*,
+   picks its keys. A coding agent's question shows above the message box with its
    answers; *Next* goes to the next question that waits. A hardware keyboard
-   hides the row: ⌘T opens a new tab, ⌘[ and ⌘] step through the tabs. *+ New tab* on a computer's header in
-   *All tabs* starts a shell, Claude Code, Codex or OpenCode in a recent
-   folder. If the connection drops, the pane keeps its last screen, dimmed, and
+   hides the row: ⌘T opens a new tab, ⌘[ and ⌘] step through the tabs. Home's + (or *New tab* in *Tabs*)
+   starts a shell or Claude in a recent folder. If the connection drops, the pane keeps its last screen, dimmed, and
    a message typed to a running program sends when the computer is back.
 
 On the same network the phone connects directly. Away from it, it connects

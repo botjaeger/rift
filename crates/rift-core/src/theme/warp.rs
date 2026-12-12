@@ -179,7 +179,7 @@ pub fn parse_warp_yaml(name: &str, src: &str) -> Result<Theme, String> {
 
     let text_muted = fg.mix(bg, 0.54);
 
-    Ok(Theme {
+    let mut theme = Theme {
         name: w.name.unwrap_or_else(|| name.to_string()),
 
         bg,
@@ -220,7 +220,9 @@ pub fn parse_warp_yaml(name: &str, src: &str) -> Result<Theme, String> {
         accent_gradient: w.accent.gradient(),
         ground_alpha: 1.0,
         tokens: super::Tokens::default(),
-    })
+    };
+    theme.settle();
+    Ok(theme)
 }
 
 #[cfg(test)]

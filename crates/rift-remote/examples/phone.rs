@@ -96,6 +96,7 @@ fn main() {
         platform: "test".into(),
         pair,
         role: None,
+        started: None,
     };
     log("hs→", &serde_json::to_value(&hello).unwrap());
     let (mut ch, gateway) =

@@ -343,8 +343,109 @@ impl StreamLog {
             pos: 0,
             next_resize: 0,
             epoch: u64::MAX,
+            marks: None,
         }
     }
+}
+
+/// The OSC a fresh stream's repaint ends with: the pane's command blocks
+/// (`docs/remote-protocol.md` § Block marks). The repaint redraws the rows,
+/// not the shell's OSC 133 marks in them; the live bytes after it carry
+/// the shell's own.
+pub const MARKS_OSC: &str = "6974";
+/// Blocks the list names at most (the newest).
+pub const MAX_MARKS: usize = 4000;
+/// The list's bytes at most (the oldest blocks go first).
+pub const MAX_MARKS_BYTES: usize = 500 << 10;
+/// A block's command line, in bytes before encoding, at most.
+pub const MAX_MARK_COMMAND: usize = 512;
+
+/// One block as the list names it: rows relative to the screen's first row
+/// (negative: in the history); `state` is `p` (prompt), `r` (running) or
+/// `d` (done); `ms` the elapsed time while running, the duration once done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkedBlock {
+    pub prompt: i64,
+    pub output: Option<i64>,
+    pub end: Option<i64>,
+    pub exit: Option<i32>,
+    pub ms: u64,
+    pub state: char,
+    pub command: String,
+}
+
+/// What builds the list for a repaint carrying `history` rows of history.
+pub type MarksFn = dyn Fn(usize) -> Vec<u8> + Send + Sync;
+
+/// `OSC 6974 ; 1 ; <block> ; <block> … ST`, each block
+/// `prompt,output,end,exit,ms,state,command` with the command
+/// percent-encoded. Only blocks whose prompt row the repaint holds (`history`
+/// rows above the screen); empty when there are none. Rows go out in order
+/// (prompt ≤ output ≤ end, an end only with an output), as the phone's
+/// parser takes them: a program that moved the cursor up before its shell's
+/// mark leaves a block whose rows are not, and one such entry would drop
+/// the whole list.
+pub fn block_marks(blocks: &[MarkedBlock], history: usize) -> Vec<u8> {
+    let opt = |v: Option<i64>| v.map(|v| v.to_string()).unwrap_or_default();
+    let top = -i64::try_from(history).unwrap_or(i64::MAX);
+    let mut entries: Vec<String> = blocks
+        .iter()
+        .filter(|b| b.prompt >= top)
+        .map(|b| {
+            let output = b.output.map(|o| o.max(b.prompt));
+            let end = output.and_then(|o| b.end.map(|e| e.max(o)));
+            let mut cmd = b.command.as_str();
+            if cmd.len() > MAX_MARK_COMMAND {
+                let mut cut = MAX_MARK_COMMAND;
+                while !cmd.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                cmd = &cmd[..cut];
+            }
+            format!(
+                "{},{},{},{},{},{},{}",
+                b.prompt,
+                opt(output),
+                opt(end),
+                b.exit.map(|e| e.to_string()).unwrap_or_default(),
+                b.ms,
+                b.state,
+                percent_encode(cmd)
+            )
+        })
+        .collect();
+    let skip = entries.len().saturating_sub(MAX_MARKS);
+    entries.drain(..skip);
+    let mut len: usize = entries.iter().map(|e| e.len() + 1).sum();
+    let mut first = 0;
+    while len > MAX_MARKS_BYTES && first < entries.len() {
+        len -= entries[first].len() + 1;
+        first += 1;
+    }
+    if first == entries.len() {
+        return Vec::new();
+    }
+    let mut out = format!("\x1b]{MARKS_OSC};1");
+    for e in &entries[first..] {
+        out.push(';');
+        out.push_str(e);
+    }
+    out.push_str("\x1b\\");
+    out.into_bytes()
+}
+
+/// Every byte but letters, digits and `-_./~` as `%XX`: the list's `,` and
+/// `;`, controls and the string terminator never appear raw.
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_./~".contains(&b) {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
 }
 
 /// How a follower's stream starts. `ambiguous_wide`: the pane measures
@@ -399,6 +500,17 @@ pub struct Follower<L> {
     pos: u64,
     next_resize: u64,
     epoch: u64,
+    /// The pane's block list after a repaint ([`block_marks`]).
+    marks: Option<Arc<MarksFn>>,
+}
+
+impl<L> Follower<L> {
+    /// A fresh start's repaint ends with the list `marks` builds (called
+    /// under the term lock, so the rows are the repaint's).
+    pub fn with_marks(mut self, marks: Arc<MarksFn>) -> Self {
+        self.marks = Some(marks);
+        self
+    }
 }
 
 impl<L> Drop for Follower<L> {
@@ -519,15 +631,22 @@ impl<L: EventListener> Follower<L> {
                 history = (fit as usize).min(history - 1);
                 repaint = self::repaint(&term, history, p.preceding);
             }
+            self.pos = seq;
+            self.epoch = g.epoch;
+            self.next_resize = g.next_resize;
+            drop(g);
+            // the blocks, at the rows the repaint drew (the term lock is
+            // still held; the block store is locked after it, as the
+            // reader locks them)
+            if let Some(marks) = &self.marks {
+                repaint.extend(marks(history.min(term.history_size())));
+            }
             if p.sync_pending > 0 && cut.is_some() {
                 // the bytes after the cut are a synchronized update's: the
                 // phone holds them too until it ends (a resize between
                 // lands before them on both)
                 repaint.extend_from_slice(SYNC_BEGIN);
             }
-            self.pos = seq;
-            self.epoch = g.epoch;
-            self.next_resize = g.next_resize;
             return Some(Start::Fresh {
                 seq,
                 cols,
@@ -1896,3 +2015,55 @@ pub fn differences<A, B>(a: &Term<A>, b: &Term<B>, history: usize) -> Vec<String
 #[cfg(test)]
 #[path = "stream_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod marks_tests {
+    use super::*;
+
+    fn block(prompt: i64, state: char, command: &str) -> MarkedBlock {
+        MarkedBlock {
+            prompt,
+            output: Some(prompt + 1),
+            end: Some(prompt + 2),
+            exit: Some(1),
+            ms: 26,
+            state,
+            command: command.into(),
+        }
+    }
+
+    #[test]
+    fn the_list_names_only_rows_the_repaint_holds_and_escapes_commands() {
+        let list = [
+            block(-50, 'd', "old"),
+            block(-4, 'd', "a,b;c\x1b\\\x07 é"),
+            block(-2, 'r', "cargo test"),
+        ];
+        let osc = String::from_utf8(block_marks(&list, 10)).unwrap();
+        assert_eq!(
+            osc,
+            "\x1b]6974;1;-4,-3,-2,1,26,d,a%2Cb%3Bc%1B%5C%07%20%C3%A9;-2,-1,0,1,26,r,cargo%20test\x1b\\"
+        );
+        assert!(
+            block_marks(&list[..1], 10).is_empty(),
+            "none in the repaint"
+        );
+    }
+
+    #[test]
+    fn the_list_is_bounded() {
+        let long = "x".repeat(10_000);
+        let list: Vec<_> = (0..MAX_MARKS as i64 + 50)
+            .map(|i| block(-(MAX_MARKS as i64 + 50) + i, 'd', &long))
+            .collect();
+        let osc = block_marks(&list, usize::MAX >> 2);
+        assert!(osc.len() <= MAX_MARKS_BYTES + 32, "{}", osc.len());
+        let text = String::from_utf8(osc).unwrap();
+        // the newest kept, each command cut
+        assert!(text.contains(&format!(
+            "-1,0,1,1,26,d,{}\x1b",
+            "x".repeat(MAX_MARK_COMMAND)
+        )));
+        assert!(text.matches(';').count() <= MAX_MARKS + 1);
+    }
+}

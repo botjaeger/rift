@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { NO_ANSWER, type ConnState, type PathStatus } from "../src/protocol/client";
 import type { Endpoint } from "../src/protocol/relay";
 import { formatClock } from "../src/ui/format";
-import { agoText, backInText, failNote, hostLine, lastSeenAt, pairedText, pathRows, retrySeconds } from "../src/ui/connStatus";
+import { agoText, backInText, failNote, hostLine, lastSeenAt, pathRows, retrySeconds } from "../src/ui/connStatus";
 
 const LAN: Endpoint = { kind: "lan", address: "192.168.0.149:7878" };
 const RELAY: Endpoint = { kind: "relay", url: "wss://rift-relay.playhaws.com" };
@@ -96,12 +96,6 @@ describe("hostLine: the status line of a computer's card", () => {
     expect(lastSeenAt({ lastSeen: null, record: { seenAt: NOW - 60_000 } })).toBe(NOW - 60_000);
     expect(lastSeenAt({ lastSeen: NOW, record: { seenAt: NOW - 60_000 } })).toBe(NOW);
     expect(lastSeenAt({ lastSeen: null, record: {} })).toBeNull();
-  });
-  it("Tells two pairings apart by the day each was made", () => {
-    const now = new Date(2026, 10, 6).getTime();
-    expect(pairedText(new Date(2026, 10, 3, 9).toISOString(), now)).toBe("paired 3 Nov");
-    expect(pairedText(new Date(2025, 0, 12).toISOString(), now)).toBe("paired 12 Jan 2025");
-    expect(pairedText("not a date", now)).toBe("");
   });
   it("Updating: expected, so busy, no retry counter, Try again kept", () => {
     const closing = { reason: "update" as const, backInS: 60, at: NOW };

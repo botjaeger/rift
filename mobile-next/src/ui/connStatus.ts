@@ -5,7 +5,7 @@
 import type { ConnState, PathStatus } from "../protocol/client";
 import { MAX_RETRIES, NO_ANSWER } from "../protocol/client";
 import { relayHost } from "../protocol/relay";
-import { failureLabel } from "./connLabel";
+import { failureLabel, failureShort, REMOTE_OFF_FIX } from "./connLabel";
 
 export type LineTone = "muted" | "busy" | "bad" | "dim";
 
@@ -66,6 +66,8 @@ export function backInText(closing: NonNullable<ConnState["closing"]>, now: numb
 export const UPDATE_HINT = "Nothing is wrong. Your tabs come back by themselves.";
 /** The hint once Rift quit on the computer. */
 export const QUIT_HINT = "Open Rift on the computer, then tap Try again.";
+/** The hint once remote access was turned off on the computer (Rift still runs there). */
+export const REMOTE_OFF_HINT = REMOTE_OFF_FIX;
 export const REPLACED_HINT =
   "This computer was paired with this phone again, and its other card now connects to it. This card is from the first pairing: unpair it.";
 
@@ -124,6 +126,7 @@ export function hostLine(conn: ConnState, now: number, tabs: number | null, seen
         });
       }
       if (conn.failure === "host_quit") return line("Rift quit on this computer", "dim", { retry: true, hint: QUIT_HINT });
+      if (conn.failure === "remote_off") return line("Remote access is off on this computer", "dim", { retry: true, hint: REMOTE_OFF_HINT });
       return line("Can’t connect to it", "bad", { retry: conn.failure !== "auth", hint: failureLabel(conn) });
     case "offline":
       return line("Offline · this phone has no network", "dim", { hint: "Rift reconnects as soon as this phone is back online." });
@@ -180,6 +183,24 @@ function row(p: PathStatus, tone: PathTone, note: string): PathRow {
 /** Failures where the computer answered and refused: nothing is retried until the person acts. */
 export const REFUSALS: ReadonlySet<string> = new Set(["auth", "key_mismatch", "version"]);
 
+/**
+ * The refusal's name when the computer refused this phone ("Pair again", "Key mismatch",
+ * "Update Rift": the pane's top bar's words), else null. Every surface that shows a computer's
+ * state draws it as the RefusedPill (red on its tint), whose tap opens Connection.
+ */
+export function refusal(conn: Pick<ConnState, "status" | "failure">): string | null {
+  if (conn.status !== "failed" || conn.failure === null || !REFUSALS.has(conn.failure)) return null;
+  return failureShort(conn);
+}
+
+/** The title over a computer that is not connected (its empty tab list): why, with its name. */
+export function awayTitle(conn: Pick<ConnState, "status" | "failure">, name: string): string {
+  if (refusal(conn) !== null) return `Can’t connect to ${name}`;
+  if (conn.status === "failed" && conn.failure === "host_quit") return `Rift quit on ${name}`;
+  if (conn.status === "failed" && conn.failure === "remote_off") return `Remote access is off on ${name}`;
+  return `Can’t reach ${name}`;
+}
+
 /** One row per path, in trying order, as the Connection sheet lists them. */
 export function pathRows(conn: ConnState): PathRow[] {
   const open = conn.status === "open";
@@ -187,9 +208,9 @@ export function pathRows(conn: ConnState): PathRow[] {
   return conn.paths.map((p) => {
     const lan = p.path.kind === "lan";
     if (conn.status === "offline") return row(p, "off", "Waiting for a network");
-    // Rift quit there (the ConnectionQuit board): the dropped connection is not a path that failed,
+    // Rift quit there (the ConnectionQuit board), or its remote access was turned off: the dropped connection is not a path that failed,
     // and nothing is tried until Try again
-    if (conn.status === "failed" && conn.failure === "host_quit") return row(p, "off", "Not tried yet");
+    if (conn.status === "failed" && (conn.failure === "host_quit" || conn.failure === "remote_off")) return row(p, "off", "Not tried yet");
     if (open) {
       if (p.state === "ok") return row(p, "ok", p.latencyMs === null ? "In use" : `In use · ${p.latencyMs} ms`);
       return row(p, "off", lan ? "Not on the same network" : "Not needed on the same network");
@@ -214,15 +235,6 @@ export function pathRows(conn: ConnState): PathRow[] {
   });
 }
 
-
-/** "paired 3 Nov" (this year) or "paired 3 Nov 2025": what tells two pairings of one computer apart. */
-export function pairedText(pairedAt: string, now: number): string {
-  const d = new Date(pairedAt);
-  if (Number.isNaN(d.getTime())) return "";
-  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()]!;
-  const year = d.getFullYear() === new Date(now).getFullYear() ? "" : ` ${d.getFullYear()}`;
-  return `paired ${d.getDate()} ${month}${year}`;
-}
 
 /** When a computer was last connected: this run's moment, else the one stored at its last `welcome`. */
 export const lastSeenAt = (host: { lastSeen: number | null; record: { seenAt?: number } }): number | null =>

@@ -18,7 +18,7 @@ const SOURCES = {
 } as const;
 
 /**
- * A coding agent's logo (Lobe Icons 1.102.0, MIT: mobile/assets/agents/LICENSE), rendered to
+ * A coding agent's logo (Lobe Icons 1.102.0, MIT: assets/agents/LICENSE), rendered to
  * PNG at 1x, 2x and 3x for each size: Claude Code and Codex in their own colours, OpenCode's
  * one-colour mark in the accent (`tint` overrides: a muted avatar). Decorative: the row
  * around it is labelled.

@@ -1,58 +1,54 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { tildePath } from "@/chips";
+import { hostHome, tildePath } from "@/chips";
 import { canOperate, opensIn } from "@/fleet";
-import { folderChips, launchCommands, PROGRAMS, tileLine, type Program } from "@/launch";
+import { folderChips, launchCommands, PROGRAMS, tileLine, withRun, type Program } from "@/launch";
 import { useApp } from "@/runtime";
-import { findPane, tabTitle } from "@/topology";
+import { findPane } from "@/topology";
 import { Tile } from "./Avatar";
-import { newFootnote } from "./sheetCopy";
 import { Button } from "./Button";
-import { FilterChip } from "./FilterChip";
 import { spokenLabel } from "./format";
+import { Icon } from "./Icon";
 import { basePane, canNewPane } from "./newTab";
 import { ErrorText } from "./Notice";
-import { Group, Segmented } from "./Rows";
+import { CHEVRON, Group, RowCard, RowStack } from "./Rows";
 import { SheetButtons, SheetFrame } from "./SheetFrame";
 import { canStartTab, StartTab } from "./StartTab";
-import { mono, radius, ui, makeStyles, useColors, useStacked } from "./theme";
+import { CONTROL_FONT_SCALE, mono, radius, ui, makeStyles, useColors, useStacked } from "./theme";
 import { useLaunch, type Start } from "./useLaunch";
 
 export type NewMode = "tab" | "split";
 
-const MODES = [
-  { value: "tab", label: "New tab" },
-  { value: "split", label: "Split this tab" },
-] as const;
-
 /**
- * The New sheet (the UxNew board): a new tab, or this tab split, started in one tap. Route
- * params: `key` the computer; `pane` the pane it was opened from (a tab opens beside its tab, a
- * split splits it; without one the switch is absent and the tab opens beside the computer's
- * active one); `mode` "split" to open on Split this tab; `from` where it was opened (useLaunch).
- *
- * Folder: the chips are where the new one starts (the pane's own folder, first and chosen), then
- * the computer's recent folders; another chip types a cd first. Other… opens Change folder for the
- * pane, whose cd moves the start too. Start: the tile is the button: it opens and runs the
- * program, through Run this? first when Settings › Ask before running is on. With Rift closed on
- * the computer it is the Open a tab step instead (a shell only). View-only devices get no start.
+ * The New tab sheet (the Stitch "Top bar · New tab" render, R2 and R4): the Shell and Claude
+ * tiles (Shell chosen first), the recent folders on the computer (the chosen one tinted with a
+ * ✓; the pane's own folder first), Browse… (Change folder for the pane, whose cd moves the start
+ * too), and Open, the sheet's one primary, pinned at the foot. Route params: `key` the computer;
+ * `pane` the pane it was opened from (a tab opens beside its tab, a split splits it; without one
+ * the tab opens beside the computer's active one); `mode` "split": Split this tab (the pane's
+ * menu); `from` where it was opened (useLaunch); `run` a command to run in the new shell (Home's
+ * search). Open goes through Run this? first when Settings › Ask before running is on. With Rift
+ * closed on the computer it is the Open a tab step instead (a shell only). View-only devices get
+ * no start.
  */
 export function NewSheet({ initial }: { initial?: NewMode }) {
-  const params = useLocalSearchParams<{ key: string; pane?: string; mode?: string; from?: string }>();
+  const params = useLocalSearchParams<{ key: string; pane?: string; mode?: string; from?: string; run?: string }>();
   const key = params.key;
   const router = useRouter();
   const styles = useStyles();
+  const colors = useColors();
   const s = useApp();
   const host = s.hosts.find((h) => h.record.key === key);
+  const home = hostHome(host?.windows);
   const fromId = params.pane === undefined ? NaN : Number(params.pane);
   const from = host && Number.isSafeInteger(fromId) ? findPane(host.windows, fromId) : null;
   // Split this tab only from a pane that can split (its Rift opens panes, the pane is in a window)
   const splittable = !!host && !!from && canNewPane(host, fromId);
-  const [chosenMode, setMode] = useState<NewMode>(initial ?? (params.mode === "split" ? "split" : "tab"));
-  // a folder chip tapped; null: the start's own folder
+  const mode: NewMode = (initial ?? (params.mode === "split" ? "split" : "tab")) === "split" && splittable ? "split" : "tab";
+  const [program, setProgram] = useState<Program>(PROGRAMS[0]!);
+  // a folder row tapped; null: the start's own folder
   const [chosen, setChosen] = useState<string | null>(null);
-  const mode: NewMode = chosenMode === "split" && splittable ? "split" : "tab";
   // the pane the new one starts from: the split pane, else the pane opened from, else the active one
   const startPane = from ? fromId : host ? basePane(host) : null;
   const launch = useLaunch({ host, kind: mode === "split" ? "pane" : "tab", pane: from ? fromId : null, from: params.from });
@@ -61,14 +57,17 @@ export function NewSheet({ initial }: { initial?: NewMode }) {
   const loc = host && startPane !== null ? findPane(host.windows, startPane) : null;
   const own = loc?.pane.cwd ?? null;
   const inFolder = opensIn(host);
-  const chips = folderChips(own, s.recentFolders[key] ?? [], inFolder);
-  // a chosen folder its chip no longer shows (gone from the computer) falls back to the pane's own
-  const folder = chosen !== null && chips.includes(chosen) ? chosen : own;
+  const folders = folderChips(own, s.recentFolders[key] ?? [], inFolder);
+  // a chosen folder its row no longer shows (gone from the computer) falls back to the pane's own
+  const folder = chosen !== null && folders.includes(chosen) ? chosen : own;
   const closed = !!host && canStartTab(host);
+  const run = params.run?.trim() || null;
 
-  const start = (p: Program) =>
-    launch.pick({ program: p, commands: launchCommands(p, own, folder, inFolder), folder, cwd: inFolder ? folder : null } satisfies Start);
-  const other = () => {
+  const open = () => {
+    const cds = launchCommands(program, own, folder, inFolder);
+    launch.pick({ program, commands: program.command === null ? withRun(cds, run) : cds, folder, cwd: inFolder ? folder : null } satisfies Start);
+  };
+  const browse = () => {
     if (startPane === null) return;
     setChosen(null);
     router.push({ pathname: "/chips", params: { key, pane: String(startPane), menu: "dirs" } });
@@ -84,51 +83,71 @@ export function NewSheet({ initial }: { initial?: NewMode }) {
   else if (launch.ask) {
     body = <ConfirmProgram start={launch.ask} host={name} />;
     footer = <ConfirmProgramButtons busy={launch.busy} onRun={() => void launch.go(launch.ask!)} onCancel={() => launch.setAsk(null)} />;
-  } else
+  } else {
     body = (
       <>
-        {splittable ? <Segmented label="Open" options={MODES} value={mode} onChange={(m) => !launch.busy && setMode(m)} /> : null}
-        <Group title="Folder">
-          <View style={styles.chips}>
-            {chips.map((c) => (
-              <FilterChip
-                key={c}
-                label={tildePath(c)}
-                middle
-                mono
-                spokenLabel={c === own ? `${tildePath(c)}, this pane's folder` : tildePath(c)}
-                icon={c === own ? "folder" : undefined}
-                selected={c === folder}
-                disabled={launch.busy}
-                onPress={() => setChosen(c === own ? null : c)}
-              />
-            ))}
-            <FilterChip label="Other…" mono spokenLabel="Other folder" selected={false} disabled={launch.busy} onPress={other} />
-          </View>
+        <View style={styles.tiles} accessibilityRole="radiogroup" accessibilityLabel="Start">
+          {PROGRAMS.map((p) => (
+            <ProgramTile key={p.id} program={p} line={tileLine(p, name, run)} selected={p.id === program.id} disabled={launch.busy} onPress={() => setProgram(p)} />
+          ))}
+        </View>
+        <Group title="Recent folders">
+          <RowStack>
+            {folders.map((f) => {
+              const on = f === folder;
+              const path = tildePath(f, home);
+              return (
+                <RowCard key={f} selected={on}>
+                  <Pressable
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: on, disabled: launch.busy }}
+                    accessibilityLabel={f === own ? `${path}, ${from ? "this pane's folder" : "the active pane's folder"}` : path}
+                    disabled={launch.busy}
+                    onPress={() => setChosen(f === own ? null : f)}
+                    style={({ pressed }) => [styles.folder, pressed && styles.pressed]}
+                  >
+                    <Icon name="folder" size={16} color={on ? colors.accent : colors.textMuted} />
+                    <Text style={[styles.folderText, on && styles.folderOn]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                      {path}
+                    </Text>
+                    {on ? <Icon name="check" size={15} color={colors.accent} /> : null}
+                  </Pressable>
+                </RowCard>
+              );
+            })}
+            <RowCard>
+              <Pressable accessibilityRole="button" accessibilityLabel="Browse…" accessibilityHint="Opens the folders on the computer" disabled={launch.busy} onPress={browse} style={({ pressed }) => [styles.folder, pressed && styles.pressed]}>
+                <Icon name="folder" size={16} color={colors.accent} />
+                <Text style={styles.browse} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                  Browse…
+                </Text>
+                <Icon name="forward" size={CHEVRON} color={colors.textMuted} />
+              </Pressable>
+            </RowCard>
+          </RowStack>
         </Group>
-        <Group title="Start">
-          <View style={styles.tiles}>
-            {PROGRAMS.map((p) => (
-              <ProgramTile key={p.id} program={p} folder={folder} kind={mode} disabled={launch.busy} onPress={() => start(p)} />
-            ))}
-          </View>
-        </Group>
-        <Footnote>{launch.busy ? "Opening…" : newFootnote(mode, name, loc ? tabTitle(loc.tab) : null)}</Footnote>
       </>
     );
+    // R4: Open, the sheet's one primary, pinned at the foot
+    footer = <Button label={launch.busy ? "Opening…" : "Open"} variant="primary" busy={launch.busy} onPress={open} maxFontSizeMultiplier={CONTROL_FONT_SCALE} />;
+  }
   // the NewPartial board: the one way on, the primary button
   if (launch.opened !== null) footer = <Button label="Go to the new pane" variant="primary" onPress={() => launch.finish(launch.opened ?? undefined)} />;
-  // the NewAsk board: the question is the sheet's title, "New" under it
+  // the NewAsk board: the question is the sheet's title, "New tab" under it
   const asking = !!host && online && canOperate(host) && !closed && startPane !== null && !!launch.ask;
+  const title = mode === "split" ? "Split this tab" : "New tab";
+  const note = !host || !online || !canOperate(host) || (!closed && startPane === null);
 
   return (
     <SheetFrame
       board="new"
       // a sheet that only says why (offline, view only, no tab) is as tall as its words
-      fit={!online || !host || !canOperate(host) || (!closed && startPane === null) || launch.opened !== null || asking}
-      title={asking ? confirmTitle(launch.ask!, name) : "New"}
-      subtitle={asking ? "New" : name ? `${name}${online ? "" : " · offline"}` : "Computer not found"}
+      fit={note || launch.opened !== null || asking}
+      title={asking ? confirmTitle(launch.ask!, name) : title}
+      subtitle={asking ? title : note || closed ? (name ? `${name}${online ? "" : " · offline"}` : "Computer not found") : undefined}
       onClose={launch.close}
+      // R3: a question has Cancel / Run, never a Done beside them
+      done={!asking}
       footer={footer}
       bodyStyle={asking ? styles.askBody : undefined}
     >
@@ -138,38 +157,34 @@ export function NewSheet({ initial }: { initial?: NewMode }) {
   );
 }
 
-/** One Start tile (`.tile`): the program's mark over its name and where it starts; the tile is the button. */
-function ProgramTile({ program, folder, kind, disabled, onPress }: { program: Program; folder: string | null; kind: NewMode; disabled: boolean; onPress: () => void }) {
+/**
+ * A Start tile (the New tab render): the program's mark in a 40 pt circle, its name and its line;
+ * the chosen one on the accent's tint, outlined in the accent. A tap chooses it; Open starts it.
+ */
+function ProgramTile({ program, line, selected, disabled, onPress }: { program: Program; line: string; selected: boolean; disabled: boolean; onPress: () => void }) {
   const styles = useStyles();
-  // the accessibility sizes: one tile a row, its name and line wrap (two to a row cut them to "Ope…")
+  // the accessibility sizes: one tile a row, its name and line wrap
   const stacked = useStacked();
-  const line = tileLine(program, folder);
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole="radio"
       accessibilityLabel={spokenLabel(program.title, line)}
-      accessibilityHint={kind === "split" ? "Splits this tab and starts it" : "Opens a new tab and starts it"}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ checked: selected, disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.tile, stacked && styles.tileStacked, pressed && styles.pressed, disabled && styles.disabled]}
+      style={({ pressed }) => [styles.tile, stacked && styles.tileStacked, selected && styles.tileOn, pressed && styles.pressed, disabled && styles.disabled]}
     >
-      <Tile agent={program.id === "claude"} program={program.command} size={24} radius={6} promptSize={13} logoSize={16} />
+      <Tile agent={program.id === "claude"} program={program.command} size={40} radius={20} promptSize={14} logoSize={20} />
       <View style={styles.tileText}>
-        <Text style={styles.tileTitle} numberOfLines={stacked ? 2 : 1}>
+        <Text style={[styles.tileTitle, selected && styles.tileTitleOn]} numberOfLines={stacked ? 2 : 1}>
           {program.title}
         </Text>
-        <Text style={styles.tileLine} numberOfLines={stacked ? 3 : 1}>
+        <Text style={[styles.tileLine, selected && styles.tileLineOn]} numberOfLines={stacked ? 3 : 2}>
           {line}
         </Text>
       </View>
     </Pressable>
   );
-}
-
-export function Footnote({ children }: { children: string }) {
-  const styles = useStyles();
-  return <Text style={styles.foot}>{children}</Text>;
 }
 
 /** The NewAsk board's question, the sheet's title: "Run Claude Code on MacBook Pro?". */
@@ -193,18 +208,17 @@ export function ConfirmProgram({ start }: { start: Start; host?: string }) {
           </Text>
         ))}
       </View>
-      <Text style={[styles.foot, styles.askNote]}>Shown because Settings › Ask before running is on. It is typed in the new shell.</Text>
+      <Text style={styles.askNote}>Shown because Settings › Ask before running is on. It is typed in the new shell.</Text>
     </View>
   );
 }
 
-/** ConfirmProgram's Cancel / Run, for the sheet's foot. Run goes on to Face ID if that is on too. */
+/** ConfirmProgram's Run over Cancel (R3, as Run this? has them), for the sheet's foot. Run goes on to Face ID if that is on too. */
 export function ConfirmProgramButtons({ busy, onRun, onCancel }: { busy: boolean; onRun: () => void; onCancel: () => void }) {
-  const styles = useStyles();
   return (
-    <SheetButtons>
-      <Button label="Cancel" disabled={busy} onPress={onCancel} style={styles.flex} />
-      <Button label="Run" variant="primary" disabled={busy} onPress={onRun} style={styles.flex} />
+    <SheetButtons column>
+      <Button label="Run" variant="primary" disabled={busy} onPress={onRun} />
+      <Button label="Cancel" disabled={busy} onPress={onCancel} />
     </SheetButtons>
   );
 }
@@ -220,35 +234,29 @@ export function SheetNote({ children, error }: { children: string; error?: boole
 }
 
 const useStyles = makeStyles((colors) => ({
-  flex: { flex: 1 },
   pressed: { opacity: 0.75 },
   disabled: { opacity: 0.4 },
-  foot: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18, paddingHorizontal: 4 },
-  // the folder chips wrap, 6 apart
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  // `.tile`s two to a row, 8 apart: 98 pt, 12 in, the mark, the name and its line 8 apart
+  // the tiles two to a row, 8 apart: R13's 14 pt cards, 14 in, the mark over the name and its line
   tiles: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  tile: {
-    flexBasis: "47%",
-    flexGrow: 1,
-    minHeight: 98,
-    padding: 12,
-    justifyContent: "space-between",
-    gap: 8,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    borderRadius: radius.card,
-  },
+  tile: { flexBasis: "47%", flexGrow: 1, minHeight: 128, padding: 14, gap: 12, backgroundColor: colors.surface, borderRadius: radius.card, borderWidth: 2, borderColor: "transparent" },
   tileStacked: { flexBasis: "100%" },
-  tileText: { gap: 6 },
+  // the chosen tile: the accent's tint, outlined in the accent (state, not a second primary)
+  tileOn: { backgroundColor: colors.tints.selected, borderColor: colors.accent },
+  tileText: { gap: 4 },
   tileTitle: { fontFamily: ui(500), color: colors.textBright, fontSize: 15, lineHeight: 20 },
-  tileLine: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 16 },
+  tileTitleOn: { color: colors.accent },
+  tileLine: { fontFamily: mono, color: colors.textMuted, fontSize: 12, lineHeight: 16 },
+  tileLineOn: { color: colors.accent },
+  // a folder row: 44 pt, 14 in, the folder 12 before the path, the ✓ at the end
+  folder: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14 },
+  folderText: { flex: 1, minWidth: 0, fontFamily: mono, color: colors.textBright, fontSize: 13.5 },
+  folderOn: { color: colors.accent },
+  browse: { flex: 1, fontFamily: ui(500), color: colors.textBright, fontSize: 15 },
   // the NewAsk board: the command card 12 pt from the sheet's edges (the surface, 12 in), the note 20 in, 12.5
   askBody: { paddingHorizontal: 12 },
   confirm: { gap: 10 },
-  askNote: { fontFamily: ui(400), fontSize: 12.5, paddingHorizontal: 8 },
-  command: { borderRadius: radius.field, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.hairline, padding: 12 },
+  askNote: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 8 },
+  command: { borderRadius: radius.field, backgroundColor: colors.surface, padding: 12 },
   commandText: { fontFamily: mono, color: colors.textBright, fontSize: 13.5, lineHeight: 20 },
   // `note(..., pad="4px 20px 10px", size=14.5)`
   sheetNote: { paddingHorizontal: 4, paddingTop: 4 },

@@ -250,7 +250,7 @@ function fnv1a(s: string): string {
 
 /**
  * The actions of a question's alert (the UxLock board): the program's own choices
- * (`alertChoices`), labelled as the app's answer buttons are (paneView `answerLabel`), the
+ * (`alertChoices`) in its own words, as the card shows them (paneView `answerLabel`), the
  * explain choice a text reply; no Open action (a tap on the alert opens the pane). Null when the
  * alert carries none (not a menu).
  */
@@ -261,7 +261,7 @@ export function askCategory(w: Waiting): AskCategory | null {
   const actions = picks.map(
     (i): AlertAction => ({
       identifier: `choice-${i}`,
-      buttonTitle: answerLabel(w, i),
+      buttonTitle: answerLabel(w.choices[i]!),
       ...(i === explain ? { textInput: { submitButtonTitle: "Send", placeholder: "What should it do instead?" } } : {}),
       options: { opensAppToForeground: true, isAuthenticationRequired: true },
     }),

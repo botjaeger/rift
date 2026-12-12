@@ -130,6 +130,10 @@ pub enum ClickTarget {
     SettingsReset(&'static str),
     /// The sidebar's "Open config.toml".
     SettingsOpenConfig,
+    /// Reload on the banner config.toml's parse error raises.
+    SettingsReloadConfig,
+    /// Settings › Keybindings: "Reset all" (every shortcut to its default).
+    SettingsKeybindResetAll,
     /// Settings › About: copy the version.
     SettingsCopyVersion,
     /// Settings › About: "Update…" (the update dialog).
@@ -1195,6 +1199,13 @@ pub struct PaneState {
     /// moves for a phone.
     pub remote_view: crate::views::terminal::RemoteView,
     pub last_display_len: usize,
+    /// The last frame's display-line geometry (line heights, the window,
+    /// `view_offset`'s limit): every y→row map and scroll reads it.
+    pub last_geom: crate::views::terminal::RowGeom,
+    /// What the last frame drew for each visible block (`dump`).
+    pub last_anatomy: Vec<String>,
+    /// Where the last frame put the inline block-filter bar's row.
+    pub last_filter_bar: Option<[f32; 4]>,
     /// The last frame's grid cursor shape when it drew one, and how many
     /// cells it drew as geometry (box drawing, blocks, Powerline; dump).
     pub drawn_cursor: Option<rift_core::CursorStyle>,
@@ -1387,6 +1398,9 @@ impl PaneState {
             view_offset: 0,
             remote_view: Default::default(),
             last_display_len: 0,
+            last_geom: Default::default(),
+            last_anatomy: Vec::new(),
+            last_filter_bar: None,
             drawn_cursor: None,
             art_cells: 0,
             editor: EditorState::default(),
@@ -1625,9 +1639,11 @@ pub struct TabState {
     /// Time a command ran in the tab (`elapsed_counts = "running"`); always
     /// tracked, shown only in that mode.
     pub clock: rift_core::tab_clock::TabClock,
-    /// When the tab was last the active one (a counter; 0: never), for
-    /// ⌃Tab's most-recently-used order.
-    pub last_used: u64,
+    /// When the tab last became the active one (never: `None`), for ⌃Tab's
+    /// most-recently-used order; each stamp is later than every earlier one.
+    pub last_used: Option<std::time::Instant>,
+    /// When another tab last took over from it (the switcher's "2s ago").
+    pub left_at: Option<std::time::Instant>,
     /// Pinned: kept first in the strip and the rail, compact (`tab_groups`).
     pub pinned: bool,
     /// The tab group it belongs to (`TabGroup::id`).
@@ -1672,7 +1688,8 @@ impl TabState {
             sync_inputs: false,
             started: None,
             clock: Default::default(),
-            last_used: 0,
+            last_used: None,
+            left_at: None,
             pinned: false,
             group: None,
             picked: false,

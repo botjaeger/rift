@@ -76,6 +76,15 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftConn_nativeStop(
     with(handle, |c| c.stop())
 }
 
+/// Every connection in the process (`rift_conn_stop_all`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftConn_nativeStopAll(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    crate::conn::runtime::stop_all()
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_botjaeger_rift_term_RiftConn_nativeSuspend(
     _env: JNIEnv,

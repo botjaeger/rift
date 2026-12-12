@@ -36,6 +36,13 @@ pub struct ClientHello {
     /// `tunnel`, [`crate::tunnel`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
+    /// When the app's connection object was made (epoch ms), the same on
+    /// each of its reconnects: of one device's sessions the newest object
+    /// wins, and an older one (an object a reloaded app left behind, still
+    /// connected) is ended. Absent (an older app): only the silent ones
+    /// are (`server.rs`, `displace`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<u64>,
 }
 
 /// [`ClientHello::role`].
@@ -882,6 +889,11 @@ pub enum ClosingReason {
     Quit,
     /// Rift is updating and restarting: the gateway comes back.
     Update,
+    /// `remote_access` was turned off on the computer: Rift still runs
+    /// there, but takes no phone until it is turned on again. A phone that
+    /// does not know this reason ignores the message and sees the
+    /// connection drop as any other.
+    RemoteOff,
 }
 
 impl ServerMsg {
@@ -1334,7 +1346,7 @@ mod tests {
     #[test]
     fn every_server_fixture_round_trips() {
         let all = fixtures("server");
-        assert_eq!(all.len(), 44, "server fixtures");
+        assert_eq!(all.len(), 45, "server fixtures");
         for (name, value) in all {
             let msg: ServerMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -1447,6 +1459,15 @@ mod tests {
                 reason: ClosingReason::Update,
                 back_in_s: Some(60)
             }
+        );
+        // Remote access turned off while Rift runs: its own reason, never `quit`
+        assert_eq!(
+            serde_json::to_string(&ServerMsg::Closing {
+                reason: ClosingReason::RemoteOff,
+                back_in_s: None
+            })
+            .unwrap(),
+            r#"{"t":"closing","reason":"remote_off"}"#
         );
         for bad in [
             r#"{"t":"closing"}"#,

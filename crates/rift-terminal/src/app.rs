@@ -1138,6 +1138,8 @@ struct WindowState {
     block_spans: Vec<[f32; 4]>,
     /// Unfocused panes the last frame washed (`dim_inactive_panes`; dump).
     dimmed_panes: usize,
+    /// What each pane's head drew the last frame (dump).
+    pane_heads: Vec<(PaneId, crate::views::pane_header::Head)>,
     /// Tooltips of this frame's controls, in click priority
     /// (`views::tooltip`); a tip with no text blocks the ones under it.
     tips: Vec<crate::views::tooltip::Tip>,
@@ -1299,13 +1301,9 @@ struct HintState {
     typed: String,
 }
 
-/// White over unfocused split panes on a dark theme (Warp): the pane you are
-/// in stays dark and the others wash lighter, so the focused one stands out
-/// at a glance (Warp's inactive pane measures #0e0e0e → #252525: ~10 %, the
-/// `inactive_pane_dim` default). The pane dividers keep this strength
-/// whatever the setting.
-const INACTIVE_LIFT: f32 = 0.10;
-
+/// The wash over unfocused split panes (`inactive_pane_dim`; Warp): the pane
+/// you are in stays dark.
+///
 /// The wash at `lift` (a dark theme's alpha): black at half of it on a light
 /// theme (white would vanish on a light ground, and black reads much heavier
 /// there).
@@ -1336,9 +1334,8 @@ fn pane_shows_text(pane: &crate::state::PaneState) -> bool {
 }
 
 /// The welcome list's rows, with shortcuts from the live keymap (row `i`
-/// runs `welcome_action(i)`). In `cards` the explorer is named as its
-/// panel is titled (Files).
-fn welcome_entries(keymap: &rift_core::Keymap, cards: bool) -> Vec<crate::views::welcome::Entry> {
+/// runs `welcome_action(i)`).
+fn welcome_entries(keymap: &rift_core::Keymap) -> Vec<crate::views::welcome::Entry> {
     use crate::views::icons::Icon;
     use crate::views::welcome::Entry;
     let keys = |actions: &[&str]| {
@@ -1368,7 +1365,7 @@ fn welcome_entries(keymap: &rift_core::Keymap, cards: bool) -> Vec<crate::views:
         },
         Entry {
             icon: Icon::Folder,
-            title: if cards { "Files" } else { "File explorer" },
+            title: "Files",
             detail: "Browse and read project files",
             keys: keys(&["toggle_explorer"]),
         },
@@ -1827,6 +1824,9 @@ struct Toast {
     at: Instant,
     /// The unsent rich-input draft its Copy button copies.
     draft: Option<String>,
+    /// What its Retry / Open button acts on: the text (and HTML) a failed
+    /// copy retries, or the saved file Open shows.
+    payload: Option<(String, Option<String>)>,
 }
 
 impl Toast {
@@ -1851,6 +1851,10 @@ enum ToastAction {
     OpenConfig,
     /// Copy the toast's unsent rich-input draft.
     CopyDraft,
+    /// Copy the toast's payload again (the clipboard was unavailable).
+    RetryCopy,
+    /// Show the saved file (the payload's path) in the file viewer.
+    OpenPath,
 }
 
 impl ToastAction {
@@ -1858,6 +1862,8 @@ impl ToastAction {
         match self {
             ToastAction::OpenConfig => "Open config.toml",
             ToastAction::CopyDraft => "Copy",
+            ToastAction::RetryCopy => "Retry",
+            ToastAction::OpenPath => "Open",
         }
     }
 }
@@ -2293,6 +2299,7 @@ impl WindowState {
             block_spans: Vec::new(),
             hover_repaints: 0,
             dimmed_panes: 0,
+            pane_heads: Vec::new(),
             tips: Vec::new(),
             tip_hover: None,
             tip_shown: None,
@@ -2902,8 +2909,7 @@ impl App {
             return None;
         }
         // row under cursor, clamped to the visible slice
-        let mut idx = (((my - grid.y) / grid.line_h).floor() as i64)
-            .clamp(0, pane.rows.len() as i64 - 1) as usize;
+        let mut idx = crate::views::terminal::row_at_clamped(&pane.rows, my)?;
         // clamp header and pad rows to the nearest grid row
         if matches!(
             pane.rows[idx].kind,
@@ -3190,9 +3196,9 @@ impl App {
         if pane.alt_screen {
             return false;
         }
-        let (top, bottom) = (first.y, last.y + grid.line_h);
+        let (top, bottom) = (first.y, last.y + last.h);
         let lines = |d: f32| (1 + (d / grid.line_h) as usize).min(SELECT_SCROLL_MAX);
-        let max_off = pane.last_display_len.saturating_sub(grid.rows);
+        let max_off = pane.last_geom.max_offset();
         let before = pane.view_offset;
         if my < top {
             pane.view_offset = (pane.view_offset + lines(top - my)).min(max_off);
@@ -3274,6 +3280,7 @@ impl App {
             live_end,
             &hidden,
             pane.last_grid.is_some_and(|g| g.spaced_blocks),
+            pane.last_grid.map(|g| g.line_h),
         );
         (display, blocks)
     }
@@ -3283,12 +3290,21 @@ impl App {
         pane: &PaneState,
         block: rift_core::BlockId,
         hide_prompt: bool,
-    ) -> Option<(usize, usize)> {
+    ) -> Option<(usize, crate::views::terminal::RowGeom)> {
         use crate::views::terminal::DisplayLine;
         let (display, blocks) = Self::display_list(pane, hide_prompt);
         let bi = blocks.iter().position(|b| b.id == block)?;
         let idx = display.iter().position(|d| *d == DisplayLine::Header(bi))?;
-        Some((idx, display.len()))
+        Some((idx, Self::row_geom(pane, &display)))
+    }
+
+    /// The row geometry of `display` in `pane`'s last grid
+    /// ([`crate::views::terminal::RowGeom`]).
+    fn row_geom(
+        pane: &PaneState,
+        display: &[crate::views::terminal::DisplayLine],
+    ) -> crate::views::terminal::RowGeom {
+        crate::views::terminal::RowGeom::new(display, pane.last_grid.as_ref())
     }
 
     /// Scroll so `block`'s header sits at the top of the viewport.
@@ -3302,13 +3318,9 @@ impl App {
         else {
             return;
         };
-        let rows = pane.last_grid.map(|g| g.rows).unwrap_or(24);
-        if let Some((idx, len)) = Self::header_display_index(pane, block, editor_visible) {
-            let max_off = len.saturating_sub(rows);
-            // view_offset counts from the bottom: header at top ⇒
-            // offset = len - rows - idx (clamped)
-            pane.view_offset =
-                (len as i64 - rows as i64 - idx as i64).clamp(0, max_off as i64) as usize;
+        if let Some((idx, geom)) = Self::header_display_index(pane, block, editor_visible) {
+            // view_offset counts from the bottom: the header at the top
+            pane.view_offset = geom.offset_for_top(idx);
         }
         if let Some(w) = &self.win.window {
             w.request_redraw();
@@ -3320,7 +3332,7 @@ impl App {
         pane: &PaneState,
         block: rift_core::BlockId,
         hide_prompt: bool,
-    ) -> Option<(usize, usize)> {
+    ) -> Option<(usize, crate::views::terminal::RowGeom)> {
         use crate::views::terminal::DisplayLine;
         let (display, blocks) = Self::display_list(pane, hide_prompt);
         let bi = blocks.iter().position(|b| b.id == block)?;
@@ -3328,9 +3340,10 @@ impl App {
         let idx = display.iter().rposition(|d| match d {
             DisplayLine::Header(i) => *i == bi,
             DisplayLine::Grid(abs) => *abs >= start && *abs < end,
+            DisplayLine::FilterBar { block: i, .. } | DisplayLine::FilterEmpty(i) => *i == bi,
             DisplayLine::Pad | DisplayLine::Sep => false,
         })?;
-        Some((idx, display.len()))
+        Some((idx, Self::row_geom(pane, &display)))
     }
 
     /// Scroll so `block`'s last row sits at the bottom of the viewport.
@@ -3344,11 +3357,9 @@ impl App {
         else {
             return;
         };
-        if let Some((idx, len)) = Self::block_end_display_index(pane, block, editor_visible) {
-            let rows = pane.last_grid.map(|g| g.rows).unwrap_or(24);
-            let max_off = len.saturating_sub(rows);
+        if let Some((idx, geom)) = Self::block_end_display_index(pane, block, editor_visible) {
             // bottom visible row = len - 1 - view_offset  ⇒  put idx there
-            pane.view_offset = (len as i64 - 1 - idx as i64).clamp(0, max_off as i64) as usize;
+            pane.view_offset = geom.offset_for_bottom(idx);
         }
         if let Some(w) = &self.win.window {
             w.request_redraw();
@@ -3371,9 +3382,7 @@ impl App {
             return;
         }
         // current top-of-viewport display index
-        let rows = pane.last_grid.map(|g| g.rows).unwrap_or(24);
-        let len = pane.last_display_len;
-        let top = len.saturating_sub(rows).saturating_sub(pane.view_offset);
+        let top = pane.last_geom.window(pane.view_offset).0;
         // pick first bookmark whose header index is beyond `top` in `dir`
         let mut best: Option<(usize, rift_core::BlockId)> = None;
         for id in marks {
@@ -4155,11 +4164,12 @@ impl App {
         match next {
             Some(id) => {
                 let pane_id = pane.session.id;
-                let rows = pane.last_grid.map(|g| g.rows).unwrap_or(24);
-                let len = pane.last_display_len;
-                let top = len.saturating_sub(rows).saturating_sub(pane.view_offset);
-                let offscreen = Self::header_display_index(pane, id, editor_visible)
-                    .is_some_and(|(idx, _)| idx < top || idx >= top + rows);
+                let offscreen = Self::header_display_index(pane, id, editor_visible).is_some_and(
+                    |(idx, geom)| {
+                        let (top, end, _) = geom.window(pane.view_offset);
+                        idx < top || idx >= end
+                    },
+                );
                 if offscreen {
                     self.jump_to_block(pane_id, id);
                 }
@@ -4563,10 +4573,7 @@ impl App {
         let pane = self.win.tabs.get(self.win.active)?.pane(pane_id)?;
         let g = pane.last_grid?;
         let (mx, my) = self.win.mouse;
-        let row = pane
-            .rows
-            .iter()
-            .find(|r| my >= r.y && my < r.y + g.line_h)?;
+        let row = pane.rows[crate::views::terminal::row_at(&pane.rows, my)?];
         let RowKind::Grid { abs, content_x } = row.kind else {
             return None;
         };
@@ -4674,7 +4681,10 @@ impl App {
             ))
         } else if self.win.palette.open {
             Some(hand(
-                self.win.palette_row_hits.iter().any(|(r, _)| inside(r))
+                self.win
+                    .palette_row_hits
+                    .iter()
+                    .any(|(r, i)| *i != crate::views::palette::HIT_BODY && inside(r))
                     || self.win.hits.iter().any(|h| {
                         matches!(h.target, ClickTarget::PaletteMode(_)) && inside(&h.rect)
                     }),
@@ -4768,6 +4778,8 @@ impl App {
                     | ClickTarget::SettingsOpenThemes
                     | ClickTarget::SettingsKeybind(_)
                     | ClickTarget::SettingsKeybindReset(_)
+                    | ClickTarget::SettingsKeybindResetAll
+                    | ClickTarget::SettingsReloadConfig
                     | ClickTarget::Profile(..)
                     | ClickTarget::ProfileAdd
                     | ClickTarget::Collection(..),
@@ -4839,22 +4851,30 @@ impl App {
     /// The system clipboard, opened on first use; a backend that cannot be
     /// opened is reported once per attempt.
     fn clipboard(&mut self) -> Option<&mut arboard::Clipboard> {
+        if let Err(e) = self.open_clipboard() {
+            self.toast_error(format!("Clipboard unavailable: {e}"));
+            return None;
+        }
+        self.clipboard.as_mut()
+    }
+
+    /// Open the system clipboard if it is not yet; why not (logged).
+    fn open_clipboard(&mut self) -> Result<(), String> {
         if self.fault_clipboard {
             let e = "no clipboard backend (script fault)";
             log::warn!("clipboard unavailable: {e}");
-            self.toast_error(format!("Clipboard unavailable: {e}"));
-            return None;
+            return Err(e.into());
         }
         if self.clipboard.is_none() {
             match arboard::Clipboard::new() {
                 Ok(cb) => self.clipboard = Some(cb),
                 Err(e) => {
                     log::warn!("clipboard unavailable: {e}");
-                    self.toast_error(format!("Clipboard unavailable: {e}"));
+                    return Err(e.to_string());
                 }
             }
         }
-        self.clipboard.as_mut()
+        Ok(())
     }
 
     /// Copy `text`; `false` (after telling the user) when it failed.
@@ -4907,15 +4927,26 @@ impl App {
             self.headless_files.clear();
             return true;
         }
-        let Some(cb) = self.clipboard() else {
-            return false;
+        // a failure keeps what was copied: the toast's Retry copies it again
+        let done = match self.open_clipboard() {
+            Err(_) => Err("clipboard unavailable".to_string()),
+            Ok(()) => match self.clipboard.as_mut() {
+                Some(cb) => write_clipboard(cb, &text, html.as_deref()).map_err(|e| {
+                    log::warn!("clipboard set failed: {e}");
+                    e.to_string()
+                }),
+                None => Err("clipboard unavailable".to_string()),
+            },
         };
-        let done = write_clipboard(cb, &text, html.as_deref());
         match done {
             Ok(()) => true,
             Err(e) => {
-                log::warn!("clipboard set failed: {e}");
-                self.toast_error(format!("Could not copy: {e}"));
+                self.toast_with(
+                    crate::views::confirm::ToastKind::Error,
+                    format!("Couldn't copy: {e}"),
+                    ToastAction::RetryCopy,
+                    (text, html),
+                );
                 false
             }
         }
@@ -5256,11 +5287,10 @@ impl App {
             let Some(idx) = display.iter().position(|d| *d == DisplayLine::Grid(abs)) else {
                 return;
             };
-            let rows = pane.last_grid.map_or(24, |g| g.rows);
-            let max_off = display.len().saturating_sub(rows);
+            let geom = Self::row_geom(pane, &display);
             // the match a dozen rows above the bottom (or as low as it goes)
             let below = display.len() - 1 - idx;
-            pane.view_offset = below.saturating_sub(12).min(max_off);
+            pane.view_offset = below.saturating_sub(12).min(geom.max_offset());
         }
     }
 
@@ -5435,13 +5465,24 @@ impl App {
                     f.enabled = false;
                     done = Some(false);
                 }
+                // ⌘A (Ctrl+A off macOS) selects the query, as in find
+                Key::Character(s) if input::primary(mods) && s.to_ascii_lowercase() == "a" => {
+                    self.win.search.all_selected = !f.query.is_empty();
+                }
                 Key::Named(NamedKey::Escape) => done = Some(true),
                 Key::Named(NamedKey::Enter) => done = Some(f.query.is_empty()),
                 Key::Named(NamedKey::Backspace) => {
-                    crate::state::pop_grapheme(&mut f.query);
+                    if std::mem::take(&mut self.win.search.all_selected) {
+                        f.query.clear();
+                    } else {
+                        crate::state::pop_grapheme(&mut f.query);
+                    }
                     f.recompile();
                 }
                 Key::Named(NamedKey::Space) => {
+                    if std::mem::take(&mut self.win.search.all_selected) {
+                        f.query.clear();
+                    }
                     f.query.push(' ');
                     f.recompile();
                 }
@@ -5451,6 +5492,10 @@ impl App {
                         && let Some(text) = &event.text
                         && !text.chars().any(|c| c.is_control())
                     {
+                        // typing replaces a ⌘A-selected query
+                        if std::mem::take(&mut self.win.search.all_selected) {
+                            f.query.clear();
+                        }
                         f.query.push_str(text);
                         f.recompile();
                     }
@@ -5526,6 +5571,24 @@ impl App {
             PaletteMode::ReviewBase => (self.review_base_items(), Vec::new()),
             PaletteMode::SendTarget => (self.send_target_items(), Vec::new()),
             PaletteMode::SavePath => {
+                // where a relative path goes (the dialog checks its folder)
+                self.win.palette.save_dir = self
+                    .win
+                    .tabs
+                    .get(self.win.active)
+                    .and_then(|t| t.active())
+                    .and_then(|p| p.session.local_cwd())
+                    .map(std::path::PathBuf::from);
+                self.win.palette.new_file = self.win.new_file_dir.is_some();
+                if let Some(dir) = &self.win.new_file_dir {
+                    self.win.palette.dialog = Some((
+                        "New file".into(),
+                        format!(
+                            "Create an empty file in {}.",
+                            editor::shorten_home(&dir.to_string_lossy())
+                        ),
+                    ));
+                }
                 let what = self.win.save_target.as_ref().map_or("", |t| t.0.as_str());
                 self.win.palette_results = match &self.win.new_file_dir {
                     // the explorer's "New file…"
@@ -5593,10 +5656,16 @@ impl App {
             action,
             mono_title: false,
         };
+        // named as the strip names them (`project1 · 2`)
+        let titles = self.tab_titles();
         for (ti, tab) in self.win.tabs.iter().enumerate() {
             let panes = if tab.is_split() { tab.panes.len() } else { 1 };
+            let title = titles
+                .get(ti)
+                .cloned()
+                .unwrap_or_else(|| tab.display_title());
             items.push(row(
-                format!("{} — tab {}", tab.display_title(), ti + 1),
+                format!("{title} — tab {}", ti + 1),
                 if ti == self.win.active {
                     "current".into()
                 } else if panes > 1 {
@@ -7558,6 +7627,8 @@ impl App {
             let proxy = self.proxy.clone();
             let asker = self.win_id();
             std::thread::spawn(move || {
+                // headless `fault slow_palette MS`: the listing takes longer
+                crate::views::palette::slow_listing();
                 crate::control::visit_other_windows(|window| {
                     let _ = proxy.send_event(UserEvent::WindowsLoaded(asker, vec![window], false));
                 });
@@ -7575,6 +7646,8 @@ impl App {
             let proxy = self.proxy.clone();
             let asker = self.win_id();
             std::thread::spawn(move || {
+                // headless `fault slow_palette MS`: the listing takes longer
+                crate::views::palette::slow_listing();
                 // a service from before 0.23 keeps windows that quit listed
                 // on a shell that printed nothing since
                 let detached = rift_pty::service::list()
@@ -7593,6 +7666,8 @@ impl App {
         self.win.palette.query.clear();
         self.win.palette.query_selected = false;
         self.win.palette.selected = 0;
+        self.win.palette.switcher = false;
+        self.win.palette.dialog = None;
         self.refresh_palette();
         self.blink_epoch = Instant::now();
     }
@@ -9276,6 +9351,7 @@ impl App {
                 action,
                 at: Instant::now(),
                 draft: None,
+                payload: None,
             },
         );
         self.win.toasts.truncate(TOASTS_MAX);
@@ -9296,6 +9372,20 @@ impl App {
         );
         if let Some(t) = self.win.toasts.first_mut() {
             t.draft = Some(draft);
+        }
+    }
+
+    /// A toast whose button (Retry, Open) acts on `payload`.
+    fn toast_with(
+        &mut self,
+        kind: crate::views::confirm::ToastKind,
+        msg: String,
+        action: ToastAction,
+        payload: (String, Option<String>),
+    ) {
+        self.toast_as(kind, msg, None, Some(action));
+        if let Some(t) = self.win.toasts.first_mut() {
+            t.payload = Some(payload);
         }
     }
 
@@ -10019,6 +10109,12 @@ impl App {
             self.win.review.maximized = !self.win.review.maximized;
             return;
         }
+        if hit == ReviewHit::Close {
+            self.win.review.open = false;
+            self.win.review.maximized = false;
+            self.win.review.drop_keys();
+            return;
+        }
         // (the base chip works while a branch review failed to load)
         if hit == ReviewHit::Base {
             self.open_review_base_picker();
@@ -10101,7 +10197,7 @@ impl App {
                 }
                 return;
             }
-            ReviewHit::Maximize | ReviewHit::Base => return,
+            ReviewHit::Maximize | ReviewHit::Base | ReviewHit::Close => return,
             ReviewHit::CommitField => {
                 self.win.review.commit_focus = true;
                 self.win.review.drop_keys();
@@ -10313,6 +10409,11 @@ impl App {
                     }
                     ViewerHit::RunCode(block) => self.ask_run_code_block(block),
                     ViewerHit::Copy => self.copy_viewer(false),
+                    ViewerHit::OpenExternal => {
+                        if let Some(path) = self.win.viewer.path.clone() {
+                            self.open_target_external(&path.to_string_lossy());
+                        }
+                    }
                 }
                 return true;
             }
@@ -10381,6 +10482,10 @@ impl App {
                     self.request_review();
                 }
                 Some(ExplorerHit::Collapse) => self.win.explorer.collapse_all(),
+                Some(ExplorerHit::Close) => {
+                    self.win.explorer.open = false;
+                    self.win.explorer.focused = false;
+                }
                 None => {}
             }
             return true;
@@ -10463,6 +10568,8 @@ impl App {
         self.sync_history();
         self.sync_agents();
         let theme = self.theme.clone();
+        // where the block comparison draws: over the panes (spec: Compare outputs)
+        let compare_area = (self.pane_area(w, h), self.cards());
         let blink = self.blink_on() || !self.config.cursor_blink;
         let text_blink_on = self.text_blink_on();
         // re-armed by this frame: blinking text keeps the repaint beat going
@@ -10705,6 +10812,9 @@ impl App {
                     settings: false,
                     progress: crate::progress::of_panes(&t.panes, self.config.show_progress),
                     marks: self.tab_marks(i, &theme),
+                    last_run: t
+                        .active()
+                        .and_then(|p| tabbar::LastRun::of(&p.session.blocks.lock().unwrap())),
                 }
             })
             .chain(self.win.settings.tab.then(|| tabbar::TabInfo {
@@ -10757,6 +10867,7 @@ impl App {
         // `mask_secrets`: the patterns in force this frame
         let masker = rift_core::secrets::active();
         self.win.dimmed_panes = 0;
+        self.win.pane_heads.clear();
         // chrome and pane hover follow the pointer unless a modal surface
         // covers them (`modal_open`)
         let chrome_mouse = (!self.modal_open()).then_some(self.win.mouse);
@@ -10805,8 +10916,11 @@ impl App {
         // ⌃Tab's switcher rows and mark mode's cursor (drawn over the panes)
         let switcher = self.tab_switcher_view();
         let mark_cursor = self.win.mark.as_ref().map(|m| m.cursor());
+        let mark_status = self.win.mark.as_ref().map(|m| m.status());
         // find limited to a block widens once that block is deselected
         self.settle_find_scope();
+        // Settings' banner: why config.toml did not load
+        self.win.settings.config_error = self.config_error.as_deref().map(config_error_summary);
         let ghost_ui = editor::GhostUi {
             mouse: self.win.mouse,
             menu_open: self.accept_key_menu_open(),
@@ -10819,6 +10933,9 @@ impl App {
         } = self;
         // the history pane docks over the welcome list: the list hides
         let history_open = self.win.history.open;
+        // other windows and kept shells still being listed: the palette's
+        // loading state
+        self.win.palette.loading = self.win.windows_loading || self.win.detached_loading;
         let scene = &mut self.win.scene;
         let tabs = &mut self.win.tabs;
         let completion = &mut self.win.completion;
@@ -10869,6 +10986,9 @@ impl App {
             Some(crate::views::history::panel_height(&self.win.history))
         } else if completion.open && !completion.items.is_empty() {
             Some(completion_view::panel_height(completion))
+        } else if self.win.mark.is_some() {
+            // mark mode's bar over the command line (spec: Mark mode)
+            Some(crate::views::hints::MARK_BAR_H)
         } else {
             None
         };
@@ -10907,6 +11027,7 @@ impl App {
                     shortcut: rail_shortcut.as_deref(),
                 },
                 h,
+                config_ref.layout == rift_core::Layout::Cards,
                 blink,
                 close_button,
                 chrome_mouse,
@@ -10997,19 +11118,13 @@ impl App {
         }
 
         // dividers: the 1px gap between flush panes, grabbable a few px
-        // either side (these hits precede the panes' own). Like Warp's, a
-        // translucent line over the panes' own wash: it stays the same step
-        // brighter whatever shows through a translucent window.
+        // either side (these hits precede the panes' own): a 1 px border
+        // hairline (the design's Classic divider)
         for handle in handles.iter().filter(|_| !settings_open) {
             let [hx, hy, hw, hh] = handle.rect;
             // cards: the gap between the cards is the divider
             if !cards {
-                scene
-                    .layer(0)
-                    .rect([hx, hy], [hw, hh], inactive_dim(&theme, INACTIVE_LIFT), 0.0);
-                scene
-                    .layer(0)
-                    .rect([hx, hy], [hw, hh], theme.pane_border_inactive, 0.0);
+                scene.layer(0).rect([hx, hy], [hw, hh], theme.border, 0.0);
             }
             let g = crate::pane::HANDLE_GRAB;
             let grab = match handle.axis {
@@ -11273,9 +11388,9 @@ impl App {
             if framed {
                 if cards {
                     // a rounded card; the focused one of a split carries
-                    // the focus border
+                    // a 1 px accent border (and the head's "Focused" pill)
                     let edge = if split && is_active_pane {
-                        theme.focus()
+                        theme.accent
                     } else {
                         theme.border
                     };
@@ -11326,7 +11441,7 @@ impl App {
                         String::new(),
                     )
                 };
-                crate::views::pane_header::render(
+                let head = crate::views::pane_header::render(
                     scene.layer(1),
                     engine,
                     &theme,
@@ -11342,6 +11457,7 @@ impl App {
                     split,
                     &mut hits,
                 );
+                self.win.pane_heads.push((pr.id, head));
                 focus_hits.push(Hit {
                     rect: pr.rect,
                     target: ClickTarget::PaneFocus(pr.id),
@@ -11420,6 +11536,9 @@ impl App {
                 scroll_bar::push_hit(&mut hits, hit, pane.scrollbar.track, pr.id);
             }
             pane.last_display_len = out.display_len;
+            pane.last_geom = out.geom;
+            pane.last_anatomy = out.anatomy;
+            pane.last_filter_bar = out.filter_bar;
             pane.hovered_block = out.hovered_block;
             pane.drawn_cursor = out.cursor;
             pane.art_cells = out.art_cells;
@@ -11659,7 +11778,7 @@ impl App {
                 } else {
                     [pr.rect[0], pr.rect[1], pr.rect[2], area[1] - pr.rect[1]]
                 };
-                let entries = welcome_entries(keymap_ref, cards);
+                let entries = welcome_entries(keymap_ref);
                 // not under the completion panel or the history pane: two
                 // lists of commands at once
                 if fresh
@@ -11689,6 +11808,7 @@ impl App {
                         &subtitle.join(" · "),
                         &entries,
                         chrome_mouse,
+                        cards,
                     );
                     for (i, rect) in rects.into_iter().enumerate() {
                         hits.push(Hit {
@@ -12020,13 +12140,16 @@ impl App {
                 rect,
                 viewer_has_focus,
             );
-            // focus marks as for a shell pane; the dim goes one layer up so
-            // it also covers the viewer's own text (layer 2 text draws above
-            // layer 2 quads)
+            // focus marks as for a shell pane (`pane_header`: the 2 px
+            // accent top rule in a Classic split only); the dim goes one
+            // layer up so it also covers the viewer's own text (layer 2 text
+            // draws above layer 2 quads)
             if viewer_has_focus {
-                scene
-                    .layer(2)
-                    .rect([rect[0], rect[1]], [rect[2], 2.0], theme.accent, 0.0);
+                if !cards {
+                    scene
+                        .layer(2)
+                        .rect([rect[0], rect[1]], [rect[2], 2.0], theme.accent, 0.0);
+                }
             } else if pane_dim > 0.0 {
                 scene.layer(3).rect(
                     [rect[0], rect[1]],
@@ -12130,20 +12253,27 @@ impl App {
             let filter = tabs
                 .get(active_tab_idx)
                 .and_then(|t| t.active())
-                .and_then(|p| p.filter.editing().cloned());
+                .and_then(|p| {
+                    let f = p.filter.editing()?.clone();
+                    // the lines it keeps, for the counter
+                    let shown = filter_editing
+                        .then(|| terminal::filter_hidden(&p.session, Some(&p.filter)))
+                        .and_then(|h| h.counts.iter().find(|c| c.0 == f.block).map(|c| c.1));
+                    // inline under its block's header while that is in view
+                    Some((f, shown, p.last_filter_bar))
+                });
             let chips = match (filter_editing, filter) {
-                (true, Some(f)) => {
+                (true, Some((f, shown, at))) => {
                     let context = format!("±{}", f.context);
+                    // matching lines (kept lines with context or invert)
+                    let counter = f.counter(shown);
                     search::render(
                         scene.layer(search_layer),
                         engine,
                         &theme,
                         &f.query,
-                        if f.error.is_some() {
-                            "invalid regex"
-                        } else {
-                            "Enter keep · Esc clear"
-                        },
+                        &counter,
+                        f.error.as_deref().map(search::error_message).as_deref(),
                         Some("filter"),
                         w,
                         bar,
@@ -12151,12 +12281,13 @@ impl App {
                         &[
                             ("Aa", f.case),
                             (".*", f.regex),
-                            ("!", f.invert),
+                            ("!~", f.invert),
                             (&context, f.context > 0),
                         ],
-                        false,
+                        search_state.all_selected,
                         None,
                         false,
+                        at,
                     )
                 }
                 _ => search::render(
@@ -12165,6 +12296,11 @@ impl App {
                     &theme,
                     &search_state.query,
                     &search::counter(search_state),
+                    search_state
+                        .error
+                        .as_deref()
+                        .map(search::error_message)
+                        .as_deref(),
                     None,
                     w,
                     bar,
@@ -12176,6 +12312,7 @@ impl App {
                     search_state.all_selected,
                     search_state.scope.as_ref().map(|(_, cmd)| cmd.as_str()),
                     true,
+                    None,
                 ),
             };
             (self.win.search_chips, self.win.search_nav) = chips;
@@ -12236,15 +12373,7 @@ impl App {
             if let Some(focus) = &settings_state.focus
                 && let Some(hit) = hits.iter().find(|h| h.target == *focus)
             {
-                let r = hit.rect;
-                scene.layer(3).bordered(
-                    [r[0] - 2.0, r[1] - 2.0],
-                    [r[2] + 4.0, r[3] + 4.0],
-                    theme.accent.with_alpha(0.0),
-                    theme.accent,
-                    6.0,
-                    2.0,
-                );
+                crate::views::components::focus_ring(scene.layer(3), &theme, hit.rect);
             }
         }
 
@@ -12285,6 +12414,25 @@ impl App {
                 theme.accent,
                 1.0,
                 1.5,
+            );
+        }
+        // mark mode's bar, right above the command line it docks over
+        if let Some(status) = &mark_status
+            && editor_active
+            && editor_pane[2] > 0.0
+        {
+            let bar_h = crate::views::hints::MARK_BAR_H;
+            crate::views::hints::mark_bar(
+                scene.layer(2),
+                engine,
+                &theme,
+                [
+                    editor_pane[0],
+                    editor_zone[1] - bar_h,
+                    editor_pane[2],
+                    bar_h,
+                ],
+                status,
             );
         }
         // ⌃Tab's most-recently-used switcher
@@ -12372,7 +12520,7 @@ impl App {
                 .iter()
                 .map(|(l, r, t)| (l.as_str(), *r, matches!(t, HintTarget::Open(_))))
                 .collect();
-            crate::views::hints::render(scene.layer(5), engine, &theme, &items, &hs.typed);
+            crate::views::hints::render(scene.layer(5), engine, &theme, &items, &hs.typed, w, bar);
         }
 
         // ── layer 6: toasts + close/quit warning (modal: eats every click) ──
@@ -12448,17 +12596,19 @@ impl App {
                 h,
             );
         }
-        // the block comparison (modal, layer 6, under a confirm dialog)
+        // the block comparison: a pane over the panes' area (spec: Compare
+        // outputs), under the palette, toasts and a confirm dialog; it
+        // holds the pointer as a modal does
         if self.win.compare.open {
             hits.clear();
             focus_hits.clear();
             self.win.compare_hits = crate::views::compare::render(
-                scene.layer(6),
+                scene.layer(3),
                 engine,
                 &theme,
                 &mut self.win.compare,
-                w,
-                h,
+                compare_area.0,
+                compare_area.1,
             );
         }
         if let Some((action, commands, focus_cancel)) = &confirm {
@@ -12881,7 +13031,13 @@ impl App {
         let s = |t: &str| Some(t.to_string());
         Some(match target {
             // a tab's tooltip is its card (`tab_card`)
-            ClickTarget::TabSelect(i) => (self.win.tabs.get(*i)?.display_title(), None),
+            ClickTarget::TabSelect(i) => (
+                self.tab_titles()
+                    .get(*i)
+                    .cloned()
+                    .or_else(|| self.win.tabs.get(*i).map(|t| t.display_title()))?,
+                None,
+            ),
             // ⌘W closes the active pane, and the tab with its last one: the
             // shortcut is true only for the active, unsplit tab
             ClickTarget::TabClose(i) => (
@@ -12911,24 +13067,8 @@ impl App {
                 .into(),
                 self.tip_keys("toggle_rail_fold"),
             ),
-            ClickTarget::ToggleExplorer => (
-                if self.cards() {
-                    "Files"
-                } else {
-                    "File explorer"
-                }
-                .into(),
-                self.tip_keys("toggle_explorer"),
-            ),
-            ClickTarget::ToggleReview => (
-                if self.cards() {
-                    "Changes"
-                } else {
-                    "Review changes"
-                }
-                .into(),
-                self.tip_keys("toggle_review"),
-            ),
+            ClickTarget::ToggleExplorer => ("Files".into(), self.tip_keys("toggle_explorer")),
+            ClickTarget::ToggleReview => ("Changes".into(), self.tip_keys("toggle_review")),
             ClickTarget::ReviewUnavailable => ("No repository on the Settings tab".into(), None),
             ClickTarget::ToggleNotifications => {
                 ("Notifications".into(), self.tip_keys("attention_center"))
@@ -13053,6 +13193,7 @@ impl App {
                 ViewerHit::Close => ("Close file".into(), self.tip_keys("close_pane")),
                 ViewerHit::Menu => ("More actions".into(), None),
                 ViewerHit::Copy => ("Copy contents".into(), None),
+                ViewerHit::OpenExternal => ("Open in the default app".into(), None),
                 ViewerHit::RunCode(_) => ("Run in the terminal pane (asks first)".into(), None),
                 ViewerHit::Save => match edit.map_or(0, |e| e.errors()) {
                     0 => ("Save config.toml".into(), save_keys),
@@ -13085,6 +13226,7 @@ impl App {
             tips.push(match hit {
                 ExplorerHit::Refresh => Tip::new(*rect, "Refresh", None),
                 ExplorerHit::Collapse => Tip::new(*rect, "Collapse all", None),
+                ExplorerHit::Close => Tip::new(*rect, "Close", self.tip_keys("toggle_explorer")),
                 ExplorerHit::Row(i) => match self.win.explorer.rows.get(*i) {
                     Some(row) if row.more => Tip::new(*rect, "Show the next entries", None),
                     // the full path of a name the panel may cut short
@@ -13100,6 +13242,7 @@ impl App {
         for (rect, hit) in &self.win.review_hits {
             let text = match hit {
                 ReviewHit::Refresh => "Refresh",
+                ReviewHit::Close => "Close",
                 ReviewHit::Stage(_, None) => "Stage file",
                 ReviewHit::Stage(_, Some(_)) => "Stage hunk",
                 ReviewHit::Unstage(_, None) => "Unstage file",
@@ -13735,7 +13878,14 @@ impl App {
             }
             AppAction::SaveLaunchConfig => self.save_current_layout(),
             AppAction::SessionSwitcher => {
-                self.open_palette(crate::views::palette::PaletteMode::Sessions)
+                self.open_palette(crate::views::palette::PaletteMode::Sessions);
+                // its own modal (spec: Session switcher), not the palette's tab
+                self.win.palette.switcher = true;
+                self.win.palette.switcher_key = self
+                    .keymap
+                    .preferred("session_switcher")
+                    .map(|b| b.label())
+                    .unwrap_or_default();
             }
             AppAction::PipeBlockOutput => self.open_pipe(),
             AppAction::NewWorktreeTab => self.open_new_worktree(),
@@ -14033,11 +14183,13 @@ impl App {
                     .get_mut(self.win.active)
                     .and_then(|t| t.active_mut())
                 {
-                    let rows = pane.last_grid.map(|g| g.rows).unwrap_or(24);
-                    let max_off = pane.last_display_len.saturating_sub(rows);
+                    // a page = the display lines one viewport shows
+                    let geom = &pane.last_geom;
+                    let max_off = geom.max_offset();
+                    let page = geom.page(pane.view_offset);
                     pane.view_offset = match action {
-                        AppAction::ScrollPageUp => (pane.view_offset + rows).min(max_off),
-                        AppAction::ScrollPageDown => pane.view_offset.saturating_sub(rows),
+                        AppAction::ScrollPageUp => (pane.view_offset + page).min(max_off),
+                        AppAction::ScrollPageDown => pane.view_offset.saturating_sub(page),
                         AppAction::ScrollTop => max_off,
                         _ => 0,
                     };
@@ -14236,12 +14388,12 @@ impl App {
                         .and_then(|p| {
                             let y = p.rows.iter().find_map(|r| match r.kind {
                                 crate::views::terminal::RowKind::Header(id) if id == block => {
-                                    Some(r.y)
+                                    Some(r.y + r.h)
                                 }
                                 _ => None,
                             })?;
                             let g = p.last_grid?;
-                            Some((g.x + 24.0, y + g.line_h))
+                            Some((g.x + 24.0, y))
                         });
                     match anchor {
                         Some(pos) => self.open_context_menu(pane_id, block, pos),
@@ -17685,8 +17837,7 @@ impl App {
                 if my < grid.y || p.rows.is_empty() {
                     return None;
                 }
-                let idx = (((my - grid.y) / grid.line_h).floor() as i64)
-                    .clamp(0, p.rows.len() as i64 - 1) as usize;
+                let idx = crate::views::terminal::row_at_clamped(&p.rows, my)?;
                 if mx < grid.x || mx > grid.right {
                     return None;
                 }
@@ -17913,12 +18064,14 @@ impl App {
             .find(|t| inside(&t.rect))
             .copied()
         {
-            let (action, draft) = self
+            let (action, draft, payload) = self
                 .win
                 .toasts
                 .iter()
                 .find(|x| x.id == t.id)
-                .map_or((None, None), |x| (x.action, x.draft.clone()));
+                .map_or((None, None, None), |x| {
+                    (x.action, x.draft.clone(), x.payload.clone())
+                });
             if t.close.is_some_and(|r| inside(&r)) {
                 self.win.toasts.retain(|x| x.id != t.id);
             } else if let (Some(r), Some(action)) = (t.action, action)
@@ -17939,6 +18092,18 @@ impl App {
                         if let Some(path) = rift_core::config::config_path() {
                             self.win.settings.open_page(self.win.settings.page);
                             self.open_config_viewer(&path);
+                        }
+                    }
+                    ToastAction::RetryCopy => {
+                        if let Some((text, html)) = payload
+                            && self.copy_rich_to_clipboard(text, html)
+                        {
+                            self.toast_done("Copied".into());
+                        }
+                    }
+                    ToastAction::OpenPath => {
+                        if let Some((path, _)) = payload {
+                            self.open_viewer(std::path::Path::new(&path));
                         }
                     }
                 }
@@ -18032,13 +18197,26 @@ impl App {
                 .find(|(r, _)| mx >= r[0] && mx < r[0] + r[2] && my >= r[1] && my < r[1] + r[3])
                 .map(|(_, i)| *i);
             match row {
+                // the dialog's body (save, theme picker): a click stays
+                Some(crate::views::palette::HIT_BODY) => {}
+                Some(crate::views::palette::HIT_CANCEL) | None => self.win.palette.open = false,
+                // the theme picker: a theme previews, Apply keeps it
+                Some(crate::views::palette::HIT_APPLY) => {
+                    let selected = self.win.palette.selected;
+                    if let Some(m) = self.win.palette_results.get(selected) {
+                        let action = m.item.action.clone();
+                        self.run_palette_action(action, event_loop);
+                    }
+                }
+                Some(i) if self.win.palette.mode == crate::views::palette::PaletteMode::Themes => {
+                    self.win.palette.selected = i;
+                }
                 Some(i) => {
                     if let Some(m) = self.win.palette_results.get(i) {
                         let action = m.item.action.clone();
                         self.run_palette_action(action, event_loop);
                     }
                 }
-                None => self.win.palette.open = false,
             }
             window.request_redraw();
             return;
@@ -19153,6 +19331,16 @@ impl App {
                 self.apply_config();
                 self.toast_done(format!("{action} restored to its default shortcut"));
             }
+            Some(ClickTarget::SettingsKeybindResetAll) => {
+                self.win.settings.recording = None;
+                if !self.config.keybindings.is_empty() {
+                    self.config.keybindings.clear();
+                    self.save_config();
+                    self.apply_config();
+                    self.toast_done("Every shortcut restored to its default".into());
+                }
+            }
+            Some(ClickTarget::SettingsReloadConfig) => self.reload_config(),
             Some(ClickTarget::SettingsThemeFilter(i)) => {
                 if let Some(f) = settings::ThemeFilter::ALL.get(*i as usize) {
                     self.win.settings.theme_filter = *f;
@@ -19468,9 +19656,7 @@ impl App {
                 // a pane drawn in no window (another tab) never scrolls past
                 // its top
                 pane.view_offset = match pane.last_grid {
-                    Some(g) if pane.last_display_len > 0 => {
-                        moved.min(pane.last_display_len.saturating_sub(g.rows))
-                    }
+                    Some(_) if pane.last_display_len > 0 => moved.min(pane.last_geom.max_offset()),
                     _ => moved,
                 };
                 true
@@ -20457,6 +20643,25 @@ impl App {
                 self.on_left(ElementState::Pressed, event_loop, window);
                 self.on_left(ElementState::Released, event_loop, window);
             }
+            // a pointer step on a tab as last drawn: the widest target that
+            // selects it (the tab itself, not an overflow chip)
+            Step::AtTab { step, tab, dx } => {
+                let at = self
+                    .win
+                    .hits
+                    .iter()
+                    .filter(|h| matches!(h.target, ClickTarget::TabSelect(i) if i == tab))
+                    .max_by(|a, b| (a.rect[2] * a.rect[3]).total_cmp(&(b.rect[2] * b.rect[3])))
+                    .map(|h| (h.rect[0] + h.rect[2] / 2.0, h.rect[1] + h.rect[3] / 2.0));
+                match at {
+                    Some((x, y)) => self.run_step(step.at(x + dx, y), event_loop, window),
+                    None => log::warn!("script: no tab {tab} drawn"),
+                }
+            }
+            Step::AtLabel { step, label } => match self.script_a11y_center(&label, window) {
+                Some((x, y)) => self.run_step(step.at(x, y), event_loop, window),
+                None => log::warn!("script: no control labelled {label:?}"),
+            },
             Step::ClickOn(label) => match self.script_a11y_center(&label, window) {
                 Some((x, y)) => {
                     log::info!("script: click_on {label:?} at {x:.1},{y:.1}");
@@ -20532,8 +20737,18 @@ impl App {
             Step::Hotkey => self.on_global_hotkey(event_loop),
             Step::A11y(action, label) => self.script_a11y_action(action, &label, event_loop),
             Step::Fault(kind) if self.headless => {
-                self.fault_clipboard = kind == "clipboard";
-                self.fault_opener = kind == "opener";
+                if let Some(ms) = kind.strip_prefix("slow_load ") {
+                    crate::views::viewer::set_slow_load(ms.parse().unwrap_or(0));
+                } else if let Some(ms) = kind.strip_prefix("slow_palette ") {
+                    crate::views::palette::set_slow_listing(ms.parse().unwrap_or(0));
+                } else {
+                    self.fault_clipboard = kind == "clipboard";
+                    self.fault_opener = kind == "opener";
+                    if kind == "none" {
+                        crate::views::viewer::set_slow_load(0);
+                        crate::views::palette::set_slow_listing(0);
+                    }
+                }
             }
             Step::Fault(_) => log::warn!("script: fault needs --headless"),
             Step::Ime(text) => self.commit_text(&text, event_loop, window),
@@ -21464,7 +21679,7 @@ impl App {
                 let snapshot = p.session.blocks.lock().unwrap().snapshot();
                 let mut blocks = Vec::new();
                 for b in &snapshot {
-                    let status = match b.state {
+                    let mut status = match b.state {
                         rift_core::BlockState::Prompt => continue,
                         rift_core::BlockState::Running { .. } => "running".to_string(),
                         rift_core::BlockState::Done { exit, duration } => format!(
@@ -21477,6 +21692,12 @@ impl App {
                             duration.as_secs_f32()
                         ),
                     };
+                    if b.collapsed {
+                        status.push_str(", output collapsed");
+                    }
+                    if b.restored {
+                        status.push_str(", restored from the last session");
+                    }
                     if matches!(b.state, rift_core::BlockState::Done { .. }) {
                         finished.push((id, b.id, b.command.clone(), status.clone()));
                     }
@@ -21576,7 +21797,7 @@ impl App {
                     label.push_str(&format!(", running {job}"));
                 }
                 // title bar buttons, and the welcome rows of a fresh pane
-                let welcome = welcome_entries(&self.keymap, self.cards());
+                let welcome = welcome_entries(&self.keymap);
                 let controls = self
                     .win
                     .hits
@@ -21617,7 +21838,11 @@ impl App {
                             },
                             ClickTarget::Welcome(i) if active => {
                                 let e = welcome.get(i as usize)?;
-                                format!("{}, {}", e.title, e.keys.concat())
+                                format!(
+                                    "{}, {}",
+                                    e.title,
+                                    rift_core::keybindings::caps_label(&e.keys)
+                                )
                             }
                             _ => return None,
                         };
@@ -21972,6 +22197,30 @@ impl App {
                     })
                     .collect(),
             })
+        } else if self.win.palette.open
+            && self.win.palette.mode == crate::views::palette::PaletteMode::SavePath
+        {
+            // the save dialog: its title, the field, and the line under it
+            // (a missing folder is said, as it is drawn)
+            let (title, _) = self.win.palette.dialog.clone().unwrap_or_default();
+            let (message, _) =
+                crate::views::palette::save_message(&self.win.palette, &self.win.palette_results);
+            Some(Overlay::Dialog {
+                label: if title.is_empty() {
+                    "Save to a file".into()
+                } else {
+                    title
+                },
+                input: Some((
+                    crate::views::palette::placeholder(self.win.palette.mode)
+                        .trim_end_matches('…')
+                        .into(),
+                    self.win.palette.query.clone(),
+                )),
+                status: message,
+                controls: Vec::new(),
+                rect: None,
+            })
         } else if self.win.palette.open {
             Some(Overlay::Dialog {
                 label: "Command palette".into(),
@@ -21981,10 +22230,15 @@ impl App {
                         .into(),
                     self.win.palette.query.clone(),
                 )),
-                status: Some(crate::views::palette::counted(
-                    self.win.palette_results.len(),
-                    "result",
-                )),
+                // still listing (other windows, kept shells): said, as drawn
+                status: Some(if self.win.palette.loading {
+                    format!(
+                        "Searching…, {} so far",
+                        crate::views::palette::counted(self.win.palette_results.len(), "match")
+                    )
+                } else {
+                    crate::views::palette::counted(self.win.palette_results.len(), "result")
+                }),
                 // the mode chips, then the rows
                 controls: self
                     .win
@@ -22087,6 +22341,8 @@ impl App {
                         | ClickTarget::SettingsEditToolbar
                         | ClickTarget::SettingsKeybind(_)
                         | ClickTarget::SettingsKeybindReset(_)
+                        | ClickTarget::SettingsKeybindResetAll
+                        | ClickTarget::SettingsReloadConfig
                         | ClickTarget::RemotePair
                         | ClickTarget::RemoteCopyLink
                         | ClickTarget::RemoteInstallTunnel
@@ -22208,22 +22464,38 @@ impl App {
                 rect: None,
             })
         } else if self.win.search.open {
+            // the filter being edited, and the lines it keeps (the counter)
             let editing = self
                 .win
                 .tabs
                 .get(self.win.active)
                 .and_then(|tab| tab.active())
-                .and_then(|pane| pane.filter.editing().cloned())
-                .filter(|_| self.win.filter_editing);
-            let (label, input, status) = if let Some(f) = &editing {
+                .filter(|_| self.win.filter_editing)
+                .and_then(|pane| {
+                    let f = pane.filter.editing()?.clone();
+                    let shown = terminal::filter_hidden(&pane.session, Some(&pane.filter))
+                        .counts
+                        .iter()
+                        .find(|c| c.0 == f.block)
+                        .map(|c| c.1);
+                    Some((f, shown))
+                });
+            let (label, input, status) = if let Some((f, shown)) = &editing {
                 (
                     "Filter block output".to_string(),
                     ("Filter output lines".into(), f.query.clone()),
-                    match &f.error {
-                        Some(e) => {
+                    // what the bar shows: its counter, or the no-match row
+                    match (&f.error, shown) {
+                        (Some(e), _) => {
                             format!("Invalid regular expression, the last valid filter stays: {e}")
                         }
-                        None => "Enter keeps filter, Escape clears".into(),
+                        (None, Some(0)) if !f.query.is_empty() => {
+                            format!("No output lines match \"{}\". Escape clears", f.query)
+                        }
+                        (None, _) => match f.counter(*shown) {
+                            c if c.is_empty() => "Enter keeps filter, Escape clears".into(),
+                            c => format!("{c}. Enter keeps filter, Escape clears"),
+                        },
                     },
                 )
             } else {
@@ -22234,7 +22506,8 @@ impl App {
                     },
                     ("Find in terminal".into(), self.win.search.query.clone()),
                     match (&self.win.search.error, self.win.search.position()) {
-                        (Some(e), _) => e.clone(),
+                        // as the bar says it, under the query
+                        (Some(e), _) => search::error_message(e),
                         (None, None) => "No matches".into(),
                         (None, Some((n, total))) => format!("Match {n} of {total}"),
                     },
@@ -22250,7 +22523,7 @@ impl App {
                 rect: Some(*rect),
                 disabled: false,
             };
-            let toggles: Vec<Control> = if let Some(f) = &editing {
+            let toggles: Vec<Control> = if let Some((f, _)) = &editing {
                 [
                     ("Match case".to_string(), Some(f.case)),
                     ("Regular expression".to_string(), Some(f.regex)),
@@ -22407,21 +22680,27 @@ impl App {
                             *r,
                         )
                     }
-                    ExplorerHit::Refresh => control("Refresh".into(), Role::Button, false, *r),
+                    // the error state's Retry is the only Refresh shown then
+                    ExplorerHit::Refresh => control(
+                        if self.win.explorer.root_error().is_some() {
+                            "Retry".into()
+                        } else {
+                            "Refresh".into()
+                        },
+                        Role::Button,
+                        false,
+                        *r,
+                    ),
                     ExplorerHit::Collapse => {
                         control("Collapse all".into(), Role::Button, false, *r)
                     }
+                    ExplorerHit::Close => control("Close Files".into(), Role::Button, false, *r),
                 })
                 .collect();
             // unreadable or cut folders: their notices are read out too
             let notices: Vec<&str> = self.win.explorer.notices().collect();
             out.push(PanelNode {
-                label: if self.cards() {
-                    "Files"
-                } else {
-                    "File explorer"
-                }
-                .into(),
+                label: "Files".into(),
                 rect: Some(ex_rect),
                 text: (!notices.is_empty()).then(|| notices.join("\n")),
                 controls,
@@ -22455,7 +22734,15 @@ impl App {
                 .chain(latent)
                 .map(|(r, hit)| {
                     let label = match hit {
+                        // the not-a-repository / failed state's Retry
+                        // sits under the header, beside its ↻
+                        ReviewHit::Refresh
+                            if r[1] > rv_rect[1] + crate::views::review_panel::HEADER_H =>
+                        {
+                            "Retry".to_string()
+                        }
                         ReviewHit::Refresh => "Refresh".to_string(),
+                        ReviewHit::Close => "Close Changes".to_string(),
                         ReviewHit::ToggleSection(true) => "Staged changes".into(),
                         ReviewHit::ToggleSection(false) => "Unstaged changes".into(),
                         ReviewHit::ToggleFile(staged, p) => format!(
@@ -22498,12 +22785,7 @@ impl App {
                 })
                 .collect();
             out.push(PanelNode {
-                label: if self.cards() {
-                    "Changes"
-                } else {
-                    "Code review"
-                }
-                .into(),
+                label: "Changes".into(),
                 rect: Some(rv_rect),
                 text: None,
                 controls,
@@ -22536,6 +22818,18 @@ impl App {
                     ViewerHit::Close => control("Close viewer".into(), Role::Button, false, *r),
                     ViewerHit::Menu => control("Viewer menu".into(), Role::Button, false, *r),
                     ViewerHit::Copy => control("Copy contents".into(), Role::Button, false, *r),
+                    // named as its button reads: the error state's or the
+                    // toolbar's
+                    ViewerHit::OpenExternal => control(
+                        if self.win.viewer.error.is_some() {
+                            "Open in external editor".into()
+                        } else {
+                            "Open in editor".into()
+                        },
+                        Role::Button,
+                        false,
+                        *r,
+                    ),
                     ViewerHit::Mode(m) => control(
                         if *m {
                             self.win.viewer.rendered_label()
@@ -22575,13 +22869,13 @@ impl App {
                     ViewerHit::Save => {
                         let errors = edit.map_or(0, |e| e.errors());
                         let label = if errors > 0 {
-                            format!("Save, unavailable: {}", config_errors_note(errors))
+                            format!("Save & Reload, unavailable: {}", config_errors_note(errors))
                         } else {
-                            "Save".into()
+                            "Save & Reload".into()
                         };
                         control(label, Role::Button, false, *r)
                     }
-                    ViewerHit::Dismiss => control("Dismiss".into(), Role::Button, false, *r),
+                    ViewerHit::Dismiss => control("Revert".into(), Role::Button, false, *r),
                     ViewerHit::Reload => control("Reload".into(), Role::Button, false, *r),
                     ViewerHit::KeepMine => control("Keep mine".into(), Role::Button, false, *r),
                     ViewerHit::Status => {
@@ -22771,7 +23065,9 @@ impl App {
             .update
             .nodes
             .iter()
-            .filter(|(_, n)| n.label() == Some(label) && n.bounds().is_some())
+            // the script's label is trimmed: so is the node's (an empty
+            // field reads "Commit message: ")
+            .filter(|(_, n)| n.label().map(str::trim) == Some(label) && n.bounds().is_some())
             .max_by_key(|(id, _)| built.targets.contains_key(id))?;
         let b = node.bounds()?;
         Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
@@ -22788,7 +23084,7 @@ impl App {
         };
         let snapshot = self.a11y_snapshot(window.scale_factor());
         let built = crate::a11y::build(&snapshot);
-        let labelled = |n: &accesskit::Node| n.label() == Some(label);
+        let labelled = |n: &accesskit::Node| n.label().map(str::trim) == Some(label.trim());
         // an actionable node first, else any node with the label
         let Some(target) = built
             .update
@@ -23007,6 +23303,18 @@ impl App {
             self.rail_w(),
             self.win.dimmed_panes
         );
+        let heads: Vec<String> = self
+            .win
+            .pane_heads
+            .iter()
+            .map(|(id, h)| {
+                format!(
+                    "{id}:pill={}:rule={}:buttons={}:title={}",
+                    h.pill, h.rule, h.buttons, h.title
+                )
+            })
+            .collect();
+        let _ = writeln!(out, "pane_heads={heads:?}");
         let _ = writeln!(
             out,
             "font_size={} line_height={} theme={:?} cursor={:?}",
@@ -23848,6 +24156,40 @@ impl App {
                         })
                         .collect::<String>()
                 );
+                // every drawn row's slot, top to bottom: kind (G grid, H
+                // header, _ pad, S separator), y and height (headers are
+                // taller than a line)
+                let _ = writeln!(
+                    out,
+                    "    row_slots=[{}]",
+                    p.rows
+                        .iter()
+                        .map(|r| format!(
+                            "{}:{:.1}:{:.1}",
+                            match r.kind {
+                                terminal::RowKind::Grid { .. } => 'G',
+                                terminal::RowKind::Header(_) => 'H',
+                                terminal::RowKind::Pad => '_',
+                                terminal::RowKind::Sep => 'S',
+                            },
+                            r.y,
+                            r.h
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
+                // the inline block-filter bar's row and the bar's controls
+                // drawn this frame (the window's search bar)
+                let _ = writeln!(
+                    out,
+                    "    filter_bar={:?} search_chips={:?}",
+                    p.last_filter_bar.map(|r| r.map(|v| v.round() as i32)),
+                    self.win
+                        .search_chips
+                        .iter()
+                        .map(|r| r.map(|v| v.round() as i32))
+                        .collect::<Vec<_>>()
+                );
                 // screen geometry for scripted mouse steps: cell size and
                 // the y of every grid row (`abs:y`) with the x of its text
                 if let Some(g) = p.last_grid {
@@ -23875,6 +24217,10 @@ impl App {
                         "    grid x={:.1} y={:.1} right={:.1} cols={} rows={}",
                         g.x, g.y, g.right, g.cols, g.rows
                     );
+                }
+                // what each visible block drew (marks, colours, fill widths)
+                for line in &p.last_anatomy {
+                    let _ = writeln!(out, "    anatomy {line}");
                 }
                 let blocks = p.session.blocks.lock().unwrap().snapshot();
                 for b in blocks {
@@ -23927,8 +24273,10 @@ impl App {
             let titles: Vec<String> = rows.into_iter().map(|r| r.title).collect();
             (titles, highlight)
         });
-        let used: Vec<u64> = self.win.tabs.iter().map(|t| t.last_used).collect();
-        let _ = writeln!(out, "tab_switcher={switcher:?} tab_last_used={used:?}");
+        let used: Vec<String> = (0..self.win.tabs.len())
+            .map(|i| self.tab_used_ago(i))
+            .collect();
+        let _ = writeln!(out, "tab_switcher={switcher:?} tab_used={used:?}");
         let _ = writeln!(out, "action_runs={}", self.win.action_runs.len());
         for tab in &self.win.tabs {
             for p in &tab.panes {

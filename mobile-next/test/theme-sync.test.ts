@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { appearanceLabel, computerDetail, resolveTheme } from "../src/appearance";
 import { Fleet } from "../src/fleet";
@@ -166,16 +166,5 @@ describe("the Appearance setting", () => {
   it("a stored value it cannot use is the default", () => {
     for (const bad of [undefined, null, "dark", { mode: "theme" }, { mode: "theme", theme: "Not A Theme" }, { mode: "system" }])
       expect(validAppearance(bad)).toEqual({ mode: "computer" });
-  });
-});
-
-describe("the builtin themes", () => {
-  it("are the desktop's: the copy its generator writes (mobile/) and this app's match", () => {
-    // `RIFT_WRITE_THEMES=1 cargo test -p rift-terminal themes_data` writes and checks
-    // mobile/src/themes.data.ts only; a theme changed on the desktop must reach this copy too
-    const here = readFileSync(new URL("../src/themes.data.ts", import.meta.url), "utf8");
-    const generated = new URL("../../mobile/src/themes.data.ts", import.meta.url);
-    if (!existsSync(generated)) return;
-    expect(here).toBe(readFileSync(generated, "utf8"));
   });
 });

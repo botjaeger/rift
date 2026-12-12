@@ -9,10 +9,10 @@
 
 use rift_core::{Color, Theme};
 use rift_renderer::glyphon::Weight;
-use rift_renderer::{FONT_SANS, Layer, TextEngine};
+use rift_renderer::{Layer, TextEngine};
 
+use crate::views::components::{self as ui, ButtonKind, lift, sans};
 use crate::views::icons::{self, Icon};
-use crate::views::palette::{lift, sans};
 
 const MODAL_W: f32 = 600.0;
 const PAD: f32 = 24.0;
@@ -423,29 +423,6 @@ pub(crate) fn dashed(layer: &mut Layer, r: [f32; 4], color: Color, t: f32) {
     }
 }
 
-/// A key cap after a button's label (`esc`, `⏎`); returns its width.
-fn key_cap(
-    layer: &mut Layer,
-    engine: &mut TextEngine,
-    label: &str,
-    x: f32,
-    mid: f32,
-    fill: Color,
-    ink: Color,
-) -> f32 {
-    // ⏎ / esc: Enter / Esc off macOS
-    let label = rift_core::keybindings::cap_for(label, rift_core::keybindings::Platform::current());
-    let w = engine.measure(label, 10.5, FONT_SANS, Weight::MEDIUM) + 8.0;
-    layer.rect([x, mid - 8.0], [w, 16.0], fill, 3.0);
-    layer.text(
-        sans(engine, label, 10.5, Weight::MEDIUM),
-        x + 4.0,
-        mid - 7.0,
-        ink,
-    );
-    w
-}
-
 const LABEL_H: f32 = 18.0;
 const BUCKET_LABEL_H: f32 = 22.0;
 
@@ -542,27 +519,17 @@ pub fn render<T: Copy + PartialEq>(
         cy,
         theme.text_bright,
     );
-    let restore = "Restore default";
-    let rw = engine.measure(restore, 12.5, FONT_SANS, Weight::NORMAL);
-    let rr = [ix + inner - rw - 8.0, cy - 1.0, rw + 8.0, 22.0];
+    let restore = ui::Button::new("Restore default", ButtonKind::Ghost);
+    let rw = ui::button_width(engine, &restore);
+    let rr = [ix + inner - rw, cy - 4.0, rw, ui::BUTTON_H];
     let can_restore = !ed.is_default();
-    if can_restore && inside(&rr, mouse) {
-        layer.rect(
-            [rr[0], rr[1]],
-            [rr[2], rr[3]],
-            theme.accent.with_alpha(0.12),
-            4.0,
-        );
-    }
-    layer.text(
-        sans(engine, restore, 12.5, Weight::NORMAL),
-        rr[0] + 4.0,
-        cy + 2.0,
-        if can_restore {
-            theme.accent
-        } else {
-            theme.text_muted
-        },
+    ui::button(
+        layer,
+        engine,
+        theme,
+        [rr[0], rr[1]],
+        &restore,
+        ui::State::at(rr, Some(mouse)).disabled(!can_restore),
     );
     if can_restore {
         out.hits.push((rr, Target::Restore));
@@ -716,83 +683,29 @@ pub fn render<T: Copy + PartialEq>(
     cy += bucket_h + 24.0;
 
     // ── Cancel esc, Save changes ⏎ ──
-    let caps = |engine: &mut TextEngine, l: &str| {
-        let l = rift_core::keybindings::cap_for(l, rift_core::keybindings::Platform::current());
-        engine.measure(l, 10.5, FONT_SANS, Weight::MEDIUM) + 8.0
-    };
-    let save_label = "Save changes";
-    let sw = engine.measure(save_label, 12.5, FONT_SANS, Weight::MEDIUM)
-        + 24.0
-        + 6.0
-        + caps(engine, "⏎");
-    let save = [ix + inner - sw, cy, sw, 30.0];
-    let cw = engine.measure("Cancel", 12.5, FONT_SANS, Weight::MEDIUM)
-        + 24.0
-        + 6.0
-        + caps(engine, "esc");
-    let cancel = [save[0] - 8.0 - cw, cy, cw, 30.0];
-    layer.bordered(
-        [cancel[0], cancel[1]],
-        [cancel[2], cancel[3]],
-        if inside(&cancel, mouse) {
-            lift(theme, 0.1)
-        } else {
-            lift(theme, 0.06)
-        },
-        lift(theme, 0.12),
-        4.0,
-        1.0,
-    );
-    layer.text(
-        sans(engine, "Cancel", 12.5, Weight::MEDIUM),
-        cancel[0] + 12.0,
-        cy + 7.0,
-        theme.text_ui,
-    );
-    let lw = engine.measure("Cancel", 12.5, FONT_SANS, Weight::MEDIUM);
-    key_cap(
+    let save_b = ui::Button::new("Save changes", ButtonKind::Primary).key("⏎");
+    let cancel_b = ui::Button::new("Cancel", ButtonKind::Secondary).key("esc");
+    let sw = ui::button_width(engine, &save_b);
+    let cw = ui::button_width(engine, &cancel_b);
+    let save = [ix + inner - sw, cy, sw, ui::BUTTON_H];
+    let cancel = [save[0] - 8.0 - cw, cy, cw, ui::BUTTON_H];
+    ui::button(
         layer,
         engine,
-        "esc",
-        cancel[0] + 12.0 + lw + 6.0,
-        cy + 15.0,
-        lift(theme, 0.08),
-        theme.text_dim,
+        theme,
+        [cancel[0], cancel[1]],
+        &cancel_b,
+        ui::State::at(cancel, Some(mouse)),
     );
     out.hits.push((cancel, Target::Cancel));
     let changed = ed.changed();
-    let (fill, ink, cap_fill) = if changed {
-        (theme.accent, theme.bg, Color::BLACK.with_alpha(0.18))
-    } else {
-        (lift(theme, 0.03), theme.text_muted, lift(theme, 0.08))
-    };
-    if changed {
-        layer.rect([save[0], save[1]], [save[2], save[3]], fill, 4.0);
-    } else {
-        layer.bordered(
-            [save[0], save[1]],
-            [save[2], save[3]],
-            fill,
-            lift(theme, 0.08),
-            4.0,
-            1.0,
-        );
-    }
-    layer.text(
-        sans(engine, save_label, 12.5, Weight::MEDIUM),
-        save[0] + 12.0,
-        cy + 7.0,
-        ink,
-    );
-    let lw = engine.measure(save_label, 12.5, FONT_SANS, Weight::MEDIUM);
-    key_cap(
+    ui::button(
         layer,
         engine,
-        "⏎",
-        save[0] + 12.0 + lw + 6.0,
-        cy + 15.0,
-        cap_fill,
-        ink,
+        theme,
+        [save[0], save[1]],
+        &save_b,
+        ui::State::at(save, Some(mouse)).disabled(!changed),
     );
     if changed {
         out.hits.push((save, Target::Save));
@@ -943,14 +856,7 @@ fn draw_item<T: Copy>(
         (look.draw)(layer, engine, theme, [r[0], r[1]], item, trail);
     }
     if focused {
-        layer.bordered(
-            [r[0] - 3.0, r[1] - 3.0],
-            [r[2] + 6.0, r[3] + 6.0],
-            Color::TRANSPARENT,
-            theme.accent,
-            6.0,
-            1.5,
-        );
+        ui::focus_ring(layer, theme, r);
     }
 }
 

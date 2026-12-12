@@ -2,13 +2,21 @@
 
 import type { ConnState } from "../protocol/client";
 import { doneText } from "../notifyText";
+import { failureShort } from "./connLabel";
 import { updateStatusText } from "./format";
 
 /** "30 s", "1 min", "5 min": the "Only if it ran longer than" value. */
 export const shortAfter = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 
-/** Where a computer is, in words: "This network" or "Over the relay" while connected, else what stops it. */
-export function placeWord(conn: Pick<ConnState, "status" | "path">): string {
+type Place = Pick<ConnState, "status" | "path"> & Partial<Pick<ConnState, "failure">>;
+
+/**
+ * Where a computer is, in words: "This network" or "Over the relay" while connected, else what
+ * stops it, in the pane's top bar's words: a refusal by name ("Key mismatch", "Pair again", the
+ * RefusedPill's), "Rift quit", "Remote access off"; "Can’t reach it" only for a computer that does
+ * not answer.
+ */
+export function placeWord(conn: Place): string {
   switch (conn.status) {
     case "open":
       return conn.path?.kind === "relay" ? "Over the relay" : "This network";
@@ -19,13 +27,16 @@ export function placeWord(conn: Pick<ConnState, "status" | "path">): string {
     case "idle":
       return "Not connected";
     case "closed":
-    case "failed":
       return "Can’t reach it";
+    case "failed": {
+      const why = conn.failure ?? null;
+      return (why === "gave_up" || why === "unreachable" ? null : failureShort({ failure: why })) ?? "Can’t reach it";
+    }
   }
 }
 
 /** A computer's line on Settings: "This network · can run commands"; one it cannot reach says only that. */
-export function hostMeta(host: { conn: Pick<ConnState, "status" | "path">; viewOnly: boolean }): string {
+export function hostMeta(host: { conn: Place; viewOnly: boolean }): string {
   const where = placeWord(host.conn);
   return host.conn.status === "open" ? `${where} · ${host.viewOnly ? "view only" : "can run commands"}` : where;
 }

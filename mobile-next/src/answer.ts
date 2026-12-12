@@ -85,10 +85,15 @@ export function contextLine(line: string): { kind: ContextKind; text: string } {
   return { kind: "meta", text: line.trim() };
 }
 
-/** The answer page's title: "claude is asking", "sudo needs a password", "build needs your input". */
+/**
+ * What a question asks for, as the pane's strip names it: "claude is asking", "sudo needs a
+ * password", "build needs your input"; without a program (the Answer page's title, which keeps the
+ * program for its subtitle, R1, so a long name never cuts it) "Needs a password", "Needs your
+ * input", "Asking".
+ */
 export function askingTitle(w: Waiting, program: string | null): string {
-  const who = program || "The command";
-  if (w.kind === "password") return `${who} needs a password`;
-  if (w.kind === "input") return `${who} needs your input`;
-  return `${who} is asking`;
+  if (!program) return w.kind === "password" ? "Needs a password" : w.kind === "input" ? "Needs your input" : "Asking";
+  if (w.kind === "password") return `${program} needs a password`;
+  if (w.kind === "input") return `${program} needs your input`;
+  return `${program} is asking`;
 }

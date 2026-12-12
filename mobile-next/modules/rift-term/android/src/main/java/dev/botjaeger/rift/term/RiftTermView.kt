@@ -162,6 +162,9 @@ class RiftTermView(context: Context, appContext: AppContext) :
 
   private var demoFullScreen = false
 
+  /** Settings › Haptics: false, a hold that selects a word gives no tick. */
+  var haptics = true
+
   /** Spike only: a full-screen program's screen over the demo. */
   fun setDemoFullScreen(on: Boolean) {
     if (on == demoFullScreen) return
@@ -269,9 +272,9 @@ class RiftTermView(context: Context, appContext: AppContext) :
     if (core == 0L) 0f else (RiftCore.nativeContentHeight(core) - heightDp()).coerceAtLeast(0f)
 
   /**
-   * A program held tall works where its cursor is, not at the bottom of its thousand rows: when
-   * the cursor moved (or the program came), the view scrolls just enough to show it. Never under
-   * the finger.
+   * A program held tall works where its cursor is, not at the bottom of its thousand rows (a pager
+   * at its page's top: `nativeCursorRow`): when that row moved (or the program came), the view
+   * scrolls just enough to show it. Never under the finger.
    */
   private fun showCursor() {
     val row = RiftCore.nativeCursorRow(core)
@@ -287,6 +290,9 @@ class RiftTermView(context: Context, appContext: AppContext) :
       to = top + 3 * h - heightDp()
     }
     to = to.coerceIn(0f, maxOffset())
+    // the document's end shows the row: rest there, following (three rows under the row
+    // stopped a pad short of it: ↓ shown, the footer cut)
+    if (to > offset && top >= maxOffset() && top + h <= maxOffset() + heightDp()) to = maxOffset()
     following = to >= maxOffset() - 2
     offset = to
   }
@@ -385,7 +391,7 @@ class RiftTermView(context: Context, appContext: AppContext) :
     holding = true
     val text = RiftCore.nativeSelectWordAt(core, downX / density, downY / density)
     if (text != null) {
-      performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+      if (haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
       copy(text)
     }
     syncSelection()
@@ -475,6 +481,11 @@ class RiftTermView(context: Context, appContext: AppContext) :
     val url = RiftCore.nativeLinkAt(core, x, y)
     if (url != null) {
       onLink(mapOf("url" to url))
+      return
+    }
+    // a command block's header: the tap selects the block (or unselects it)
+    if (!altScreen && RiftCore.nativeSelectBlockAt(core, x, y)) {
+      invalidateFrame()
       return
     }
     val cell = RiftCore.nativeScreenCellAt(core, x, y)

@@ -237,7 +237,7 @@ describe("a settings change that cannot be saved is put back and said", () => {
     const kv = new FlakyStore();
     const { fleet } = await setup(kv);
     kv.failing = 1;
-    const a = fleet.updateSettings({ biometricLock: true, wrapLines: false });
+    const a = fleet.updateSettings({ biometricLock: true, notifyMyCommands: false });
     const b = fleet.updateSettings({ biometricLock: false, askBeforeRun: true });
     expect(await a).toBe(false);
     expect(await b).toBe(true);
@@ -245,10 +245,10 @@ describe("a settings change that cannot be saved is put back and said", () => {
     // the lock was changed again after the failed write: that newer value stays
     expect(shown.biometricLock).toBe(false);
     // the failed write's own change is put back
-    expect(shown.wrapLines).toBe(true);
+    expect(shown.notifyMyCommands).toBe(true);
     expect(shown.askBeforeRun).toBe(true);
     const saved = await loadSettings(kv);
-    expect({ lock: saved.biometricLock, wrap: saved.wrapLines, ask: saved.askBeforeRun }).toEqual({ lock: false, wrap: true, ask: true });
+    expect({ lock: saved.biometricLock, notify: saved.notifyMyCommands, ask: saved.askBeforeRun }).toEqual({ lock: false, notify: true, ask: true });
   });
 });
 
@@ -371,14 +371,14 @@ describe("settings writes: shown agrees with saved", () => {
     const { fleet, kv } = await setup(new MemoryStore(), () => new Promise<boolean>((resolve) => { grant = resolve; }));
     await fleet.updateSettings({ notifyPolicy: "off" });
     const enabling = fleet.updateSettings({ notifyPolicy: "all" });
-    expect(await fleet.updateSettings({ biometricLock: true, wrapLines: false })).toBe(true);
+    expect(await fleet.updateSettings({ biometricLock: true, notifyMyCommands: false })).toBe(true);
     grant(true);
     expect(await enabling).toBe(true);
     expect(fleet.state.settings.biometricLock).toBe(true);
-    expect(fleet.state.settings.wrapLines).toBe(false);
+    expect(fleet.state.settings.notifyMyCommands).toBe(false);
     const saved = await loadSettings(kv);
     expect(saved.biometricLock).toBe(true);
-    expect(saved.wrapLines).toBe(false);
+    expect(saved.notifyMyCommands).toBe(false);
     expect(saved.notifyPolicy).toBe("all");
   });
 
@@ -412,7 +412,7 @@ describe("settings writes: shown agrees with saved", () => {
   it("a write that saved a later change wins over that change's own failed write", async () => {
     const kv = new FlakyStore();
     const { fleet } = await setup(kv);
-    const a = fleet.updateSettings({ wrapLines: false });
+    const a = fleet.updateSettings({ notifyMyCommands: false });
     const b = fleet.updateSettings({ biometricLock: true });
     // a's write (with b's change in it) saves; b's own write fails
     const set = kv.set.bind(kv);
@@ -425,7 +425,7 @@ describe("settings writes: shown agrees with saved", () => {
     await b;
     const saved = await loadSettings(kv);
     expect(fleet.state.settings.biometricLock).toBe(saved.biometricLock);
-    expect(fleet.state.settings.wrapLines).toBe(saved.wrapLines);
+    expect(fleet.state.settings.notifyMyCommands).toBe(saved.notifyMyCommands);
   });
 
   it("on, off, on with the first write failing keeps the last choice", async () => {
@@ -476,5 +476,36 @@ describe("settings writes: shown agrees with saved", () => {
     expect(pushes.length).toBe(rotated + 2);
     expect(JSON.stringify(pushes.at(-2))).not.toContain(topic!);
     expect(JSON.stringify(pushes.at(-1))).toContain(topic!);
+  });
+});
+
+describe("the OS's alert permission, asked from several places at once", () => {
+  it("is asked once while an answer is pending; every caller gets that answer", async () => {
+    let calls = 0;
+    let answer!: (v: boolean) => void;
+    const ask = () => {
+      calls++;
+      return new Promise<boolean>((r) => { answer = r; });
+    };
+    // launch asks (a paired computer's Needs-you alerts), then a switch and Notify me ask too
+    const { fleet, host } = await setup(new MemoryStore(), ask);
+    const muted = fleet.setHostNotifications(host, false).then(() => fleet.setHostNotifications(host, true));
+    const notifyMe = fleet.notifyWhenDone(host, 1, "make");
+    const policy = fleet.updateSettings({ notifyPolicy: "all" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    answer(false);
+    await Promise.all([muted, notifyMe, policy]);
+    // denied: the policy stays off
+    expect(fleet.state.settings.notifyPolicy).toBe("off");
+    // answered: the next one asks again
+    void fleet.notifyWhenDone(host, 1, "make");
+    expect(calls).toBe(2);
+  });
+
+  it("a notifier that throws is a no: the setting stays off and nothing rejects", async () => {
+    const { fleet } = await setup(new MemoryStore(), async () => { throw new Error("permission controller unavailable"); });
+    await expect(fleet.updateSettings({ notifyPolicy: "all" })).resolves.toBeDefined();
+    expect(fleet.state.settings.notifyPolicy).toBe("off");
   });
 });

@@ -66,8 +66,12 @@ describe("a key row character goes to a program with its own keys (UxTui)", () =
 
 describe("an answered question goes back to its answers (sweep A, D7)", () => {
   it("a sent No + reply leaves reply mode, for the same question asked again too", () => {
+    // AskChoices (AskOptions.tsx) closes its field once the answer went (test/ask-choices.test.ts
+    // drives it); the card hides the keyboard
+    const choices = readFileSync(join(root, "src/ui/AskOptions.tsx"), "utf8");
+    const pick = choices.slice(choices.indexOf("const pick = async"), choices.indexOf("const sendReply"));
+    expect(pick).toContain("if (replying) setReplying(false);");
     const card = readFileSync(join(root, "src/ui/AskCard.tsx"), "utf8");
-    const send = card.slice(card.indexOf("const send = async"), card.indexOf("// No, say why"));
-    expect(send).toContain("setReplying(false);");
+    expect(card.slice(card.indexOf("const send = async"), card.indexOf("return (\n"))).toContain("dismissKeyboard();");
   });
 });

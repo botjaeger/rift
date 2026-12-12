@@ -7,12 +7,12 @@ use rift_core::{Color, Theme};
 use rift_renderer::glyphon::Weight;
 use rift_renderer::{FONT_SANS, Layer, TextEngine};
 
+use crate::views::components::{self as ui, ButtonKind};
+use crate::views::icons::Icon;
 use crate::views::tabbar::make_text;
 
 const H: f32 = 36.0;
 const MARGIN: f32 = 10.0;
-const BTN_H: f32 = 24.0;
-const BTN_PAD: f32 = 10.0;
 
 /// What the bar's controls do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,63 +46,48 @@ pub fn render(
         10.0,
     );
     // opaque over the rows under it, whatever the window's opacity
-    layer.bordered(
-        [x, y],
-        [w, H],
-        theme.surface,
-        theme.accent.with_alpha(0.6),
-        6.0,
-        1.0,
-    );
-    let inside = |r: [f32; 4]| {
-        mouse.is_some_and(|(mx, my)| {
-            mx >= r[0] && mx < r[0] + r[2] && my >= r[1] && my < r[1] + r[3]
-        })
-    };
+    layer.bordered([x, y], [w, H], theme.surface, theme.border, 6.0, 1.0);
     let mut hits = Vec::new();
     // right to left: ✕, Don't ask again, Enable
-    let by = y + (H - BTN_H) / 2.0;
-    let close = [x + w - 8.0 - 20.0, y + (H - 20.0) / 2.0, 20.0, 20.0];
-    super::close_icon(
+    let by = y + (H - ui::BUTTON_H) / 2.0;
+    let close = [x + w - 8.0 - 24.0, y + (H - 24.0) / 2.0, 24.0, 24.0];
+    ui::icon_button(
         layer,
-        [close[0] + 10.0, close[1] + 10.0],
-        4.0,
-        if inside(close) {
-            theme.text_bright
-        } else {
-            theme.text_dim
-        },
+        theme,
+        [close[0] + 12.0, close[1] + 12.0],
+        Icon::Close,
+        11.0,
+        ui::State::at(close, mouse),
     );
     hits.push((close, Part::Dismiss));
-    let never_label = "Don't ask again";
-    let never_w = engine.measure(never_label, 12.0, FONT_SANS, Weight::MEDIUM) + 2.0 * BTN_PAD;
-    let never = [close[0] - 6.0 - never_w, by, never_w, BTN_H];
-    if inside(never) {
-        layer.rect(
-            [never[0], by],
-            [never_w, BTN_H],
-            theme.text_ui.with_alpha(0.08),
-            4.0,
-        );
-    }
-    let b = make_text(engine, never_label, 12.0, FONT_SANS, Weight::MEDIUM);
-    layer.text(b, never[0] + BTN_PAD, by + 5.0, theme.text_ui);
-    hits.push((never, Part::Never));
-    let enable_label = format!("Enable  {enable_keys}");
-    let enable_w = engine.measure(&enable_label, 12.0, FONT_SANS, Weight::MEDIUM) + 2.0 * BTN_PAD;
-    let enable = [never[0] - 8.0 - enable_w, by, enable_w, BTN_H];
-    layer.rect(
-        [enable[0], by],
-        [enable_w, BTN_H],
-        if inside(enable) {
-            theme.accent
-        } else {
-            theme.accent.with_alpha(0.85)
-        },
-        4.0,
+    let never_b = ui::Button::new("Don't ask again", ButtonKind::Ghost);
+    let never_w = ui::button_width(engine, &never_b);
+    let never_at = [close[0] - 6.0 - never_w, by];
+    let never_r = [never_at[0], by, never_w, ui::BUTTON_H];
+    let never = ui::button(
+        layer,
+        engine,
+        theme,
+        never_at,
+        &never_b,
+        ui::State::at(never_r, mouse),
     );
-    let b = make_text(engine, &enable_label, 12.0, FONT_SANS, Weight::MEDIUM);
-    layer.text(b, enable[0] + BTN_PAD, by + 5.0, theme.bg);
+    hits.push((never, Part::Never));
+    let mut enable_b = ui::Button::new("Enable", ButtonKind::Primary);
+    if !enable_keys.is_empty() {
+        enable_b = enable_b.key(enable_keys);
+    }
+    let enable_w = ui::button_width(engine, &enable_b);
+    let enable_at = [never[0] - 8.0 - enable_w, by];
+    let enable_r = [enable_at[0], by, enable_w, ui::BUTTON_H];
+    let enable = ui::button(
+        layer,
+        engine,
+        theme,
+        enable_at,
+        &enable_b,
+        ui::State::at(enable_r, mouse),
+    );
     hits.push((enable, Part::Enable));
     // the question, cut to the room left of the buttons
     let room = enable[0] - 12.0 - (x + 14.0);

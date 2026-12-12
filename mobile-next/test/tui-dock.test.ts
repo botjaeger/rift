@@ -13,7 +13,7 @@ const pane = src("src/app/host/[key]/pane/[id].tsx");
 
 describe("a full-screen program has the command line everywhere has (PaneProgram)", () => {
   it("every screen: the screen, then the command line and the key row under it; no row on the screen", () => {
-    expect(pane).toContain("{dockedFooter}\n        </>\n      ) : closed ? (");
+    expect(pane).toContain("{footer}\n        </>\n      ) : closed ? (");
     expect(pane).not.toContain("bareScreen ? dockedFooter : dock(null)");
     expect(src("src/ui/StreamTerminal.tsx")).not.toContain("<ControlRow");
   });
@@ -22,6 +22,14 @@ describe("a full-screen program has the command line everywhere has (PaneProgram
     expect(pane).toContain("ownKeys={ownKeys}");
     expect(pane).toContain("keystrokes={ownKeys}");
     expect(src("src/ui/StreamTerminal.tsx")).toContain("const typing = operate && canType && ownKeys;");
+  });
+  it("a program with its own keys reaches the key row: no message box under htop or vim (the Stitch htop render)", () => {
+    expect(pane).toContain("fieldHidden={ownKeys && !compact}");
+    const composer = src("src/ui/Composer.tsx");
+    // the box (+, field, send) goes; the key row stays (`rowShown`), and the notes over the box
+    expect(composer).toContain("{bareKeys || fieldHidden ? null : (");
+    const after = composer.slice(composer.indexOf("{bareKeys || fieldHidden ? null : ("));
+    expect(after.indexOf('accessibilityLabel="Attach"')).toBeLessThan(after.indexOf(") : rowShown ? ("));
   });
   it("one set of latched modifiers: the row's, the box's and the screen's typing", () => {
     expect(pane.match(/mods=\{mods\}\n\s*onMods=\{setMods\}/g)).toHaveLength(2);
@@ -78,14 +86,14 @@ describe("a hardware keyboard's ⌘ shortcuts (UxHardware)", () => {
   });
 });
 
-describe("the key row's edit mode (UxKeyEdit)", () => {
+describe("the Edit row sheet's slots (the Stitch Edit row render)", () => {
+  const sheet = src("src/app/control-keys.tsx");
   const row = src("src/ui/ControlRow.tsx");
-  it("each key's ✕ sits over its top right corner (the PaneKeyEdit board), 6 pt short of the screen's edge on the last", () => {
-    expect(row).toContain('<View style={[styles.row, styles.editRow]} accessibilityRole="list"');
-    expect(row).toMatch(/remove: \{\s*position: "absolute",\s*top: -6,\s*right: -6,/);
+  it("each key's ✕ sits over its slot's top right corner", () => {
+    expect(sheet).toContain('<View style={styles.slots} accessibilityRole="list"');
+    expect(sheet).toMatch(/remove: \{\s*position: "absolute",\s*top: -5,\s*right: -5,/);
   });
-  it("a key's label shrinks rather than lose letters (F1–12 at the largest text size)", () => {
+  it("a key's label shrinks rather than lose letters (ctrl at the largest text size on a 375 pt phone)", () => {
     expect(row).toContain("numberOfLines={1} adjustsFontSizeToFit minimumFontScale={KEY_MIN_FONT_SCALE} maxFontSizeMultiplier={CONTROL_FONT_SCALE}");
-    expect(row).toContain('def={fkeys ? { label: "F1–12" } : k}');
   });
 });

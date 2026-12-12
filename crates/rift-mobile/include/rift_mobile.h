@@ -75,10 +75,20 @@ int32_t rift_view_drag_handle(RiftView *view, int32_t end, float x, float y);
 char *rift_view_end_drag(RiftView *view);
 char *rift_view_select_all(RiftView *view);
 void rift_view_clear_selection(RiftView *view);
+/* A tap at a point of the view (points): on a command block's header it
+ * selects the block or unselects it. Whether it was a header (the tap is
+ * taken). */
+bool rift_view_select_block_at(RiftView *view, float x, float y);
 /* The selection grown to whole words (lines false) or whole rows; its
    text, NULL without one. Free with rift_string_free. */
 char *rift_view_widen_selection(RiftView *view, bool lines);
 bool rift_view_has_selection(RiftView *view);
+/* The selection's box in view points: out[0..4] = left, top, right,
+   bottom. False (out untouched) without a selection. */
+bool rift_view_selection_bounds(RiftView *view, float *out);
+/* The platform draws the loupe over a dragged handle (iOS:
+   UITextLoupeSession): the core draws none. */
+void rift_view_set_system_loupe(RiftView *view, bool on);
 
 /* A full-screen program at its own size: drags and flings are wheel steps
    for it (protocol `scroll`), taps are clicks (`mouse`). */
@@ -89,8 +99,9 @@ bool rift_view_alt_screen(RiftView *view);
 /* The pane's columns as the computer has them (0 before any): more than the
    fit the phone asked for while the computer's window is in use. */
 uint32_t rift_view_pane_cols(RiftView *view);
-/* The document row the cursor is on (0 = the oldest history row): where a
-   program held tall works. */
+/* The document row (0 = the oldest history row) a program held tall works
+   at, which the view keeps in sight: the cursor's, or a pager's page top
+   (its cursor sits in the prompt on the screen's last row). */
 uint32_t rift_view_cursor_row(RiftView *view);
 
 /* Links and mouse: the link at a point (OSC 8 or an http(s) URL), and the
@@ -114,6 +125,22 @@ char *rift_view_snapshot(RiftView *view, uint32_t max_bytes);
 bool rift_view_restore(RiftView *view, const uint8_t *data, size_t len);
 /* The terminal shows a stored snapshot, nothing from the computer yet. */
 bool rift_view_restored(RiftView *view);
+/* Where the view rests while it follows the newest output (points from the
+   document's top): the rows in use at the bottom, or the screen's top while
+   they fit; never the blank rows under a shell's prompt. */
+float rift_view_follow_offset(RiftView *view);
+
+/* Find: every match of `query` (NULL or empty: none, Find closed), ignoring
+   case, across wrapped rows; tinted, the current one solid. find returns
+   the count and makes the newest match current; find_refresh looks again
+   after output; find_step moves 1 (next) or -1 (previous), round past the
+   ends; find_current is the current match's 0-based index; find_bounds its
+   box in view points (false without one). */
+uint32_t rift_view_find(RiftView *view, const char *query);
+uint32_t rift_view_find_refresh(RiftView *view);
+void rift_view_find_step(RiftView *view, int32_t delta);
+uint32_t rift_view_find_current(RiftView *view);
+bool rift_view_find_bounds(RiftView *view, float *out);
 
 /* ---------------------------------------------------------------------------
    Connection (src/ffi_conn.rs): the phone's link to the desktop gateway, on
@@ -144,6 +171,10 @@ RiftConn *rift_conn_new(const char *config);
 void rift_conn_free(RiftConn *conn);
 void rift_conn_start(RiftConn *conn);
 void rift_conn_stop(RiftConn *conn);
+/* Stops every connection in the process: a new JS runtime calls it before
+   making its own, so the ones a reloaded runtime left behind (never freed)
+   close their sockets. Their handles stay valid. */
+void rift_conn_stop_all(void);
 /* Closes without retrying: offline, or in the background. */
 void rift_conn_suspend(RiftConn *conn, bool offline);
 void rift_conn_restart(RiftConn *conn, bool lan_first);

@@ -6,11 +6,12 @@ use rift_renderer::{FONT_SANS, Layer, TextEngine};
 
 use crate::state::{ClickTarget, Hit};
 use crate::tab_status::{Status, TabStatus};
+use crate::views::components as ui;
 use crate::views::glyphs;
 use crate::views::icons::{self, Icon};
 
-/// Warp's tab strip height.
-pub const TAB_BAR_H: f32 = 34.0;
+/// The Classic tab strip's height (the design's 36 px flat strip).
+pub const TAB_BAR_H: f32 = 36.0;
 /// The strip under `tab_style = "detailed"`: room for the second line.
 pub const DETAILED_BAR_H: f32 = 44.0;
 
@@ -18,16 +19,19 @@ pub const DETAILED_BAR_H: f32 = 44.0;
 /// starts below the strip.
 static BAR_H: AtomicU32 = AtomicU32::new(TAB_BAR_H.to_bits());
 
-/// Height of the tab strip: 34 px, 44 px for the detailed tab style.
+/// Height of the tab strip: 36 px, 44 px for the detailed tab style and
+/// in the cards layout.
 pub fn bar_h() -> f32 {
     f32::from_bits(BAR_H.load(Ordering::Relaxed))
 }
 
 /// Follow `tab_style` and the layout; true when the strip's height
-/// changed. The cards layout's top strip is 44 px (its 28 px tab pills);
-/// the vertical rail's top strip holds no tabs and keeps 34 px.
+/// changed. The cards layout's top strip is 44 px (its 28 px tab pills,
+/// and over the rail the ground the rail and pane cards hang from);
+/// Classic's is 36 px, 44 px for the detailed style's two lines (the
+/// vertical rail's strip holds no tabs: 36 px).
 pub fn set_style(style: TabStyle, horizontal: bool, cards: bool) -> bool {
-    let h = if horizontal && (cards || style == TabStyle::Detailed) {
+    let h = if cards || (horizontal && style == TabStyle::Detailed) {
         DETAILED_BAR_H
     } else {
         TAB_BAR_H
@@ -82,6 +86,36 @@ pub struct TabInfo {
     pub progress: Option<rift_core::Progress>,
     /// Pinned, its group, picks and locks (`app::tab_groups`).
     pub marks: TabMarks,
+    /// The last command its focused pane ran (the rail's right end).
+    pub last_run: Option<LastRun>,
+}
+
+/// A tab's last command: still running (for this long), or ended with
+/// this exit status.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LastRun {
+    Running(std::time::Duration),
+    Exited(Option<i32>),
+}
+
+impl LastRun {
+    /// A pane's last command (its newest block past the prompt).
+    pub fn of(blocks: &rift_core::block::BlockStore) -> Option<LastRun> {
+        use rift_core::block::BlockState;
+        blocks.iter().rev().find_map(|b| match b.state {
+            BlockState::Prompt => None,
+            BlockState::Running { started } => Some(LastRun::Running(started.elapsed())),
+            BlockState::Done { exit, .. } => Some(LastRun::Exited(exit)),
+        })
+    }
+
+    /// It ended with a non-zero status (`exit 1`).
+    pub fn failed(self) -> Option<i32> {
+        match self {
+            LastRun::Exited(Some(code)) if code != 0 => Some(code),
+            _ => None,
+        }
+    }
 }
 
 impl TabInfo {
@@ -103,6 +137,7 @@ impl TabInfo {
             settings: false,
             progress: None,
             marks: TabMarks::default(),
+            last_run: None,
         }
     }
 }
@@ -270,7 +305,7 @@ fn status_underline(layer: &mut Layer, theme: &Theme, st: TabStatus, x: f32, y: 
         if crate::progress::reduce_motion() {
             layer.rect([x + (w - seg) / 2.0, y], [seg, H], color.with_alpha(a), 1.0);
         } else {
-            let t = (glyphs::epoch().elapsed().as_secs_f32() / SWEEP_PERIOD).fract();
+            let t = (glyphs::anim_secs() / SWEEP_PERIOD).fract();
             let start = x - seg + (w + seg) * t;
             let (l, r) = (start.max(x), (start + seg).min(x + w));
             if r > l {
@@ -325,7 +360,7 @@ pub(crate) fn draw_progress(
         }
         (ProgressState::Indeterminate, _) => {
             let seg = w * SWEEP_W;
-            let t = (glyphs::epoch().elapsed().as_secs_f32() / SWEEP_PERIOD).fract();
+            let t = (glyphs::anim_secs() / SWEEP_PERIOD).fract();
             // from just off the left edge to just off the right, clipped
             let start = x - seg + (w + seg) * t;
             let (l, r) = (start.max(x), (start + seg).min(x + w));
@@ -361,16 +396,33 @@ pub(crate) fn make_text(
     buf
 }
 
-/// Longest prefix of `text` (plus `…`) that fits `max_w`. The width grows
-/// with the prefix, so the cut is found by bisection.
+/// The ` · N` a title carries to tell tabs in one folder apart
+/// (`tab_status::titles`): kept whole when the title is cut.
+pub(crate) fn number_suffix(text: &str) -> &str {
+    let mark = crate::tab_status::NUMBER_MARK;
+    match text.rfind(mark) {
+        Some(i)
+            if text.len() > i + mark.len()
+                && text[i + mark.len()..].chars().all(|c| c.is_ascii_digit()) =>
+        {
+            &text[i..]
+        }
+        _ => "",
+    }
+}
+
+/// Longest prefix of `text` (plus `…`) that fits `max_w`, its ` · N`
+/// number kept (two cut titles in one folder still differ). The width
+/// grows with the prefix, so the cut is found by bisection.
 pub(crate) fn elide(engine: &mut TextEngine, text: &str, size: f32, max_w: f32) -> String {
     if engine.measure(text, size, FONT_SANS, Weight::NORMAL) <= max_w {
         return text.to_string();
     }
-    let chars: Vec<char> = text.chars().collect();
+    let suffix = number_suffix(text);
+    let chars: Vec<char> = text[..text.len() - suffix.len()].chars().collect();
     let candidate = |keep: usize| {
         let head: String = chars[..keep].iter().collect();
-        format!("{}…", head.trim_end())
+        format!("{}…{suffix}", head.trim_end())
     };
     let mut fits =
         |keep: usize| engine.measure(&candidate(keep), size, FONT_SANS, Weight::NORMAL) <= max_w;
@@ -453,8 +505,8 @@ pub struct PanelButtons {
     pub right: Vec<ToolbarItem>,
     pub palette_open: bool,
     pub settings_open: bool,
-    /// The cards layout: Files and Changes are labelled pills, and the bar
-    /// is the window ground right of the rail (its chrome over the rail).
+    /// The cards layout: the bar is the window ground right of the rail
+    /// (its chrome over the rail), its tabs pills.
     pub cards: bool,
     /// The side rail's width (0 with the tabs on top).
     pub rail_w: f32,
@@ -491,7 +543,7 @@ fn chrome_chip(
         UPDATE_CHIP_H,
     ];
     let fill = if inside(r, mouse) {
-        lift(theme, 0.08)
+        ui::lift(theme, 0.08)
     } else {
         Color::TRANSPARENT
     };
@@ -508,8 +560,8 @@ fn chrome_chip(
     Some(r)
 }
 
-/// A 26 px chrome icon button: hover lift, accent tint while `on`.
-#[allow(clippy::too_many_arguments)]
+/// A 26 px chrome icon button: the hover fill, and while `on` (its panel
+/// open) the selected fill with a border (`ui::choice`).
 fn icon_button(
     layer: &mut Layer,
     theme: &Theme,
@@ -519,23 +571,7 @@ fn icon_button(
     on: bool,
     hover: bool,
 ) {
-    if on {
-        layer.rect(
-            [r[0], r[1]],
-            [r[2], r[3]],
-            theme.accent.with_alpha(0.14),
-            4.0,
-        );
-    } else if hover {
-        layer.rect([r[0], r[1]], [r[2], r[3]], lift(theme, 0.08), 4.0);
-    }
-    let color = if on {
-        theme.accent
-    } else if hover {
-        theme.text_ui
-    } else {
-        theme.text_dim
-    };
+    let color = ui::choice(layer, theme, r, on, hover);
     icons::draw(
         layer,
         icon,
@@ -543,15 +579,6 @@ fn icon_button(
         size,
         color,
     );
-}
-
-/// White on dark themes, black on light ones, at `alpha` (hover lifts).
-fn lift(theme: &Theme, alpha: f32) -> Color {
-    if theme.is_light() {
-        Color::BLACK.with_alpha(alpha)
-    } else {
-        Color::WHITE.with_alpha(alpha)
-    }
 }
 
 fn inside(r: [f32; 4], p: Option<(f32, f32)>) -> bool {
@@ -741,22 +768,14 @@ fn review_button(
     review: [f32; 4],
     hover: bool,
 ) {
-    let [rx, by, review_w, size] = review;
-    if panels.review_open {
-        layer.rect(
-            [rx, by],
-            [review_w, size],
-            theme.accent.with_alpha(0.14),
-            4.0,
-        );
-    } else if hover {
-        layer.rect([rx, by], [review_w, size], lift(theme, 0.08), 4.0);
-    }
+    let [rx, by, _, size] = review;
+    // open: the selected fill with a border, as the other panel buttons
+    let ink = ui::choice(layer, theme, review, panels.review_open, hover);
     let dirty = panels.diff.is_some_and(|(a, d)| a + d > 0);
     let color = if panels.review_unavailable {
         theme.text_muted.with_alpha(0.45)
     } else if panels.review_open {
-        theme.accent
+        ink
     } else if dirty {
         theme.text_ui
     } else {
@@ -773,7 +792,7 @@ pub struct Lifted {
     pub x: f32,
 }
 
-/// Draw the 42 px tab strip and report click targets. `mouse` drives hover
+/// Draw the tab strip ([`bar_h`] tall) and report click targets. `mouse` drives hover
 /// states; a `lifted` tab is drawn on `over` (a layer above the strip) so
 /// it floats over its neighbours, while its slot shows the drop caret.
 #[allow(clippy::too_many_arguments)]
@@ -795,16 +814,10 @@ pub fn render(
     hits: &mut Vec<Hit>,
 ) {
     let bar = bar_h();
-    if panels.cards && panels.rail_w > 0.0 {
-        // cards, tabs on the side: the rail's chrome runs up to the top
-        // edge, and the bar right of it is the window ground the cards sit on
-        let rw = panels.rail_w;
-        layer.rect([0.0, 0.0], [rw, bar], theme.ground(theme.bg_chrome), 0.0);
-        layer.rect([rw - 1.0, 0.0], [1.0, bar], theme.border, 0.0);
-        layer.rect([rw, 0.0], [w - rw, bar], theme.ground(theme.bg), 0.0);
-    } else if panels.cards {
-        // cards, tabs on top: the strip is the window ground the cards sit
-        // on, its tabs pills on it (no hairline: the cards have edges)
+    if panels.cards {
+        // cards: the strip is the window ground the cards (the panes', and
+        // the rail's with tabs on the side) hang from, its tabs pills on it
+        // (no hairline: the cards have edges)
         layer.rect([0.0, 0.0], [w, bar], theme.ground(theme.bg), 0.0);
     } else {
         layer.rect([0.0, 0.0], [w, bar], theme.ground(theme.bg_chrome), 0.0);
@@ -997,27 +1010,40 @@ pub fn render(
     };
 
     let mut x = tabs_x;
+    // the overflow chevrons: a stroked chevron toward the hidden tabs and
+    // their count, a hairline between them and the tabs
     let chip = |layer: &mut Layer,
                 engine: &mut TextEngine,
                 hits: &mut Vec<Hit>,
                 x: f32,
-                label: String,
+                count: usize,
+                left: bool,
                 to: usize| {
+        let label = count.to_string();
         let tw = engine.measure(&label, 11.5, FONT_SANS, Weight::MEDIUM);
+        let whole = 6.0 + 4.0 + tw;
+        let lx = x + (OVERFLOW_CHIP_W - whole) / 2.0;
+        let mid = bar / 2.0;
+        let (cx, tx) = if left {
+            (lx + 2.0, lx + 10.0)
+        } else {
+            (lx + tw + 6.0, lx)
+        };
+        // ‹ or ›: two strokes (no Left in the shared chevron helper)
+        let s = if left { -2.5 } else { 2.5 };
+        layer.line([cx - s, mid - 4.5], [cx + s, mid], 1.5, theme.text_dim);
+        layer.line([cx + s, mid], [cx - s, mid + 4.5], 1.5, theme.text_dim);
         let b = make_text(engine, &label, 11.5, FONT_SANS, Weight::MEDIUM);
-        layer.text(
-            b,
-            x + (OVERFLOW_CHIP_W - tw) / 2.0,
-            (bar - 15.0) / 2.0,
-            theme.text_dim,
-        );
+        layer.text(b, tx.round(), ((bar - 15.0) / 2.0).round(), theme.text_dim);
+        let sep_x = if left { x + OVERFLOW_CHIP_W - 1.0 } else { x };
+        layer.rect([sep_x, mid - 8.0], [1.0, 16.0], theme.border, 0.0);
         hits.push(Hit {
             rect: [x, 0.0, OVERFLOW_CHIP_W, bar],
             target: ClickTarget::TabSelect(to),
         });
     };
     if start > 0 {
-        chip(layer, engine, hits, x, format!("‹ {start}"), start - 1);
+        chip(layer, engine, hits, x, start, true, start - 1);
         x += OVERFLOW_CHIP_W;
     }
     for (i, tab) in tabs.iter().enumerate().skip(start).take(end - start) {
@@ -1112,7 +1138,7 @@ pub fn render(
         match lift_x {
             Some(lx) => {
                 // the slot it will land in: an empty well with a caret
-                layer.rect([x, 0.0], [tab_w, bar - 1.0], lift(theme, 0.02), 0.0);
+                layer.rect([x, 0.0], [tab_w, bar - 1.0], ui::lift(theme, 0.02), 0.0);
                 layer.rect([x, 6.0], [2.0, bar - 12.0], theme.accent, 1.0);
                 let floating = Look {
                     hovered: true,
@@ -1138,7 +1164,7 @@ pub fn render(
     }
 
     if end < n {
-        chip(layer, engine, hits, x, format!("{} ›", n - end), end);
+        chip(layer, engine, hits, x, n - end, false, end);
         x += OVERFLOW_CHIP_W;
     }
 
@@ -1151,7 +1177,7 @@ pub fn render(
         layer.rect(
             [pill[0], pill[1]],
             [pill[2], pill[3]],
-            lift(theme, 0.05),
+            ui::lift(theme, 0.05),
             4.0,
         );
     }
@@ -1176,7 +1202,7 @@ pub fn render(
     layer.rect(
         [chevron[0], by + size * 0.25],
         [1.0, size * 0.5],
-        lift(theme, 0.14),
+        ui::lift(theme, 0.14),
         0.0,
     );
     hits.push(Hit {
@@ -1294,13 +1320,13 @@ fn draw_card_tab(
         layer.shadow([x, y], [tw, th], Color::BLACK.with_alpha(0.55), 7.0, 10.0);
         layer.bordered([x, y], [tw, th], theme.selected(), theme.border, 7.0, 1.0);
     } else if look.active {
-        // the focus border, as the focused pane card carries it
-        layer.bordered([x, y], [tw, th], theme.selected(), theme.focus(), 7.0, 1.0);
+        // the active pill: the selected lift and a border hairline
+        layer.bordered([x, y], [tw, th], theme.selected(), theme.border, 7.0, 1.0);
     } else if look.hovered {
-        layer.rect([x, y], [tw, th], lift(theme, 0.06), 7.0);
+        layer.rect([x, y], [tw, th], ui::lift(theme, 0.06), 7.0);
     }
-    if tab.marks.picked {
-        layer.rect([x, y], [tw, th], theme.accent.with_alpha(0.14), 7.0);
+    if tab.marks.picked && !look.active {
+        layer.rect([x, y], [tw, th], theme.selected(), 7.0);
     }
     let ink = if look.active || look.floating {
         theme.text_bright
@@ -1314,22 +1340,20 @@ fn draw_card_tab(
     if look.shows_close && look.close_left {
         lx += CARD_CLOSE + CARD_PART_GAP;
     }
-    // the icon tile: the tab's colour (else its group's) tints it; a held
-    // ⌘'s number takes its place
+    // the icon: on a tile in the tab's colour (else its group's) when it
+    // has one; a held ⌘'s number takes its place
     let tile_c = [lx + CARD_TILE / 2.0, mid];
     if let Some(h) = &tab.hint {
         draw_hint(layer, engine, theme, h, tile_c, look.active);
     } else {
-        let fill = tab
-            .color
-            .or(tab.marks.group_color)
-            .map_or(lift(theme, 0.08), |c| c.with_alpha(0.45));
-        layer.rect(
-            [lx, mid - CARD_TILE / 2.0],
-            [CARD_TILE, CARD_TILE],
-            fill,
-            4.0,
-        );
+        if let Some(c) = tab.color.or(tab.marks.group_color) {
+            layer.rect(
+                [lx, mid - CARD_TILE / 2.0],
+                [CARD_TILE, CARD_TILE],
+                c.with_alpha(0.45),
+                4.0,
+            );
+        }
         let (icon, size, tint) = if tab.settings {
             (Icon::Settings, 11.0, ink)
         } else if tab.sync {
@@ -1349,8 +1373,17 @@ fn draw_card_tab(
     }
     lx += CARD_TILE + CARD_PART_GAP;
 
-    // the title takes what the other parts leave
-    let room = (tw - card_parts_w(engine, tab, look.shows_close)).max(0.0);
+    // the title takes what the other parts leave; "N panes" gives its room
+    // up before the title is cut
+    let mut room = (tw - card_parts_w(engine, tab, look.shows_close)).max(0.0);
+    let mut panes = card_panes(tab);
+    if let Some(p) = &panes
+        && tab.editing.is_none()
+        && engine.measure(&tab.title, 12.5, FONT_SANS, Weight::NORMAL) > room
+    {
+        room += CARD_PART_GAP + engine.measure(p, 11.5, FONT_SANS, Weight::NORMAL);
+        panes = None;
+    }
     if let Some(edit) = &tab.editing {
         layer.bordered(
             [lx - 4.0, mid - 11.0],
@@ -1386,7 +1419,7 @@ fn draw_card_tab(
         }
         lx += engine.measure(&title, 12.5, FONT_SANS, Weight::NORMAL);
     }
-    if let Some(p) = card_panes(tab) {
+    if let Some(p) = panes {
         lx += CARD_PART_GAP;
         let b = make_text(engine, &p, 11.5, FONT_SANS, Weight::NORMAL);
         layer.text(b, lx, mid - 7.8, theme.text_muted);
@@ -1422,7 +1455,7 @@ const CLOSE_BOX: f32 = 20.0;
 const SLOT: f32 = 22.0;
 const SLOT_INSET: f32 = 6.0;
 /// Every tab's width (Warp's fixed-width tabs); a longer title is cut short.
-const TAB_W: f32 = 200.0;
+const TAB_W: f32 = 140.0;
 
 /// A strip tab shows its × (`tab_close_button`): `hover` on the hovered tab
 /// (the active one too only while hovered), `always` on every tab, `never`
@@ -1502,15 +1535,15 @@ fn draw_tab(
     let mid = y + th / 2.0;
     if look.floating {
         layer.shadow([x, y], [tw, th], Color::BLACK.with_alpha(0.55), 0.0, 10.0);
-        layer.bordered([x, y], [tw, th], theme.bg, lift(theme, 0.12), 0.0, 1.0);
+        layer.bordered([x, y], [tw, th], theme.bg, ui::lift(theme, 0.12), 0.0, 1.0);
     } else if look.active {
         // joins the pane below: covers the strip's bottom hairline
         layer.rect([x, y], [tw, th], theme.ground(theme.bg), 0.0);
     } else if look.hovered {
-        layer.rect([x, y], [tw, th - 1.0], lift(theme, 0.03), 0.0);
+        layer.rect([x, y], [tw, th - 1.0], ui::lift(theme, 0.03), 0.0);
     }
-    if tab.marks.picked {
-        layer.rect([x, y], [tw, th - 1.0], theme.accent.with_alpha(0.14), 0.0);
+    if tab.marks.picked && !look.active {
+        layer.rect([x, y], [tw, th - 1.0], theme.selected(), 0.0);
     }
     // top edge: accent on the active tab, the tab color (else its group's)
     // on any colored one
@@ -1530,7 +1563,9 @@ fn draw_tab(
         layer.rect([x + tw - 1.0, y], [1.0, th - 1.0], theme.border, 0.0);
     }
 
-    let text_color = if look.active || look.hovered {
+    let text_color = if look.active {
+        theme.text_bright
+    } else if look.hovered {
         theme.text_ui
     } else {
         theme.text_dim
@@ -1577,7 +1612,11 @@ fn draw_tab(
         },
         line,
     ];
+    // the dot style's status dot leads the title (drawn with it below)
+    // unless the × holds the left end
+    let dot_leads = dot_style && !look.close_left && tab.editing.is_none();
     match (tab.status.filter(|_| dot_style), icon) {
+        (Some(_), _) if dot_leads => {}
         (Some(st), _) => status_mark(layer, theme, st, tab.pulse, mark_c),
         (None, Some((icon, ink))) => icons::draw(layer, icon, mark_c, 14.0, ink),
         (None, None) => {}
@@ -1598,9 +1637,24 @@ fn draw_tab(
         );
     }
 
-    // the title, centred between the slots
-    let left = x + SLOT_INSET + SLOT + SLOT_INSET;
-    let right = x + tw - SLOT_INSET - SLOT - SLOT_INSET;
+    // the title, centred between the slots; an end slot holding nothing
+    // this frame gives its room to the title (a rename keeps both)
+    let slot_end = SLOT_INSET + SLOT + SLOT_INSET;
+    let close_drawn = tab.hint.is_some() || look.shows_close;
+    let mark_drawn = (tab.status.is_some() && dot_style && !dot_leads) || icon.is_some();
+    let (left_used, right_used) = if look.close_left {
+        (close_drawn, mark_drawn)
+    } else {
+        (mark_drawn, close_drawn)
+    };
+    let editing = tab.editing.is_some();
+    let left = x + if left_used || editing { slot_end } else { 12.0 };
+    let right = x + tw
+        - if right_used || editing {
+            slot_end
+        } else {
+            12.0
+        };
     let room = (right - left).max(0.0);
     let title_y = line - 8.5;
     if let Some(edit) = &tab.editing {
@@ -1638,12 +1692,23 @@ fn draw_tab(
             );
         }
     } else {
-        let title = elide(engine, &tab.title, 12.5, room);
+        // a leading status dot and the title, centred together
+        let dot = tab.status.filter(|_| dot_leads);
+        let dot_w = if dot.is_some() { 8.0 + 6.0 } else { 0.0 };
+        let title = elide(engine, &tab.title, 12.5, (room - dot_w).max(0.0));
         let title_w = engine.measure(&title, 12.5, FONT_SANS, Weight::NORMAL);
-        let tx = left + (room - title_w) / 2.0;
+        let tx = left + (room - title_w - dot_w) / 2.0 + dot_w;
+        if let Some(st) = dot {
+            status_mark(layer, theme, st, tab.pulse, [tx - dot_w + 4.0, line]);
+        }
         if !title.is_empty() {
             let b = make_text(engine, &title, 12.5, FONT_SANS, Weight::NORMAL);
             layer.text(b, tx, title_y, text_color);
+        }
+        // the active tab's label is underlined in the accent (the dot
+        // style; the underline style's line is the status's)
+        if look.active && !look.floating && look.style == TabStyle::Dot && title_w > 0.0 {
+            layer.rect([tx, mid + 9.0], [title_w, 2.0], theme.accent, 1.0);
         }
         match look.style {
             TabStyle::Underline => {
@@ -1746,7 +1811,7 @@ fn draw_hint(
     layer.rect(
         [c[0] - w / 2.0, c[1] - 8.0],
         [w, 16.0],
-        lift(theme, 0.09),
+        ui::lift(theme, 0.09),
         3.0,
     );
     let b = make_text(engine, hint, 11.0, FONT_SANS, Weight::MEDIUM);
@@ -1765,7 +1830,7 @@ fn draw_hint(
 /// One strip tab for `dump`: what it shows and says.
 pub fn describe(tab: &TabInfo) -> String {
     format!(
-        "{:?} status={} hint={} idle_line={:?} status_pane={:?}",
+        "{:?} status={} hint={} idle_line={:?} status_pane={:?} run={}",
         tab.title,
         tab.status.map_or("-".to_string(), |s| format!(
             "{}/{}",
@@ -1775,6 +1840,12 @@ pub fn describe(tab: &TabInfo) -> String {
         tab.hint.as_deref().unwrap_or("-"),
         tab.idle_line,
         tab.status_pane,
+        match tab.last_run {
+            None => "-".to_string(),
+            Some(LastRun::Running(_)) => "running".to_string(),
+            Some(LastRun::Exited(code)) =>
+                format!("exit:{}", code.map_or("-".to_string(), |c| c.to_string())),
+        },
     )
 }
 
@@ -1789,7 +1860,7 @@ fn close_target(tab: &TabInfo, i: usize) -> ClickTarget {
 
 /// Width of the vertical tab rail (`tab_layout = "vertical"`; drawn by
 /// `views::rail`).
-pub const RAIL_W: f32 = 220.0;
+pub const RAIL_W: f32 = 240.0;
 /// The folded rail's width (`toggle_rail_fold`): its tiles, and room for
 /// the traffic lights above them.
 pub const RAIL_FOLDED_W: f32 = 76.0;
@@ -1797,6 +1868,14 @@ pub const RAIL_FOLDED_W: f32 = 76.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cut_title_keeps_its_folder_number() {
+        assert_eq!(number_suffix("project1 \u{b7} 12"), " \u{b7} 12");
+        assert_eq!(number_suffix("project1"), "");
+        assert_eq!(number_suffix("a \u{b7} b"), "");
+        assert_eq!(number_suffix("a \u{b7} "), "");
+    }
 
     #[test]
     fn close_button_setting_picks_the_tabs_that_show_it() {
@@ -1828,20 +1907,23 @@ mod tests {
         // cards, tabs on top: room for the pills whatever the style
         assert!(set_style(TabStyle::Underline, true, true));
         assert_eq!(bar_h(), DETAILED_BAR_H);
-        assert!(set_style(TabStyle::Detailed, false, true));
+        // cards, tabs on the side: the rail and pane cards hang from 44 px
+        assert!(!set_style(TabStyle::Detailed, false, true));
+        assert_eq!(bar_h(), DETAILED_BAR_H);
+        assert!(set_style(TabStyle::Dot, true, false));
         assert_eq!(bar_h(), TAB_BAR_H);
         BAR_H.store(was.to_bits(), Ordering::Relaxed);
     }
 
     #[test]
     fn the_close_slot_sits_inside_the_tab_at_either_end() {
-        let slot = [100.0, 0.0, 200.0, 34.0];
+        let slot = [100.0, 0.0, 200.0, TAB_BAR_H];
         let right = close_rect(slot, false, TabStyle::Dot);
         let left = close_rect(slot, true, TabStyle::Dot);
         assert!(right[0] + right[2] <= slot[0] + slot[2] - SLOT_INSET);
         assert!(left[0] >= slot[0] + SLOT_INSET);
         // centred in a one-line tab
-        assert_eq!(right[1] + CLOSE_BOX / 2.0, 17.0);
+        assert_eq!(right[1] + CLOSE_BOX / 2.0, TAB_BAR_H / 2.0);
         // the detailed style's: on the title's line, inside the tab, above
         // the second line (whose text starts at the middle + 2)
         let tall = close_rect([0.0, 0.0, 200.0, DETAILED_BAR_H], false, TabStyle::Detailed);

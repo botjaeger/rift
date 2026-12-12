@@ -7,17 +7,11 @@ import * as Haptics from "expo-haptics";
 import { Platform } from "react-native";
 
 const quietly = (p: Promise<void>) => void p.catch(() => {});
-const felt = () => Platform.OS === "ios" || Platform.OS === "android";
 
-/** A hold started a selection. */
-export function selectStart(): void {
-  if (felt()) quietly(Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
-}
+/** Settings › Haptics, kept in step with the settings by runtime.ts: off, the app makes none. */
+export const hapticsSetting = { on: true };
 
-/** A dragged selection handle stepped onto another word. */
-export function selectStep(): void {
-  if (felt()) quietly(Haptics.selectionAsync());
-}
+const felt = () => hapticsSetting.on && (Platform.OS === "ios" || Platform.OS === "android");
 
 /** What was selected is on the clipboard. */
 export function copied(): void {

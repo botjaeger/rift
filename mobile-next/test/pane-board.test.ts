@@ -1,15 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { failureMessage, lastLines, liveDuration, parseLogLines } from "../src/paneView";
-import type { Block } from "../src/protocol/types";
 import { stubColors } from "./helpers/themeStub";
-import { findAll, flat, load, react, render, textOf, uiDeps, type Node } from "./helpers/render";
+import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
-// The pane against the Main, PaneAgent and PaneEmpty boards (batch 2 of the phone redesign): the
-// header on top (Back with its need badge, the computer, Search output, ⋯), the tab switcher under
-// it (‹ the tab's card ›), the blocks as cards, the chips over a shell's command line; the toast, a
-// closed pane, the block cards, the opening card. Layout and pixels stay device checks (the sim
-// captures).
+// The pane against the Stitch "Top bar" renders (batch 2 of the phone redesign): row 1 (‹ with its
+// need badge, the computer, search, ⋯) while nothing is typed in, row 2 (the tab pill, the chips)
+// always; the ⋯ menu; the toast, a closed pane, the block cards, the opening card. Layout and pixels
+// stay device checks (the sim captures).
 
 const src = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
 const pane = src("app/host/[key]/pane/[id].tsx");
@@ -25,92 +22,130 @@ const tabEdge = vi.fn();
 const topDeps = uiDeps("ios", {
   "react-native-gesture-handler": { Directions: { LEFT: 1, RIGHT: 2 }, useFlingGesture, useCompetingGestures: (...g: unknown[]) => g, GestureDetector: "GestureDetector" },
   "@/haptics": { tabEdge },
-  "./Avatar": { Tile: "Tile" },
+  "@/paneView": { programMark: (p: string | null) => ({ logo: p === "claude" ? "claude" : null }) },
+  "@/topBar": { chipWords: (c: { id: string; short: { color: string }[] }) => (c.id === "cwd" ? [] : c.id === "git_diff" ? c.short.filter((p) => p.color === "success" || p.color === "error") : c.short) },
+  "./AgentLogo": { AgentLogo: "AgentLogo" },
+  "./StatusMark": { WaitCursor: "WaitCursor" },
 });
-const { PaneHeader, TabBar } = load("ui/TabBar.tsx", topDeps) as { PaneHeader: (p: object) => unknown; TabBar: (p: object) => unknown };
+const { PaneHeader, TabPill, TopChips } = load("ui/TabBar.tsx", topDeps) as { PaneHeader: (p: object) => unknown; TabPill: (p: object) => unknown; TopChips: (p: object) => unknown };
 const byLabel = (tree: unknown, label: string) => findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityLabel === label)[0]!;
+const live = { live: true, label: "MacBook Pro", trying: false };
 
-describe("the header (Main)", () => {
+describe("the top bar (Top bar · Pane)", () => {
   const draw = (p: object = {}) =>
     render({
       type: PaneHeader,
-      props: { host: "MacBook Pro", hostDot: "success", need: 0, onBack: vi.fn(), onHost: vi.fn(), onSearch: vi.fn(), searching: false, onMore: vi.fn(), moreExpanded: false, switcher: "SWITCHER", children: [], ...p },
+      props: { host: "MacBook Pro", hostDot: "success", conn: live, need: 0, onBack: vi.fn(), onHost: vi.fn(), onSearch: vi.fn(), searching: false, onMore: vi.fn(), moreExpanded: false, rowOne: true, pill: "PILL", chips: "CHIPS", children: [], ...p },
     }) as Node;
-  it("one 48 pt row, 12 pt in: Back, the computer with its dot, Search output, More; the switcher under it, a line under all", () => {
+  it("row 1: ‹, the computer with its dot, search, ⋯ (32 pt round, 10 in); row 2 under it: the pill, then the chips", () => {
     const tree = draw();
-    expect(flat(tree.props.style)).toMatchObject({ paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: stubColors.hairline });
-    const row = (tree.props.children as Node[])[0]!;
-    expect(flat(row.props.style)).toMatchObject({ height: 48, paddingHorizontal: 12, gap: 8 });
-    expect((row.props.children as Node[]).map((k) => k.props.accessibilityLabel)).toEqual(["Back to MacBook Pro", "MacBook Pro, switch computer", "Search output", "More"]);
-    expect((tree.props.children as unknown[])[1]).toBe("SWITCHER");
-    for (const label of ["Back to MacBook Pro", "Search output", "More"]) expect(flat(byLabel(tree, label).props.style)).toMatchObject({ width: 40, height: 40, borderRadius: 10 });
+    expect(flat(tree.props.style)).toMatchObject({ paddingBottom: 8, gap: 6, backgroundColor: stubColors.chrome });
+    // no rim under the bar (flat surfaces)
+    expect(flat(tree.props.style).borderBottomWidth).toBeUndefined();
+    const [row1, row2] = tree.props.children as Node[];
+    expect(flat(row1!.props.style)).toMatchObject({ height: 36, paddingHorizontal: 10 });
+    expect(findAll(row1, (n) => n.type === "Pressable").map((k) => k.props.accessibilityLabel)).toEqual(["Back to Home", "MacBook Pro, switch computer", "Find", "More"]);
+    for (const label of ["Back to Home", "Find", "More"]) expect(flat(byLabel(tree, label).props.style)).toMatchObject({ width: 32, height: 32, borderRadius: 16, backgroundColor: stubColors.surface });
+    expect(flat(row2!.props.style)).toMatchObject({ flexDirection: "row", justifyContent: "space-between", height: 32, paddingHorizontal: 10 });
+    expect(row2!.props.children).toEqual(["PILL", "CHIPS"]);
     const host = byLabel(tree, "MacBook Pro, switch computer");
-    expect(findAll(host, (n) => n.type === "View")[0]!.props.style).toEqual([expect.anything(), { backgroundColor: stubColors.success }]);
-    expect(flat(findAll(host, (n) => n.type === "Text")[0]!.props.style)).toMatchObject({ fontSize: 16, color: stubColors.textBright });
+    expect(flat(findAll(host, (n) => n.type === "View")[0]!.props.style)).toMatchObject({ backgroundColor: stubColors.success, width: 8 });
+    expect(flat(findAll(host, (n) => n.type === "Text")[0]!.props.style)).toMatchObject({ fontSize: 14, color: stubColors.textBright });
   });
-  it("each control does its one thing: Back, Computers, the search, This pane", () => {
+  it("row 1 goes while the keyboard or the key panel is up; row 2 stays", () => {
+    const tree = draw({ rowOne: false });
+    const kids = (tree.props.children as unknown[]).filter((k) => k !== null) as Node[];
+    expect(kids).toHaveLength(1);
+    expect(kids[0]!.props.children).toEqual(["PILL", "CHIPS"]);
+    expect(findAll(tree, (n) => n.props.accessibilityLabel === "More")).toEqual([]);
+  });
+  it("each control does its one thing: Home, Computers, the search, the ⋯ menu; ⋯ shows it is open", () => {
     const fns = { onBack: vi.fn(), onHost: vi.fn(), onSearch: vi.fn(), onMore: vi.fn() };
     const tree = draw(fns);
-    for (const [label, fn] of [["Back to MacBook Pro", fns.onBack], ["MacBook Pro, switch computer", fns.onHost], ["Search output", fns.onSearch], ["More", fns.onMore]] as const) {
+    for (const [label, fn] of [["Back to Home", fns.onBack], ["MacBook Pro, switch computer", fns.onHost], ["Find", fns.onSearch], ["More", fns.onMore]] as const) {
       (byLabel(tree, label).props.onPress as () => void)();
       expect(fn, label).toHaveBeenCalledOnce();
     }
-    // the search open: the same button closes it
-    expect(byLabel(draw({ searching: true }), "Close search")).toBeDefined();
+    const close = byLabel(draw({ searching: true }), "Find");
+    expect(close.props.accessibilityState).toEqual({ expanded: true });
+    expect(flat(close.props.style).backgroundColor).toBe(stubColors.tints.accentBadge);
+    const more = byLabel(draw({ moreExpanded: true }), "More");
+    expect(more.props.accessibilityState).toEqual({ expanded: true });
+    expect(flat(more.props.style).backgroundColor).toBe(stubColors.tints.accentBadge);
   });
-  it("Back counts the tabs that need you in amber over its corner: none, 1, 12, past 99", () => {
-    expect(findAll(byLabel(draw(), "Back to MacBook Pro"), (n) => n.type === "Text")).toEqual([]);
+  it("‹ counts the tabs that need you in amber over its corner: none, 1, 12, past 99", () => {
+    expect(findAll(byLabel(draw(), "Back to Home"), (n) => n.type === "Text")).toEqual([]);
     for (const [need, shown] of [[1, "1"], [12, "12"], [140, "99+"]] as const) {
-      const back = byLabel(draw({ need }), `Back to MacBook Pro, ${need} ${need === 1 ? "needs" : "need"} you`);
+      const back = byLabel(draw({ need }), `Back to Home, ${need} ${need === 1 ? "needs" : "need"} you`);
       expect(textOf(back)).toBe(shown);
-      const badge = findAll(back, (n) => n.type === "View")[0]!;
-      expect(flat(badge.props.style)).toMatchObject({ backgroundColor: stubColors.warning, top: -5, right: -5, height: 17 });
+      expect(flat(findAll(back, (n) => n.type === "View")[0]!.props.style)).toMatchObject({ backgroundColor: stubColors.warning, top: -5, right: -5, height: 17 });
     }
   });
-  it("the pane wires it: Back, Computers for its computer, the search toggled, This pane; no switcher on its side", () => {
-    expect(pane).toContain("onSearch={() => setSearch(searching === null ? \"\" : null)}");
+  it("offline (Top bar · Offline): the computer reads amber on its tint with the waiting cursor, search goes; a tap tries again now; given up, amber without the cursor", () => {
+    const onRetry = vi.fn();
+    const onHost = vi.fn();
+    const tree = draw({ conn: { live: false, label: "MacBook Pro · Reconnecting…", trying: true }, onRetry, onHost });
+    const wait = byLabel(tree, "MacBook Pro · Reconnecting…");
+    (wait.props.onPress as () => void)();
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(onHost).not.toHaveBeenCalled();
+    expect(wait.props.accessibilityHint).toBe("Your programs keep running there. Tries to connect again now.");
+    expect(flat(wait.props.style)).toMatchObject({ height: 32, borderRadius: 16, backgroundColor: stubColors.tints.warningBadge });
+    expect(findAll(wait, (n) => n.type === "WaitCursor")[0]!.props.color).toBe(stubColors.warning);
+    expect(flat(findAll(wait, (n) => n.type === "Text")[0]!.props.style)).toMatchObject({ color: stubColors.warning, fontSize: 12 });
+    expect(findAll(tree, (n) => n.props.accessibilityLabel === "Find")).toEqual([]);
+    expect(byLabel(tree, "More")).toBeDefined();
+    const down = byLabel(draw({ conn: { live: false, label: "MacBook Pro · Offline", trying: false }, onRetry }), "MacBook Pro · Offline");
+    expect(findAll(down, (n) => n.type === "WaitCursor")).toEqual([]);
+    expect(flat(down.props.style).backgroundColor).toBe(stubColors.tints.warningBadge);
+    (down.props.onPress as () => void)();
+    expect(onRetry).toHaveBeenCalledTimes(2);
+  });
+  it("the pane retries from row 1's label, and keeps the reconnect card only for a connected computer slow to send the pane", () => {
+    expect(pane).toContain("onRetry={tryAgain}");
+    expect(pane).toContain('const banner = load?.banner && status === "open" ? <ReconnectBanner banner={load.banner} onPress={details} onTry={tryAgain} /> : null;');
+  });
+  it("the pane wires it: row 1 by rowOneShown (the keyboard, the key panel), the ⋯ menu, row 2 off on its side with the keyboard", () => {
+    expect(pane).toContain("const rowOne = rowOneShown({ keyboard, keyPanel });");
+    expect(pane).toContain("onMore={openMore}");
+    expect(pane).toContain("moreExpanded={moreUp}");
+    expect(pane).toContain("pill={onSide && keyboard ? null : pill}");
     expect(pane).toContain('router.push({ pathname: "/computers", params: { key } });');
     expect(pane).toMatch(/const goBack = \(\) => \{\s*dismissKeyboard\(\);\s*if \(router\.canGoBack\(\)\) router\.back\(\);\s*else router\.replace\("\/"\);/);
-    expect(pane).toContain("switcher={compact || (onSide && keyboard) ? null : switcher}");
     expect(pane).toContain("const need = needTabs(s.hosts);");
-    // no dock, no context line any more
-    expect(pane).not.toMatch(/<Dock\b|<ContextLine\b/);
+    expect(pane).not.toMatch(/<TabBar\b|<ChipRow\b|<Dock\b|<ContextLine\b/);
   });
 });
 
-describe("the tab switcher (Main, PaneAgent, PaneProgram)", () => {
-  const base = { title: "api", program: null, agent: false, dot: "error", line: "tab 2 of 3", hasPrev: true, hasNext: true, onOpen: vi.fn() };
-  const draw = (p: object = {}) => render({ type: TabBar, props: { ...base, onStep: vi.fn(() => true), children: [], ...p } }) as Node;
-  const card = (tree: Node) => findAll(tree, (n) => n.type === "Pressable" && String(n.props.accessibilityLabel).startsWith("Tab "))[0]!;
-  it("‹ the 44 pt card (mark, name with its dot, line, ⌄) ›; a tap on the card opens All tabs", () => {
+describe("the tab pill (Top bar · Pane)", () => {
+  const base = { title: "api", program: null, agent: false, state: null, pane: null, line: "tab 2 of 3", hasPrev: true, hasNext: true, onOpen: vi.fn() };
+  const draw = (p: object = {}) => render({ type: TabPill, props: { ...base, onStep: vi.fn(() => true), children: [], ...p } }) as Node;
+  const pill = (tree: Node) => findAll(tree, (n) => n.type === "Pressable")[0]!;
+  it("solid accent, 32 pt: the dark disc with ›, the name in mono, ⌄; a tap opens the tab list", () => {
     const onOpen = vi.fn();
     const tree = draw({ onOpen });
-    const kids = (tree.props.children as Node[]).map((k) => (k.type === "GestureDetector" ? "card" : k.props.accessibilityLabel));
-    expect(kids).toEqual(["Previous tab", "card", "Next tab"]);
-    expect(flat(tree.props.style)).toMatchObject({ paddingHorizontal: 12, paddingTop: 2, gap: 8 });
-    expect(flat(card(tree).props.style)).toMatchObject({ height: 44, borderRadius: 8, paddingHorizontal: 10, borderColor: stubColors.hairline, backgroundColor: stubColors.surface });
-    expect(card(tree).props.accessibilityLabel).toBe("Tab api, tab 2 of 3");
-    expect(findAll(tree, (n) => n.type === "Tile")[0]!.props).toMatchObject({ size: 20, radius: 5 });
-    const dot = findAll(card(tree), (n) => n.type === "View" && flat(n.props.style).width === 7)[0]!;
-    expect(flat(dot.props.style).backgroundColor).toBe(stubColors.error);
-    expect(findAll(card(draw({ dot: null })), (n) => n.type === "View" && flat(n.props.style).width === 7)).toEqual([]);
-    expect(findAll(card(tree), (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["chevronDown"]);
-    expect(findAll(card(draw({ open: true })), (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["chevronUp"]);
-    (card(tree).props.onPress as () => void)();
+    expect(tree.type).toBe("GestureDetector");
+    expect(flat(pill(tree).props.style)).toMatchObject({ height: 32, borderRadius: 16, paddingLeft: 4, paddingRight: 10, backgroundColor: stubColors.accent, minWidth: 72, maxWidth: "46%", flexShrink: 0.25 });
+    expect(flat(pill(tree).props.style).borderWidth).toBeUndefined();
+    expect(pill(tree).props.accessibilityLabel).toBe("Tab api, tab 2 of 3");
+    const texts = findAll(tree, (n) => n.type === "Text");
+    expect(texts.map(textOf)).toEqual(["›", "api"]);
+    expect(flat(texts[1]!.props.style)).toMatchObject({ color: stubColors.onAccent, fontSize: 13 });
+    expect(findAll(tree, (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["chevronDown"]);
+    expect(findAll(draw({ open: true }), (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["chevronUp"]);
+    (pill(tree).props.onPress as () => void)();
     expect(onOpen).toHaveBeenCalledOnce();
   });
-  it("the arrows step to the neighbouring tab; at an end the arrow is dim and does nothing", () => {
-    const onStep = vi.fn(() => true);
-    const tree = draw({ onStep, hasNext: false });
-    (byLabel(tree, "Previous tab").props.onPress as () => void)();
-    expect(onStep).toHaveBeenCalledWith(-1);
-    const next = byLabel(tree, "Next tab");
-    expect(next.props.disabled).toBe(true);
-    expect(next.props.accessibilityState).toEqual({ disabled: true });
-    expect(findAll(next, (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.hairline);
-    expect(findAll(byLabel(tree, "Previous tab"), (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.textSoft);
+  it("its state: the waiting cursor while working, amber for needs you, red for failed, nothing idle; 1/2 for a tab of panes; Claude's logo in the disc", () => {
+    expect(findAll(draw({ state: "working" }), (n) => n.type === "WaitCursor")).toHaveLength(1);
+    const dot = (state: string) => findAll(draw({ state }), (n) => n.type === "View" && flat(n.props.style).width === 8)[0]!;
+    expect(flat(dot("needs").props.style).backgroundColor).toBe(stubColors.warning);
+    expect(flat(dot("failed").props.style).backgroundColor).toBe(stubColors.error);
+    expect(findAll(draw(), (n) => n.type === "View" && flat(n.props.style).width === 8)).toEqual([]);
+    expect(findAll(draw({ pane: "1/2" }), (n) => n.type === "Text").map(textOf)).toContain("1/2");
+    expect(findAll(draw({ program: "claude" }), (n) => n.type === "AgentLogo")).toHaveLength(1);
   });
-  it("a swipe on the card: left is the next tab, right the previous; past either end only a light haptic (no wrap)", () => {
+  it("a swipe: left is the next tab, right the previous; past either end only a light haptic (no wrap)", () => {
     flings.length = 0;
     tabEdge.mockClear();
     const onStep = vi.fn((dir: number) => dir === 1);
@@ -123,224 +158,116 @@ describe("the tab switcher (Main, PaneAgent, PaneProgram)", () => {
     expect(tabEdge).toHaveBeenCalledOnce();
   });
   it("VoiceOver: Next tab and Previous tab as actions where there is one, Panes for a tab of several", () => {
-    const names = (p: object) => (card(draw(p)).props.accessibilityActions as { label: string }[]).map((a) => a.label);
+    const names = (p: object) => (pill(draw(p)).props.accessibilityActions as { label: string }[]).map((a) => a.label);
     expect(names({})).toEqual(["Next tab", "Previous tab"]);
     expect(names({ hasPrev: false })).toEqual(["Next tab"]);
     expect(names({ hasNext: false, hasPrev: false, onPanes: vi.fn() })).toEqual(["Panes of this tab"]);
   });
-  it("the pane hands it the tab's dot, line and steps, none past the ends", () => {
+  it("the pane hands it the tab's state, line, pane mark and steps; a two-finger swipe on the output steps the same way", () => {
     expect(pane).toContain("hasPrev={switcherStep(tabIndex, tabCount, -1) !== null}");
     expect(pane).toContain("line={switcherLine(rowLoc.tab, tabIndex + 1, tabCount, ownKeys ? program : null, askSince === null ? null : askClock - askSince)}");
-    expect(pane).toContain("dot={tabDot ? KIND_COLOR[tabDot] : null}");
+    expect(pane).toContain("state={tabDot}");
+    expect(pane).toContain("const pillPane = rowLoc ? paneMark(rowLoc.tab.panes.findIndex((p) => p.id === paneId), rowLoc.tab.panes.length) : null;");
+    expect(pane).toContain("pane={pillPane}");
     expect(pane).toMatch(/const to = dir === 1 \? nextPane : prevPane;\s*if \(to === null\) return false;/);
+    expect(pane).toContain("onTabSwipe={onStepTab}");
   });
 });
 
-describe("the chips over a shell's command line (Main, PaneEmpty)", () => {
-  // ChipRow alone: its imports, the component and the file's styles (the command line's own deps stay out)
-  const chipRowOnly = (source: string) =>
-    [
-      'import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";',
-      'import { Icon } from "./Icon";',
-      'import { CONTROL_FONT_SCALE, mono, TOUCH, ui, makeStyles, useColors } from "./theme";',
-      source.slice(source.indexOf("export function ChipRow("), source.indexOf("\n}\n", source.indexOf("export function ChipRow(")) + 3),
-      source.slice(source.indexOf("const CHIP_SHARE"), source.indexOf("\n", source.indexOf("const CHIP_SHARE")) + 1),
-      source.slice(source.indexOf("const useStyles = makeStyles(")),
-    ].join("\n");
-  const { ChipRow } = load("ui/Composer.tsx", uiDeps("ios"), chipRowOnly) as { ChipRow: (p: object) => unknown };
-  const chip = (id: string, opens: string | null, full: { text: string; color: string }[]) => ({ id, icon: id === "cwd" ? "folder" : id === "git_branch" ? "branch" : "diff", full, opens, spoken: `${id} chip` });
+describe("the chips in row 2 (Top bar · Pane)", () => {
+  const chip = (id: string, opens: string | null, short: { text: string; color: string }[]) => ({ id, icon: id === "cwd" ? "folder" : id === "git_branch" ? "branch" : "diff", short, full: short, opens, spoken: `${id} chip` });
   const chips = [
     chip("cwd", "dirs", [{ text: "~/code/api", color: "text" }]),
-    chip("git_branch", "branches", [{ text: "main", color: "text" }, { text: "↑1", color: "textDim" }]),
-    chip("git_diff", null, [{ text: "2", color: "text" }, { text: "+4", color: "success" }]),
+    chip("git_branch", "branches", [{ text: "main", color: "text" }]),
+    chip("git_diff", null, [{ text: "2", color: "text" }, { text: "+23", color: "success" }, { text: "−2", color: "error" }]),
   ];
-  it("folder, branch and changes, 30 pt each on the raised ground; a tap opens its menu, a chip without one only shows", () => {
+  const draw = (p: object = {}) => render({ type: TopChips, props: { chips, more: 0, onOpen: vi.fn(), onMore: vi.fn(), children: [], ...p } }) as Node;
+  it("the folder (its icon, round), the branch, the changes (+23 −2): 32 pt on the surface, 4 apart; a tap opens its menu, one without only shows", () => {
     const onOpen = vi.fn();
-    const tree = render({ type: ChipRow, props: { chips, onOpen, children: [] } }) as Node;
-    expect(flat(tree.props.contentContainerStyle)).toMatchObject({ paddingTop: 8, paddingBottom: 6, paddingHorizontal: 12, gap: 6 });
+    const tree = draw({ onOpen });
+    expect(flat(tree.props.style)).toMatchObject({ flexDirection: "row", gap: 4, flexShrink: 1, minWidth: 0 });
     const pills = findAll(tree, (n) => n.type === "Pressable");
     expect(pills.map((p) => p.props.accessibilityLabel)).toEqual(["cwd chip", "git_branch chip", "git_diff chip"]);
-    for (const p of pills) expect(flat(p.props.style)).toMatchObject({ height: 30, borderRadius: 8, backgroundColor: stubColors.raised });
+    expect(flat(pills[0]!.props.style)).toMatchObject({ width: 32, height: 32, borderRadius: 16, backgroundColor: stubColors.surface });
+    expect(findAll(pills[0]!, (n) => n.type === "Text")).toEqual([]);
+    expect(flat(pills[1]!.props.style)).toMatchObject({ height: 32, borderRadius: 16, backgroundColor: stubColors.surface, flexShrink: 1, minWidth: 56 });
+    expect(textOf(pills[1]!)).toBe("main");
+    expect(textOf(pills[2]!)).toBe("+23 −2");
+    const runs = findAll(pills[2]!, (n) => n.type === "Text" && typeof n.props.style === "object" && !Array.isArray(n.props.style) && "color" in (n.props.style as object));
+    expect(runs.map((r) => flat(r.props.style).color).slice(1)).toEqual([stubColors.success, stubColors.error]);
     expect(pills[2]!.props.disabled).toBe(true);
     (pills[0]!.props.onPress as () => void)();
     expect(onOpen).toHaveBeenCalledWith(chips[0]);
-    // the branch in green, as the board
-    const main = findAll(pills[1]!, (n) => n.type === "Text" && textOf(n) === "main")[0]!;
-    expect(flat(main.props.style).color).toBe(stubColors.success);
-    expect(render({ type: ChipRow, props: { chips: [], onOpen, children: [] } })).toBeNull();
+    expect(render({ type: TopChips, props: { chips: [], more: 0, onOpen, onMore: vi.fn(), children: [] } })).toBeNull();
   });
-  it("long names (PaneLongNames): each chip at most 70% of the screen, the row scrolls so none is out of reach", () => {
-    const long = [
-      chip("cwd", "dirs", [{ text: "~/code/a-really-long-project-folder-name-for-the-sweep-of-the-phone", color: "text" }]),
-      chip("git_branch", "branches", [{ text: "feature/an-extremely-long-branch-name-that-keeps-going-and-going", color: "text" }]),
-      chip("git_diff", "changes", [{ text: "1", color: "text" }]),
-    ];
-    const tree = render({ type: ChipRow, props: { chips: long, onOpen: vi.fn(), children: [] } }) as Node;
-    // a scroll view across the screen: a chip past its edge is a swipe away, never clipped out of reach
-    expect(tree.type).toBe("ScrollView");
-    expect(tree.props.horizontal).toBe(true);
-    expect(flat(tree.props.contentContainerStyle).overflow).toBeUndefined();
-    const pills = findAll(tree, (n) => n.type === "Pressable");
-    // 70% of the 402 pt window, every chip, and none squeezed below its words
-    for (const p of pills) expect(flat(p.props.style)).toMatchObject({ maxWidth: 281, flexShrink: 0 });
+  it("+N for the pane's other chips opens This pane", () => {
+    const onMore = vi.fn();
+    const more = byLabel(draw({ more: 3, onMore }), "3 more chips");
+    expect(textOf(more)).toBe("+3");
+    expect(flat(more.props.style)).toMatchObject({ width: 32, height: 32, borderRadius: 16 });
+    (more.props.onPress as () => void)();
+    expect(onMore).toHaveBeenCalledOnce();
   });
-  it("the pane: a shell's only (not an agent's, not over a full-screen program), opening the chip sheets", () => {
-    expect(pane).toContain("const chipRow = !agent && (!fullScreen || oldRift) && !closed && host ? <ChipRow chips={chips} onOpen={openChip} /> : null;");
-    // they sit in the command line, where the completions take their place (PaneCompletions); a view-only pane's over its line
-    expect(pane).toContain("chips={chipRow}");
-    expect(pane).toContain("{operate ? null : chipRow}");
+  it("the pane: on every pane screen (R12), Claude's and a program's too, opening the chip sheets; none in the command line", () => {
+    expect(pane).toContain("const rowChipsShown = !closed && !!host;");
+    expect(pane).toContain("<TopChips chips={chips} more={rowFit.more} onOpen={openChip} onMore={openThisPane} />");
     expect(pane).toContain('router.push({ pathname: "/chips", params: { key, pane: String(paneId), menu: c.opens } });');
-    expect(pane).toContain("const chips = rowChips(allChips);");
+    expect(pane).toContain("const rowCandidates = rowChips(allChips);");
+    expect(pane).not.toContain("chips={chipRow}");
   });
 });
 
 describe("the toast and the ⋯ menu", () => {
   const { Toast } = load("ui/useToast.tsx", uiDeps("ios")) as { Toast: (p: object) => unknown };
-  it("is the bright pill (`.toast`): 40 pt, radius 10, 14 in, Geist 500 14 in the ink, an optional icon 10 before, a soft shadow", () => {
+  it("is the one neutral pill (R11): 36 pt, fully round, 14 in, Geist 500 13 in the bright text, an optional icon 8 before, a soft shadow", () => {
     const tree = render({ type: Toast, props: { text: "Notifications off for this computer", children: [] } }) as Node;
     const text = findAll(tree, (n) => n.type === "Text")[0]!;
-    expect(flat(text.props.style)).toMatchObject({ color: stubColors.onBone, fontSize: 14, lineHeight: 20 });
+    expect(flat(text.props.style)).toMatchObject({ color: stubColors.textBright, fontSize: 13, lineHeight: 18 });
     const pill = tree.props.children[0] as Node;
-    expect(flat(pill.props.style)).toMatchObject({ minHeight: 40, paddingHorizontal: 14, borderRadius: 10, gap: 10, backgroundColor: stubColors.bone });
+    expect(flat(pill.props.style)).toMatchObject({ minHeight: 36, paddingHorizontal: 14, borderRadius: 18, gap: 8, backgroundColor: stubColors.menu });
     expect(pill.props.accessibilityLabel).toBe("Notifications off for this computer");
     expect(findAll(tree, (n) => n.type === "Icon")).toHaveLength(0);
     const copied = render({ type: Toast, props: { text: "Copied", icon: "check", children: [] } }) as Node;
-    expect(findAll(copied, (n) => n.type === "Icon")[0]!.props).toMatchObject({ name: "check", size: 15, color: stubColors.onBone });
+    expect(findAll(copied, (n) => n.type === "Icon")[0]!.props).toMatchObject({ name: "check", size: 14, color: stubColors.textBright });
     expect(flat(tree.props.style)).toMatchObject({ shadowOpacity: 0.35, shadowOffset: { width: 0, height: 10 } });
   });
-  it("the toast hangs under the header; This pane's Search this pane opens the search once the pane is on top", () => {
-    expect(pane).toContain("style={[styles.toastWrap, { top: topPad + (compact ? COMPACT_ROW : HEADER_H) + 8 }]}");
-    expect(pane).toContain('if (takePaneSearch(key, paneId)) setSearch("");');
-    expect(pane).toContain("<Toast text={toast} icon={toastIcon} />");
+  it("the toast hangs centred 12 pt over the command line (or the screen's bottom without one); This pane's Search this pane opens the search once the pane is on top", () => {
+    expect(pane).toContain('toastOver: { position: "absolute", left: 0, right: 0, bottom: "100%", marginBottom: 12, alignItems: "center", zIndex: 1 },');
+    expect(pane).toMatch(/const footer = \(\s*<View style=\{styles\.footer\}>\s*\{toastShown \? \(/);
+    expect(pane).toContain("style={[styles.toastWrap, { bottom: insets.bottom + 12 }]}");
+    expect(pane).toContain('if (takePaneSearch(key, paneId)) openFind("");');
+    expect(pane).toContain("const toastShown = toast ? <Toast text={toast} icon={toastIcon} /> : null;");
   });
 });
 
 describe("a pane that closed", () => {
-  it("keeps the tab row of its tab and offers the tab's other pane, or All tabs", () => {
+  it("keeps the tab row of its tab and offers the tab's other pane, or Tabs", () => {
     expect(pane).toContain("const rowLoc = loc ?? closedLoc;");
     expect(pane).toContain("This pane has closed\n");
     expect(pane).toContain("Its tab has ${closedLoc.tab.panes.length === 1 ? \"one other pane\"");
     // the PaneClosed board: two small buttons under the words, the `empty` title 16 and 6 pt apart, 40 pt in
     expect(pane).toContain('<Button label="Other pane" variant="primary" size="small" numberOfLines={1} onPress={() => goPane(closedLoc.pane.id)} />');
-    expect(pane).toContain('<Button label="All tabs" variant={closedLoc ? "secondary" : "primary"} size="small" numberOfLines={1} onPress={openAllTabs} />');
+    expect(pane).toContain('<Button label="Tabs" variant={closedLoc ? "secondary" : "primary"} size="small" numberOfLines={1} onPress={openAllTabs} />');
     expect(pane).not.toContain('label="Portals"');
     expect(pane).toContain('closed: { flex: 1, backgroundColor: colors.bg, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 40 },');
     expect(pane).toContain('closedTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 22, textAlign: "center" },');
   });
 });
 
-const block = (b: Partial<Block>): Block => ({
-  id: 1,
-  command: "npm test",
-  output: "Tests: 2 failed, 41 passed\n",
-  state: "done",
-  exit: 1,
-  duration_ms: 1200,
-  cwd: "~/code/project1",
-  dropped: 0,
-  ...b,
-}) as Block;
-
-describe("the block cards", () => {
-  const deps = uiDeps("ios", {
-    react: { ...react, memo: (c: unknown) => c },
-    "expo-clipboard": { setStringAsync: async () => {} },
-    "@/haptics": { copied: () => {} },
-    "@/paneView": { failureMessage, lastLines, liveDuration, parseLogLines },
-    "./Button": { Button: "Button" },
-    "./format": { formatClock: (ms: number) => `0:${String(Math.round(ms / 1000)).padStart(2, "0")}` },
-    "./Marked": { Marked: "Marked" },
-    "./SelectableText": { SelectableText: "SelectableText" },
-    "./StatusMark": { WaitCursor: "WaitCursor" },
-  });
-  const { FailedCard, RunningCard } = load("ui/BlockCards.tsx", deps) as Record<string, { type: (p: object) => unknown }>;
-  // memo() in the stand-in React is the component itself
-  const draw = (C: unknown, p: object) => render({ type: C, props: { onActions: () => {}, children: [], ...p } }) as Node;
-  it("a failed card: radius 12, the stronger red rim, ✕ 1 as plain mono text, output in mono 12/17", () => {
-    const tree = draw(FailedCard, { block: block({}), onRunAgain: () => {} });
-    expect(flat(tree.props.style)).toMatchObject({ borderRadius: 12, paddingVertical: 10, paddingHorizontal: 12, gap: 5, borderColor: `${stubColors.error}88` });
-    const status = findAll(tree, (n) => n.type === "Text" && textOf(n) === "✕ 1")[0]!;
-    expect(flat(status.props.style)).toMatchObject({ fontFamily: "monoMedium", fontSize: 11, color: stubColors.error });
-    expect(flat(status.props.style).backgroundColor).toBeUndefined();
-    const out = findAll(tree, (n) => n.type === "SelectableText")[0]!;
-    expect(out.props.text).toBe("Tests: 2 failed, 41 passed");
-    expect(flat(out.props.style)).toMatchObject({ fontFamily: "mono", fontSize: 12, color: stubColors.text });
-    expect(out.props.lineHeight).toBe(17);
-    expect(findAll(tree, (n) => n.type === "Button").map((b) => b.props.label)).toEqual(["Run again", "Copy error"]);
-  });
-  it("a failed card's error reads as one line, path first, as the shell printed it", () => {
-    const tree = draw(FailedCard, { block: block({ command: "cat notes.txt", output: "cat: notes.txt: No such file or directory\n" }), onRunAgain: () => {} });
-    expect(findAll(tree, (n) => n.type === "SelectableText").map((n) => n.props.text)).toEqual(["notes.txt: No such file or directory"]);
-  });
-  it("search results show the matching lines only: no Run again, Copy error or Stop", () => {
-    expect(findAll(draw(FailedCard, { block: block({}), onRunAgain: () => {}, mark: "error" }), (n) => n.type === "Button")).toHaveLength(0);
-    const running = { block: block({ state: "running", exit: null, command: "deploy", output: "a\nDone. notes.txt is the only file.\n" }), notify: false, onBell: () => {}, onStop: () => {} };
-    expect(findAll(draw(RunningCard, running), (n) => n.type === "Button")).toHaveLength(2);
-    expect(findAll(draw(RunningCard, { ...running, mark: "notes" }), (n) => n.type === "Button")).toHaveLength(0);
-  });
-  it("a search result shows the line that holds the words when the message does not", () => {
-    const { searchedLine } = load("ui/BlockCards.tsx", deps) as { searchedLine: (o: string, q?: string) => unknown };
-    const out = "> project1@1.0.0 test\nerror in App.test.tsx\nTests: 2 failed, 41 passed\n";
-    expect(searchedLine(out, "ERROR")).toEqual({ text: "error in App.test.tsx", path: null });
-    // the message holds it, no search, or no line holds it: the usual message
-    expect(searchedLine(out, "passed")).toBeNull();
-    expect(searchedLine(out, undefined)).toBeNull();
-    expect(searchedLine(out, "nowhere")).toBeNull();
-    const tree = draw(FailedCard, { block: block({ output: out }), mark: "error" });
-    expect(findAll(tree, (n) => n.type === "SelectableText").map((n) => n.props.text)).toEqual(["error in App.test.tsx"]);
-  });
-  it("the cards sit 6 pt in and 6 pt apart on the page; an empty pane says its folder and where to type (PaneEmpty)", () => {
-    expect(pane).toContain("cardGap: { paddingHorizontal: 6, paddingTop: 6 },");
-    expect(pane).toContain('<Text style={styles.blankText}>{operate ? "Type a command below." : "No commands in this pane yet."}</Text>');
-    expect(pane).toContain("const folder = contextParts(allChips).folder;");
+describe("the page under the header", () => {
+  it("is the terminal: no block cards, no steps card, no skeleton", () => {
+    expect(pane).not.toMatch(/BlockCards|BlockView|FlashList/);
     // every chip, Time on tab's too, is a row of This pane (test/this-pane.test.ts)
     expect(pane).not.toContain("elapsedChip");
-    // no steps card any more (they are in Connection): the skeleton holds the place of blocks not here yet
-    expect(pane).toContain("{!state && host ? <BlockSkeleton /> : null}");
+    // no steps card (they are in Connection), no block skeleton: the terminal holds the place
+    expect(pane).not.toContain("BlockSkeleton");
     expect(pane).not.toMatch(/PaneCard|PaneStrip/);
   });
-  it("the running card (PaneRunningLogs): the last two lines, the accent ring before the muted clock, Stop neutral", () => {
-    const run = { block: block({ state: "running", exit: null, command: "deploy", output: "a\nb\nDone. notes.txt is the only file.\n" }), notify: false, onBell: () => {}, onStop: () => {} };
-    const tree = draw(RunningCard, run);
-    expect(findAll(tree, (n) => n.type === "SelectableText").map((n) => n.props.text)).toEqual(["b", "Done. notes.txt is the only file."]);
-    expect(flat(tree.props.style).borderColor).toBe(`${stubColors.accent}66`);
-    // no blinking cursor: the 11 pt ring, a quarter open, then the clock
-    expect(findAll(tree, (n) => n.type === "WaitCursor")).toHaveLength(0);
-    const ring = findAll(tree, (n) => n.type === "View" && flat(n.props.style).width === 11)[0]!;
-    expect(flat(ring.props.style)).toMatchObject({ height: 11, borderRadius: 5.5, borderColor: stubColors.accent, borderRightColor: "transparent" });
-    const clock = findAll(tree, (n) => n.type === "Text" && flat(n.props.style).fontFamily === "monoMedium")[0]!;
-    expect(flat(clock.props.style).color).toBe(stubColors.textMuted);
-    const stop = findAll(tree, (n) => n.type === "Button" && n.props.label === "Stop")[0]!;
-    expect(stop.props.variant).toBeUndefined();
-    expect((stop.props.icon as Node).props.color).toBe(stubColors.textSoft);
-  });
-  it("Copy error says it with the pane's kit toast at the top: Copied with a check (PaneCopied)", async () => {
-    const onCopied = vi.fn();
-    const tree = draw(FailedCard, { block: block({}), onCopied });
-    (findAll(tree, (n) => n.type === "Button" && n.props.label === "Copy error")[0]!.props.onPress as () => void)();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(onCopied).toHaveBeenCalledWith("Copied");
-    const pane = readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8");
-    expect(pane).toContain('const sayCopied = useCallback((text: string) => say(text, "check"), [say]);');
-    expect(pane).toContain("onCopied={sayCopied}");
+  it("a copy from the terminal says it with the kit toast: Copied with a check (PaneCopied)", () => {
     expect(readFileSync(new URL("../src/ui/StreamTerminal.tsx", import.meta.url), "utf8")).toContain('<Toast text="Copied" icon="check" />');
   });
-  it("asking for a password (PaneAskingPassword): Stop alone, no Notify when done", () => {
-    const run = { block: block({ state: "running", exit: null, command: "sudo apt upgrade", output: "[sudo] password for dev:" }), notify: false, onStop: () => {} };
-    expect(findAll(draw(RunningCard, run), (n) => n.type === "Button").map((b) => b.props.label)).toEqual(["Stop"]);
-    // the strip over the blocks: the question and its prompt take a second line, as the board draws them
+  it("asking for a password (PaneAskingPassword): the strip's question and prompt take a second line, as the board draws them", () => {
     expect(pane).toMatch(/<Text style=\{styles\.askingText\} numberOfLines=\{2\}>/);
-  });
-  it("a command run by a long path cuts the path at its start (PaneLongNames), the arguments give way first", () => {
-    const { commandPath } = load("ui/BlockCards.tsx", deps) as { commandPath: (c: string) => unknown };
-    expect(commandPath("~/svc/worker/target/release/reconcile --from 2026-01-01")).toEqual({ path: "~/svc/worker/target/release/reconcile", rest: " --from 2026-01-01" });
-    expect(commandPath("./test.sh")).toEqual({ path: "./test.sh", rest: "" });
-    expect(commandPath("git add src/a.ts")).toBeNull();
-    const tree = draw(FailedCard, { block: block({ command: "~/svc/worker/target/release/reconcile --from 2026-01-01" }) });
-    const [path, rest] = findAll(tree, (n) => n.type === "Text" && n.props.numberOfLines === 1 && flat(n.props.style).fontFamily === "mono");
-    expect(path!.props.ellipsizeMode).toBe("head");
-    expect(rest!.props.ellipsizeMode).toBeUndefined();
-    expect(flat(rest!.props.style).flexShrink).toBeGreaterThan(flat(path!.props.style).flexShrink as number);
   });
 });
 
@@ -357,7 +284,9 @@ describe("the reconnect line (UxReconnect)", () => {
     const onTry = vi.fn();
     const tree = draw(banner, onPress, onTry);
     expect(textOf(tree)).toBe("Reconnecting to MacBook Pro · try 2 of 5Your programs keep running there. This is the screen from 9:38.");
-    expect(flat(tree.props.style)).toMatchObject({ borderColor: stubColors.hairline, backgroundColor: stubColors.surface, marginHorizontal: 12, marginBottom: 8, borderRadius: 10 });
+    expect(flat(tree.props.style)).toMatchObject({ backgroundColor: stubColors.surface, marginHorizontal: 12, marginBottom: 8, borderRadius: 10 });
+    // flat 2026: no rim
+    expect(flat(tree.props.style).borderWidth).toBeUndefined();
     expect(findAll(tree, (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.warning);
     const [title, suffix, detail] = findAll(tree, (n) => n.type === "Text").map((n) => flat(n.props.style));
     expect(title).toMatchObject({ color: stubColors.textBright, fontSize: 14 });
@@ -423,18 +352,19 @@ describe("the reconnect line (UxReconnect)", () => {
 
 describe("the keys", () => {
   const row = src("ui/ControlRow.tsx");
-  it("labels in JetBrains Mono SemiBold 13 on the surface with the line (`.k`)", () => {
-    expect(row).toMatch(/key: \{\s*borderRadius: 9,[\s\S]*?borderWidth: 1,\s*borderColor: colors\.hairline,/);
+  it("labels in JetBrains Mono SemiBold 13, flat on the surface, 10 pt corners (the Stitch key row)", () => {
+    expect(row).toMatch(/key: \{\s*borderRadius: 10,/);
+    expect(row).not.toContain("borderWidth");
     expect(row).toContain("label: { fontFamily: monoSemibold, fontSize: 13 },");
   });
-  it("a full-screen program's screen, the blocks and the update notice fill the page under the header, edge to edge", () => {
-    expect(pane.match(/styles\.card\b/g)?.length).toBe(3);
+  it("the terminal and the update notice fill the page under the header, edge to edge", () => {
+    expect(pane.match(/styles\.card\b/g)?.length).toBe(2);
     expect(pane).toContain('card: { backgroundColor: colors.bg, overflow: "hidden" },');
   });
   it("sit 8 pt under the field, the completions above it", () => {
     const composer = src("ui/Composer.tsx");
     expect(composer).toContain("keys: { marginTop: 2, zIndex: 2 },");
-    expect(composer.indexOf("{completions ?? (chips ?")).toBeGreaterThan(-1);
-    expect(composer.indexOf("{completions ?? (chips ?")).toBeLessThan(composer.indexOf("<View style={[styles.inputRow, ((waiting && !offlineBox) || queued.walking) && styles.waiting]}>"));
+    expect(composer.indexOf("{completions}")).toBeGreaterThan(-1);
+    expect(composer.indexOf("{completions}")).toBeLessThan(composer.indexOf("<View style={[styles.inputRow, ((waiting && !offlineBox) || queued.walking) && styles.waiting]}>"));
   });
 });

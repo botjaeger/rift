@@ -1,7 +1,7 @@
 # Remote protocol (version 2)
 
 The wire format between the Rift remote gateway (crate `rift-remote`, run by
-`rift-terminal remote`) and the mobile companion (`mobile/`). Phase 1 of the
+`rift-terminal remote`) and the mobile companion (`mobile-next/`). Phase 1 of the
 [mobile plan](mobile-remote-plan.md): paired devices, end-to-end encryption,
 command entry and control keys on the local network; Phase 2 adds the relay
 and push, Phase 3 the terminal screen for full-screen programs, typed text,
@@ -9,7 +9,7 @@ more keys and output paging (§ Phase 3). The
 [threat model](mobile-threat-model.md) says what it protects.
 
 The Rust types in `crates/rift-remote/src/protocol.rs` and the TypeScript
-types in `mobile/src/protocol/types.ts` both decode every file in
+types in `mobile-next/src/protocol/types.ts` both decode every file in
 `crates/rift-remote/fixtures/`; a change to the format changes those files
 first, and both test suites fail until both sides follow. The Noise
 interoperability transcript in `fixtures/noise/` is produced by the Rust side
@@ -56,7 +56,7 @@ latest one it received.
 Client (message 3), from a paired device:
 
 ```json
-{"v":2,"name":"Sam's iPhone","platform":"ios"}
+{"v":2,"name":"Sam's iPhone","platform":"ios","started":1765400000000}
 ```
 
 and when pairing (first connection with a pairing secret):
@@ -71,6 +71,15 @@ and when pairing (first connection with a pairing secret):
   secret. Name and platform are kept to 64 characters without control or
   bidirectional formatting characters (the desktop's toasts drop those from
   a command too). Anything else gets `error` `auth` and the socket closes.
+- `started` (optional, epoch ms): when the app made the connection object, the
+  same on each of its reconnects. Of one device's sessions the gateway keeps
+  the newest object's: a session with a later `started` ends the device's
+  sessions with an earlier or equal one, and one with an earlier `started`
+  than a live session of the device is refused with `error` `busy` ("a newer
+  connection from this device is open"; history `replaced`, not a failure).
+  A reloaded app leaves its old objects connected and pinging; this frees
+  their slots. Only the Noise-proven key's own sessions; never tunnels;
+  sessions without `started` (older apps) are untouched.
 - `v` other than 2 gets `error` `version` and the socket closes.
 - The first message after the handshake is the gateway's `welcome`.
 
@@ -115,7 +124,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 |---|---|
 | Client message | 4 KiB of JSON (an `upload` chunk 62 KiB); larger closes the connection. The larger limit holds only for an authenticated `operate` device and only for a message whose `t` is `upload` (told before the rest is parsed); handshake frames and a `view` device's frames stay within the 4 KiB message's frame |
 | Gateway message | 1 MiB of JSON (in ≤ 65 000-byte chunks); an answer to a request with an `id` that would be larger (JSON escapes can grow a bounded page several times) is an `ack` `too_large` instead |
-| Concurrent connections | 8; the ninth is refused with `error` `busy` after the handshake, unless its key has connections silent for half the idle timeout: those end instead (what a dropped network left behind) |
+| Concurrent connections | 8; the ninth is refused with `error` `busy` after the handshake, unless its key has connections silent for half the idle timeout, or sessions from an older connection object (`started`): those end instead (what a dropped network or a reloaded app left behind) |
 | Handshake deadline | 5 s after the socket opens |
 | Failed handshakes | 10 per minute per remote address; then refused for a minute |
 | Idle | the gateway pings every 15 s and drops a client silent for 45 s |
@@ -322,8 +331,9 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   prompt is `busy`, as for `text`.
 - `mouse` (feature `mouse`) is a left click, press and release, at a 0-based
   cell of `pane`'s screen, for a program that tracks the mouse. Any other
-  program answers `the program does not track the mouse`, and the phone says
-  nothing: a tap there simply does nothing.
+  program answers `the program does not track the mouse`; the phone says so
+  under the screen for 4 seconds or until the next tap (held tall, it opens
+  the keyboard instead and says nothing).
 - `upload` (feature `upload`) pastes an image into the program running in
   `pane`, as a file dropped on the desktop window is: the desktop saves it
   and pastes its path (shell-quoted, a space after), which Claude Code and
@@ -401,6 +411,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 {"t":"theme","theme":Theme}
 {"t":"closing","reason":"update","back_in_s":60}
 {"t":"closing","reason":"quit"}
+{"t":"closing","reason":"remote_off"}
 {"t":"error","code":"auth","message":"this device is not paired"}
 {"t":"screen","pane":12,"cols":80,"rows":24,"alt":true,"cursor":[23,1],"full":false,"lines":[[0,[["top - 10:02:11 up 3 days",null,null,1]]],[7,[]]]}
 {"t":"screen","pane":12,"cols":80,"rows":24,"alt":false,"cursor":null,"full":true,"fg":"d4d4d4","bg":"1e1e1e","rules":[[0,"3fb950"],[1,"3fb950"]],"lines":[[0,[["▾ ls",null,null,1],["✓ 0","3fb950","1a3a22",0]]],[1,[["a.txt",null,null,0]]]]}
@@ -483,7 +494,8 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   sends do not count; the phone answers with text its user types).
   `prompt` is the
   question (at most 300 characters), `choices` the menu's entries without
-  their numbers (at most 9, each at most 200 characters), `selected` the
+  their numbers (at most 9, each at most 200 characters; an entry wrapped
+  over several rows is one entry, its rows joined), `selected` the
   entry under the selector, `numbered` whether the entries are numbered,
   `context` up to 12 screen lines above the question (each at most 200
   characters). `password` and `input` carry no choices and no context.
@@ -529,8 +541,12 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   connected, authenticated device just before the gateway stops, after
   what was queued for it before (also to a full queue), and to a device
   that connects after it right after its `topology`. `reason` is `quit`
-  (Rift quit on the computer; the gateway is gone for good) or `update`
-  (Rift is updating and restarting; nothing is wrong); `back_in_s` is about
+  (Rift quit on the computer; the gateway is gone for good), `update`
+  (Rift is updating and restarting; nothing is wrong) or `remote_off`
+  (`remote_access` was turned off on the computer; Rift goes on running
+  there). An app older than `remote_off` cannot parse that `closing`, ignores
+  it, and sees the drop as any other (it retries, then *Can't reach it*);
+  `back_in_s` is about
   when the gateway is back, in seconds (the desktop sends 60 with
   `update`), left out when unknown. The desktop calls
   `Gateway::announce_closing`, then `Gateway::flush` to wait briefly until
@@ -547,6 +563,9 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
     first. Cancel stops it like any reconnect; Try again tries at once.
   - `quit`: it does not retry; it stops with "Rift quit on this computer"
     until Try again, the phone coming back online, or the app opening.
+  - `remote_off`: as `quit` (failure `remote_off`), with "Remote access is
+    off on this computer" and how to turn it on (Rift's Settings › Remote
+    access).
 - Error codes: `auth`, `version`, `bad_request`, `busy`, `forbidden`,
   `no_pane`, `no_block`, `too_large`, `rate`. `ack.error` uses the same
   codes.
@@ -1369,6 +1388,47 @@ read-only.
   blanks both halves; a combining character or joiner after an edit that
   replaced its cluster's cell starts afresh; a wrap flag or leading spacer
   left inside a row by a column change or a deletion is dropped.
+- **Block marks.** The phone draws the pane's command blocks (a gutter
+  mark, the command, its duration or exit status, a hairline between them)
+  from marks in the bytes, at the rows the cursor is on when each arrives:
+  the shell's own OSC 133 (`A` prompt, `B` input, `C` output with kitty's
+  `cmdline_url=<percent-encoded line>`, `D;<exit>` done), which the live
+  bytes carry as the desktop got them, and, since the repaint redraws rows
+  but not the marks that were in them, one Rift OSC right after a fresh
+  start's repaint (before its `CSI ? 2026 h`, if any) that names the blocks
+  the desktop already holds:
+
+  ```text
+  ESC ] 6974 ; 1 ; <block> ; <block> … ESC \
+  <block> = prompt,output,end,exit,ms,state,command
+  ```
+
+  `1` is the format's version (another is ignored). Rows are relative to the
+  screen's first row (negative: in the history), only rows the repaint
+  holds; `output`, `end` and `exit` are empty when unknown; `ms` is the
+  elapsed time of a running block, the duration of a finished one; `state`
+  is `p` (the shell's prompt), `r` (running) or `d` (done); `command` is the
+  command line, at most 512 bytes, with every byte but letters, digits and
+  `-_./~` as `%XX`. At most the newest 4000 blocks and 500 KiB (after the
+  repaint's own 16 MiB bound). A block's rows go out in order (prompt ≤
+  output ≤ end, an `end` only with an `output`): one whose rows are not (a
+  program moved the cursor up before its shell's mark) is clamped to its
+  prompt row, so no entry drops the list. The list replaces what the phone
+  knew (the blocks selected on the phone stay selected); marks then go on
+  from the live bytes. Only a repaint's list counts: an OSC 6974 in the
+  live bytes is the pane's program's own (`printf '\e]6974;1;…'`) and the
+  phone ignores it, so a program cannot forge the blocks. A
+  phone counts rows pushed into its history as the desktop does (trimmed
+  ones too), so a block keeps its rows past the history's cap, and moves
+  them as the desktop does when a resize re-wraps them; `CSI 3 J` (`clear`)
+  drops the blocks, as the desktop's soft clear does. The phone treats all
+  of it as untrusted output: the list is bounded (512 KiB, 4000 blocks,
+  1536 encoded bytes a command, rows within ±10 000 000), dropped whole when
+  any block is malformed or out of order, and a command is drawn, never
+  typed (its first line, control characters dropped). A phone before the
+  marks ignores the OSC, as any terminal ignores an unknown one; a desktop
+  before them sends no list, and the phone draws blocks from the next
+  command on.
 - **Limits.** The desktop keeps each followed pane's last 2 MiB of bytes,
   for 60 s after its last follower left: a phone that reconnects within it
   resumes with `after`; a pane nobody follows keeps only the bytes its

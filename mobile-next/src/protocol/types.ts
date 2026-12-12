@@ -272,6 +272,11 @@ export interface ClientHello {
   pair?: string;
   /** `tunnel`: the binary tunnel to the computer's local ports (feature `tunnel`, src/tunnel). */
   role?: "tunnel";
+  /**
+   * When the connection object was made (epoch ms; the Rust core sets it): of one device's
+   * sessions the gateway keeps the newest object's and ends those a reloaded app left behind.
+   */
+  started?: number;
 }
 
 // Client → gateway.
@@ -673,11 +678,12 @@ export interface PongMsg {
 }
 /**
  * The gateway is about to stop (feature `closing`): `quit` when Rift quit on the computer (gone for
- * good), `update` when Rift is updating and restarting (back in about `back_in_s` seconds).
+ * good), `update` when Rift is updating and restarting (back in about `back_in_s` seconds),
+ * `remote_off` when remote access was turned off there (Rift still runs).
  */
 export interface ClosingMsg {
   t: "closing";
-  reason: "quit" | "update";
+  reason: "quit" | "update" | "remote_off";
   back_in_s?: number;
 }
 /**
@@ -720,11 +726,6 @@ export interface ErrorMsg {
 }
 /** `[text, fg, bg, flags]`: colours `rrggbb` or null (the default), flags 1 bold, 2 italic, 4 underline, 8 dim, 16 strikethrough. */
 export type ScreenRun = [text: string, fg: string | null, bg: string | null, flags: number];
-export const RUN_BOLD = 1;
-export const RUN_ITALIC = 2;
-export const RUN_UNDERLINE = 4;
-export const RUN_DIM = 8;
-export const RUN_STRIKE = 16;
 /** The subscribed pane's visible screen: every row when `full`, else the rows that changed. */
 export interface ScreenMsg {
   t: "screen";
@@ -1251,7 +1252,7 @@ export function decodeServer(json: unknown): ServerMsg | null {
     case "theme":
       return isTheme(m.theme) ? (m as unknown as ThemeMsg) : null;
     case "closing":
-      return (m.reason === "quit" || m.reason === "update") && (m.back_in_s === undefined || isUint(m.back_in_s))
+      return (m.reason === "quit" || m.reason === "update" || m.reason === "remote_off") && (m.back_in_s === undefined || isUint(m.back_in_s))
         ? (m as unknown as ClosingMsg)
         : null;
     case "error":
@@ -1653,6 +1654,7 @@ export function isClientHello(v: unknown): v is ClientHello {
     isStr(v.name) &&
     isStr(v.platform) &&
     isOptStr(v.pair) &&
-    (v.role === undefined || v.role === "tunnel")
+    (v.role === undefined || v.role === "tunnel") &&
+    (v.started === undefined || isUint(v.started))
   );
 }

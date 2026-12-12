@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import * as notify from "../src/notify";
 import { stubColors, themeStub } from "./helpers/themeStub";
-import { findAll, flat, load, react, render, textOf, uiDeps, type Node } from "./helpers/render";
+import { findAll, flat, load, react, render, textOf, uiDeps } from "./helpers/render";
 
 // Settings › While the app is closed (the Ntfy, NtfyOff, NtfyCopied, NtfyBadServer boards), run as
 // the app's own page: its words, the server field, the button row, the notes in their order and
@@ -31,7 +31,7 @@ function draw(state: State = {}, opts: { on?: boolean; old?: string[] } = {}) {
     "@/ui/confirm": { confirmDestructive: vi.fn() },
     "@/ui/Notice": { Note: "Note" },
     "@/ui/Button": { Button: "Button" },
-    "@/ui/Rows": { CardBox: "CardBox", Group: "Group", Row: "Row", SettingsPage: "SettingsPage", SwitchRow: "SwitchRow" },
+    "@/ui/Rows": { NavRow: "NavRow", PageGroup: "PageGroup", RowCard: "RowCard", SettingsPage: "SettingsPage", SwitchRow: "SwitchRow" },
     "@/ui/SaveError": { SaveError: "SaveError" },
     "@/ui/useToast": { Toast: "Toast" },
     "@/ui/theme": themeStub,
@@ -43,39 +43,38 @@ const all = (tree: unknown, type: string) => findAll(tree, (n) => n.type === typ
 const notes = (tree: unknown) => all(tree, "Note").map((n) => [n.props.tone ?? "dim", textOf(n)]);
 
 describe("While the app is closed (the Ntfy boards)", () => {
-  it("on: the switch, the footer saying who sees what, Where alerts go, the three buttons in one row", () => {
+  it("on: the switch, the footer saying who sees what; Where alerts go as row cards; Copy a small neutral pill, New topic… red words (R4, R5)", () => {
     const tree = draw({}, { old: ["devbox"] });
-    const groups = all(tree, "Group");
-    expect(groups.map((g) => g.props.title)).toEqual(["Alerts through ntfy", "Where alerts go"]);
+    const groups = all(tree, "PageGroup");
+    expect(groups.map((g) => g.props.title)).toEqual(["ntfy push", "Where alerts go"]);
     expect(groups[0]!.props.footer).toBe("ntfy.sh sees each alert’s computer name, exit status and a link to the pane. Never output.");
-    expect(textOf(tree)).toContain("Topic · keep it secret");
+    expect(findAll(tree, (n) => n.props.accessibilityLabel === `Topic, keep it secret, ${TOPIC}`)).toHaveLength(1);
     expect(textOf(tree)).toContain(TOPIC);
+    // no accent button on this page: nothing here is its one primary
     const buttons = all(tree, "Button");
-    expect(buttons.map((b) => [b.props.label, b.props.variant ?? "secondary", b.props.size])).toEqual([
-      ["Subscribe in ntfy", "primary", "small"],
+    expect(buttons.map((b) => [b.props.accessibilityLabel ?? b.props.label, b.props.variant ?? "secondary", b.props.size])).toEqual([
       ["Copy topic", "secondary", "small"],
-      ["New topic…", "destructive", "small"],
+      ["New topic…", "destructive", undefined],
     ]);
-    expect(flat(buttons[0]!.props.style).flex).toBe(1.4);
-    const row = findAll(tree, (n) => n.type === "View" && (n.props.children as Node[]).some((c) => c?.type === "Button"))[0]!;
-    expect(flat(row.props.style)).toMatchObject({ flexDirection: "row", gap: 8 });
+    expect(all(tree, "NavRow").map((n) => n.props.label)).toEqual(["Subscribe in ntfy"]);
+    expect(all(tree, "RowCard")).toHaveLength(4);
     // the amber caution, then the last note
     expect(notes(tree)).toEqual([["amber", "Update Rift on devbox to get alerts there through ntfy."]]);
     expect(textOf(tree)).toContain("A new topic stops alerts until the ntfy app subscribes to it.");
     expect(all(tree, "Toast")).toHaveLength(0);
   });
 
-  it("the server: a 200 × 38 field in mono, ringed in the accent while focused", () => {
+  it("the server: edited in place at the row's right in mono (R9), underlined in the accent while focused", () => {
     const input = all(draw(), "TextInput")[0]!;
     expect(input.props.value).toBe(notify.NTFY_SERVER);
-    expect(flat(input.props.style)).toMatchObject({ width: 200, height: 38, borderWidth: 1, borderColor: stubColors.hairline, fontFamily: themeStub.mono });
-    expect(flat(all(draw({ focused: true }), "TextInput")[0]!.props.style).borderColor).toBe(stubColors.accent);
+    expect(flat(input.props.style)).toMatchObject({ textAlign: "right", fontFamily: themeStub.mono, color: stubColors.textMuted, borderBottomWidth: 1, borderBottomColor: "transparent" });
+    expect(flat(all(draw({ focused: true }), "TextInput")[0]!.props.style).borderBottomColor).toBe(stubColors.accent);
   });
 
   it("a server that is not allowed: the red line and the error in the caution's place (NtfyBadServer)", () => {
     const bad = "Enter an https server address, like ntfy.example.com. localhost and loopback addresses are not allowed.";
     const tree = draw({ draft: "http://localhost", serverError: bad }, { old: ["devbox"] });
-    expect(flat(all(tree, "TextInput")[0]!.props.style).borderColor).toBe(stubColors.error);
+    expect(flat(all(tree, "TextInput")[0]!.props.style).borderBottomColor).toBe(stubColors.error);
     expect(notes(tree)).toEqual([["red", bad]]);
   });
 
@@ -92,8 +91,8 @@ describe("While the app is closed (the Ntfy boards)", () => {
 
   it("off: the switch and why alone (NtfyOff)", () => {
     const tree = draw({}, { on: false });
-    const groups = all(tree, "Group");
-    expect(groups.map((g) => g.props.title)).toEqual(["Alerts through ntfy"]);
+    const groups = all(tree, "PageGroup");
+    expect(groups.map((g) => g.props.title)).toEqual(["ntfy push"]);
     expect(groups[0]!.props.footer).toBe("Notifications come from this app while it is open. Allow notifications to get them while it is closed too.");
     expect(all(tree, "Button")).toHaveLength(0);
   });

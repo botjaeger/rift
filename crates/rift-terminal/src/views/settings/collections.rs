@@ -121,7 +121,7 @@ fn choices(
     let mut y = form.y + 8.0;
     for (n, (text, op, name)) in items.iter().enumerate() {
         let picked = active == Some(n);
-        let width = form.engine.measure(text, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0;
+        let width = form.button_w(text);
         if x > form.x && x + width > form.right() {
             x = form.x;
             y += CONTROL_H + 8.0;
@@ -157,7 +157,7 @@ fn choices(
 /// profiles and "New profile".
 fn row(form: &mut Form, title: &str, desc: &str, button: (&str, ClickTarget, String)) {
     let (text, target, name) = button;
-    let bw = (form.engine.measure(text, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0).round();
+    let bw = form.button_w(text);
     form.reserve = bw + 40.0;
     let y = form.y;
     form.label_desc(title, desc, y);
@@ -564,7 +564,7 @@ fn editor(form: &mut Form, d: &Draft) {
                     [form.right() - 80.0, y + 12.0],
                     [80.0, CONTROL_H],
                     color,
-                    lift(form.theme, 0.12),
+                    form.theme.border,
                     4.0,
                     1.0,
                 );
@@ -629,18 +629,8 @@ fn multiline(form: &mut Form, label: &str, description: &str, value: &str, id: &
     let h = n as f32 * NOTE_LH + 16.0;
     let r = [form.x, form.y, form.card_w, h];
     if form.visible_band(r[1], h) {
-        form.layer.bordered(
-            [r[0], r[1]],
-            [r[2], h],
-            lift(form.theme, 0.03),
-            if editing.is_some() {
-                form.theme.accent
-            } else {
-                lift(form.theme, 0.12)
-            },
-            4.0,
-            1.0,
-        );
+        let st = ui::State::at(r, form.mouse).focused(editing.is_some());
+        ui::input(form.layer, form.engine, form.theme, r, st, None);
         for (j, line) in lines
             .iter()
             .rev()

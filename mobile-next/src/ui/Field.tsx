@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Pressable, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
 import { Icon, type IconName } from "./Icon";
 import { CONTROL_FONT_SCALE, mono, radius, ui, makeStyles, useColors } from "./theme";
@@ -10,8 +10,8 @@ export const FIELD_HEIGHT = 46;
  * The one text field (the boards' `.field`): 46 pt, radius 10, on a card's ground with its line,
  * an optional leading icon (17 pt, muted), words in Geist 14.5 (JetBrains Mono for a link or a
  * command: `mono`), its line in the accent while it has focus, in the red while it holds an
- * `error`, and a ✕ that clears it while it holds text. Search tabs, Search folders, Search output
- * and the pairing link use it; the command line is its own control. Every other TextInput prop
+ * `error`, and a ✕ that clears it while it holds text. Search tabs, Search folders and the pairing
+ * link use it; the command line is its own control. Every other TextInput prop
  * passes through.
  */
 export function Field({
@@ -19,7 +19,6 @@ export function Field({
   value,
   onChangeText,
   label,
-  trailing,
   style,
   onFocus,
   onBlur,
@@ -36,8 +35,6 @@ export function Field({
   onChangeText: (text: string) => void;
   /** What a screen reader calls the field ("Search tabs"). */
   label: string;
-  /** After the text, before the clear button (Search output's "2 of 9"). */
-  trailing?: ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
   const colors = useColors();
@@ -69,7 +66,6 @@ export function Field({
         accessibilityLabel={label}
         style={[styles.input, monoText && styles.mono]}
       />
-      {trailing}
       {value !== "" ? (
         <Pressable
           accessibilityRole="button"
@@ -96,8 +92,9 @@ const useStyles = makeStyles((colors) => ({
     paddingLeft: 12,
     paddingRight: 8,
     borderRadius: radius.field,
+    // flat at rest; the line shows only a state (focus, error)
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: "transparent",
     backgroundColor: colors.surface,
   },
   // `.field.focus`, `.field.err`: the line alone changes

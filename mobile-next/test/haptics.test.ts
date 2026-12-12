@@ -32,21 +32,26 @@ describe("haptics", () => {
     fails = false;
   });
   it("gives each moment its own vibration", () => {
-    haptics.selectStart();
-    haptics.selectStep();
     haptics.copied();
     haptics.dragLift();
-    expect(calls).toEqual(["impact:light", "selection", "notification:success", "impact:medium"]);
+    expect(calls).toEqual(["notification:success", "impact:medium"]);
   });
   it("vibrates on Android too", () => {
     os = "android";
     haptics.copied();
     expect(calls).toEqual(["notification:success"]);
   });
+  it("makes none with Settings › Haptics off, and again once it is on", () => {
+    haptics.hapticsSetting.on = false;
+    haptics.copied();
+    haptics.latch();
+    expect(calls).toEqual([]);
+    haptics.hapticsSetting.on = true;
+    haptics.latch();
+    expect(calls).toEqual(["selection"]);
+  });
   it("does nothing on the web", () => {
     os = "web";
-    haptics.selectStart();
-    haptics.selectStep();
     haptics.copied();
     haptics.dragLift();
     expect(calls).toEqual([]);
@@ -55,11 +60,10 @@ describe("haptics", () => {
     fails = true;
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
-    haptics.selectStart();
     haptics.copied();
     await new Promise((r) => setTimeout(r, 10));
     process.off("unhandledRejection", unhandled);
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(1);
     expect(unhandled).not.toHaveBeenCalled();
   });
 });

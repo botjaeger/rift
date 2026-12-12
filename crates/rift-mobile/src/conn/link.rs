@@ -60,6 +60,7 @@ impl Config {
                 name: self.hello.name,
                 platform: self.hello.platform,
                 pair: self.hello.pair,
+                started: None,
             },
             random: Box::new(random_unit),
             retry: self.retry,

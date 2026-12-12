@@ -1,17 +1,27 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useEffect } from "react";
+import { pagePresentation } from "@/pagePresentation";
 import { useLock } from "@/runtime";
-import { ConnectionSheet } from "@/ui/ConnectionSheet";
+import { ConnectionPage } from "@/ui/ConnectionPage";
 
-/** "Connection": how a computer is being reached (opened from a computer's header in All tabs, This pane and the pane's reconnect line, which pass the pane for its steps). */
+/**
+ * "Connection": how a computer is being reached (opened from the pane's top bar and reconnect
+ * line, This pane, a computer's page and Home's computer card; from the pane with the pane, for
+ * its steps).
+ */
 export default function ConnectionScreen() {
   const { key, pane, view } = useLocalSearchParams<{ key: string; pane?: string; view?: string }>();
   const router = useRouter();
+  const navigation = useNavigation();
   const lock = useLock();
-  // The sheet is presented natively above the app's lock screen: when the app locks, close it.
+  // Over a sheet (This pane) the page is presented natively above the app's lock screen: when the
+  // app locks, close it. As a card it is under the lock screen like every page.
   useEffect(() => {
-    if (lock.locked) router.back();
-  }, [lock.locked, router]);
+    if (!lock.locked) return;
+    const state = navigation.getState();
+    const self = state?.routes[state.index ?? state.routes.length - 1];
+    if (state && self && pagePresentation(state.routes, self.key) === "fullScreenModal") router.back();
+  }, [lock.locked, router, navigation]);
   const paneId = pane !== undefined && /^\d+$/.test(pane) ? Number(pane) : null;
-  return <ConnectionSheet hostKey={key} paneId={paneId} view={view === "blocks" ? "blocks" : "screen"} />;
+  return <ConnectionPage hostKey={key} paneId={paneId} view={view === "blocks" ? "blocks" : "screen"} />;
 }

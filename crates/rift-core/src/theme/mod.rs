@@ -137,11 +137,21 @@ pub struct Tokens {
     /// An added line's ground in a diff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_added: Option<Color>,
+    /// The quiet 1 px line between blocks and inside cards (the spec's
+    /// `subtle`), quieter than `border`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hairline: Option<Color>,
+    /// A selected block's command row (over the `selected` lift).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_band: Option<Color>,
+    /// The wash behind a failed or interrupted block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_wash: Option<Color>,
 }
 
 impl Tokens {
     /// The names a `[colors]` table may give these.
-    pub const NAMES: [&'static str; 7] = [
+    pub const NAMES: [&'static str; 10] = [
         "card",
         "selected",
         "band",
@@ -149,6 +159,9 @@ impl Tokens {
         "working",
         "diff_removed",
         "diff_added",
+        "hairline",
+        "selected_band",
+        "error_wash",
     ];
 
     pub fn is_empty(&self) -> bool {
@@ -223,6 +236,13 @@ mod mix {
     pub const NEEDS_YOU: f32 = 0.33;
     /// diff line grounds: the ground toward ANSI red / green
     pub const DIFF: f32 = 0.2;
+    /// hairline (between blocks, inside cards): quieter than the border
+    pub const HAIRLINE_DARK: f32 = 0.09;
+    pub const HAIRLINE_LIGHT: f32 = 0.08;
+    /// a selected block's command row (dark): a step above the selected lift
+    pub const SELECTED_BAND_DARK: f32 = 0.1;
+    /// the error wash's opacity behind a failed or interrupted block
+    pub const ERROR_WASH: f32 = 0.1;
 }
 
 impl Theme {
@@ -317,11 +337,56 @@ impl Theme {
     /// `selection`, `cursor`, `ansi`, `[colors]`) or the full token set.
     pub fn parse_toml(s: &str) -> Result<Self, toml::de::Error> {
         let table: toml::Table = toml::from_str(s)?;
-        if table.contains_key("background") && !table.contains_key("bg") {
+        let mut theme: Theme = if table.contains_key("background") && !table.contains_key("bg") {
             let short: ShortTheme = toml::from_str(s)?;
-            return Self::from_short(short);
+            Self::from_short(short)?
+        } else {
+            toml::from_str(s)?
+        };
+        theme.settle();
+        Ok(theme)
+    }
+
+    /// The surfaces text and marks are drawn on, opaque: the card, the
+    /// overlay surface, the band, the selected lift and its command row,
+    /// both layouts' grounds, and a failed block's wash over the card.
+    pub fn text_surfaces(&self) -> [Color; 8] {
+        let card = self.card().with_alpha(1.0);
+        [
+            card,
+            self.surface.with_alpha(1.0),
+            self.band().with_alpha(1.0),
+            self.selected().with_alpha(1.0),
+            self.selected_band().with_alpha(1.0),
+            self.bg_chrome.with_alpha(1.0),
+            self.bg.with_alpha(1.0),
+            card.mix(self.error.with_alpha(1.0), self.error_wash().a),
+        ]
+    }
+
+    /// Text and marks kept readable on every surface they are drawn on
+    /// ([`Theme::text_surfaces`]): text (`text_bright`, `text_ui`,
+    /// `text_dim`) at 4.5:1, muted text and the status colours (`success`,
+    /// `error`, `warning`: glyphs, icons, dots) at 3:1. A scheme's own
+    /// colours may sit below that on the card or the selected lift it never
+    /// had. Colours that already reach it are unchanged. The accent is the
+    /// scheme's identity (cursor, gradient, fills) and is left as it is.
+    pub(crate) fn settle(&mut self) {
+        for _ in 0..2 {
+            for s in self.text_surfaces() {
+                for (c, floor) in [
+                    (&mut self.text_bright, 4.5),
+                    (&mut self.text_ui, 4.5),
+                    (&mut self.text_dim, 4.5),
+                    (&mut self.text_muted, 3.0),
+                    (&mut self.success, 3.0),
+                    (&mut self.error, 3.0),
+                    (&mut self.warning, 3.0),
+                ] {
+                    *c = c.with_min_contrast(s, floor);
+                }
+            }
         }
-        toml::from_str(s)
     }
 
     /// A theme worked out from a short-form file, then its `[colors]`
@@ -526,6 +591,45 @@ impl Theme {
         self.tokens
             .diff_added
             .unwrap_or_else(|| self.bg.mix(self.ansi[2], mix::DIFF))
+    }
+
+    /// The quiet 1 px line above each block and inside cards (the spec's
+    /// `subtle`; `border` is the louder one around panes and overlays).
+    pub fn hairline(&self) -> Color {
+        self.tokens.hairline.unwrap_or_else(|| {
+            let t = if self.is_light() {
+                mix::HAIRLINE_LIGHT
+            } else {
+                mix::HAIRLINE_DARK
+            };
+            self.bg.mix(self.fg, t)
+        })
+    }
+
+    /// A selected block's command row: a step above the `selected` lift on
+    /// a dark ground; the band on a light one (the lift is the darker there).
+    pub fn selected_band(&self) -> Color {
+        self.tokens.selected_band.unwrap_or_else(|| {
+            if self.is_light() {
+                self.band()
+            } else {
+                self.bg.mix(self.fg, mix::SELECTED_BAND_DARK)
+            }
+        })
+    }
+
+    /// The wash behind a failed or interrupted block: the error colour at
+    /// 10 %, drawn over the block's ground.
+    pub fn error_wash(&self) -> Color {
+        self.tokens
+            .error_wash
+            .unwrap_or_else(|| self.error.with_alpha(mix::ERROR_WASH))
+    }
+
+    /// The window ground for a layout: `bg_chrome` in cards (the panes are
+    /// cards on it), `bg` in classic (the panes are the ground).
+    pub fn layout_ground(&self, cards: bool) -> Color {
+        if cards { self.bg_chrome } else { self.bg }
     }
 
     /// True when the terminal ground is bright enough to want dark text.
@@ -1044,12 +1148,195 @@ mod tests {
     /// too; without them they are worked out.
     #[test]
     fn a_full_theme_takes_card_colours() {
-        let t = builtin::dark_default();
+        let nord = include_str!("nord.toml");
+        let t = builtin::by_name("nord").unwrap();
         assert!(t.tokens.is_empty());
         assert_eq!(t.card().to_hex(), t.bg.mix(t.fg, 0.03).to_hex());
-        let src = format!("{}\n[colors]\ncard = \"#222222\"\n", builtin::DARK_DEFAULT);
+        let src = format!("{nord}\n[colors]\ncard = \"#222222\"\n");
         assert_eq!(Theme::parse_toml(&src).unwrap().card().to_hex(), "#222222");
-        let src = format!("{}\n[colors]\ncrad = \"#222222\"\n", builtin::DARK_DEFAULT);
+        let src = format!("{nord}\n[colors]\ncrad = \"#222222\"\n");
         assert!(Theme::parse_toml(&src).is_err());
+    }
+
+    /// Every role a view reads, by name, for theme `t`.
+    fn roles(t: &Theme) -> Vec<(&'static str, Color)> {
+        vec![
+            ("ground_cards", t.layout_ground(true)),
+            ("ground_classic", t.layout_ground(false)),
+            ("card", t.card()),
+            ("surface", t.surface),
+            ("band", t.band()),
+            ("selected", t.selected()),
+            ("selected_band", t.selected_band()),
+            ("hairline", t.hairline()),
+            ("border", t.border),
+            ("text_bright", t.text_bright),
+            ("text_ui", t.text_ui),
+            ("text_dim", t.text_dim),
+            ("text_muted", t.text_muted),
+            ("accent", t.accent),
+            ("success", t.success),
+            ("error", t.error),
+            ("warning", t.warning),
+            ("error_wash", t.error_wash()),
+        ]
+    }
+
+    /// The Rift desktop spec's tokens (Stitch redesign, section 1), dark
+    /// and light: dark-default and light-default carry them exactly.
+    #[test]
+    fn default_themes_carry_the_spec_tokens() {
+        let spec_dark = [
+            ("ground_cards", "#000000"),
+            ("ground_classic", "#050505"),
+            ("card", "#0b0b0c"),
+            ("surface", "#1e1e1e"),
+            ("band", "#141416"),
+            ("selected", "#1a1a1d"),
+            ("selected_band", "#1e1e1e"),
+            ("hairline", "#1c1c1f"),
+            ("border", "#262629"),
+            ("text_bright", "#ffffff"),
+            ("text_ui", "#e6e6e6"),
+            ("text_dim", "#9b9b9b"),
+            ("text_muted", "#828282"),
+            ("accent", "#19aad8"),
+            ("success", "#1ca05a"),
+            ("error", "#ff8272"),
+            ("warning", "#e5a01a"),
+        ];
+        let spec_light = [
+            ("ground_cards", "#ececef"),
+            ("ground_classic", "#f8f8fa"),
+            ("card", "#ffffff"),
+            ("surface", "#ffffff"),
+            ("band", "#f1f1f4"),
+            ("selected", "#e4e4e9"),
+            ("selected_band", "#f1f1f4"),
+            ("hairline", "#e4e4e7"),
+            ("border", "#d4d4d8"),
+            ("text_bright", "#09090b"),
+            ("text_ui", "#18181b"),
+            ("text_dim", "#52525b"),
+            ("text_muted", "#71717a"),
+            ("accent", "#0369a1"),
+            ("success", "#166534"),
+            ("error", "#991b1b"),
+            ("warning", "#b45309"),
+        ];
+        for (t, spec) in [
+            (builtin::dark_default(), &spec_dark),
+            (builtin::light_default(), &spec_light),
+        ] {
+            let got = roles(&t);
+            for (role, hex) in spec {
+                let c = got.iter().find(|(r, _)| r == role).unwrap().1;
+                assert_eq!(c.to_hex(), *hex, "{} {role}", t.name);
+            }
+            // the wash: the error colour at 10 %
+            let w = t.error_wash();
+            assert!((w.a - 0.1).abs() < 0.01, "{} error_wash {}", t.name, w.a);
+            assert_eq!(w.with_alpha(1.0).to_hex(), t.error.to_hex());
+        }
+    }
+
+    /// Every builtin resolves every role the redesign reads (opaque, except
+    /// the error wash and a scheme's translucent border), the block roles stay apart from the card they sit
+    /// on, and dim text keeps 4.5:1 on every surface it is drawn on.
+    #[test]
+    fn every_builtin_resolves_every_role() {
+        for name in BUILTIN_NAMES {
+            let t = builtin::by_name(name).unwrap();
+            for (role, c) in roles(&t) {
+                match role {
+                    "error_wash" => assert!((c.a - 0.1).abs() < 0.01, "{name} {role}: {}", c.a),
+                    // several schemes draw their border as the text at low alpha
+                    "border" => assert!(c.a > 0.0, "{name} border is invisible"),
+                    _ => assert!((c.a - 1.0).abs() < 0.01, "{name} {role}: alpha {}", c.a),
+                }
+            }
+            let card = t.card();
+            for (role, c) in [
+                ("band", t.band()),
+                ("selected", t.selected()),
+                ("selected_band", t.selected_band()),
+                ("hairline", t.hairline()),
+            ] {
+                assert_ne!(c.to_hex(), card.to_hex(), "{name} {role} equals the card");
+            }
+            assert_ne!(
+                t.selected_band().to_hex(),
+                t.selected().to_hex(),
+                "{name}: a selected block's header shows on its lift"
+            );
+            assert_readable_everywhere(name, &t);
+        }
+    }
+
+    const SURFACE_NAMES: [&str; 8] = [
+        "card",
+        "surface",
+        "band",
+        "selected",
+        "selected_band",
+        "ground_cards",
+        "ground_classic",
+        "error_wash",
+    ];
+
+    /// Text at 4.5:1, muted text and the semantic colours (glyphs, icons,
+    /// dots) at 3:1, on every surface they are drawn on.
+    fn assert_readable_everywhere(name: &str, t: &Theme) {
+        for (surface, s) in SURFACE_NAMES.iter().zip(t.text_surfaces()) {
+            for (role, c, floor) in [
+                ("text_bright", t.text_bright, 4.5),
+                ("text_ui", t.text_ui, 4.5),
+                ("text_dim", t.text_dim, 4.5),
+                ("text_muted", t.text_muted, 3.0),
+                ("accent", t.accent, 3.0),
+                ("success", t.success, 3.0),
+                ("error", t.error, 3.0),
+                ("warning", t.warning, 3.0),
+            ] {
+                let r = c.contrast(s);
+                assert!(r >= floor, "{name} {role} on {surface}: {r:.2}:1");
+            }
+        }
+    }
+
+    /// A user's theme written before the redesign (no `hairline`,
+    /// `selected_band` or `error_wash`), full or short form, or imported
+    /// from Warp: every role resolves, and its text and marks are lifted to
+    /// readable where the scheme's own fall short.
+    #[test]
+    fn a_theme_without_the_new_roles_falls_back_readable() {
+        let short = "name = \"Mine\"\nbackground = \"#2e3440\"\nforeground = \"#d8dee9\"\n\
+                     ansi = [\"#3b4252\", \"#bf616a\", \"#a3be8c\", \"#ebcb8b\", \"#81a1c1\", \
+                     \"#b48ead\", \"#88c0d0\", \"#e5e9f0\", \"#4c566a\", \"#bf616a\", \"#a3be8c\", \
+                     \"#ebcb8b\", \"#81a1c1\", \"#b48ead\", \"#8fbcbb\", \"#eceff4\"]\n";
+        let full = include_str!("nord.toml");
+        // a scheme whose own muted text and error are too dark for the card
+        let dim = full
+            .replace("text_muted = ", "text_muted = \"#3b4252\" # was ")
+            .replace("error = ", "error = \"#5a2a2e\" # was ");
+        let warp = "background: \"#101010\"\nforeground: \"#e0e0e0\"\naccent: \"#7aa2f7\"\n\
+                    terminal_colors:\n  normal:\n    black: \"#000000\"\n    red: \"#401010\"\n    green: \"#104010\"\n    yellow: \"#404010\"\n    blue: \"#101040\"\n    magenta: \"#401040\"\n    cyan: \"#104040\"\n    white: \"#c0c0c0\"\n  bright:\n    black: \"#202020\"\n    red: \"#501010\"\n    green: \"#105010\"\n    yellow: \"#505010\"\n    blue: \"#101050\"\n    magenta: \"#501050\"\n    cyan: \"#105050\"\n    white: \"#ffffff\"\n";
+        for (label, t) in [
+            ("short", Theme::parse_toml(short).unwrap()),
+            ("full", Theme::parse_toml(full).unwrap()),
+            ("dim", Theme::parse_toml(&dim).unwrap()),
+            ("warp", warp::parse_warp_yaml("mine", warp).unwrap()),
+        ] {
+            assert!(t.tokens.hairline.is_none() && t.tokens.error_wash.is_none());
+            assert_ne!(t.hairline().to_hex(), t.card().to_hex(), "{label}");
+            assert_ne!(t.selected_band().to_hex(), t.selected().to_hex(), "{label}");
+            assert!((t.error_wash().a - 0.1).abs() < 0.01, "{label}");
+            assert_readable_everywhere(label, &t);
+        }
+        // the lift moved only what fell short
+        let nord = Theme::parse_toml(full).unwrap();
+        let lifted = Theme::parse_toml(&dim).unwrap();
+        assert_ne!(lifted.text_muted.to_hex(), "#3b4252");
+        assert_eq!(lifted.text_ui.to_hex(), nord.text_ui.to_hex());
     }
 }

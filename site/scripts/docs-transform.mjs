@@ -34,7 +34,7 @@ const PROSE = [
   [' (docs/remote-protocol.md, The\ndesktop\'s theme)', ''],
   ['\n  so it survives a restart; see features.md, Pane focus links)', '\n  so it survives a restart)'],
   // Files in the private source repo.
-  [' (app in `mobile/`)', ''],
+  [' (app in `mobile-next/`)', ''],
   [' or\n`packaging/relay.Dockerfile`)', ')'],
   [
     '`rift-terminal relay` or\n                                  # packaging/relay.Dockerfile hosts one;\n                                  # scripts/relay-local.sh runs a temporary one',
@@ -46,7 +46,7 @@ const PROSE = [
 ];
 
 const UNPUBLISHED = /\b(features|ui|remote-protocol|development|mobile-threat-model|performance)\.md\b|Behavior details: features/;
-const REPO_PATHS = /(^|[\s`(#])(packaging|mobile|crates)\/|scripts\/relay/;
+const REPO_PATHS = /(^|[\s`(#])(packaging|mobile-next|crates)\/|scripts\/relay/;
 const PRIVATE_REPO = /github\.com\/botjaeger\/rift(?!-releases)/;
 const FORBIDDEN = [/\/Users\/(?!me\b)/, PRIVATE_REPO, /screenshot\.png/, /earlier name of the app/];
 const HTML_TAGS = new Set(['a', 'br', 'div', 'span', 'kbd', 'img', 'p', 'sub', 'sup', 'details', 'summary', 'code', 'pre']);

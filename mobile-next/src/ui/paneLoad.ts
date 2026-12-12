@@ -5,7 +5,7 @@
 
 import { MAX_RETRIES, type ConnState } from "../protocol/client";
 import { failureLabel } from "./connLabel";
-import { backInText, failNote, QUIT_HINT, retryRound, UPDATE_HINT, updating } from "./connStatus";
+import { backInText, failNote, QUIT_HINT, REMOTE_OFF_HINT, retryRound, UPDATE_HINT, updating } from "./connStatus";
 
 /** After this long connected without the pane the line says "Taking longer than usual". */
 export const SLOW_MS = 15_000;
@@ -140,6 +140,8 @@ export function paneLoad(i: PaneLoadInput): PaneLoad {
         return banner({ title: `Reconnecting to ${i.hostName}`, suffix: tryText(conn), detail: detail(KEEP, since), tone: "busy", action: "Try now" });
       }
       if (conn.failure === "host_quit") return banner({ title: `Rift quit on ${i.hostName}`, detail: detail("Open Rift there, then tap Try now.", since), tone: "quiet", action: "Try now" });
+      if (conn.failure === "remote_off")
+        return banner({ title: `Remote access is off on ${i.hostName}`, detail: detail("Turn it on in Rift there (Settings › Remote access), then tap Try now.", since), tone: "quiet", action: "Try now" });
       if (conn.failure === "gave_up")
         return banner({
           title: `Can’t reach ${i.hostName}`,
@@ -148,6 +150,9 @@ export function paneLoad(i: PaneLoadInput): PaneLoad {
           action: "Try now",
         });
       if (conn.failure === "auth") return banner({ title: "Can’t open this pane", detail: detail(asSentence(reachFailure(conn)), since), tone: "bad", action: null });
+      // another key or another version answered: it was reached and refused, and trying again never answers it
+      if (conn.failure === "key_mismatch" || conn.failure === "version")
+        return banner({ title: `Can’t connect to ${i.hostName}`, detail: detail(asSentence(reachFailure(conn)), since), tone: "bad", action: null });
       return banner({ title: `Can’t reach ${i.hostName}`, detail: detail(asSentence(reachFailure(conn)), KEEP, since), tone: "bad", action: "Try now" });
     }
     case "offline":
@@ -214,6 +219,7 @@ export function paneSteps(i: { conn: ConnState; now: number; hostName: string; v
         );
       }
       if (conn.failure === "host_quit") return { steps: [step("bad", reach, "Rift quit on this computer")], hint: QUIT_HINT };
+      if (conn.failure === "remote_off") return { steps: [step("bad", reach, `Remote access is off on ${i.hostName}`)], hint: REMOTE_OFF_HINT };
       // the ConnectionGaveUp board: the ✕ step, then the two steps it never got to
       if (conn.failure === "gave_up")
         return with3(

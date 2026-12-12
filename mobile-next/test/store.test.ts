@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  atCapacity,
-  canLoadOlder,
-  emptyPane,
   MAX_BLOCKS,
   MAX_OUTPUT_CHARS,
   reducePane,
@@ -110,53 +107,22 @@ describe("reducePane", () => {
     expect(s!.blocks.at(-1)!.id).toBe(10_001);
     expect(s!.outputChars).toBe(s!.blocks.reduce((n, b) => n + b.output.length, 0));
   });
-
-  it("emptyPane starts empty", () => {
-    expect(emptyPane(3)).toEqual({ pane: 3, seq: 0, blocks: [], hasOlder: false, outputChars: 0, olderBlocked: false });
-  });
 });
 
-describe("canLoadOlder", () => {
+describe("an older reply", () => {
   const big = "x".repeat(64 * 1024 - 1) + "\n"; // 64 Ki chars: four blocks fill the output cap
 
-  it("is true below both caps when the gateway has older blocks", () => {
-    expect(canLoadOlder(snap([block(1), block(2)], 1, true))).toBe(true);
-  });
-
-  it("is false without has_older, and for no pane", () => {
-    expect(canLoadOlder(snap([block(1)], 1, false))).toBe(false);
-    expect(canLoadOlder(null)).toBe(false);
-  });
-
-  it("is false at the block cap", () => {
-    const s = snap(Array.from({ length: MAX_BLOCKS }, (_, i) => block(i + 1)), 1, true);
-    expect(s.blocks).toHaveLength(MAX_BLOCKS);
-    expect(atCapacity(s)).toBe(true);
-    expect(canLoadOlder(s)).toBe(false);
-  });
-
-  it("is false at the output cap", () => {
-    const s = snap([block(1, big), block(2, big), block(3, big), block(4, big)], 1, true);
-    expect(s.outputChars).toBe(MAX_OUTPUT_CHARS);
-    expect(s.blocks.length).toBeLessThan(MAX_BLOCKS);
-    expect(canLoadOlder(s)).toBe(false);
-  });
-
-  it("is false once an older reply kept nothing, until room frees", () => {
-    // 3 big blocks + a small one: room for less than one more big block.
+  it("with no room left is trimmed straight back off", () => {
     const s = snap([block(10, big), block(11, big), block(12, big), block(13)], 1, true);
-    expect(canLoadOlder(s)).toBe(true);
+    expect(s.outputChars).toBeLessThan(MAX_OUTPUT_CHARS);
     const after = reducePane(s, { t: "older", pane: 1, blocks: [block(9, big)], has_older: true })!;
-    expect(after.blocks.map((b) => b.id)).toEqual([10, 11, 12, 13]); // trimmed straight back off
-    expect(canLoadOlder(after)).toBe(false);
-    const freed = reducePane(after, { t: "update", pane: 1, seq: 2, blocks: [], removed: [10] })!;
-    expect(canLoadOlder(freed)).toBe(true);
+    expect(after.blocks.map((b) => b.id)).toEqual([10, 11, 12, 13]);
   });
 
-  it("stays true after an older reply that kept blocks", () => {
+  it("with room is kept before the held blocks", () => {
     const s = snap([block(10), block(11)], 1, true);
     const after = reducePane(s, { t: "older", pane: 1, blocks: [block(8), block(9)], has_older: true })!;
-    expect(after.blocks[0]!.id).toBe(8);
-    expect(canLoadOlder(after)).toBe(true);
+    expect(after.blocks.map((b) => b.id)).toEqual([8, 9, 10, 11]);
+    expect(after.blocks.length).toBeLessThan(MAX_BLOCKS);
   });
 });

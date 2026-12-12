@@ -31,4 +31,5 @@ object RiftConn {
   @JvmStatic external fun nativeDigest(handle: Long, pane: Long): String?
   @JvmStatic external fun nativeNewIdentity(): String?
   @JvmStatic external fun nativeParseLink(link: String): String?
+  @JvmStatic external fun nativeStopAll()
 }

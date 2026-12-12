@@ -38,7 +38,7 @@ describe("notifications (Notify* boards)", () => {
     });
   });
 
-  it("NotifyActions and NotifyReply: Yes, Yes always, No say why with a text reply", () => {
+  it("NotifyActions and NotifyReply: Claude's own options, as the card words them, the reply one with a text reply", () => {
     const w: Waiting = {
       kind: "choice",
       prompt: "Do you want to make this edit to deploy.yml?",
@@ -47,9 +47,9 @@ describe("notifications (Notify* boards)", () => {
       context: [],
     } as unknown as Waiting;
     const c = askCategory(w)!;
-    expect(c.actions.map((a) => a.buttonTitle)).toEqual(["Yes", "Yes, this session", "No, say why"]);
+    expect(c.actions.map((a) => a.buttonTitle)).toEqual(["Yes", "Yes, allow all edi…ring this session", "No, and tell Claud…to do differently"]);
     const always = askCategory({ ...w, choices: ["Yes", "Yes, and don't ask again for this command", "No, and tell Claude what to do differently (esc)"] } as Waiting)!;
-    expect(always.actions.map((a) => a.buttonTitle)).toEqual(["Yes", "Yes, always", "No, say why"]);
+    expect(always.actions.map((a) => a.buttonTitle)).toEqual(["Yes", "Yes, and don't ask… for this command", "No, and tell Claud…to do differently"]);
     expect(always.actions[2]!.textInput).toEqual({ submitButtonTitle: "Send", placeholder: "What should it do instead?" });
     expect(always.actions.slice(0, 2).every((a) => a.textInput === undefined)).toBe(true);
   });

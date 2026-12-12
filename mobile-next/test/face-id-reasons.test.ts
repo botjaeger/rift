@@ -34,7 +34,7 @@ describe("Face ID reasons at their call sites", () => {
     });
     const { AskCard } = load("ui/AskCard.tsx", deps) as { AskCard: (p: object) => unknown };
     const tree = render({ type: AskCard, props: { hostKey: "A", paneId: 3, waiting: w, program: "claude", onSay: vi.fn(), children: [] } });
-    const yes = findAll(tree, (n) => n.props.accessibilityRole === "button" && n.props.accessibilityLabel === "Yes")[0]!;
+    const yes = findAll(tree, (n) => n.props.accessibilityRole === "button" && n.props.accessibilityLabel === "1, Yes")[0]!;
     (yes.props.onPress as () => void)();
     await settle();
     expect(authenticate).toHaveBeenCalledWith("Answer Claude Code on MacBook Pro");
@@ -69,7 +69,7 @@ describe("Face ID reasons at their call sites", () => {
     expect(src("app/answer.tsx")).toContain('authenticate(answerReason(program, host?.record.name ?? null, w.kind === "choice"))');
     expect(src("app/_layout.tsx")).toContain("authenticate(answerReason(loc ? programName(loc.pane) : null, h?.record.name ?? null))");
     // no caller spells "Send …", "Answer …" or "Open a tab …" itself
-    for (const path of ["ui/Composer.tsx", "ui/StreamTerminal.tsx", "ui/StartTab.tsx", "ui/newTab.ts", "ui/AskCard.tsx", "app/answer.tsx", "app/_layout.tsx"])
+    for (const path of ["ui/Composer.tsx", "ui/StreamTerminal.tsx", "ui/StartTab.tsx", "ui/newTab.ts", "ui/AskCard.tsx", "ui/PasswordLine.tsx", "app/answer.tsx", "app/_layout.tsx"])
       expect(src(path), path).not.toMatch(/authenticate\(\s*[`"](Send|Answer|Open a tab)/);
   });
 });

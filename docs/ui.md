@@ -19,9 +19,10 @@ source; Classic is the look described in the sections below where they
 differ.
 
 - **Panes** are cards: radius 8, a 6 px gap between them and to the window's
-  edges, a 1 px border (the focused pane of a split in the focus colour).
-  Every pane has a 32 px head: its icon, the title left-aligned, the split,
-  menu and close buttons; a single pane's head does not drag.
+  edges, a 1 px border (the focused pane of a split in the accent colour,
+  its head marked by an accent *Focused* pill after the title). Every pane
+  has a 32 px head: its icon, the title left-aligned, the split, menu and
+  close buttons; a single pane's head does not drag.
 - **Tabs** sit on top by default: pills in a 44 px strip on the window
   ground, as wide as what they show (a 16 px icon tile, the title, "N
   panes", the status dot, × on the active one), the active pill raised
@@ -38,11 +39,11 @@ differ.
   the top bar (by default both on the right; user decision 2026-12-08):
   on the right Changes is outermost, on the left Files. Files is headed by its folder's name,
   Changes by CHANGES.
-- **Blocks**: the command row is a band across the block; a successful
-  block has no rule and shows ✓ after its duration; a failed one keeps its
-  red rule and `✕ n` badge, a running one its accent rule; a selected block
-  is ringed in the focus colour (red when it failed) instead of the wide
-  rule and wash.
+- **Blocks** look the same in both layouts (see Blocks below): a hairline
+  above each block, a command band with a gutter mark (❯, ✕ or a spinner)
+  and the status at the right end; failed and interrupted blocks get a
+  faint red wash; a selected block is lifted and labelled *Selected*. No
+  block has a side rule or a ring.
 - **Colours** come from Graphite (dark) and Paper (light) by default
   ([configuration.md](configuration.md), Themes); the interface font is
   Geist.
@@ -160,10 +161,12 @@ removes both within a moment.
   `src · 2`); a renamed tab does not count and keeps its name. The title follows the focused pane of a split
   tab, as code review does. A program's own title (an agent's session name,
   `vim main.rs`) is never the tab's: it is in the tab's tooltip, without an
-  agent's status glyph (`◑`, `✳`), which would repeat the tab's status. As
-  in Warp, the strip is 34 px tall (44 px under the detailed style) and
-  every tab 200 px wide (a longer title is cut short); tabs that do not fit
-  shrink evenly to 120 px, then scroll.
+  agent's status glyph (`◑`, `✳`), which would repeat the tab's status. In
+  Classic the strip is 36 px tall (44 px under the detailed style) and
+  every tab 140 px wide (a longer title is cut short); tabs that do not fit
+  shrink evenly to 120 px, then scroll. In Cards the strip is always 44 px
+  and its tabs are 28 px pills as wide as their content (title cut at
+  180 px); the active pill takes the selected fill and border.
 - **One status per tab**, the most urgent of its panes: *needs you* (an
   agent waits for your input or permission, or a password prompt out of
   view), *failed* (a command or agent failed out of view, not yet seen),
@@ -202,8 +205,10 @@ removes both within a moment.
   does, and vim or htop left open show no spinner. A working agent counts
   as running even when its start was lost (reattached after a restart). Tabs carry no agent
   brand marks; notification toasts and the popover do.
-- The active tab joins the pane below (same ground, no rule) with a 2 px
-  accent top edge (its tab color when it has one); a hovered tab lifts. A
+- Classic: the active tab joins the pane below (same ground, no rule) with
+  a 2 px accent top edge (its tab color when it has one) and, in the dot
+  style, a 2 px accent underline under its title; 1 px borders part the
+  tabs; a hovered tab lifts. A
   colored tab shows its color as the 2 px top edge when inactive too. A tab
   without a color of its own takes the deepest `[[tab_color_rules]]` entry
   matching its active pane's directory.
@@ -318,13 +323,20 @@ removes both within a moment.
 ## Vertical tab rail
 
 `tab_layout = "vertical"` (Settings → Appearance → *Tab position: Side*) replaces the
-tab strip with a 220 px rail on the left: one 54 px row per tab with the
-title (as the strip names it), after the tab's status as the dot style
-draws it (a spinner, a dot, or a ring for another pane's; else its color
-dot), a sync icon when synced, then the directory and git branch
-(`<worktree dir> · <branch>` inside a linked worktree) and pane count; the
-active row sits on the pane ground with a 2 px accent left edge. The rail
-keeps a 34 px top strip under every `tab_style`. A progress report (OSC
+tab strip with a 240 px rail on the left (a card in Cards, docked to the
+window's edge in Classic). A 32 px head reads *Tabs* with a + button (a
+new tab). Then one 54 px row per tab: the tab's status as the dot style
+draws it (a spinner, a dot, or a ring for another pane's; else an icon
+for a synced, read-only or pinned tab, else a dot coloured by its last
+command: accent running, red failed, green succeeded), the title (as the
+strip names it), and at the right end of that line the running command's
+time (accent) or a failed command's `exit N` (red), else the changes and
+`#PR`; the second line holds the directory (mono, muted) on the left and
+the pane count and git branch (`<worktree dir> · <branch>` inside a
+linked worktree) on the right. The selected row takes the shared selected
+fill (inset 6 px in Cards; full width with a hairline under each row in
+Classic); no row has a side edge. The rail keeps the top strip under every
+`tab_style`. A progress report (OSC
 9;4) draws the tab strip's bar along the row's bottom edge. Click selects,
 × closes (as on the strip: the hovered row's, every row's with
 `tab_close_button = "always"`, none with `"never"`; a held ⌘'s number takes
@@ -334,18 +346,19 @@ reorder. When the tabs do not fit, the rail keeps the active tab visible: a
 bottom stand in for the hidden tabs, each marked with the most urgent
 status among them. Clicking one selects the nearest hidden tab.
 
-Above the rows a 26 px search field across the rail (*Search tabs*,
-search icon; accent border and caret while it has the keyboard) filters
-them, with "No tabs match" when nothing does. A 26 px fold button (sidebar
+Under the head a 28 px search field (*Search tabs*, search icon, the
+`focus_rail_search` shortcut at its right end while empty; accent border
+and caret while it has the keyboard) filters the rows, with "No tabs
+match" when nothing does. A 26 px fold button (sidebar
 icon, tooltip *Fold sidebar*) sits at the rail's end of the top strip:
 it folds the rail to 76 px, a column of 32 px tiles, one per tab (its
 color as a square, else what it is; its status dot at the corner; the
-active one raised; hovering shows the tab's card; click selects), with »
+active one on the selected fill; hovering shows the tab's card; click selects), with »
 (*Unfold sidebar*) at the bottom. Folding clears the search; ⇧⌘F opens
 the rail again. The panes view (`toggle_rail_panes`, in the palette) adds 28 px rows indented under a split tab, one
 per pane (its program's title without a coding agent's status mark — `✳`,
-`◑`, a braille frame — or its directory, a spinner or lock, a 2 px accent mark on
-the focused one). Pinned tabs come first under a *PINNED* label as 32 px
+`◑`, a braille frame — or its directory, a spinner or lock; the focused one
+takes the selected fill). Pinned tabs come first under a *PINNED* label as 32 px
 one-line rows (bookmark mark), the rest under *TABS*. A group's 28 px header
 row shows a chevron (open / folded), a 3 px bar in its color, its name and
 tab count; its tabs sit indented with a 2 px bar in that color. Rows end
@@ -355,17 +368,25 @@ row of one repository they would repeat.
 
 ## File explorer (⇧⌘E)
 
-A 260 px panel left of the panes (right of the vertical rail when it is on)
+A 260 px panel on its toolbar button's side of the panes (by default the
+right, inside Changes; on the left with `toolbar_left = ["explorer"]`, right
+of the vertical rail when it is on; with the button hidden, left in Classic)
 showing the active pane's project: the enclosing git working tree, else the
 pane's directory. It follows the pane when `cd` leaves the project. It
 belongs to the tab it was opened in: a new tab opens without it, and
 switching tabs shows each tab's own.
 
-- Header: project name in uppercase, collapse all (chevron), refresh. An
-  empty folder says `Empty folder`; before the shell has reported its
-  directory the panel says `Waiting for the shell…`.
-- Rows carry a folder or file icon (a changed file's icon takes its status
-  color).
+- Header (32 px): a folder icon and `Files`, then ✕ (close), ↻ (refresh)
+  and collapse all (only while a folder is open). Under it a 32 px row
+  shows the root's path (mono) and its branch. Before the shell has reported
+  its directory the header icon spins, the row reads `Reading…` and the
+  list shows five pulsing placeholder rows. An empty folder shows *Empty
+  folder* · *This directory has no files or subdirectories yet.*; a root
+  that cannot be read shows a red lock, *Folder can't be read* with the
+  error and a **Retry** button.
+- Rows (28 px on a 30 px pitch, mono 12) carry a folder (blue) or file
+  icon (a changed file's icon takes its status color); the selected row is
+  filled with `selected`, a hovered one with `band`.
 - Rows: folders first, then files, case-insensitive; `.git`, `.DS_Store` and
   git-ignored entries hidden; 2 000 entries per page — a bigger folder
   shows the first 2 000 in this order, then a selectable `Show 2000 more
@@ -404,7 +425,14 @@ to the left edge when the pane is too narrow to centre it), then, for
 Markdown files, a **Rendered | Raw** switch (CSV and TSV files: **Table |
 Raw**), a copy button (the whole file's text), ⋮ (Insert path, Copy path,
 Copy contents, Find in file, Send to agent…, Show raw/rendered/table, Close)
-and ✕.
+and ✕. A 40 px toolbar under it shows the path, a problems badge (`1 error`,
+`2 warnings`), the kind, line count and encoding, **Copy** and **Open in
+editor** (the system's default app; a headless run only toasts). While the
+file loads the toolbar reads *Reading file…* over pulsing placeholder
+lines. A binary file, one over 4 MB or one that cannot be read shows an
+error tile (*Cannot preview binary file*, *File too large to preview*,
+*Cannot open this file*) with **Open in external editor** and **Close
+tab**. Line numbers sit in a 48 px column, lines are 24 px.
 
 CSV and TSV files open as a **Table**: the header row pinned under the title
 bar in bold `text_bright` on a 5 % `fg` wash with a `border` hairline, the
@@ -416,7 +444,7 @@ the row numbers. **Raw** shows the file's text; ⌘F switches to it.
 
 In the source view a click selects a line, a drag selects the lines it
 passes (scrolling on past the top or bottom edge), and ⇧-click or ⇧↑ ⇧↓
-extend the selection (an `accent` wash with a 2 px bar at the left edge); Esc clears it
+extend the selection (a square `selected` fill, no edge bar); Esc clears it
 before it closes the viewer. ⌘A selects every line; ⌘C copies the
 selected lines, or the whole file when none are (a toast says which). `a`
 or ⋮ › Send to agent… sends the selected lines (else the top line on
@@ -507,16 +535,18 @@ finds in the text.
 
 ## Code review (⇧⌘G)
 
-A 460 px panel right of the panes listing the repository's changes. The
-header shows the branch, the base chip (`Uncommitted ▾` or `vs <branch> ▾`)
-and total `+added −removed`; ⤢ maximizes and ↻ reloads. The panel is opaque
-(`bg`) even with a translucent window. Like the explorer it is the tab's
-own (open, closed or maximized per tab; a new tab opens without it). The
-title reads `CODE REVIEW`. An
-error notice (a failed action) shows as a red strip under the header. With
-nothing to list the body says `Loading changes…`, `Not a git repository`,
-`No changes — working tree clean` or (against a branch) `No changes against
-<branch>`.
+A 384 px panel beside the panes listing the repository's changes. The
+32 px header shows `Changes` (maximized too) with the file count
+in a pill, the branch, the base chip (`Uncommitted ▾` or `vs <branch> ▾`)
+and total `+added −removed` (tabular), then ⤢ (maximize), ↻ (reload) and ✕
+(close). The panel is opaque even with a translucent window. Like the
+explorer it is the tab's own (open, closed or maximized per tab; a new tab
+opens without it). An error notice (a failed action) shows as a red strip
+under the header. With nothing to list the body says `Loading changes…`;
+outside a repository it shows *Not a git repository* · *Run git init or
+open a tracked folder to view changes.* with **Retry**; a clean tree shows
+*Working tree clean* · *No uncommitted changes in <folder>.* (against a
+branch: *No changes* · *Nothing differs from <branch>.*).
 
 - **Base chip**: opens a palette picker (`COMPARE AGAINST`: Uncommitted,
   `Branch: <default>`; `BRANCHES`: every local then remote branch, filtered
@@ -526,11 +556,12 @@ nothing to list the body says `Loading changes…`, `Not a git repository`,
   files included) with no Stage all, no stage / unstage / revert buttons and a
   copy-only hunk toolbar, and `s` `u` `r` show a toast with the reason. The
   base is remembered per repository for the session.
-- **Commit bar** (the panel's foot): a message field (`bg_chrome`, hairline
-  border, `accent` while focused; grows to 4 lines; placeholder `Commit message
-  · ⌘⏎ commits`), then the reason Commit is off (`Nothing staged`, `Write a
-  commit message`, `Commit from Uncommitted, which shows what is staged`) or
-  a spinner with `Pushing…` / `Committing…`, and the **Push** and **Commit**
+- **Commit box** (the panel's top, under the header): a message field
+  (hairline border, `accent` while focused; grows to 4 lines; placeholder
+  `Commit message…  ⌘⏎`), then the branch and its `+added −removed`, or the
+  reason Commit is off (`Nothing staged`, `Write a commit message`, `Commit
+  from Uncommitted, which shows what is staged`), or a spinner with
+  `Pushing…` / `Committing…`, and the **Push** and **Commit**
   buttons (a disabled one is muted and takes no click). Click the field to
   type; Enter adds a line, ⌘⏎ commits, ⌘V pastes, Esc or a click elsewhere
   leaves it. Success shows a toast (`[branch sha] message`, `Pushed <branch>
@@ -548,29 +579,30 @@ nothing to list the body says `Loading changes…`, `Not a git repository`,
 
 - **Staged** (HEAD → index) and **Changes** (index → working tree, untracked
   files included) sections, each collapsible and titled in uppercase with the
-  file count (`STAGED  3`, `CHANGES  5`), with **Unstage all** / **Stage
+  file count (`STAGED (3)`, `CHANGES (5)`), with **Unstage all** / **Stage
   all**.
-- Each file is a solid card (radius 6, hairline border): a `surface` header
-  with status letter, name and folder, a `+a −d` pill (a zero side left out:
-  `+4`, not `+4 −0`; `±0` when neither), then icon buttons: ↗ open in the
+- Each file is a flat 32 px row (an open one filled with `selected`): status
+  letter, name (mono) and folder, `+a −d` (a zero side left out: `+4`, not
+  `+4 −0`; `±0` when neither), then 24 px icon buttons: ↗ open in the
   viewer, ⋮ (unstaged only) and + stage / − unstage. The ⋮ — and a
   right-click on an unstaged file's header, which adds *Send to agent…* —
   opens *Open file*, *Stage file* and *Revert changes…* (in the error color):
   reverting a whole file is never a button beside Stage.
-  Click the header to expand its diff on a darker `bg_chrome` reading pane.
-- The diff reads like Warp's: one column of new-side line numbers (removed
-  lines have none), syntax-colored code, added lines on a green wash and
-  removed lines on a red one with a 3 px bar at the card edge. A removed line
+  Click the row to expand its diff on the terminal ground under it.
+- The diff shows two line-number columns, old side then new side (a
+  removed line has only the old number, in red; an added one only the new,
+  in green; opened unmodified lines both), syntax-colored code in 24 px
+  lines, added lines on a green wash and removed lines on a red one (no
+  edge bar). A removed line
   paired with the added line it resembles (inserted lines between them are
   skipped) highlights the changed characters on a stronger wash.
 - Long lines are not cut: a file's code scrolls sideways (trackpad, ⇧ +
   wheel, or ← → while maximized) as far as its widest shown line, under a
   fixed line-number gutter.
-- Hovering a line of a hunk shows the hunk's icon-only toolbar over the gutter
-  (Warp): `+` (tooltip "Stage hunk") and `↺` in the error color ("Discard the
-  hunk") for unstaged hunks, or `−` ("Unstage hunk") for staged ones, then a
-  copy icon ("Copy hunk": the hunk as a unified diff; toast "Hunk copied"). The
-  accessibility tree lists every hunk's actions, hovered or not.
+- Each hunk's 32 px band (on `band`) carries its actions at the right:
+  **Stage hunk** (primary) and **Discard hunk** for unstaged hunks, or
+  **Unstage hunk** for staged ones, then a copy icon ("Copy hunk": the hunk
+  as a unified diff; toast "Hunk copied").
 - Each hunk opens with a band that counts the **unmodified lines** hidden
   above it (⌃ above the first hunk, ⌃⌄ between hunks); a band under the last
   hunk counts the lines below (⌄). Clicking a band opens a gap of up to 40 lines
@@ -578,7 +610,7 @@ nothing to list the body says `Loading changes…`, `Not a git repository`,
   the `@@` header. Added, deleted, binary and over-1 MiB files have no
   bands. A binary file shows a note; a diff past 4 000 lines is cut with a
   note, and a hunk the cut runs through shows `Too long · use file actions`
-  on its band and no toolbar.
+  on its band and no hunk buttons.
 - Revert asks first ("Revert this change?" / "Revert file?") and discards
   only unstaged changes; reverting an untracked file deletes it.
 - A hunk action re-reads the diff first and checks the hunk's line ranges and
@@ -589,9 +621,11 @@ nothing to list the body says `Loading changes…`, `Not a git repository`,
 - The panel reloads (off the UI thread) when it opens, when a command
   finishes, after each action, and on ↻.
 - **Maximized** (⤢): the panel covers the panes (their layout and shells stay
-  as they are) below the tab bar; with at least 760 px a 300 px file list on
-  the right shows each file's name, `staged` mark, folder and counts, and a
-  click opens that file's card and scrolls to it. Keys go to the panel: Esc
+  as they are) below the tab bar; with at least 760 px a 256 px file list on
+  the left (`CHANGES (n)` and the totals, then each file's path, a
+  `· staged` mark and its status letter; an open file's row is selected)
+  takes clicks that open that file and scroll to it; the commit box sits
+  over the diff beside it. Keys go to the panel: Esc
   restores it, ↑ ↓ Page Up/Down Space Home End scroll, ← → scroll the file
   under the pointer sideways; app shortcuts still work and typing is
   swallowed. ↗ (open in the viewer) restores it too; ⇧⌘G closes the panel
@@ -617,25 +651,33 @@ toggling; widening the window brings the panel back.
 
 Each command becomes a block via shell-integration OSC 133 markers:
 
-- **Header row** (synthesized, replaces the shell's prompt echo):
-  - collapse chevron `▾`/`▸` — click toggles collapse
-  - command text (bright), cut with `…` at the cells it is drawn in (a CJK
+One anatomy in both layouts (Cards and Classic):
+
+- **Hairline**: a 1 px `hairline` rule above each block (the `border`
+  colour with `block_dividers = true`), then a 4 px gap.
+- **Header row** (synthesized, replaces the shell's prompt echo): a command
+  band at least 28 px tall (a line taller with a taller line height) on
+  the `band` fill:
+  - gutter, 16 px: `❯` in green after exit 0, `✕` in red after a failure
+    or an interrupt, a spinning accent ring while the command runs, a
+    muted `❯` with no exit status; a click on the gutter toggles collapse
+  - command text in its syntax colours (the program in the accent), cut with `…` at the cells it is drawn in (a CJK
     char takes two) so it never reaches the note or the right side; copy and
     re-input still use the whole command
   - context: `~/path git:(branch)` — cwd and branch *at the time the command ran*,
     only where they differ from the block before (the first block always; the
     sticky header always), so a run of commands in one place does not repeat
-    them (dim; collapsed blocks show an italic `N lines hidden` here instead —
-    the command gives way to it, and it is cut short before the badge; a
-    block with an output filter active shows a warning-tinted pill `filter "q"
-    · shown/total lines` instead; a regex reads `/q/`, and `Aa`, `not` and
-    `±N` follow for match case, invert and context lines)
-  - right side: status badge pill (`✕ N` red / amber `running` with a
-    spinning ring / `—` unknown; a success has none — its green border says
-    it, and a failure's badge stands out), duration (live elapsed while running), copy-output button.
-    The duration is a right-aligned column (at least six cells), so pills
-    and times line up from header to header; a pill is never taller than
-    the row. A block restored from a saved transcript shows `restored · 1.2s`
+    them (12 px, dim, and only when it fits whole; collapsed blocks show
+    `▸ N lines hidden` in dim mono here instead; a block with an output
+    filter active shows a warning-tinted pill `filter "q" · shown/total
+    lines` instead; a regex reads `/q/`, and `Aa`, `not` and `±N` follow
+    for match case, invert and context lines)
+  - right side, a status column in 12 px mono: a failure's label in red
+    (`exit 1`, or `^C 130` for an interrupt) and a muted `·`, then the
+    duration (accent and live while running; dim after a success, muted
+    after an interrupt): `exit 1 · 26ms`, `^C 130 · 1.74s`. A success
+    shows only its time. A selected block adds *Selected* (11 px, accent)
+    before it. Then the copy-output and ⋮ buttons (24 px). A block restored from a saved transcript shows `restored · 1.2s`
     as its duration. Hovering the duration shows the full time (`Took 1 min
     18.432 s · finished 03:48:05 pm, October 11, 2026`; `Running for …`
     while it runs; `Took … · restored from a previous session` for a
@@ -648,22 +690,27 @@ Each command becomes a block via shell-integration OSC 133 markers:
     toast says "Copied output" ("Nothing to copy…" for a block without
     output). On the sticky header both buttons act on the block; only the
     rest of it scrolls back to the block
-- **Left border**, 2 px, colored by state: accent = running, green = exit 0,
-  red = exit ≠ 0, muted = no exit info. Consecutive blocks' borders are 2 px
-  apart (design 01 block spacing).
-- **Block wash**: only selected blocks get an accent tint + 3 px accent
-  border, from the header (sticky header too) through the output; a selected
-  failed block takes the error red instead. Unselected failed blocks are not
-  tinted (exit state lives on the border and badge, design 01).
+- **Error wash**: a failed or interrupted block (any non-zero exit,
+  `^C 130` included) gets a faint red wash (`error_wash`, the error colour
+  at 10 %) behind the whole block. Running, successful and unknown blocks
+  get none. No block has a side rule or a ring.
 - **Selected block**: selected via a click on the header or the output, or ⌘↑/⌘↓; target of
   ⇧⌘C / ⌥⇧⌘C / ⌘I / ⌘B / ⌃M; Esc or clicking again deselects. ⌘-click,
-  ⇧-click, ⇧↑ / ⇧↓ and ⌘A (with a block selected) select several; each
-  gets the wash, each block node in the accessibility tree is `selected`.
+  ⇧-click, ⇧↑ / ⇧↓ and ⌘A (with a block selected) select several. A
+  selected block is lifted: the `selected` fill (radius 4) across the whole
+  block in place of its wash, its band in `selected_band`, and the
+  *Selected* label in the status column; each block node in the
+  accessibility tree is `selected`.
 - **Filter separator**: with a block filter's context lines on, a dashed
   `text_muted` rule (4 px dashes, 8 px apart) fills a row between runs of
-  kept lines; the block border runs through it.
+  kept lines.
+- **Filter with no match**: an applied filter that keeps no output line
+  leaves a 48 px row under the header: a struck funnel (red) and
+  `No output lines match "q".` (dim).
 - **Sticky command header**: when a block's output scrolls but its header would
-  leave the viewport, the header pins to the top edge; clicking it jumps to the
+  leave the viewport, the header pins to the top edge (over the card in
+  Cards, the pane ground in Classic, with the block's own ground and a
+  hairline under it); clicking it jumps to the
   block. Not over a command that is still running while the view follows its
   output: the program owns the whole PTY height and redraws its top row
   (vttest, progress UIs). Scrolled up, or once the command ends, it pins again.
@@ -673,8 +720,8 @@ Each command becomes a block via shell-integration OSC 133 markers:
   for it; a click on the tab or the toggle brings the header back.
 - **Block spacing and dividers**: blocks sit flush by default (Warp's compact
   mode); `block_spacing = "normal"` puts a blank row above each block header
-  that follows other rows, and `block_dividers = true` draws a 1 px `border`
-  rule between blocks (centred in that blank row).
+  that follows other rows, and `block_dividers = true` draws the hairline
+  above each block in `border` instead of `hairline`.
 - **Jump to bottom of block** (Warp): while the pointer is over a block that
   runs past the bottom of the pane and shows more than 70 px of it, a 28 px
   round button with a ⌄ sits 10 px in from the pane's bottom-right corner
@@ -682,8 +729,8 @@ Each command becomes a block via shell-integration OSC 133 markers:
   scrolls the block's last row to the bottom, as the block menu's *Scroll to
   bottom of block* does. `jump_to_bottom_button = false` removes it.
 - **Background blocks**: a background job's output sits in a block with no
-  header and a muted left rule, its first row at the indent (the prompt it
-  landed after is left out).
+  header, its first row at the indent (the prompt it landed after is left
+  out).
 - **Subshell offer**: a 36 px bar (`surface`, accent hairline, shadow) at
   the bottom of a pane whose command started a subshell without Rift's
   hooks (see *features*): *Use Rift's blocks and editor in this subshell?*,
@@ -814,12 +861,15 @@ integration). Sits at the bottom of the pane, or at the top with
 - **Prompt chips on the phone** (the companion app's pane and its *This pane*
   sheet): the pane's chips as this section draws them, sent with the
   `prompt_chips` feature (`docs/remote-protocol.md`) as the pane's order and a
-  short value per chip. A shell pane has a chip row above its message box: the
-  folder, branch and changes chips only, in the pane's order (a long folder is
-  cut at its start), each opening its menu with a tap; a coding agent's pane and
-  a full-screen program's have no chip row. Every chip, the others included, is
-  a row of *This pane* (⋯ in the pane's header): glyph, value, the chip's
-  caption, a chevron where a menu opens. The rest of the phone's pane is
+  short value per chip. A shell pane shows the folder (icon alone), branch and
+  changes chips at the right of its top bar's second row, beside the tab pill,
+  each opening its sheet with a tap (a coding agent's and a full-screen
+  program's pane too; there a cd or checkout is held, "Quit Claude to cd").
+  Every chip, the others included, is a row of *This pane* (the round *+N*
+  after those chips), the folder, branch and changes first: glyph, label,
+  value in mono at the right, a chevron. The phone's sheets close with a
+  *Done* word at the right of their title (no ×); a sheet that drills in
+  (*Diff*) has a round ‹ before its title. The rest of the phone's pane is
   described in `docs/features.md`, Remote access.
 - **Edit prompt** (Warp) and **Edit toolbar** share one arranger dialog
   (layer 6, 600 px `surface` card, radius 8, over a 40 % black backdrop):
@@ -930,7 +980,7 @@ integration). Sits at the bottom of the pane, or at the top with
 - **Welcome list**: a fresh session (no command run yet, single pane with
   room) shows *New session* with the shell, directory and branch, then five
   rows with their shortcuts: Split pane, Command palette, Command history,
-  File explorer, Settings. Clicking a row does it; the list goes away after
+  Files, Settings. Clicking a row does it; the list goes away after
   the first command or background output and stays hidden after clearing blocks;
   a shell reattached after a restart or update never shows it, and it is not
   shown while the pane shows any text (a shell's startup output), nor while
@@ -949,21 +999,24 @@ integration). Sits at the bottom of the pane, or at the top with
 - Vertical / horizontal splits, arbitrary nesting (binary tree).
 - Panes are flush and square-cornered, separated by a 1 px divider (Warp
   style).
-- Active pane: its title bar carries a 2 px accent top edge; inactive panes
-  wash lighter (a 10 % white veil, as in Warp; a light 5 % shade on a light
-  theme), so the pane you are in is the dark one. `inactive_pane_dim` sets
-  the veil (1–40 %, half of it on a light theme); `dim_inactive_panes =
-  false` drops it (the 1 px dividers keep theirs).
+- Active pane of a split: an accent *Focused* pill after its title (and, in
+  Classic, a 2 px accent top edge on its title bar). With `dim_inactive_panes = true` (off by
+  default) inactive panes also wash lighter (a 10 % white veil, as in Warp;
+  a light 5 % shade on a light theme); `inactive_pane_dim` sets the veil
+  (1–40 %, half of it on a light theme). The 1 px dividers are not washed.
 - A pane with its own colour scheme (a profile's `theme`, or *Pane theme:
   <name>*) draws its body, blocks and command line in that theme; its title
   bar, the dividers and the inactive wash stay in the window theme.
-- Each pane has a 28 px title bar (Warp pane header): a terminal icon, the
+- Title bar: in Cards every pane has a 32 px card head; in Classic a 28 px
+  bar (Warp pane header) shows only while the tab is split, with the folder
+  in muted mono at its right end while the buttons are hidden. A hairline
+  runs under it. Its content: a spinner (accent) while a command runs, else a terminal icon, the
   program's title (OSC 0/2), else the command that runs or ran last with the
   pane's directory after it (muted; left out when it does not fit), else the
-  directory alone, centered (after a spinner while a command runs), so split
-  panes in one folder tell apart; while the
-  pane is focused or hovered, split (a new pane to its right), ⋮ (the pane
-  menu) and × (close) show at the right. Clicking the bar focuses the pane.
+  directory alone, so split panes in one folder tell apart (bright on the
+  focused pane). Split (a new pane to its right), ⋮ (the pane menu) and ×
+  (close) show at the right: in Cards on every pane of a split and on a
+  focused or hovered one, in Classic on hover. Clicking the bar focuses the pane.
 - Pane menu (⋮, or right-click in the pane outside a block): Copy, Paste,
   Select all, Export buffer…, Split pane right / down, Maximize pane and
   Move to new tab (split tabs), Move to new window (disabled for the only
@@ -973,7 +1026,7 @@ integration). Sits at the bottom of the pane, or at the top with
 - A read-only pane's title bar shows a lock in place of the terminal icon.
 - A pane kept after its program exited (`close_on_exit = "never"`, or
   `"graceful"` after a non-zero exit; the default `"always"` closes it) shows a 36 px bar
-  over its bottom (`surface`, edged in the error color after a failure):
+  over its bottom (`surface`, hairline edge; the message in the error color after a failure):
   "Process exited with code N" and Restart ⏎ (accent) and Close ⌘W.
 - Drag a title bar to move the pane: past 4 px it fades in place and a chip
   with its title follows the pointer. Over another pane, the half nearest the
@@ -1002,19 +1055,25 @@ features.md, Shell widgets), docked above the command line
 across the pane like the completion panel; the output moves up out from
 under it, so the newest lines stay in view. The command line is its search
 field: what you type narrows the rows (any case, anywhere in the command).
+In Cards it is an inset card (radius 8, 12 px from the pane's sides, 8 px
+above the command line); in Classic a sheet docked across the pane.
 
-- Header: `HISTORY`, scope chips **This pane** · **All shells** · **Failed**
+- Header (36 px): a history icon, `HISTORY`, scope chips **This pane** · **All shells** · **Failed**
   · **Results** (⌃R again or a click switches), `N of M` (Results: `N runs`,
   `N+` when the search stopped at its bound), and ×.
-- Rows, newest first, one per distinct command: a status dot (green exit 0,
-  red failed, grey unknown), the command with the match in the accent, the
+- Rows (32 px, the shared selected-row fill), newest first, one per distinct command: a status dot (green exit 0,
+  red failed, grey unknown), the command in mono with the match in the accent, the
   directory it ran in, and how long ago (`Just now`, `4 min ago`,
-  `yesterday`; imported lines say `imported`). Sources: this window's
+  `yesterday`; imported lines show no age). Sources: this window's
   finished commands, the pane's own typed history, then the shell's history
   file (zsh, bash or fish).
 - Footer hints: `↑↓ navigate · ⏎ run · ⇥ edit first · ⌘⏎ run in new split · ⌃R
-  scope · esc close`. An empty list says `No commands yet`, or `No matching
-  commands` when a query filters everything out.
+  scope · esc close`. An empty list shows an empty state with the history
+  icon: `No history yet` (`Commands you run in this pane will appear here
+  for quick re-run.`, or `in any shell` under All shells), `No failed
+  commands` under Failed, or `No matching commands` (`Try fewer letters,
+  or switch the scope.`) when a query filters everything out; its footer
+  is then `⌃R switch scope · esc close`.
 - Keys: ↑ ↓ (PageUp/PageDown) move, ⏎ runs, ⇥ puts it on the command line to
   edit first, ⌘⏎ runs it in a new split beside the pane, Esc closes. A click
   puts a row on the command line; a double-click runs it.
@@ -1090,26 +1149,50 @@ click on a chip switches mode. Modes:
   footer `⏎ name the window`. Control characters are dropped and the name
   is cut at 100 characters.
 
-- **Theme picker** (*Theme picker (live preview)*) and **Set tab color…**
-  (the tab menu's *Custom color…* too) — text modes with no mode chips:
-  `Search themes: ↑ ↓ preview, ⏎ keeps, esc reverts…` and `Tab color: a name
-  or #rrggbb…`. The theme rows, under `THEMES`, are every theme, the one in
-  use tagged *in use*.
+- **Theme picker** (*Theme picker (live preview)*) — a 672 px dialog
+  *Select theme* with an `esc` cap: the theme list on the left (5/12 of
+  the width; the one in use checked), a live preview of the highlighted
+  theme on the right, and Cancel and Apply. ↑ ↓ preview, ⏎ keeps, Esc
+  reverts.
+- **Set tab color…** (the tab menu's *Custom color…* too) — a text mode
+  with no mode chips: `Tab color: a name or #rrggbb…`.
+- **Save dialog** (Save output…, Export buffer…, a new file) — a 448 px
+  card with its title and description, a `Destination path` label (`File
+  name` for a new file) over a 32 px input, and Cancel and Save (Create).
+  Under the input: `Folder does not exist: ~/…` and `That is a folder: add
+  a file name.` in red (the input edged in red, Save disabled), `A file is
+  there: saving asks before replacing it.`, or `Type a path to save to.`
+  (Save disabled while empty).
 
 Other Actions rows: `SSH: <name>` and `Install Rift shell integration on
 <name>` per SSH profile, `Toggle vertical tabs`, `Clear saved block
-transcripts` and `Notifications: finished commands and alerts`. A query with
-no match shows a `No matches` band.
+transcripts` and `Notifications: finished commands and alerts`.
+
+- **Empty**: a query with no match shows an empty state (icon, title,
+  hint) per mode, e.g. `No matches` / `Try a shorter action name, or type #
+  for history or @ for sessions.`; the session switcher's reads `No
+  matching tabs, panes, or blocks`. The footer then shows only ⇥ *switch
+  mode* and esc *close*.
+- **Loading**: while other windows' tabs are still being listed, a spinner
+  replaces the magnifier, `Searching…` shows in the accent, the first
+  section heading says `N matches so far`, two skeleton rows stand in for
+  the rest, and the footer reads `Indexing older sessions…`.
+- Session switcher rows: a block row shows its command in mono and ✓ or
+  its ✕ code at the right; a tab or pane row a dot (green for the current
+  tab, accent for panes, muted otherwise).
+- Rows are 36 px with the shared selected-row fill; the footer sits on a
+  band.
 
 Long rows are cut with `…` inside the dialog.
 
 ## Notifications
 
-**Inbox popover** — dropped from the inbox button, or ⇧⌘A, 420 px wide and
+**Inbox popover** — dropped from the inbox button, or ⇧⌘A, 384 px wide and
 at most 620 px tall.
 
 - Header `Notifications`, `Mark all as read` (while anything is unread) and
-  ✕; chips `All tabs (N)`, `Unread (N)` and `Errors (N)` filter the list
+  ✕; chips `All (N)`, `Unread (N)` and `Errors (N)` (counts in tabular
+  figures, the chosen one on the selected fill) filter the list
   (Tab / ⇧Tab cycle them).
 - Rows, newest first: a badge — the agent's (the Claude mark on orange for
   Claude Code, Codex `>_`, OpenCode `oc`, Gemini `G`) with a kind dot, or a
@@ -1129,8 +1212,10 @@ at most 620 px tall.
   or a plain key closes it.
 - An entry turns read when you open it, when you look at its pane, or with
   `Mark all as read`.
-- `No notifications`, `Nothing unread` or `No errors` when the list is
-  empty.
+- An empty list shows an empty state: `Nothing yet` (`Finished commands,
+  errors, and background alerts will show up here.`), `Nothing unread`
+  (`You're all caught up.`) or `No errors` (`Commands that fail will show
+  up here.`).
 
 **Toasts** — while Rift is focused, an alert from a pane you are not
 looking at appears as a 360 px card under the inbox button: the badge,
@@ -1152,12 +1237,14 @@ block; ⇧ + label copies it (a block copies its output). Esc cancels.
 
 ## Recent tabs (⌃Tab, `tab_switch_order = "mru"`)
 
-While ⌃ is held after ⌃Tab: a 460 px card (radius 8, surface colour, the
-palette's shadow) under the tab bar, headed RECENT TABS, one 44 px row per
-tab of the window, last used first: its title, and its directory in the
-mono face below. The highlighted row (accent at 16 %) is the tab releasing
-⌃ switches to; it starts on the previous tab. No dimmed backdrop. Screen
-readers get a *Recent tabs* list dialog.
+While ⌃ is held after ⌃Tab: a 448 px card (radius 6, surface colour and
+border) centred over a 40 % black scrim, headed `RECENT TABS (MRU)` with a
+⌃Tab key cap, one 44 px row per tab of the window, last used first: its
+status dot (or idle dot), its title, `directory · last command` in 11 px
+mono below, and how long ago it was used at the right (`2s ago`). The
+highlighted row (the shared selected-row fill) is the tab releasing ⌃
+switches to; it starts on the previous tab. Screen readers get a *Recent
+tabs* list dialog.
 
 ## Mark mode (⇧⌘M)
 
@@ -1187,7 +1274,7 @@ Nothing else changes on screen.
   *Update* `⏎`, or *Open download page* for an install that cannot update
   itself; Later hides the chip for that version).
   Esc cancels. The confirm button has the keyboard when the dialog opens;
-  ⇥ / ⇧⇥ and ← → move it between the two buttons (a 2 px `accent` focus
+  ⇥ / ⇧⇥ and ← → move it between the two buttons (a 1 px `accent` focus
   ring marks it) and Enter presses the focused one. An Enter that is
   auto-repeated, or that arrives within 300 ms of the dialog opening (a held
   or typed-ahead key), never confirms; pressing Cancel needs no such wait.
@@ -1240,22 +1327,28 @@ Nothing else changes on screen.
 
 ## Search (⌃⇧F / ⌘F)
 
-Bar overlay above the pane's sticky command header; live yellow highlight of
-all matches, orange for the current one.
+Find bar at the pane's top right, over the sticky command header (Cards: an
+inset card, radius 8, with a shadow; Classic: docked to the corner with a
+left and bottom border): magnifier, the query (176 px), the counter, a
+divider, the `Aa` and `.*` toggles (accent fill while on), then ↑ ↓
+(disabled while nothing is found) and ×. Live yellow highlight of all
+matches, orange for the current one.
 Enter/⇧Enter or ⌘G/⇧⌘G cycle matches (viewport jumps to each), Esc closes;
 the bar's ↑ ↓ buttons step to the previous / next match and its × closes it
 (after a divider at the right edge; buttons in the accessibility tree too).
 ⌘A selects the query (a `selection` band; typing replaces it, ⌫ clears it,
 ⌘C copies it); ⌫ removes a whole character. Two toggle chips at the right:
 `Aa` match case (⌥C) and `.*` regular expression (⌥R), also toggle buttons
-in the accessibility tree; an invalid regex shows `invalid regex` in red instead of the
-counter. The counter shows the current match's position among all matches
-(`n/total`; `search` while the query is empty, `0 results` when nothing
+in the accessibility tree. An invalid regex edges the field, magnifier and
+caret in red, reads `0 results`, and adds a second line under the bar: an
+alert icon and `Invalid regex: <message>`. The counter (red at zero or
+while the regex is invalid) shows the current match's position among all matches
+(`n of total`; `0 results` when nothing
 matches; `· N hidden by the filter` after it when matches lie in output
 lines a block filter hides — those are counted, not visited); only the
 newest 500 matches are kept for navigation (older
-ones are counted, not visited), so with 600 matches it runs 101/600 …
-600/600. While the pane prints, matches are recounted (at most every
+ones are counted, not visited), so with 600 matches it runs `101 of 600` …
+`600 of 600`. While the pane prints, matches are recounted (at most every
 100 ms) without moving the view: the selected match stays selected, and
 once scrollback drops it the oldest match left is selected. Text is matched as printed: wide glyphs (日本) and combining marks
 (a decomposed `é`, e + U+0301) are found, a typed `é` finds both spellings
@@ -1273,11 +1366,13 @@ on the chip (its accessibility button *Search the whole pane*) or
 deselecting the block widens find to the whole pane.
 
 With a block filter active (⌥⇧F), the same bar edits the filter: only that
-block's output lines matching it stay visible. The bar is 340 px wide plus
-30 px per toggle chip (find: `Aa` `.*`; filter: `Aa` `.*` `!` `±N`, the
-last one wider) plus the in-block chip, labelled `filter`, with the hint
-`Enter keep · Esc clear` in place of the counter (`invalid regex` in red
-while the regex does not compile). The filter's chips are toggle buttons in
+block's output lines matching it stay visible. It is drawn inline, as a
+44 px row right under the block's header across the block (on
+`selected_band`, a hairline under it): an accent funnel, the query, and the
+toggles `Aa` `.*` `!` `±N`, with no previous / next buttons. An invalid
+regex adds the same red `Invalid regex: …` line (22 px). An applied filter
+that keeps nothing leaves the *No output lines match* row (Blocks). The
+filter's chips are toggle buttons in
 the accessibility tree (*Match case*, *Regular expression*, *Invert match*,
 *Context lines: N*).
 
@@ -1305,27 +1400,36 @@ Finder (Linux: Show in file manager) — the pane menu too.
 
 ## Compare outputs
 
-A 960 px modal (radius 8, `surface`, layer 6 under a confirm dialog, black
-55 % scrim): title *Compare outputs* with the baseline note (*against the
-previous run of the same command (3 min ago)*) and ✕; one row per block —
-`−` (error) / `+` (success), the command in mono, then `exit N · duration ·
-~/dir · age · restored`, in `warning` with what is missing (*first N rows
-trimmed from scrollback*, *cut at 20000 lines / 4 MB*, *output unavailable
-(trimmed from scrollback)*); then the diff, 18 px rows: line number, mark,
-text (cut at 400 characters), removed rows tinted error 14 %, added success
-14 %, each with a 3 px edge; *Comparing…* while the worker runs, *No
-differences* (*… in the compared part* when a side is incomplete) when
-equal. Footer: the result (`N added, M removed`, plus *too many changes: the
-changed part is shown whole*; `warning` when incomplete) and the keys. In
-the accessibility tree a dialog *Compare outputs* whose status reads both
-blocks, the result and the first 50 changed lines, with a *Close* button.
+A pane view over the panes' area (a pane card in Cards, edge to edge in
+Classic). Cards gives it a 32 px pane head (file icon, *Compare outputs*,
+✕); in Classic the ✕ ends the comparison's head. That head (40 px): an
+accent compare icon, `Compare outputs · <command>` and the baseline note
+(*against the previous run of the same command (3 min ago)*) in mono, and
+at the right the result (`N added, M removed`, `No differences`, *No
+differences in the compared part* when a side is incomplete, `truncated
+at 20000 lines`, *too many changes: the changed part is shown whole*;
+`warning` when incomplete). Then two columns side by side, *Before* (the
+first block) left and *After* right, each under a head with `Before · 3
+min ago · ~/dir · restored` in dim mono and an exit pill (`✓ 142ms`,
+`✕ 1 · 184ms`, `exit unknown`), and in `warning` what is missing (*first
+N rows trimmed from scrollback*, *cut at 20000 lines / 4 MB*, *output
+unavailable (trimmed from scrollback)*). The diff rows are 20 px: line
+number, text in mono (cut at 400 characters); a removed line is tinted red
+on the left, an added one green on the right, and the other side's cell
+shows the `band` fill; a scrollbar when the rows overflow. *Comparing…*
+while the worker runs. In the accessibility tree a dialog *Compare
+outputs* whose status reads both blocks, the result and the first 50
+changed lines, with a *Close* button.
 
 ## Save prompt (Save output… / Export buffer…)
 
-The palette's text input (no mode chips) prefilled with
+The save dialog (Command palette, Save dialog): its path input prefilled with
 `<dir>/<command>-output.txt` or `<dir>/rift-buffer.txt` (selected: typing
-replaces it); one row: *Save the output to ~/x.txt*, *Replace ~/x.txt with
-the output* when the file exists, *~/x is a directory*. Enter writes; over
+replaces it). The line under the input says what Save will do or why it
+cannot: a missing folder (`Folder does not exist: ~/…`) or a folder path
+(`That is a folder: add a file name.`) is an inline red error and Save is
+disabled; an existing file gets the note `A file is there: saving asks
+before replacing it.` Enter writes; over
 an existing file it first asks *Replace the file?* (Replace / Cancel). A
 toast says *Saved the output to …* or why it could not. With `mask_secrets`
 on, the text is written masked, as shown. Cancel returns from replacement
@@ -1334,9 +1438,10 @@ the path for correction; pipes and devices are refused.
 
 ## Menus
 
-Every menu (block, tab, pane, file viewer) is a 240 px list (up to 320 px when a label and its shortcut need it) with an icon
-column and the row's shortcut from the live keymap at the right. Only Close
-pane and the three Close tab rows are red. Disabled items are dimmed (e.g.
+Every menu (block, tab, pane, file viewer) is a 224 px list (up to 320 px when a label and its shortcut need it) of 32 px rows with an icon
+column and the row's shortcut from the live keymap at the right; the
+highlighted row takes the shared selected-row fill. Only Close pane, the
+three Close tab rows, Close group and the review's Revert changes… are red. Disabled items are dimmed (e.g.
 Copy output on an output-less block). In a short window the rows shrink
 (down to half height) so every item stays reachable.
 
@@ -1372,14 +1477,14 @@ the Settings tab (its tab, ⌘, or *Open Settings* in the palette) shows the
 page it showed; once closed, it opens again on General. Other app
 shortcuts (new tab, next tab, palette…) work from it and leave it.
 
-A 232 px sidebar: a search field, the twelve pages (thirteen on macOS, with Permissions) with icons (arrow keys
+A 224 px sidebar: a search field, the twelve pages (thirteen on macOS, with Permissions) with icons (arrow keys
 navigate pages; PageUp/PageDown scroll the body; in a short window the page
 rows close their 2 px gaps, then shorten to as little as 22 px, so the foot keeps its room) and *Open config.toml* at
 the foot (opens the file beside the page, in the Settings tab; ✕ closes it; for 3 s after config.toml is
 written or reloaded, a green check sits at its end, a green dot on its icon
 in the icon-only sidebar). When the settings area is
 under 700 px wide the sidebar shrinks to 56 px of icons, with no search
-field or labels. The body (at most 720 px wide, centred right of the sidebar like Warp's)
+field or labels. The body (at most 1024 px wide, centred right of the sidebar like Warp's)
 has the page title and description, group labels, and flat rows: label (and
 description) left, control right; it runs to the bottom edge. A description
 too long beside its control wraps onto more lines, evened out (never cut
@@ -1580,7 +1685,7 @@ with `…`); the row grows to fit.
     `toolbar_left` / `toolbar_right`, one changed dot and ↺ for both): a
     preview of the strip — traffic lights, the left buttons, two sample
     tabs, the right buttons — with `✎ Edit` at its right end (brighter on
-    hover, like the box's accent border); a click opens **Edit toolbar**.
+    hover, as the box lifts); a click opens **Edit toolbar**.
   - Panes: `Dim inactive panes` toggle (`dim_inactive_panes`), `Dimming
     strength` slider (1–40 %, shown while dimming is on;
     `inactive_pane_dim`), `Focus follows mouse` toggle (*The split pane under
@@ -1707,10 +1812,11 @@ with `…`); the row grows to fit.
   grid of cards (three across, two or one in a narrow body), one per theme:
   a small Rift window in that theme's own colours — the chrome strip with
   three dots, an active tab (accent top edge) and an inactive one, a passing
-  block (`cargo test`, success edge, accent command), a failing one (`git
-  push`, error edge) and the prompt's chevron with a cursor in the theme's
-  cursor colour — then its name and a `Dark` / `Light` tag. The active theme
-  has an accent ring and a check; a file that does not load draws `This file
+  block (`cargo test`, ❯ in the gutter, accent command), a failing one (`git
+  push`, ✕ in the error colour), a hairline between them, and the prompt's
+  chevron with a cursor in the theme's cursor colour — then its name and a
+  `Dark` / `Light` tag. The active theme's card takes the selected fill and
+  shows a check and *Active* in place of the tag; a file that does not load draws `This file
   does not load` in the error colour and an `Invalid` tag (its accessible
   name says `(invalid theme file)`); the `theme_light` theme carries a `light
   mode` tag while `sync_os_theme` is on. Clicking a card sets `theme`; with
@@ -1790,10 +1896,11 @@ with `…`); the row grows to fit.
   - The page refreshes its data at most once a second.
   - Phones draw with this computer's theme (Settings → Themes, light or dark
     as the system is) unless the phone chooses its own in the app's
-    *Settings › This phone › Appearance*: *Same as the computer* (default),
-    *Match this phone* (Light or Dark Default) or *Choose a theme* (a radio
-    list of the builtin themes, each with a swatch of its ground and accent,
-    the chosen one ticked). The phone's choice never changes the computer.
+    *Settings › This phone › Appearance*: a theme from its grid (Dark
+    Default, Light Default, Graphite and Paper as cards, the others under
+    *More themes*), or the switches *Follow the computer’s theme* (default) and
+    *Match this phone* (Light or Dark Default). The phone's choice never
+    changes the computer.
 - **Permissions** (macOS only; lock icon, between Remote access and About) —
   *macOS privacy switches Rift can use. Status refreshes when you return from
   System Settings.* A checklist, each row with a status pill (`Granted` green,

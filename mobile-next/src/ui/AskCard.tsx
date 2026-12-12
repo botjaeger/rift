@@ -2,19 +2,17 @@ import { spokenLabel } from "./format";
 import { useActionScope } from "@/ui/useActionScope";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { AccessibilityInfo, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { dismissKeyboard } from "../../modules/rift-keys";
-import { primaryChoice, questionKey, replyChoice, type Pick } from "@/answer";
+import { questionKey, type Pick } from "@/answer";
 import type { WaitingPane } from "@/fleet";
 import { answerReason, needsAuthBeforeRun } from "@/lock";
-import { answerLabel, askerName, choiceCommand } from "@/paneView";
+import { answerLabel, askApproval, askTitle, shortAsker } from "@/paneView";
 import type { Waiting } from "@/protocol/types";
 import { authenticate, fleet, useApp } from "@/runtime";
-import { Button } from "./Button";
-import { Icon } from "./Icon";
-import { glyph } from "./Screen";
+import { AskChoices } from "./AskOptions";
 import { ErrorText } from "./Notice";
-import { CONTROL_FONT_SCALE, DOCKED_FONT_SCALE, mono, monoBold, radius, tint, ui, makeStyles, useColors, useStacked } from "./theme";
+import { CONTROL_FONT_SCALE, DOCKED_FONT_SCALE, mono, monoBold, radius, ui, makeStyles } from "./theme";
 
 /** The keys an agent's menus use: the board's caption, the protocol name, what screen readers say. */
 const KEYS = [
@@ -34,13 +32,14 @@ export const ANSWER_FONT_SCALE = DOCKED_FONT_SCALE;
 const ANSWERS_MAX = 0.34;
 
 /**
- * An agent's question over the command line (the PaneAsk board), never over
- * the output: the terminal above still shows it in context. One line says who asks and what (a tap
- * opens the whole question with its lines on the answer page, for a long question or a diff), then
- * the answers side by side, the first one primary, each saying what happens; at the accessibility
- * text sizes they stack. "No, say why" opens the reply box in its place (the IdPaneAskNo board).
- * Answers go as the answer page's do (answer.ts `answerPlan` through `fleet.answer`, after the
- * authentication Settings asks for).
+ * An agent's question over the command line (the Stitch Claude approval render), never over the
+ * output: the terminal above still shows it in context. Its head says who asks (an amber dot,
+ * "Claude needs your OK" for a permission, the tool on the right) and a tap on it opens the whole
+ * question on the Answer page; then what is asked about (a permission's command or file in a code
+ * well, else the question's own words); then Claude's numbered options as one list (AskOptions.tsx
+ * `AskChoices`, R8: the Answer page's too), the reply option opening its field under it. Answers go
+ * as the Answer page's do (answer.ts `answerPlan` through `fleet.answer`, after the authentication
+ * Settings asks for); a sent answer says so in the pane's toast.
  */
 export function AskCard({
   hostKey,
@@ -56,181 +55,108 @@ export function AskCard({
   program: string | null;
   /** A toast ("Sent: Yes"). */
   onSay: (text: string) => void;
-  /** The reply box is open (No, say why): it stands in the command line's place (the PaneAskReply board). */
+  /** The reply field is open (No, and tell Claude…): the command line steps aside for it. */
   onReplying?: (on: boolean) => void;
 }) {
-  const colors = useColors();
   const styles = useStyles();
   const s = useApp();
   const scope = useActionScope(`${hostKey}:${paneId}:${questionKey(w)}`);
   const router = useRouter();
   const { height } = useWindowDimensions();
-  const stacked = useStacked();
-  const [replying, setReplyingState] = useState(false);
-  const setReplying = (on: boolean) => {
-    setReplyingState(on);
-    onReplying?.(on);
-  };
   // the card goes (answered, or another question): the command line comes back
   const replyingOff = useRef(onReplying);
   useEffect(() => {
     replyingOff.current = onReplying;
   });
   useEffect(() => () => replyingOff.current?.(false), []);
-  const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // a second tap before the re-render that disables the buttons sends nothing
   const sending = useRef(false);
 
-  const who = askerName(program);
-  const primary = primaryChoice(w);
-  const replyAt = replyChoice(w);
+  const approval = askApproval(w);
+  const title = askTitle(w, program);
   const prompt = w.prompt.trim();
 
-  const send = async (pick: Pick, said: string) => {
-    if (sending.current) return;
+  const send = async (pick: Pick): Promise<boolean> => {
+    if (sending.current || !("choice" in pick)) return false;
     const current = scope.capture();
     sending.current = true;
     setError(null);
     if (needsAuthBeforeRun(s.settings)) {
       const auth = await authenticate(answerReason(program, s.hosts.find((h) => h.record.key === hostKey)?.record.name ?? null, w.kind === "choice"));
-      if (!current()) { sending.current = false; return; }
+      if (!current()) { sending.current = false; return false; }
       if (!auth.ok) {
         sending.current = false;
         if (auth.message !== "Cancelled.") setError(auth.message);
-        return;
+        return false;
       }
     }
     setBusy(true);
     const r = await fleet.answer(hostKey, paneId, w, pick);
     sending.current = false;
     setBusy(false);
-    if (!current()) return;
+    if (!current()) return false;
     if (!r.ok) {
       setError(r.message);
-      return;
+      return false;
     }
-    // answered: back to the answers, for the same question asked again too (the card stays
-    // mounted while its wording is unchanged: a program that asks again after a No)
-    setReplying(false);
-    setReply("");
+    // answered: AskChoices closes the reply field (for the same question asked again too: the
+    // card stays mounted while its wording is unchanged, a program that asks again after a No)
     dismissKeyboard();
-    onSay(said);
+    onSay(`Sent: ${answerLabel(w.choices[pick.choice]!)}`);
+    return true;
   };
-
-  // No, say why: the reply box in the question's place; ✕ goes back to the answers
-  if (replying && replyAt !== null) {
-    const choice = w.choices[replyAt]!;
-    const sendReply = () => void send({ choice: replyAt, reply }, `Sent: ${answerLabel(w, replyAt)}`);
-    return (
-      <View style={styles.ask}>
-        <View style={styles.replyHead}>
-          <Text style={[styles.asks, styles.flex]} numberOfLines={2} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            {/* the PaneAskReply board: "3 · No, say why", the answer as its button named it */}
-            {w.numbered ? `${replyAt + 1} · ${answerLabel(w, replyAt)}` : answerLabel(w, replyAt)}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Back to the answers"
-            hitSlop={8}
-            onPress={() => {
-              setReplying(false);
-              setReply("");
-            }}
-            style={({ pressed }) => [styles.back, pressed && styles.pressed]}
-          >
-            <Icon name="close" size={glyph(14, 11)} color={colors.textSoft} />
-          </Pressable>
-        </View>
-        <View style={styles.replyRow}>
-          <TextInput
-            keyboardAppearance={colors.dark ? "dark" : "light"}
-            value={reply}
-            onChangeText={setReply}
-            autoFocus
-            multiline
-            // Return sends: the reply goes as one message
-            submitBehavior="submit"
-            placeholder="What should it do instead?"
-            placeholderTextColor={colors.placeholder}
-            accessibilityLabel={`Tell ${who} what to do instead`}
-            returnKeyType="send"
-            maxFontSizeMultiplier={ANSWER_FONT_SCALE}
-            onSubmitEditing={sendReply}
-            style={styles.replyBox}
-          />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={reply.trim() ? "Send No and the reply" : `Send ${choice}`}
-            accessibilityState={{ disabled: busy }}
-            hitSlop={4}
-            disabled={busy}
-            onPress={sendReply}
-            style={({ pressed }) => [styles.sendButton, pressed && styles.pressed]}
-          >
-            <Icon name="run" size={glyph(18, 15)} color={colors.onBone} />
-          </Pressable>
-        </View>
-        {error ? <ErrorText style={styles.replyError}>{error}</ErrorText> : null}
-      </View>
-    );
-  }
 
   return (
     <View style={styles.ask}>
-      {/* who asks and what, capped in size: the whole question (and its diff) one tap away */}
+      {/* who asks, and the tool: the whole question (and its diff) one tap away */}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={spokenLabel(`${who} asks`, prompt)}
+        accessibilityLabel={spokenLabel(title, approval ? `${approval.tool}: ${approval.detail}` : prompt)}
         accessibilityHint="Opens the whole question"
         onPress={() => router.push({ pathname: "/answer", params: { key: hostKey, pane: String(paneId), from: "pane" } })}
         style={({ pressed }) => [styles.head, pressed && styles.pressed]}
       >
-        {/* the PaneAsk board: who asks in amber, the question under it in mono */}
-        <Text style={styles.asks} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-          {who} asks
-        </Text>
-        <Text style={styles.prompt} numberOfLines={3} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-          {prompt}
-        </Text>
-      </Pressable>
-      {w.choices.map((c, i) => {
-        const command = choiceCommand(c);
-        return command ? (
-          <Text key={i} style={styles.runs} maxFontSizeMultiplier={ANSWER_FONT_SCALE} accessibilityLabel={`${answerLabel(w, i)} runs ${command}`}>
-            {answerLabel(w, i)} runs: <Text style={styles.runsCommand}>{command}</Text>
+        <View style={styles.headRow}>
+          <View style={styles.dot} />
+          <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            {title}
           </Text>
-        ) : null;
-      })}
+          {approval ? (
+            <Text style={styles.tool} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+              {approval.tool}
+            </Text>
+          ) : null}
+        </View>
+        {approval ? (
+          // the command (or the file) in a code well, one line, cut in the middle of nothing: the end shows on the Answer page
+          <View style={styles.well}>
+            <Text style={styles.detail} numberOfLines={2} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+              {approval.detail}
+            </Text>
+          </View>
+        ) : (
+          <Text style={styles.prompt} numberOfLines={3} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            {prompt}
+          </Text>
+        )}
+      </Pressable>
       {error ? <ErrorText style={styles.error}>{error}</ErrorText> : null}
       {/* a long menu, or the largest text sizes, scroll here: the output above keeps its room */}
-      {/* keyed by the layout: a text size changed back left the answers stacked (Yoga kept the old basis) */}
-      <ScrollView key={stacked ? "stacked" : "row"} style={{ maxHeight: Math.round(height * ANSWERS_MAX) }} contentContainerStyle={styles.answers} keyboardShouldPersistTaps="handled" nestedScrollEnabled bounces={false}>
-        {w.choices.map((c, i) => (
-          <Button
-            key={i}
-            // the board's `1  Yes`: the key the program numbers it with, then the answer, in a small button
-            label={w.numbered ? `${i + 1}  ${answerLabel(w, i)}` : answerLabel(w, i)}
-            // spoken as shown ("No, say why"), the program's own words after it when they differ
-            accessibilityLabel={answerLabel(w, i)}
-            accessibilityHint={i === replyAt ? "Opens a box to say why" : c.trim() !== answerLabel(w, i) ? c.trim() : undefined}
-            size="small"
-            variant={i === primary ? "primary" : "secondary"}
-            numberOfLines={stacked ? 2 : 1}
-            maxFontSizeMultiplier={ANSWER_FONT_SCALE}
-            disabled={busy}
-            onPress={() => (i === replyAt ? setReplying(true) : void send({ choice: i }, `Sent: ${answerLabel(w, i)}`))}
-            style={[styles.answer, { flexBasis: stacked ? "100%" : w.choices.length <= ROW_ANSWERS ? "auto" : "45%" }]}
-          />
-        ))}
+      <ScrollView style={{ maxHeight: Math.round(height * ANSWERS_MAX) }} keyboardShouldPersistTaps="handled" nestedScrollEnabled bounces={false}>
+        <AskChoices w={w} name={shortAsker(program)} busy={busy} onPick={send} onReplying={onReplying} maxFontSizeMultiplier={ANSWER_FONT_SCALE} />
       </ScrollView>
     </View>
   );
 }
 
-/** Up to this many answers share one row; more wrap in halves. */
-const ROW_ANSWERS = 3;
+/**
+ * On its side with the keyboard up the card steps aside: the keyboard leaves about 110 pt, and the
+ * card's head and first answer took them all, the command line (and what is typed) behind the
+ * keyboard. Its own reply field open, the card stays: that field is the command line then.
+ */
+export const askStepsAside = (o: { onSide: boolean; keyboard: boolean; replying: boolean }): boolean => o.onSide && o.keyboard && !o.replying;
 
 /** "1 more waits", "4 more wait": how many other questions wait (the next one included). */
 export const moreWaits = (more: number): string => (more === 1 ? "1 more waits" : `${more} more wait`);
@@ -297,47 +223,20 @@ export function AskKeys({ hostKey, paneId, onError }: { hostKey: string; paneId:
 const useStyles = makeStyles((colors) => ({
   pressed: { opacity: 0.7 },
   flex: { flex: 1, minWidth: 0 },
-  // `.ask`: 12 pt in, radius 10, the amber's rim and dark ground (the PaneAsk board)
-  ask: {
-    padding: 12,
-    borderWidth: 1,
-    borderColor: tint(colors.warning, 0x55),
-    borderRadius: radius.field,
-    backgroundColor: colors.askGround,
-  },
-  // who asks (amber 13.5, 6 over the question), the question (mono 12.5, 10 over the answers)
-  head: { gap: 6, marginBottom: 10 },
-  asks: { fontFamily: ui(400), color: colors.warning, fontSize: 13.5, lineHeight: 18 },
-  prompt: { fontFamily: mono, color: colors.textBright, fontSize: 12.5, lineHeight: 17 },
-  // "2 runs: git add deploy.yml" (the PaneAskMany board): muted 12, 10 over the answers
-  runs: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12, lineHeight: 17, marginTop: -4, marginBottom: 10 },
-  runsCommand: { fontFamily: mono, color: colors.textBright, fontSize: 12 },
-  // `.btn.sm` answers 6 apart, side by side; four in two columns
-  answers: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  answer: { flexGrow: 1, flexShrink: 1, paddingHorizontal: 8 },
-  // the reply (the PaneAskReply board): "3 · No, say why" in amber with ✕ (`.x` 28 pt), then the
-  // 42 pt field with the accent rim and the round bright send beside it
-  replyHead: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },
-  back: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
-  replyRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
-  replyBox: {
-    flex: 1,
-    minHeight: 42,
-    maxHeight: 120,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
-    borderRadius: radius.field,
-    borderWidth: 1,
-    borderColor: colors.accent,
-    backgroundColor: colors.surface,
-    fontFamily: ui(400),
-    color: colors.textBright,
-    fontSize: 14.5,
-    lineHeight: 20,
-    textAlignVertical: "top",
-  },
-  sendButton: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.bone, alignItems: "center", justifyContent: "center" },
+  // the Stitch approval card: flat on the surface (no rim, R13's 14 pt corners), 14 in, 12 between its parts
+  ask: { padding: 14, gap: 12, borderRadius: 14, backgroundColor: colors.surface },
+  // the head: the amber dot, who asks (15 semibold), the tool on the right in amber mono; 10 over the well
+  head: { gap: 10 },
+  headRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.warning },
+  title: { flex: 1, minWidth: 0, fontFamily: ui(600), color: colors.textBright, fontSize: 15, lineHeight: 20 },
+  tool: { fontFamily: mono, color: colors.warning, fontSize: 12.5, lineHeight: 17 },
+  // the command in a code well: the page's ground in the card, 10 pt corners, mono 13.5
+  well: { borderRadius: 10, backgroundColor: colors.bg, paddingHorizontal: 12, paddingVertical: 10 },
+  detail: { fontFamily: mono, color: colors.textBright, fontSize: 13.5, lineHeight: 19 },
+  // a question that is no permission: its words in mono
+  prompt: { fontFamily: mono, color: colors.textBright, fontSize: 13, lineHeight: 18 },
+  error: { marginTop: -4 },
   // `nextrow`: radius 10 on the surface with its line, 8 by 12 in; Next › in amber
   next: {
     minHeight: 36,
@@ -347,12 +246,8 @@ const useStyles = makeStyles((colors) => ({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: radius.field,
-    borderWidth: 1,
-    borderColor: colors.hairline,
     backgroundColor: colors.surface,
   },
-  error: { marginBottom: 8 },
-  replyError: { marginTop: 8 },
   nextText: { fontFamily: ui(400), color: colors.textSoft, fontSize: 13 },
   nextTab: { fontFamily: ui(600), color: colors.textBright },
   nextGo: { fontFamily: ui(600), color: colors.warning, fontSize: 13 },
@@ -365,8 +260,6 @@ const useStyles = makeStyles((colors) => ({
     minWidth: 0,
     height: 34,
     borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
     backgroundColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",

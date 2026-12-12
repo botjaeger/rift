@@ -6,26 +6,28 @@
 # main 90%, sub 60%). Text colours keep Rift's floor against `bg`: fg >= 7:1,
 # text_muted >= 3:1, accent and semantic colours >= 4.5:1 — where Warp's own
 # colour is lighter than that it is darkened along its hue, noted below.
+# Since the Stitch redesign (2026-12-11) the surfaces, text and semantic
+# colours are the Rift desktop spec's light column; ANSI stays Warp's.
 name = "Light Default"
 
-bg = "#ffffff"                  # Warp background
-bg_chrome = "#f3f3f3"           # Warp neutral_1: chrome sits below the ground
-bg_gutter = "#e7e7e7"           # Warp neutral_2
-surface = "#ffffff"
-border = "#1111111a"            # Warp outline: fg @ 10%
-pane_border_inactive = "#11111121" # Warp split-pane divider: fg @ 13% over the panes
+bg = "#f8f8fa"                  # spec `bg` (Classic ground); Stitch redesign 2026-12-11
+bg_chrome = "#ececef"           # spec `bg-chrome` (Cards ground, tab bar)
+bg_gutter = "#ececef"
+surface = "#ffffff"             # spec `surface` (palette, menus, dialogs)
+border = "#d4d4d8"              # spec `border`
+pane_border_inactive = "#d4d4d8"
 
-fg = "#111111"                  # Warp foreground, 18.9:1
-text_bright = "#000000"
-text_ui = "#292929"             # Warp main text: fg @ 90%, 14.5:1
-text_dim = "#707070"            # Warp sub text: fg @ 60%, 4.9:1
-text_muted = "#888888"          # fg @ 50%, 3.5:1 (Warp's 40% hint is 2.6:1)
+fg = "#09090b"                  # spec bright text
+text_bright = "#09090b"
+text_ui = "#18181b"             # spec ui text
+text_dim = "#52525b"            # spec dim text, >= 4.5:1 on every surface
+text_muted = "#71717a"          # spec muted text (ground and card only)
 
-accent = "#007dad"              # Warp #00c2ff (2.0:1) darkened to 4.6:1
-success = "#0b7d58"             # Warp ANSI green #10a778 darkened to 4.9:1
-error = "#c30771"               # Warp ANSI red, 5.9:1
-warning = "#7d7310"             # Warp ANSI yellow #a89c14 darkened to 4.9:1
-cursor = "#00c2ff"              # Warp's cursor is the accent
+accent = "#0369a1"              # spec accent
+success = "#166534"             # spec success
+error = "#991b1b"               # spec error
+warning = "#b45309"             # spec warning
+cursor = "#0369a1"              # the accent
 selection = "#76a7fa66"         # Warp text selection rgba(118,167,250,.4)
 search_match = "#e3b341"
 search_active = "#bc4c00"
@@ -39,7 +41,16 @@ ansi = [
 ]
 
 [syntax]
-command = "#007dad"             # accent
+command = "#0369a1"             # accent
 flag = "#523c79"                # ANSI magenta
 string = "#c30771"              # ANSI red
 ghost = "#a0a0a0"               # Warp hint text: fg @ 40%
+
+# The Rift desktop spec's light surfaces and lines (Stitch redesign,
+# 2026-12-11): docs/audit/stitch-desktop/source/screens/spec-rift-desktop.
+[colors]
+card = "#ffffff"
+band = "#f1f1f4"
+selected = "#e4e4e9"
+selected_band = "#f1f1f4"
+hairline = "#e4e4e7"

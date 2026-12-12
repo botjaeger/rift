@@ -150,9 +150,9 @@ describe("opening a pane paints the stored screen first, then goes live", () => 
     expect(view({ fullScreen: true })).toEqual({ paint: false, shown: true });
     expect(view({ fullScreen: true, screen: true })).toEqual({ paint: false, shown: false });
   });
-  it("the page hands the stored screen to the terminal, shown in place of blocks not here yet", () => {
+  it("the page hands the stored screen to the terminal, which is the pane's view", () => {
     const pane = readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8");
-    expect(pane).toContain("const screenShown = fullScreen || storedView.paint;");
+    expect(pane).toContain("const screenShown = !!host && !closed;");
     expect(pane).toMatch(/<StreamTerminal[\s\S]*?shown=\{screenShown\}[\s\S]*?stored=\{stored\}[\s\S]*?\/>/);
     expect(pane).toContain("heldSince: loaded ? (host.lastSeen ?? waitingSince) : storedView.shown && stored ? stored.at : null,");
   });

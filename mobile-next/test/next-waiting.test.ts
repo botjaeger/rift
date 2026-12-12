@@ -110,84 +110,100 @@ const card = (o: { fontScale?: number; edit?: (s: string) => string; push?: Retu
 };
 
 const w = ask("Create file docs/json.md?");
-const docked = (o: Parameters<typeof card>[0] = {}) => {
+// Claude Code's permission for a command (the Stitch Claude approval render): its heading and the
+// command above "Do you want to proceed?", its own three options
+const bash = {
+  kind: "choice",
+  prompt: "Do you want to proceed?",
+  choices: ["Yes", "Yes, and don't ask again for git push commands in ~/code/api", "No, and tell Claude what to do differently (esc)"],
+  selected: 0,
+  numbered: true,
+  context: ["Bash command", "  git push origin main", "  Push main to origin"],
+} as Waiting;
+const docked = (o: Parameters<typeof card>[0] & { waiting?: Waiting } = {}) => {
   const { AskCard } = card(o);
-  return render({ type: AskCard, props: { hostKey: "A", paneId: 31, waiting: w, program: "claude", onSay: vi.fn(), children: [] } });
+  return render({ type: AskCard, props: { hostKey: "A", paneId: 31, waiting: o.waiting ?? w, program: "claude", onSay: vi.fn(), children: [] } });
 };
 const buttons = (tree: unknown) => findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityRole === "button");
 const said = (n: Node) => findAll(n, (t) => t.type === "Text" && !t.props.accessibilityElementsHidden).map(textOf).join("");
 
-describe("the question card over the command line (PaneAsk)", () => {
-  const tree = docked();
+describe("the question card over the command line (the Stitch Claude approval render, R8)", () => {
+  const tree = docked({ waiting: bash });
   const root = (Array.isArray(tree) ? tree[0] : tree) as Node;
 
-  it("is one amber block (`.ask`): who asks, the question under it in mono, then the answers; no sheet header, keys or diff", () => {
-    expect(flat(root.props.style)).toMatchObject({ backgroundColor: stubColors.askGround, borderRadius: 10, padding: 12 });
-    expect(flat(root.props.style).borderTopLeftRadius).toBeUndefined();
-    const head = buttons(tree)[0]!;
-    expect(textOf(head)).toBe("Claude Code asksCreate file docs/json.md?");
-    const [who, question] = findAll(head, (n) => n.type === "Text").map((n) => flat(n.props.style));
-    expect(who).toMatchObject({ color: stubColors.warning, fontSize: 13.5 });
-    expect(question).toMatchObject({ fontFamily: "mono", color: stubColors.textBright, fontSize: 12.5 });
+  it("is one flat card: no rim, 14 pt corners, on the surface", () => {
+    expect(flat(root.props.style)).toMatchObject({ backgroundColor: stubColors.surface, borderRadius: 14, padding: 14 });
+    expect(flat(root.props.style).borderWidth).toBeUndefined();
     expect(findAll(tree, (n) => n.props.accessibilityRole === "header")).toHaveLength(0);
     expect(findAll(tree, (n) => n.props.accessibilityLabel === "Escape")).toHaveLength(0);
-    expect(findAll(tree, (n) => n.props.accessibilityLabel === "Fold the question")).toHaveLength(0);
   });
 
-  it("puts the three answers side by side, the first primary, No saying why", () => {
-    const answers = buttons(tree).slice(1);
-    // the board's `1  Yes`: the program's number, then the answer, in small buttons
-    expect(answers.map(said)).toEqual(["1  Yes", "2  Yes, this session", "3  No, say why"]);
-    for (const b of answers) expect(flat(b.props.style)).toMatchObject({ minHeight: 34 });
-    // the first is the primary button (filled in the accent, the shared kit's Button)
-    expect(answers.map((b) => flat(b.props.style).backgroundColor)).toEqual([stubColors.accent, stubColors.surface, stubColors.surface]);
-    for (const b of answers) expect(flat(b.props.style)).toMatchObject({ flexGrow: 1, flexBasis: "auto" });
-    const row = findAll(tree, (n) => n.type === "ScrollView")[0]!;
-    expect(flat(row.props.contentContainerStyle)).toMatchObject({ flexDirection: "row", flexWrap: "wrap" });
+  it("heads a permission with an amber dot, 'Claude needs your OK' and the tool, then the command in a code well", () => {
+    const head = buttons(tree)[0]!;
+    const texts = findAll(head, (n) => n.type === "Text");
+    expect(texts.map(textOf)).toEqual(["Claude needs your OK", "Bash", "git push origin main"]);
+    const [title, tool, command] = texts.map((n) => flat(n.props.style));
+    expect(title).toMatchObject({ fontSize: 15, color: stubColors.textBright });
+    expect(tool).toMatchObject({ fontFamily: "mono", color: stubColors.warning });
+    expect(command).toMatchObject({ fontFamily: "mono", color: stubColors.textBright });
+    const dot = findAll(head, (n) => n.type === "View" && flat(n.props.style).width === 8)[0]!;
+    expect(flat(dot.props.style)).toMatchObject({ height: 8, borderRadius: 4, backgroundColor: stubColors.warning });
+    // the well: the page's ground inside the card
+    const well = findAll(head, (n) => n.type === "View" && flat(n.props.style).backgroundColor === stubColors.bg);
+    expect(well).toHaveLength(1);
+    expect(head.props.accessibilityLabel).toContain("Bash: git push origin main");
   });
 
-  it("opens the whole question (its lines, a diff) on the answer page from the question line", () => {
+  it("lists Claude's own options, numbered, full width, 44 pt, the first on the accent (R8)", () => {
+    const options = buttons(tree).slice(1);
+    expect(options.map(said)).toEqual(["1Yes", "2Yes, and don't ask again for git push commands in ~/code/api", "3No, and tell Claude what to do differently"]);
+    for (const b of options) expect(flat(b.props.style)).toMatchObject({ minHeight: 44, borderRadius: 14 });
+    expect(options.map((b) => flat(b.props.style).backgroundColor)).toEqual([stubColors.accent, stubColors.raised, stubColors.raised]);
+    // a reader hears the number and the words
+    expect(options.map((b) => b.props.accessibilityLabel)).toEqual(["1, Yes", "2, Yes, and don't ask again for git push commands in ~/code/api", "3, No, and tell Claude what to do differently"]);
+    // no field until option 3 is chosen
+    expect(findAll(tree, (n) => n.type === "TextInput")).toHaveLength(0);
+  });
+
+  it("a question that is no permission says who asks and shows its words", () => {
+    const plain = docked();
+    const head = buttons(plain)[0]!;
+    expect(findAll(head, (n) => n.type === "Text").map(textOf)).toEqual(["Claude Code asks", "Create file docs/json.md?"]);
+  });
+
+  it("opens the whole question (its lines, a diff) on the answer page from the head", () => {
     const push = vi.fn();
     const head = buttons(docked({ push }))[0]!;
     (head.props.onPress as () => void)();
     expect(push).toHaveBeenCalledWith({ pathname: "/answer", params: { key: "A", pane: "31", from: "pane" } });
   });
 
-  it("No, say why opens the reply box in its place", () => {
+  it("option 3 opens its field under it, saying who to tell", () => {
     const set = vi.fn();
-    // the card's second state is `replying`: catch its setter
+    // AskChoices' first state is `replying`: catch its setter
     let i = 0;
-    const useState = (initial: unknown) => [typeof initial === "function" ? (initial as () => unknown)() : initial, i++ === 0 ? set : () => {}];
-    const no = buttons(docked({ useState })).find((b) => said(b) === "3  No, say why")!;
+    const useState = (initial: unknown) => [typeof initial === "function" ? (initial as () => unknown)() : initial, i++ === 2 ? set : () => {}];
+    const no = buttons(docked({ useState, waiting: bash })).find((b) => said(b).startsWith("3"))!;
     (no.props.onPress as () => void)();
     expect(set).toHaveBeenCalledWith(true);
-    const reply = docked({ edit: (s) => s.replace("const [replying, setReplyingState] = useState(false);", "const [replying, setReplyingState] = useState(true);") });
-    expect(textOf(reply)).toContain("3 · No, say why");
-    expect(findAll(reply, (n) => n.type === "TextInput")).toHaveLength(1);
-    expect(findAll(reply, (n) => n.props.accessibilityLabel === "Back to the answers")).toHaveLength(1);
   });
 });
 
 describe("the docked question at the largest text sizes leaves the output its room", () => {
-  const big = docked({ fontScale: 3.1 });
-  it("caps the question line's size and lines", () => {
-    const line = findAll(big, (n) => n.type === "Text" && textOf(n).startsWith("Claude Code asks"))[0]!;
-    expect(line.props).toMatchObject({ maxFontSizeMultiplier: 1.35, numberOfLines: 1 });
-    const question = findAll(big, (n) => n.type === "Text" && textOf(n) === "Create file docs/json.md?")[0]!;
-    expect(question.props).toMatchObject({ maxFontSizeMultiplier: 1.35, numberOfLines: 3 });
+  const big = docked({ fontScale: 3.1, waiting: bash });
+  it("caps the head's size and lines", () => {
+    const title = findAll(big, (n) => n.type === "Text" && textOf(n) === "Claude needs your OK")[0]!;
+    expect(title.props).toMatchObject({ maxFontSizeMultiplier: 1.35, numberOfLines: 1 });
+    const command = findAll(big, (n) => n.type === "Text" && textOf(n) === "git push origin main")[0]!;
+    expect(command.props).toMatchObject({ maxFontSizeMultiplier: 1.35, numberOfLines: 2 });
   });
-  it("stacks the answers full width, their words capped, in a box that scrolls past a third of the screen", () => {
+  it("caps the options' words, in a box that scrolls past a third of the screen", () => {
     const { ANSWER_FONT_SCALE } = card();
-    const answers = buttons(big).slice(1);
-    for (const b of answers) {
-      expect(flat(b.props.style).flexBasis).toBe("100%");
-      for (const t of findAll(b, (n) => n.type === "Text")) expect(t.props.maxFontSizeMultiplier).toBe(ANSWER_FONT_SCALE);
-    }
+    for (const b of buttons(big).slice(1)) for (const t of findAll(b, (n) => n.type === "Text")) expect(t.props.maxFontSizeMultiplier).toBe(ANSWER_FONT_SCALE);
     const box = findAll(big, (n) => n.type === "ScrollView")[0]!;
     expect(flat(box.props.style).maxHeight).toBe(Math.round(874 * 0.34));
   });
 });
-
 describe("the Next row", () => {
   const row = (more: number) => {
     const { NextRow } = card();
@@ -201,7 +217,9 @@ describe("the Next row", () => {
     const button = tree as Node;
     expect(button.props.accessibilityLabel).toBe("Next: api on B-mac asks. 1 more waits");
     // `nextrow`: radius 10 on the surface with its line, Next › in amber
-    expect(flat(button.props.style)).toMatchObject({ borderRadius: 10, borderColor: stubColors.hairline, backgroundColor: stubColors.surface });
+    expect(flat(button.props.style)).toMatchObject({ borderRadius: 10, backgroundColor: stubColors.surface });
+    // flat 2026: no rim
+    expect(flat(button.props.style).borderWidth).toBeUndefined();
     expect(flat(button.props.style).borderStyle).toBeUndefined();
     (button.props.onPress as () => void)();
     expect(onPress).toHaveBeenCalledOnce();
@@ -220,11 +238,25 @@ describe("the pane puts the question and Next over the command line", () => {
     expect(at("<AskCard ")).toBeLessThan(at("{nextRow ?"));
     expect(at("{nextRow ?")).toBeLessThan(at("{shownComposer}"));
     // No, say why's reply box stands in the command line's place (the PaneAskReply board)
-    expect(pane).toContain("const shownComposer = asking && replying ? null : composer;");
+    expect(pane).toContain("const shownComposer = findBar ?? (asking && replying ? null : composer);");
     expect(pane).toContain('hint={asking ? "Or type an answer" : ownKeys ? "Type to the program" : undefined}');
     expect(pane).toContain("askCard: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },");
   });
   it("reads the next one again at the tap, so a question answered meanwhile is never opened", () => {
     expect(pane).toMatch(/const goNext = \(\) => \{[\s\S]*?nextWaiting\(fleet\.state\.hosts,[\s\S]*?if \(!n\) return;[\s\S]*?router\.replace/);
+  });
+});
+
+// sweep B2 2026-12-11, class "A docked card hides the command line": on its side with the keyboard
+// up the card's head and first answer filled the ~110 pt left, the command line behind the keyboard
+describe("on its side with the keyboard up the question steps aside", () => {
+  it("only then, and never while its own reply field is open", () => {
+    const { askStepsAside } = card() as unknown as { askStepsAside: (o: { onSide: boolean; keyboard: boolean; replying: boolean }) => boolean };
+    expect(askStepsAside({ onSide: true, keyboard: true, replying: false })).toBe(true);
+    expect(askStepsAside({ onSide: true, keyboard: true, replying: true })).toBe(false);
+    expect(askStepsAside({ onSide: true, keyboard: false, replying: false })).toBe(false);
+    expect(askStepsAside({ onSide: false, keyboard: true, replying: false })).toBe(false);
+    const pane = readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8");
+    expect(pane).toContain("{asking && waiting && !askStepsAside({ onSide, keyboard, replying }) ? (");
   });
 });

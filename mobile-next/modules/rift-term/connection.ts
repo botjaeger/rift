@@ -10,7 +10,7 @@ export type Endpoint = { kind: "lan"; address: string } | { kind: "relay"; url: 
 
 export type ConnStatus = "idle" | "connecting" | "open" | "closed" | "failed" | "offline";
 
-export type Failure = "auth" | "key_mismatch" | "version" | "unreachable" | "gave_up" | "host_quit";
+export type Failure = "auth" | "key_mismatch" | "version" | "unreachable" | "gave_up" | "host_quit" | "remote_off";
 
 export type PathStatus = {
   path: Endpoint;
@@ -32,7 +32,7 @@ export type ConnState = {
   paths: PathStatus[];
   since: number | null;
   retryAt: number | null;
-  closing: { reason: "update" | "quit"; backInS: number | null; at: number } | null;
+  closing: { reason: "update" | "quit" | "remote_off"; backInS: number | null; at: number } | null;
 };
 
 export type ConnEvent =
@@ -84,6 +84,7 @@ type Native = {
   parseLink(link: string): string | null;
   create(config: string): number;
   free(id: number): void;
+  stopAll(): void;
   start(id: number): void;
   stop(id: number): void;
   suspend(id: number, offline: boolean): void;
@@ -111,6 +112,11 @@ export function newIdentity(): { private: string; public: string } {
   const s = native.newIdentity();
   if (!s) throw new Error("no randomness for a key");
   return JSON.parse(s);
+}
+
+/** Stops every connection a reloaded JS runtime left behind (call once, before the first `Connection`). */
+export function stopLeftBehind(): void {
+  native.stopAll();
 }
 
 /** A `rift-remote://pair?…` link's parts, or null when it is not one. */

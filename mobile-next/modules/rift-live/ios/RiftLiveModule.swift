@@ -4,7 +4,7 @@ import ExpoModulesCore
 /// Starts, updates and ends the lock screen's one Live Activity of what waits on the Rift
 /// computers (the UxLock board). Only while the app runs: updates and the end after the app was
 /// suspended would need ActivityKit push, which this build has no APNs entitlement for
-/// (mobile/README.md › Push).
+/// (README.md › Push).
 public class RiftLiveModule: Module {
   /// Shown as out of date this long after its last update: an app that was closed or killed
   /// updates it no more (the next launch ends it).

@@ -66,11 +66,11 @@ describe("agent logos", () => {
     expect(flat(prompt.props.style)).toMatchObject({ fontFamily: "monoMedium", fontSize: 12, color: stubColors.accent });
   });
 
-  it("draws the New sheet's tile mark 24 pt with a 16 pt logo (the board's `.mk.lg`)", () => {
-    const sheet = tile({ agent: false, program: "opencode", size: 24, radius: 6, logoSize: 16 });
-    expect(flat(sheet.props.style)).toMatchObject({ width: 24, height: 24, borderRadius: 6 });
-    expect(logos(sheet)).toEqual([["opencode", 16]]);
-    expect(src("ui/NewSheet.tsx")).toContain("size={24} radius={6} promptSize={13} logoSize={16}");
+  it("draws the New tab sheet's tile mark in a 40 pt circle with a 20 pt logo (the New tab render)", () => {
+    const sheet = tile({ agent: true, program: "claude", size: 40, radius: 20, logoSize: 20 });
+    expect(flat(sheet.props.style)).toMatchObject({ width: 40, height: 40, borderRadius: 20 });
+    expect(logos(sheet)).toEqual([["claude", 20]]);
+    expect(src("ui/NewSheet.tsx")).toContain("size={40} radius={20} promptSize={14} logoSize={20}");
   });
 
   it("draws Claude Code's logo in the round avatar", () => {
@@ -95,8 +95,9 @@ describe("agent logos", () => {
   it("leaves no text mark (✳ ◆ ■) for an agent anywhere in the app", () => {
     const files = ["ui/Avatar.tsx", "ui/TabBar.tsx", "ui/NewSheet.tsx", "ui/AllTabs.tsx", "app/host/[key]/pane/[id].tsx", "paneView.ts", "avatar.ts"];
     for (const f of files) expect(src(f), f).not.toMatch(/\\u2733|\\u25C6|\\u25A0|[✳◆■]/);
-    // the dock's tab switcher marks the tab with the tile (Claude Code's logo, else `>_`)
-    expect(src("ui/TabBar.tsx")).toContain("<Tile agent={agent} program={program}");
+    // the top bar's tab pill marks the tab in its disc (Claude Code's logo, else the prompt's `›`)
+    expect(src("ui/TabBar.tsx")).toContain('const logo = programMark(program).logo ?? (agent ? "claude" : null);');
+    expect(src("ui/TabBar.tsx")).toContain("<AgentLogo logo={logo} size={16} />");
     // OpenCode's one-colour mark takes the accent; the others keep their own colours
     expect(src("ui/AgentLogo.tsx")).toContain('logo === "opencode" ? colors.accent : undefined');
   });

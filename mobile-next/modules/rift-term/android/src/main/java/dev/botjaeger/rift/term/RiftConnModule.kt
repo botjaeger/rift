@@ -84,6 +84,7 @@ class RiftConnModule : Module() {
 
     Function("start") { id: Int -> box(id)?.let { RiftConn.nativeStart(it.handle) }; Unit }
     Function("stop") { id: Int -> box(id)?.let { RiftConn.nativeStop(it.handle) }; Unit }
+    Function("stopAll") { RiftConn.nativeStopAll() }
     Function("suspend") { id: Int, offline: Boolean ->
       box(id)?.let { RiftConn.nativeSuspend(it.handle, offline) }; Unit
     }

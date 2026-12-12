@@ -888,6 +888,7 @@ fn hello(pair: Option<&str>) -> ClientHello {
         platform: "ios".into(),
         pair: pair.map(String::from),
         role: None,
+        started: None,
     }
 }
 
@@ -1340,6 +1341,130 @@ fn a_device_connecting_again_with_every_slot_taken_ends_only_its_silent_connecti
         assert_closed(ch);
     }
     drop(again);
+}
+
+/// A session's hello from a connection object made at `started` (epoch ms).
+fn hello_at(started: u64) -> ClientHello {
+    ClientHello {
+        started: Some(started),
+        ..hello(None)
+    }
+}
+
+impl Env {
+    /// `login` from a connection object made at `started`.
+    fn login_at(&self, key: &[u8; 32], started: u64) -> Ch {
+        let mut ch = self.handshake(key, &hello_at(started)).unwrap();
+        let w = recv(&mut ch);
+        assert_eq!(w["t"], "welcome", "{w}");
+        assert_eq!(recv(&mut ch)["t"], "topology");
+        ch
+    }
+
+    /// A session with `hello`, tried again while a slot a closed channel
+    /// held is not free yet (`busy`).
+    fn login_when_free(&self, key: &[u8; 32], hello: &ClientHello) -> Ch {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let mut ch = self.handshake(key, hello).unwrap();
+            let w = recv(&mut ch);
+            if w["t"] == "welcome" {
+                assert_eq!(recv(&mut ch)["t"], "topology");
+                return ch;
+            }
+            assert!(Instant::now() < deadline, "slot never freed: {w}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+#[test]
+fn a_reloaded_app_reconnecting_from_newer_objects_never_gets_busy() {
+    // each JS reload leaves the old object connected and still pinging (heard):
+    // the newer object's session ends the device's older ones
+    let env = start(|_| {});
+    let (key, first, _) = env.pair(Permission::Operate);
+    drop(first);
+    let mut left: Vec<Ch> = Vec::new();
+    for i in 0..12u64 {
+        let ch = env.login_at(&key, 1_000 + i);
+        // the one before it ends
+        if let Some(prev) = left.last_mut() {
+            assert_closed(prev);
+        }
+        left.push(ch);
+    }
+    let newest = left.last_mut().unwrap();
+    put(newest, json!({"t":"ping","n":3}));
+    assert_eq!(recv_t(newest, "pong")["n"], 3);
+}
+
+#[test]
+fn an_older_object_gives_way_to_the_newest_and_is_not_counted_as_a_failure() {
+    let env = start(|_| {});
+    let (key, first, _) = env.pair(Permission::Operate);
+    drop(first);
+    let mut newest = env.login_at(&key, 2_000);
+    // a left-behind object retrying: refused, the newest untouched
+    for _ in 0..12 {
+        let v = env.refused(&key, &hello_at(1_000));
+        assert_eq!(code(&v), ("error", "busy"), "{v}");
+    }
+    put(&mut newest, json!({"t":"ping","n":4}));
+    assert_eq!(recv_t(&mut newest, "pong")["n"], 4);
+    // twelve refusals in a row did not trip the per-address handshake limit
+    env.login_at(&key, 3_000);
+    assert_closed(&mut newest);
+    // an older app (no `started`) still connects beside it, as before
+    drop(env.login(&key));
+}
+
+#[test]
+fn the_newest_object_frees_the_slot_its_older_one_holds() {
+    // every slot taken: seven older-app sessions of another device, and this
+    // device's object from before a reload (still heard)
+    let env = start(|_| {});
+    let (other, first, _) = env.pair(Permission::Operate);
+    first.close();
+    let (key, first, _) = env.pair(Permission::Operate);
+    first.close();
+    let mut legacy: Vec<Ch> = (0..7)
+        .map(|_| env.login_when_free(&other, &hello(None)))
+        .collect();
+    let mut old = env.login_when_free(&key, &hello_at(10));
+    let newer = env.login_at(&key, 100);
+    assert_closed(&mut old);
+    // the other device's sessions were left alone
+    for ch in &mut legacy {
+        put(ch, json!({"t":"ping","n":1}));
+        assert_eq!(recv_t(ch, "pong")["n"], 1);
+    }
+    drop(newer);
+}
+
+#[test]
+fn other_devices_still_count_toward_the_cap_and_a_stranger_ends_nothing() {
+    let env = start(|_| {});
+    let mut open: Vec<Ch> = Vec::new();
+    for i in 0..8u64 {
+        let (key, ch, _) = env.pair(Permission::Operate);
+        ch.close();
+        open.push(env.login_when_free(&key, &hello_at(500 + i)));
+    }
+    // a ninth device, however new its object, takes no one's slot
+    let secret = link_secret(&env.link(Permission::Operate));
+    let ninth = ClientHello {
+        started: Some(u64::MAX),
+        ..hello(Some(&secret))
+    };
+    assert_eq!(code(&env.refused(&new_key(), &ninth)), ("error", "busy"));
+    // nor a key nobody paired: the Noise handshake proves only its own key
+    let v = env.refused(&new_key(), &hello_at(u64::MAX));
+    assert_eq!(code(&v), ("error", "busy"), "{v}");
+    for ch in &mut open {
+        put(ch, json!({"t":"ping","n":2}));
+        assert_eq!(recv_t(ch, "pong")["n"], 2);
+    }
 }
 
 #[test]

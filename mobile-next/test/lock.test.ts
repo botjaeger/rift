@@ -239,7 +239,7 @@ describe("Face ID reasons (FaceIdAnswer, FaceIdKeys, FaceIdOpenTab)", () => {
 
   it("keys as the key row writes them", () => {
     expect(keysReason(["ctrl+c"])).toBe("Send ⌃C");
-    expect(keysReason(["esc", "enter"])).toBe("Send Esc Return");
+    expect(keysReason(["esc", "enter"])).toBe("Send esc Return");
     expect(["shift+tab", "ctrl+alt+enter", "ctrl+j"].map(keyChord)).toEqual(["⇧Tab", "⌃⌥Return", "⌃J"]);
     // the row's own labels, never a second spelling of them
     expect(["up", "pageup", "f5", "home", "backspace"].map(keyChord)).toEqual(["↑", "PgUp", "F5", "Home", "Backspace"]);

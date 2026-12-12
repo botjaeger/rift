@@ -51,6 +51,8 @@ object RiftCore {
   @JvmStatic external fun nativeEndDrag(handle: Long): String?
   @JvmStatic external fun nativeSelectAll(handle: Long): String?
   @JvmStatic external fun nativeClearSelection(handle: Long)
+  /** A tap on a command block's header selects or unselects it; whether it was a header. */
+  @JvmStatic external fun nativeSelectBlockAt(handle: Long, x: Float, y: Float): Boolean
   @JvmStatic external fun nativeHasSelection(handle: Long): Boolean
   /** A full-screen program at its own size: drags and flings are wheel steps for it. */
   @JvmStatic external fun nativeWheelMode(handle: Long): Boolean

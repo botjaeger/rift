@@ -20,18 +20,16 @@ describe("the class: a status glyph grows with the text size", () => {
 
   it("every Text holding a ● holds the glyph alone and is capped", () => {
     const misses: string[] = [];
-    let seen = 0;
     for (const f of files) {
       const text = readFileSync(f, "utf8");
       for (const m of text.matchAll(/<Text\b([^>]*)>([^<]*●[^<]*)<\/Text>/g)) {
-        seen++;
         const attrs = m[1] ?? "";
         const body = m[2] ?? "";
         const words = body.replace(/[●\s{}"'`]/g, "");
         if (!/maxFontSizeMultiplier=\{CONTROL_FONT_SCALE\}/.test(attrs) || words !== "") misses.push(`${relative(src, f)}: ${body.trim()}`);
       }
     }
-    expect(seen).toBeGreaterThan(0);
+    // no ● glyph may be left at all (the dots are drawn Views now); any that comes back is held to this
     expect(misses).toEqual([]);
   });
 });

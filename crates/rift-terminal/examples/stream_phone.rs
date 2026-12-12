@@ -170,6 +170,7 @@ fn connect(addr: &str, key: &[u8; 32], pinned: &[u8; 32], pair: Option<String>) 
         platform: "test".into(),
         pair,
         role: None,
+        started: None,
     };
     let (mut ch, _) = transport::connect(ws, key, pinned, &hello, 4 << 20).expect("handshake");
     ch.accept_streams();

@@ -9,10 +9,6 @@
 //! by their panes, so a tab that closes while it shows drops out of it.
 
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-/// Stamps for `TabState::last_used` (every window shares the counter).
-static CLOCK: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct TabSwitcher {
     /// The tabs, last used first, each by its panes' ids (indices shift
@@ -42,15 +38,53 @@ fn resolve(live: &[Option<usize>], highlight: usize) -> (Vec<usize>, usize) {
     (tabs, at)
 }
 
+/// `2s ago`, `1m ago`, `3h ago`, `2d ago` (whole units, rounded down).
+fn ago(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..60 => format!("{s}s ago"),
+        60..3600 => format!("{}m ago", s / 60),
+        3600..86_400 => format!("{}h ago", s / 3600),
+        _ => format!("{}d ago", s / 86_400),
+    }
+}
+
 impl App {
-    /// Stamp the active tab when it is not the most recently used one.
+    /// Stamp the active tab when it is not the most recently used one, and
+    /// the tab it takes over from as left now.
     pub(super) fn touch_tab_mru(&mut self) {
-        let newest = self.win.tabs.iter().map(|t| t.last_used).max().unwrap_or(0);
-        if let Some(tab) = self.win.tabs.get_mut(self.win.active)
-            && (tab.last_used == 0 || tab.last_used < newest)
-        {
-            tab.last_used = CLOCK.fetch_add(1, Ordering::Relaxed) + 1;
+        let newest = self.win.tabs.iter().filter_map(|t| t.last_used).max();
+        let active = self.win.active;
+        let Some(tab) = self.win.tabs.get(active) else {
+            return;
+        };
+        if tab.last_used.is_some() && tab.last_used >= newest {
+            return;
         }
+        let now = Instant::now();
+        for (i, t) in self.win.tabs.iter_mut().enumerate() {
+            if i != active && t.last_used.is_some() && t.last_used == newest {
+                t.left_at = Some(now);
+            }
+        }
+        // later than every stamp, so the order holds within one clock tick
+        let stamp = newest.map_or(now, |n| now.max(n + Duration::from_nanos(1)));
+        self.win.tabs[active].last_used = Some(stamp);
+    }
+
+    /// How long ago tab `i` was the active one: `now` for the active tab,
+    /// `2s ago`, `1m ago`, `3h ago`, `2d ago`; empty when never.
+    pub(super) fn tab_used_ago(&self, i: usize) -> String {
+        if i == self.win.active {
+            return "now".into();
+        }
+        let Some(t) = self.win.tabs.get(i) else {
+            return String::new();
+        };
+        t.left_at
+            .or(t.last_used)
+            .map(|at| ago(at.elapsed()))
+            .unwrap_or_default()
     }
 
     /// The window's shown tabs, last used first (never-used tabs keep
@@ -180,11 +214,17 @@ impl App {
     ) -> Option<(Vec<crate::views::tab_switcher::Row>, usize)> {
         let (tabs, highlight) = self.switcher_tabs()?;
         let home = rift_core::sys::home_os().map(std::path::PathBuf::from);
+        // named as the strip names them (two tabs in one folder differ)
+        let titles = self.tab_titles();
         let rows = tabs
             .iter()
-            .filter_map(|&i| self.win.tabs.get(i))
-            .map(|t| crate::views::tab_switcher::Row {
-                title: t.display_title(),
+            .filter_map(|&i| self.win.tabs.get(i).map(|t| (i, t)))
+            .map(|(i, t)| crate::views::tab_switcher::Row {
+                ago: self.tab_used_ago(i),
+                last_run: t.active().and_then(|p| {
+                    crate::views::tabbar::LastRun::of(&p.session.blocks.lock().unwrap())
+                }),
+                title: titles.get(i).cloned().unwrap_or_else(|| t.display_title()),
                 cwd: t
                     .active()
                     .and_then(|p| p.session.cwd.lock().unwrap().clone())
@@ -192,6 +232,23 @@ impl App {
                         rift_core::config::tilde_path(std::path::Path::new(&c), home.as_deref())
                     })
                     .unwrap_or_default(),
+                // the last command its focused pane ran (secrets masked)
+                command: t
+                    .active()
+                    .and_then(|p| {
+                        p.session
+                            .blocks
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .rev()
+                            .find(|b| {
+                                !matches!(b.state, BlockState::Prompt) && !b.command.is_empty()
+                            })
+                            .map(|b| rift_core::secrets::mask(&b.command).replace('\n', " ⏎ "))
+                    })
+                    .unwrap_or_default(),
+                status: self.tab_status(t),
             })
             .collect();
         Some((rows, highlight))
@@ -204,11 +261,11 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, r)| crate::a11y::Control {
-                label: if r.cwd.is_empty() {
-                    r.title.clone()
-                } else {
-                    format!("{}, {}", r.title, r.cwd)
-                },
+                label: [r.title.as_str(), &r.cwd, &r.command]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 role: accesskit::Role::ListBoxOption,
                 toggled: None,
                 selected: i == highlight,
@@ -237,7 +294,19 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve;
+    use super::{ago, resolve};
+    use std::time::Duration;
+
+    #[test]
+    fn ago_names_the_largest_whole_unit() {
+        let s = |n| ago(Duration::from_secs(n));
+        assert_eq!(s(0), "0s ago");
+        assert_eq!(s(59), "59s ago");
+        assert_eq!(s(60), "1m ago");
+        assert_eq!(s(3599), "59m ago");
+        assert_eq!(s(3600), "1h ago");
+        assert_eq!(s(86_400 * 3 + 5), "3d ago");
+    }
 
     #[test]
     fn a_tab_closing_under_the_switcher_drops_out() {

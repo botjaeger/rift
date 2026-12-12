@@ -1,69 +1,11 @@
 // The phone-first views' models (the P1 Now, P3 Pane and P4 Computers boards): what needs the
-// user, what runs, what finished; how a pane's blocks fold; the pane pager. Pure.
+// user, what runs, what finished; the pane pager. Pure.
 
-import type { ActivityItem, AskedView, HostView } from "./fleet";
-import type { Block, Pane, Tab, Waiting } from "./protocol/types";
-import { tildePath } from "./chips";
+import type { AskedView, HostView } from "./fleet";
+import type { Pane, Tab, Waiting } from "./protocol/types";
+import { paneHome, tildePath } from "./chips";
 import { tabTitle } from "./topology";
 import { formatClock } from "./ui/format";
-import { needYou } from "./ui/needYou";
-
-/** A pane waiting for the user (Now › Needs you). */
-export interface NeedsItem {
-  key: string;
-  host: string;
-  hostName: string;
-  pane: number;
-  tab: string;
-  /** 1-based, within its tab. */
-  paneNumber: number;
-  /** What runs there ("claude", "sudo"), or null. */
-  program: string | null;
-  /** The command that asks ("sudo apt upgrade"), or null. */
-  command: string | null;
-  /** A coding agent's name for its session ("Code changes overview"), or null. */
-  title: string | null;
-  /** The pane's folder and branch, for its avatar and place. */
-  cwd: string | null;
-  branch: string | null;
-  waiting: Waiting;
-  /** This device may answer (operate permission). */
-  operate: boolean;
-}
-
-/** A pane running a command (Now › Working), or a coding agent at its own prompt (Now › Idle). */
-export interface RunningRow {
-  key: string;
-  host: string;
-  hostName: string;
-  pane: number;
-  tab: string;
-  command: string;
-  /** Epoch milliseconds it started (the computer's clock, else when asked from here), or null. */
-  started: number | null;
-  /** Its latest line, "" when unknown. */
-  line: string;
-  /** A "Notify me" waits for it. */
-  notifies: boolean;
-  /** The pane's folder and program, for its avatar. */
-  cwd: string | null;
-  program: string | null;
-  /** A coding agent's name for its session, or null: the row's title in place of the command. */
-  title: string | null;
-  branch: string | null;
-}
-
-export interface NowSections {
-  needs: NeedsItem[];
-  /** Working: a command runs, or a coding agent works. */
-  running: RunningRow[];
-  /** A coding agent waits at its own prompt (gateways that send `running.idle`). */
-  idle: RunningRow[];
-  /** Failures first, then the rest; each newest first. */
-  finished: ActivityItem[];
-}
-
-const failed = (a: { exit: number | null }) => a.exit !== null && a.exit !== 0;
 
 /**
  * What runs in the pane, as people call it: its foreground program, unless that is no name
@@ -85,73 +27,6 @@ export function programName(p: Pick<Pane, "job" | "last_command">): string | nul
  */
 export function runningProgram(p: Pick<Pane, "job" | "last_command" | "running">): string | null {
   return p.job || p.running ? programName(p) : null;
-}
-
-/**
- * Now's lists over the connected computers and this run's finished commands; `only`: one
- * computer's (its key), else every computer's.
- */
-export function nowSections(
-  hosts: readonly HostView[],
-  activity: readonly ActivityItem[],
-  asked: readonly AskedView[],
-  only: string | null = null,
-): NowSections {
-  const needs: NeedsItem[] = [];
-  const running: RunningRow[] = [];
-  const idle: RunningRow[] = [];
-  for (const h of hosts) {
-    if (h.conn.status !== "open" || (only !== null && h.record.key !== only)) continue;
-    const host = h.record.key;
-    const hostName = h.record.name;
-    const operate = (h.welcome?.permission ?? h.record.permission) === "operate";
-    for (const w of h.windows)
-      for (const t of w.tabs)
-        for (const [i, p] of t.panes.entries()) {
-          const key = `${host}:${p.id}`;
-          if (p.waiting) {
-            needs.push({
-              key,
-              host,
-              hostName,
-              pane: p.id,
-              tab: tabTitle(t),
-              paneNumber: i + 1,
-              program: programName(p),
-              command: p.last_command,
-              title: p.running?.title || null,
-              cwd: p.cwd,
-              branch: p.git?.branch ?? null,
-              waiting: p.waiting,
-              operate,
-            });
-            continue;
-          }
-          if (!p.running && !p.job) continue;
-          const command = p.last_command ?? p.job ?? "";
-          const ask = asked.find((a) => a.host === host && a.pane === p.id && a.command === command);
-          const started = p.running?.started != null ? p.running.started * 1000 : (ask?.at ?? null);
-          (p.running?.idle ? idle : running).push({
-            key,
-            host,
-            hostName,
-            pane: p.id,
-            tab: tabTitle(t),
-            command,
-            started,
-            line: p.running?.line ?? "",
-            notifies: ask !== undefined,
-            cwd: p.cwd,
-            program: programName(p),
-            title: p.running?.title || null,
-            branch: p.git?.branch ?? null,
-          });
-        }
-  }
-  const finished = activity
-    .filter((a) => only === null || a.host === only)
-    .sort((a, b) => Number(failed(b)) - Number(failed(a)) || b.at - a.at);
-  return { needs, running, idle, finished };
 }
 
 /**
@@ -188,81 +63,14 @@ export function agoShort(ms: number): string {
 
 // --- the pane ------------------------------------------------------------------------------
 
-const succeeded = (b: Block) => b.state === "done" && b.exit === 0;
-
-/** The pane's list: blocks, with one row standing for a run of folded successes. */
-export type PaneItem = { kind: "block"; block: Block } | { kind: "fold"; count: number; ids: number[] };
-
-/**
- * Successes folded away (the P3 Pane board: "✓ 6 earlier commands succeeded · Show"): every
- * unbroken run of at least two succeeded blocks becomes one row, except the newest block,
- * which always shows. Failures and the running block stay as they are. `blocks` oldest
- * first; `open`: unfolded.
- */
-export function foldBlocks(blocks: readonly Block[], open = false): PaneItem[] {
-  if (open) return blocks.map((block) => ({ kind: "block", block }));
-  const items: PaneItem[] = [];
-  const last = blocks.length - 1;
-  for (let i = 0; i <= last; ) {
-    let end = i;
-    while (end < last && succeeded(blocks[end]!)) end++;
-    if (end - i >= 2) {
-      const ids = blocks.slice(i, end).map((b) => b.id);
-      items.push({ kind: "fold", count: ids.length, ids });
-      i = end;
-    } else {
-      items.push({ kind: "block", block: blocks[i]! });
-      i++;
-    }
-  }
-  return items;
-}
-
 /** What a pane is called in the pager ("claude"): its program, else its last command's first word. */
 export function paneName(p: Pane, index: number): string {
   return programName(p) ?? `pane ${index + 1}`;
 }
 
-/** The pane `dir` steps away (1: the next, -1: the one before), or null at either end. */
-export function swipeTarget(tab: Tab, paneId: number, dir: 1 | -1): number | null {
-  const i = tab.panes.findIndex((p) => p.id === paneId);
-  const next = tab.panes[i + dir];
-  return i === -1 || !next ? null : next.id;
-}
-
-/** A tab in the strip and on Portals: failed (a pane's last command failed and nothing runs), running, waiting. */
-export function tabState(tab: Tab): "needs" | "running" | "failed" | "idle" {
-  if (tab.panes.some((p) => p.waiting)) return "needs";
-  if (tab.panes.some((p) => p.running || p.job)) return "running";
-  if (tab.panes.some((p) => p.last_exit !== null && p.last_exit !== 0)) return "failed";
-  return "idle";
-}
-
 /** The pane a tab opens: its active pane, else its first. */
 export function tabPane(tab: Tab): number | null {
   return (tab.panes.find((p) => p.active) ?? tab.panes[0])?.id ?? null;
-}
-
-/** A tab's last line on Portals: what waits, runs or ran last. */
-export function tabLast(tab: Tab): string {
-  const p = tab.panes.find((x) => x.waiting) ?? tab.panes.find((x) => x.running || x.job) ?? tab.panes.find((x) => x.active) ?? tab.panes[0];
-  if (!p) return "";
-  if (p.waiting) return "waiting for you";
-  return p.last_command ?? p.job ?? "";
-}
-
-/** Portals' search: a tab whose title, a pane's command, program or folder holds `query` (any case). */
-export function tabMatches(tab: Tab, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (q === "") return true;
-  const hay = [tabTitle(tab), ...tab.panes.flatMap((p) => [p.last_command, p.job, p.cwd, p.waiting?.prompt])];
-  return hay.some((x) => x?.toLowerCase().includes(q));
-}
-
-/** When the tab's running command started (epoch ms, the computer's clock), or null. */
-export function tabStarted(tab: Tab): number | null {
-  const started = tab.panes.find((p) => p.running?.started != null)?.running?.started;
-  return started != null ? started * 1000 : null;
 }
 
 // --- Portals and the Tabs sheet --------------------------------------------------------------
@@ -404,7 +212,7 @@ export function paneSummary(host: string, p: Pane, ctx: RowContext, idle: Readon
   const kind = paneKind(p);
   const program = runningProgram(p);
   const agent = isAgentPane(p, program);
-  const cwd = p.cwd ? tildePath(p.cwd) : null;
+  const cwd = p.cwd ? tildePath(p.cwd, paneHome(p)) : null;
   const command = p.last_command ?? p.job ?? "";
   let elapsedMs: number | null = null;
   if (kind === "working") {
@@ -479,7 +287,7 @@ export function tabRow(h: HostView, tab: Tab, ctx: RowContext, idle: ReadonlyMap
   const more = tab.panes.length > 1 ? `${tab.panes.length} panes · ` : "";
   // a tab named after its folder ("~", "rift") says no more for the folder leading its line
   const title = tabTitle(tab);
-  const place = p?.cwd ? tildePath(p.cwd) : null;
+  const place = p?.cwd ? tildePath(p.cwd, paneHome(p)) : null;
   if (s && place && (place === title || place.split("/").at(-1) === title) && s.activity === `Idle · ${place}`) s.activity = "Idle";
   return {
     key,
@@ -503,14 +311,7 @@ export function tabRow(h: HostView, tab: Tab, ctx: RowContext, idle: ReadonlyMap
 }
 
 
-/** The Computers sheet's summary line, a count per state in words and none of them zero: "1 needs you", "2 working", "1 failed", "27 idle". */
-export function homeSummary(rows: readonly { kind: TabKind }[]): { kind: TabKind; text: string }[] {
-  const n = sheetCounts(rows);
-  const words: Record<TabKind, string> = { needs: "needs you", working: "working", failed: "failed", idle: "idle" };
-  return (["needs", "working", "failed", "idle"] as const).filter((k) => n[k] > 0).map((k) => ({ kind: k, text: k === "needs" ? needYou(n[k]) : `${n[k]} ${words[k]}` }));
-}
-
-/** The All tabs sheet's filter (src/allTabs.ts). */
+/** A state filter (Home's, src/allTabs.ts), and the counts by state. */
 export type SheetFilter = "all" | TabKind;
 
 export function sheetCounts(rows: readonly { kind: TabKind }[]): Record<SheetFilter, number> {
@@ -518,15 +319,6 @@ export function sheetCounts(rows: readonly { kind: TabKind }[]): Record<SheetFil
   for (const r of rows) n[r.kind]++;
   return n;
 }
-
-/** What the All tabs sheet says when a filter holds nothing: that it is empty, and what would show there. */
-export const EMPTY_FILTER: Record<SheetFilter, { title: string; line: string }> = {
-  all: { title: "No tabs", line: "No computer has tabs open in Rift." },
-  needs: { title: "Nothing needs you", line: "Agents that ask a question show here." },
-  working: { title: "Nothing is working", line: "Commands that run show here." },
-  failed: { title: "Nothing failed", line: "Commands that fail show here." },
-  idle: { title: "Nothing is idle", line: "Tabs that wait for a command show here." },
-};
 
 /** A tab's row key (`host:pane` of the pane that speaks for it): the keys of `trackIdle`. */
 export function tabKey(host: string, tab: Tab): string {

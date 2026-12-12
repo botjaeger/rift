@@ -135,7 +135,11 @@ pub extern "C" fn rift_view_content_height(view: *mut View) -> f32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_generation(view: *mut View) -> u64 {
     let mut g = 0;
-    with(view, |v| g = v.pane().generation);
+    with(view, |v| {
+        // a running block's clock is drawn: it moves the generation
+        v.tick();
+        g = v.pane().generation
+    });
     g
 }
 
@@ -330,6 +334,17 @@ pub extern "C" fn rift_view_clear_selection(view: *mut View) {
     with(view, |v| v.clear_selection());
 }
 
+/// A tap at a point of the view (points): on a command block's header it
+/// selects the block or unselects it. Whether it was a header (the tap is
+/// taken).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_select_block_at(view: *mut View, x: f32, y: f32) -> bool {
+    let _ = x;
+    let mut hit = false;
+    with(view, |v| hit = v.select_block_at(y));
+    hit
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_wheel_mode(view: *mut View) -> bool {
     let mut on = false;
@@ -352,7 +367,9 @@ pub extern "C" fn rift_view_pane_cols(view: *mut View) -> u32 {
     cols
 }
 
-/// The document row the cursor is on (0 = the oldest history row).
+/// The document row (0 = the oldest history row) a program held tall works
+/// at, which the view keeps in sight: the cursor's, or a pager's page top
+/// ([`crate::view::work_row`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_cursor_row(view: *mut View) -> u32 {
     let mut row = 0;
@@ -367,6 +384,31 @@ pub extern "C" fn rift_view_has_selection(view: *mut View) -> bool {
     let mut on = false;
     with(view, |v| on = v.has_selection());
     on
+}
+
+/// The selection's box in view points (`left`, `top`, `right`, `bottom`);
+/// false, and the box untouched, without a selection.
+///
+/// # Safety
+/// `out` must have room for four floats, or be NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_selection_bounds(view: *mut View, out: *mut f32) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    let mut b = None;
+    with(view, |v| b = v.selection_bounds());
+    let Some(b) = b else { return false };
+    // SAFETY: the caller passes room for four floats.
+    unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), out, 4) };
+    true
+}
+
+/// The platform draws the loupe over a dragged handle itself (iOS: the
+/// system's UITextLoupeSession): the core draws none.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_set_system_loupe(view: *mut View, on: bool) {
+    with(view, |v| v.system_loupe = on);
 }
 
 /// The link at a point, or NULL.
@@ -501,4 +543,71 @@ pub extern "C" fn rift_view_row_height(view: *mut View) -> f32 {
     let mut h = 0.0;
     with(view, |v| h = v.row_height());
     h
+}
+
+/// Where the view rests while it follows the newest output (points from
+/// the document's top): the rows in use, not the blank rows under them.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_follow_offset(view: *mut View) -> f32 {
+    let mut y = 0.0;
+    with(view, |v| y = v.follow_offset());
+    y
+}
+
+/// Find `query` in the document (NULL or empty: Find closed). The current
+/// match is the newest. Returns the count.
+///
+/// # Safety
+/// `query` must be a NUL-terminated string, or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_find(view: *mut View, query: *const std::ffi::c_char) -> u32 {
+    let q = if query.is_null() {
+        Default::default()
+    } else {
+        // SAFETY: the caller passes a NUL-terminated string
+        unsafe { std::ffi::CStr::from_ptr(query) }.to_string_lossy()
+    };
+    let mut n = 0;
+    with(view, |v| n = v.find(&q));
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// Find again after the document changed; the count.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_find_refresh(view: *mut View) -> u32 {
+    let mut n = 0;
+    with(view, |v| n = v.find_refresh());
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// The next match (`delta` 1) or the previous (-1), round past the ends.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_find_step(view: *mut View, delta: i32) {
+    with(view, |v| v.find_step(delta));
+}
+
+/// The current match's index (0-based; 0 without matches).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_find_current(view: *mut View) -> u32 {
+    let mut i = 0;
+    with(view, |v| i = v.find_state().1);
+    u32::try_from(i).unwrap_or(u32::MAX)
+}
+
+/// The current match's box in view points (`left`, `top`, `right`,
+/// `bottom`); false, and the box untouched, without one.
+///
+/// # Safety
+/// `out` must have room for four floats, or be NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_find_bounds(view: *mut View, out: *mut f32) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    let mut b = None;
+    with(view, |v| b = v.find_bounds());
+    let Some(b) = b else { return false };
+    // SAFETY: the caller passes room for four floats.
+    unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), out, 4) };
+    true
 }

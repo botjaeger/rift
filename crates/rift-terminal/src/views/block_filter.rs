@@ -91,6 +91,30 @@ impl BlockFilter {
         self.matcher.as_ref()
     }
 
+    /// The filter bar's counter with `shown` lines kept: `3 matches`, or
+    /// `5 lines` when context or invert keep lines that do not match; empty
+    /// for an empty query. The bar draws it and a screen reader hears it.
+    pub fn counter(&self, shown: Option<usize>) -> String {
+        let noun = if self.context == 0 && !self.invert {
+            "match"
+        } else {
+            "line"
+        };
+        match shown {
+            _ if self.error.is_some() => "0 matches".to_string(),
+            _ if self.query.is_empty() => String::new(),
+            Some(n) => format!(
+                "{n} {noun}{}",
+                match (n, noun) {
+                    (1, _) => "",
+                    (_, "match") => "es",
+                    _ => "s",
+                }
+            ),
+            None => String::new(),
+        }
+    }
+
     /// Header note: `filter "q" · shown/total lines` with the toggles; it
     /// names the applied query (the last valid one).
     pub fn note(&self, shown: usize, total: usize) -> String {

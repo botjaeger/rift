@@ -3,12 +3,18 @@
 //! a small subset of the terminal's own language, fed back into a fresh
 //! terminal to paint it before the computer answers.
 //!
-//! The format is a tag line, `RIFTSCR1 <cols> <rows>`, then the rows: SGR
+//! The format is a tag line, `RIFTSCR1 <cols> <rows>[ <marks>]`, then
+//! `<marks>` bytes of the pane's blocks (the desktop's list format,
+//! blocks.rs [`parse_list`], rows from the snapshot's first row; then,
+//! after a `\n`, the selected ones, counted from the newest, split by `,`),
+//! then the
+//! rows: SGR
 //! (`ESC [ … m`) and cursor moves (`ESC [ … H`), the cursor hidden
 //! (`ESC [ ? 25 l`), printable text and `\r\n` between rows. A stored
 //! snapshot is untrusted on the way back in: anything else in it (another
 //! escape, a control character, a size past the bounds) and it is ignored.
 
+use crate::blocks::parse_list;
 use crate::term::Pane;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
@@ -22,6 +28,9 @@ pub const TAG: &str = "RIFTSCR1";
 /// The largest snapshot taken back in (a stored one is cut to the caller's
 /// budget, at most this).
 pub const MAX_BYTES: usize = 256 * 1024;
+
+/// Selected blocks a snapshot keeps at most.
+const MAX_SELECTED: usize = 64;
 
 /// The longest tag line.
 const MAX_HEADER: usize = 32;
@@ -149,14 +158,23 @@ impl Pane {
         }
         let max_bytes = max_bytes.min(MAX_BYTES);
         let total = self.total_rows();
+        let now = std::time::Instant::now();
+        // the blocks first (a quarter of the budget at most), then the rows
+        let all = self
+            .marks
+            .format_list(self.oldest_abs(), u64::MAX, now, max_bytes / 4)
+            .map_or(0, |m| m.len())
+            + MAX_SELECTED.min(self.marks.list.len()) * 6;
         // the rows to the last one with anything in it (a program held
         // tall leaves hundreds of empty rows under its own)
         let mut rows: Vec<String> = Vec::new();
-        let mut used = MAX_HEADER + 8;
+        let mut used = MAX_HEADER + 8 + all;
         let mut tail = true;
+        let mut skipped = 0;
         for i in (0..total).rev() {
             let r = row(self, self.line(i));
             if tail && r.is_empty() {
+                skipped += 1;
                 continue;
             }
             tail = false;
@@ -171,7 +189,41 @@ impl Pane {
         }
         rows.reverse();
         let screen = self.screen_rows().min(rows.len()).max(1);
-        let mut out = format!("{TAG} {} {screen}\n\x1b[?25l", self.cols());
+        // the blocks on the rows kept: from the first one's row
+        let first = self.row_abs(total - rows.len() - skipped);
+        let to = first + rows.len() as u64;
+        let marks = self
+            .marks
+            .format_list(first, to, now, max_bytes / 4)
+            .map(|mut m| {
+                // the blocks the person selected, as the list counts them
+                // (the newest that fit its budget; `;` only splits them)
+                let listed = m.split(';').count() - 1;
+                let picked: Vec<String> = self
+                    .marks
+                    .list
+                    .iter()
+                    .rev()
+                    .filter(|b| b.prompt < to)
+                    .take_while(|b| b.prompt >= first)
+                    .take(listed)
+                    .enumerate()
+                    .filter(|(_, b)| b.selected)
+                    .take(MAX_SELECTED)
+                    .map(|(i, _)| i.to_string())
+                    .collect();
+                if !picked.is_empty() {
+                    m.push('\n');
+                    m.push_str(&picked.join(","));
+                }
+                m
+            })
+            .unwrap_or_default();
+        let mut out = match marks.len() {
+            0 => format!("{TAG} {} {screen}\n", self.cols()),
+            n => format!("{TAG} {} {screen} {n}\n{marks}", self.cols()),
+        };
+        out.push_str("\x1b[?25l");
         out.push_str(&rows.join("\r\n"));
         Some(out)
     }
@@ -190,6 +242,10 @@ impl Pane {
         }
         let cols: usize = parts.next()?.parse().ok()?;
         let rows: usize = parts.next()?.parse().ok()?;
+        let marks: usize = match parts.next() {
+            Some(n) => n.parse().ok()?,
+            None => 0,
+        };
         if parts.next().is_some()
             || cols == 0
             || rows == 0
@@ -198,12 +254,43 @@ impl Pane {
         {
             return None;
         }
-        let body = &data[nl + 1..];
+        let rest = &data[nl + 1..];
+        if marks > rest.len() {
+            return None;
+        }
+        let (list, body) = rest.split_at(marks);
+        let (list, picked) = match list.iter().position(|&b| b == b'\n') {
+            Some(i) => (&list[..i], &list[i + 1..]),
+            None => (list, &b""[..]),
+        };
+        let list = match list.len() {
+            0 => Vec::new(),
+            _ => parse_list(list)?,
+        };
+        let picked: Vec<usize> = match picked.len() {
+            0 => Vec::new(),
+            _ => std::str::from_utf8(picked)
+                .ok()?
+                .split(',')
+                .map(|n| n.parse().ok().filter(|&n| n < list.len()))
+                .collect::<Option<_>>()?,
+        };
+        if picked.len() > MAX_SELECTED {
+            return None;
+        }
         if !allowed(body) {
             return None;
         }
         let mut pane = Pane::new(cols, rows);
         pane.feed(body);
+        // the blocks from the first row painted: absolute row 0 of a fresh
+        // terminal (any the history no longer holds are left out)
+        let oldest = pane.oldest_abs();
+        pane.marks
+            .on_list(list, 0, oldest, std::time::Instant::now());
+        for (i, b) in pane.marks.list.iter_mut().rev().enumerate() {
+            b.selected = picked.contains(&i);
+        }
         pane.restored = true;
         Some(pane)
     }
@@ -392,6 +479,94 @@ mod tests {
         let mut empty = Pane::new(20, 4);
         assert!(!restore(&mut empty, b"RIFTSCR1 20 4\n\x1b]0;x\x07"));
         assert_eq!(empty.generation, 0);
+    }
+
+    #[test]
+    fn a_restored_snapshot_shows_its_blocks() {
+        let mut p = Pane::new(30, 4);
+        p.feed(b"old\r\n".repeat(20).as_slice());
+        let a = |s: &str| format!("\x1b]133;{s}\x07");
+        let mut feed = String::new();
+        for (cmd, out, exit) in [("ls", "a  b", 0), ("git, st;atus%", "fatal", 128)] {
+            feed += &format!(
+                "{}$ {}{cmd}\r\n{}{out}\r\n{}",
+                a("A"),
+                a("B"),
+                a(&format!("C;{cmd}")),
+                a(&format!("D;{exit}"))
+            );
+        }
+        feed += &format!("{}$ {}", a("A"), a("B"));
+        p.feed(feed.as_bytes());
+        let id = p.marks.list[1].id;
+        p.marks.toggle(id);
+        let want = |p: &Pane| {
+            p.marks
+                .list
+                .iter()
+                .map(|b| {
+                    let row = |r: u64| p.row_text((r - p.oldest_abs()) as usize);
+                    (
+                        b.command.clone(),
+                        row(b.prompt),
+                        b.output.map(row),
+                        b.exit,
+                        b.state,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let snap = p.snapshot(64 * 1024).unwrap();
+        let back = Pane::from_snapshot(snap.as_bytes()).unwrap();
+        assert_eq!(want(&back), want(&p), "{snap:?}");
+        assert_eq!(back.marks.list.len(), 3);
+        // the selection with them: a pane opened again keeps it
+        let picked = |p: &Pane| p.marks.list.iter().map(|b| b.selected).collect::<Vec<_>>();
+        assert_eq!(picked(&back), [false, true, false]);
+        // a small budget keeps the newest rows and only their blocks
+        let snap = p.snapshot(160).unwrap();
+        assert!(snap.len() <= 160, "{}", snap.len());
+        let back = Pane::from_snapshot(snap.as_bytes()).unwrap();
+        let all = want(&p);
+        assert!(
+            !back.marks.list.is_empty() && back.marks.list.len() < all.len(),
+            "{snap:?}"
+        );
+        assert_eq!(want(&back), all[all.len() - back.marks.list.len()..]);
+        // a malformed list drops the snapshot, as a malformed body does
+        let good = p.snapshot(64 * 1024).unwrap();
+        let (head, rest) = good.split_once('\n').unwrap();
+        let n: usize = head.rsplit(' ').next().unwrap().parse().unwrap();
+        let broken = format!(
+            "{head}\n{}{}",
+            rest[..n].replacen(",d,", ",x,", 1),
+            &rest[n..]
+        );
+        assert!(Pane::from_snapshot(broken.as_bytes()).is_none());
+        let short = format!("{} 99999\n{}", &head[..head.rfind(' ').unwrap()], rest);
+        assert!(Pane::from_snapshot(short.as_bytes()).is_none());
+        // a selected block past the list, or not a number, drops it too
+        for bad in ["9", "x", "1,", ""] {
+            let list = rest[..n].replacen("\n1", &format!("\n{bad}"), 1);
+            let head = format!("{} {}", &head[..head.rfind(' ').unwrap()], list.len());
+            let s = format!("{head}\n{list}{}", &rest[n..]);
+            let back = Pane::from_snapshot(s.as_bytes());
+            if bad.is_empty() {
+                assert!(back.is_some_and(|b| picked(&b) == [false; 3]), "{bad:?}");
+            } else {
+                assert!(back.is_none(), "{bad:?}");
+            }
+        }
+        // a snapshot without blocks (an older one) still paints
+        let plain = fed(20, 4, b"stored").snapshot(4096).unwrap();
+        assert!(plain.starts_with("RIFTSCR1 20 1\n"), "{plain:?}");
+        assert!(
+            Pane::from_snapshot(plain.as_bytes())
+                .unwrap()
+                .marks
+                .list
+                .is_empty()
+        );
     }
 
     #[test]

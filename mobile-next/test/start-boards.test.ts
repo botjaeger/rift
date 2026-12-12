@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { releaseName } from "../src/changelog";
+import { MONTHS } from "../src/months";
+import { needsNewCode } from "../src/ui/pairFailure";
 import { stubColors, themeStub } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
@@ -44,9 +46,9 @@ describe("First run (the FirstRun board)", () => {
     const list = findAll(tree, (n) => n.props.accessibilityRole === "list")[0]!;
     const rings = findAll(list, (n) => style(n).width === 28);
     expect(rings.map((c) => [style(c).height, style(c).borderRadius, style(c).borderWidth, textOf(c)])).toEqual([
-      [28, 14, 1, "1"],
-      [28, 14, 1, "2"],
-      [28, 14, 1, "3"],
+      [28, 14, undefined, "1"],
+      [28, 14, undefined, "2"],
+      [28, 14, undefined, "3"],
     ]);
     expect(style(findAll(rings[0], (n) => n.type === "Text")[0])).toMatchObject({ fontFamily: "mono", color: stubColors.accent, fontSize: 13 });
     const words = findAll(list, (n) => n.type === "Text" && style(n).fontSize === 15.5);
@@ -58,16 +60,19 @@ describe("First run (the FirstRun board)", () => {
     const all = buttons(tree);
     expect(all.map((n) => [n.props.label, n.props.variant])).toEqual([
       ["Scan the code", "primary"],
-      ["Paste a pairing link", "text"],
+      // the same neutral button as Add a computer's (R4: one primary per screen)
+      ["Paste a pairing link", undefined],
     ]);
     const foot = parentOf(tree, all[0]!);
-    expect(style(foot)).toMatchObject({ borderTopWidth: 1, paddingTop: 10, gap: 8 });
+    expect(style(foot)).toMatchObject({ paddingTop: 10, gap: 8 });
+    // flat 2026: no hairline over the buttons
+    expect(style(foot).borderTopWidth).toBeUndefined();
     expect(style(foot).flexDirection).toBeUndefined();
     for (const b of all) expect(style(b).flex).toBeUndefined();
   });
 });
 
-describe("Pair a computer (ScanAsk, ScanLive, ScanWrong, ScanBlocked)", () => {
+describe("Add a computer (the Stitch Add a computer render; ScanAsk, ScanLive, ScanWrong, ScanBlocked)", () => {
   const scan = (permission: object | null, wrong = false) => {
     const deps = pageDeps({
       "expo-camera": { CameraView: "CameraView", useCameraPermissions: () => [permission, vi.fn()] },
@@ -87,32 +92,33 @@ describe("Pair a computer (ScanAsk, ScanLive, ScanWrong, ScanBlocked)", () => {
   const wrong = scan({ granted: true, canAskAgain: true }, true);
   const finder = (t: unknown) => findAll(t, (n) => n.props.accessibilityLabel === "Camera view with a frame for the code")[0]!;
 
-  it("goes Back with ‹ under Pair a computer", () => {
+  it("R1: goes Back with the round ‹ under Add a computer", () => {
     const header = findAll(asking, (n) => n.type === "PageHeader")[0]!;
-    expect(header.props.title).toBe("Pair a computer");
+    expect(header.props.title).toBe("Add a computer");
     expect(header.props.back).toBeTypeOf("function");
   });
-  it("draws the 264 pt frame with four 34 pt accent corners on its edges, the camera mark in it until the camera is on", () => {
-    expect(style(finder(asking))).toMatchObject({ width: 264, height: 264, borderRadius: 16 });
-    expect(style(finder(asking)).backgroundColor).toBeUndefined();
+  it("draws the frame (288 pt on a 402 pt phone) on the viewfinder's fill, four 24 pt accent corners 16 in, the QR mark until the camera is on", () => {
+    expect(style(finder(asking))).toMatchObject({ width: 288, height: 288, borderRadius: 16, backgroundColor: stubColors.viewfinder });
     const corners = findAll(finder(asking), (n) => style(n).borderColor === stubColors.accent);
     expect(corners).toHaveLength(4);
-    for (const c of corners) expect(style(c)).toMatchObject({ width: 34, height: 34 });
-    expect(style(corners[0])).toMatchObject({ left: 0, top: 0, borderTopLeftRadius: 14, borderTopWidth: 3 });
-    expect(findAll(finder(asking), (n) => n.type === "Icon" && n.props.name === "camera").map((n) => n.props.size)).toEqual([40]);
+    for (const c of corners) expect(style(c)).toMatchObject({ width: 24, height: 24 });
+    expect(style(corners[0])).toMatchObject({ left: 16, top: 16, borderTopLeftRadius: 4, borderTopWidth: 3 });
+    expect(findAll(finder(asking), (n) => n.type === "Icon" && n.props.name === "scan").map((n) => n.props.size)).toEqual([36]);
+    expect(byText(finder(asking), "Scan QR code")).toBeDefined();
     expect(findAll(finder(live), (n) => n.type === "Icon")).toHaveLength(0);
     expect(findAll(finder(live), (n) => n.type === "CameraView")).toHaveLength(1);
   });
-  it("centres the 19 pt heading and the 14.5 line under the frame", () => {
-    const heading = byText(asking, "Scan the code on your computer")!;
+  it("centres the menu path under the frame in 14.5 muted; the 19 pt heading only when the camera is off", () => {
+    expect(style(byText(asking, "On your computer: Rift › Settings › Remote access › Pair a phone"))).toMatchObject({ fontSize: 14.5, textAlign: "center", color: stubColors.textMuted });
+    expect(findAll(asking, (n) => n.props.accessibilityRole === "header" && n.type === "Text")).toHaveLength(0);
+    const heading = byText(blocked, "Camera access is off")!;
     expect(style(heading)).toMatchObject({ fontSize: 19, textAlign: "center", color: stubColors.textBright });
-    expect(style(byText(asking, "Rift › Settings › Remote access › Pair a phone"))).toMatchObject({ fontSize: 14.5, textAlign: "center", color: stubColors.textMuted });
-    expect(style(parentOf(asking, heading))).toMatchObject({ paddingTop: 26, gap: 8 });
+    expect(style(parentOf(blocked, heading))).toMatchObject({ paddingTop: 24, gap: 8 });
   });
-  it("each state's words and buttons, stacked at full height with no hairline", () => {
+  it("each state's words and buttons, stacked at full height with no hairline; the paste link neutral (R4)", () => {
     expect(buttons(asking).map((n) => [n.props.label, n.props.variant])).toEqual([
       ["Allow camera", "primary"],
-      ["Paste a pairing link", "text"],
+      ["Paste a pairing link", undefined],
     ]);
     expect(byText(blocked, "Camera access is off")).toBeDefined();
     expect(byText(blocked, "Rift may not use the camera. Turn it on in Settings, or paste the pairing link instead.")).toBeDefined();
@@ -160,27 +166,30 @@ describe("Paste a pairing link (AddEmpty, AddTyping, AddError)", () => {
     expect(textOf(findAll(note, (n) => n.type === "Text" && style(n).color === stubColors.textBright)[0])).toBe("Rift › Settings › Remote access › Pair a phone");
     expect(textOf(findAll(empty, (n) => n.type === "SectionTitle")[0])).toBe("Pairing link");
   });
-  it("Continue over Scan the code instead, each its own 46 pt, under a hairline", () => {
+  it("Continue (the one primary) over a neutral Scan the code instead, each its own full width, flat (no hairline)", () => {
     expect(buttons(empty).map((n) => [n.props.label, n.props.variant])).toEqual([
       ["Continue", "primary"],
-      ["Scan the code instead", "text"],
+      ["Scan the code instead", undefined],
     ]);
     const foot = parentOf(empty, button(empty, "Continue")!);
-    expect(style(foot)).toMatchObject({ gap: 8, paddingTop: 10, borderTopWidth: 1 });
+    expect(style(foot)).toMatchObject({ gap: 8, paddingTop: 10 });
+    expect(style(foot).borderTopWidth).toBeUndefined();
     expect(style(foot).flexDirection).toBeUndefined();
     for (const b of buttons(empty)) expect(style(b).flex).toBeUndefined();
-    expect(button(empty, "Scan the code instead")!.props.icon).toBeTruthy();
   });
 });
 
 describe("Pair (Pair, PairViewOnly, PairAlready, Pairing, PairFailed, PairInvalid)", () => {
   const operate = { name: "studio-mac", key: "R45tcRB39vYhrDdEmorekey", addresses: ["192.168.1.24:7878"], relay: "wss://relay.example.com", permission: "operate" };
-  const pairWith = (link: object | null, opts: { paired?: boolean; phase?: string } = {}) => {
+  const pairWith = (link: object | null, opts: { paired?: boolean; phase?: string; router?: ReturnType<typeof router> } = {}) => {
     const deps = pageDeps({
-      "expo-router": { useRouter: router, useLocalSearchParams: () => ({ link: "rift-remote://pair?x" }) },
+      "expo-router": { useRouter: opts.router ? () => opts.router : router, useLocalSearchParams: () => ({ link: "rift-remote://pair?x" }) },
+      "@/ui/pairFailure": { needsNewCode },
       "react-native": rn(),
       "@/ui/useActionScope": { useActionScope: () => ({ capture: () => () => true, leave: () => true }) },
       "@/pairing": { parsePairLink: () => link },
+      "@/computers": { keyGroups: (k: string) => (k.slice(0, 16).match(/.{1,4}/g) ?? []).join(" ") },
+      "@/ui/format": { spokenLabel: (...p: unknown[]) => p.filter(Boolean).join(", ") },
       "@/protocol/relay": { addressHost: (a: string) => a.replace(/:\d+$/, ""), relayHost: () => "relay.example.com" },
       "@/runtime": { fleet: { pairedWith: () => false, pair: vi.fn() }, useApp: () => ({ hosts: opts.paired ? [{ record: { key: operate.key } }] : [], ready: true, loadError: null }) },
       "@/ui/Rows": { ROW_HEIGHT: { regular: 52, compact: 44 }, CardBox: "CardBox", Group: "Group" },
@@ -192,63 +201,71 @@ describe("Pair (Pair, PairViewOnly, PairAlready, Pairing, PairFailed, PairInvali
     return render({ type: Pair, props: { children: [] } });
   };
   const ready = pairWith(operate);
-  const rows = (t: unknown) => findAll(t, (n) => typeof n.props.accessibilityLabel === "string" && /^(Computer|Address|Relay|Access|Key): |^[\d.]+ · LAN$/.test(n.props.accessibilityLabel as string));
 
-  it("the intro: the laptop in a 40 pt tile, the access line in the body's text", () => {
-    const tile = findAll(ready, (n) => style(n).width === 40)[0]!;
-    expect(style(tile)).toMatchObject({ height: 40, borderRadius: 7, backgroundColor: stubColors.raised });
-    expect(findAll(tile, (n) => n.type === "Icon").map((n) => [n.props.name, n.props.size, n.props.color])).toEqual([["laptop", 20, stubColors.accent]]);
-    expect(style(byText(ready, "This phone will see its tabs and panes and can run commands there."))).toMatchObject({ fontSize: 15, color: stubColors.text });
-    expect(byText(pairWith({ ...operate, permission: "view" }), "This phone will see its tabs and panes. It cannot run commands or send keys.")).toBeDefined();
+  const cards = (t: unknown) => findAll(t, (n) => typeof n.props.accessibilityLabel === "string" && /^(Computer|Compare this key)/.test(n.props.accessibilityLabel as string));
+
+  it("the Computer card: its name 20 semibold, each way in mono under it (the Stitch Pair render)", () => {
+    const [computer] = cards(ready);
+    expect(computer!.props.accessibilityLabel).toBe("Computer, studio-mac, 192.168.1.24 · LAN, relay.example.com · relay");
+    expect(style(computer)).toMatchObject({ backgroundColor: stubColors.surface, borderRadius: 14 });
+    expect(style(computer).borderWidth).toBeUndefined();
+    expect(style(byText(computer, "studio-mac"))).toMatchObject({ fontSize: 20, color: stubColors.textBright });
+    expect(style(byText(computer, "192.168.1.24 · LAN"))).toMatchObject({ fontFamily: "mono", color: stubColors.textMuted });
+    expect(style(byText(computer, "relay.example.com · relay"))).toMatchObject({ fontFamily: "mono" });
   });
-  it("From the code: 52 pt rows, label 15 bright, value 14 muted; addresses, relay and key mono, the key bright", () => {
-    expect(findAll(ready, (n) => n.type === "Group")[0]!.props.title).toBe("From the code");
-    const r = rows(ready);
-    expect(r.map((x) => x.props.accessibilityLabel)).toEqual(["Computer: studio-mac", "Address: 192.168.1.24 · LAN", "Relay: relay.example.com", "Access: Can run commands", "Key: R45t cRB3 9vYh rDdE"]);
-    expect(style(r[0])).toMatchObject({ minHeight: 52, paddingHorizontal: 14 });
-    expect(style(r[1])).toMatchObject({ minHeight: 52, borderTopWidth: 1, borderTopColor: stubColors.soft });
-    expect(style(byText(r[0], "Computer"))).toMatchObject({ fontSize: 15, color: stubColors.textBright });
-    expect(style(byText(r[0], "studio-mac"))).toMatchObject({ fontSize: 14, color: stubColors.textMuted });
-    expect(style(byText(r[1], "192.168.1.24 · LAN"))).toMatchObject({ fontFamily: "mono", color: stubColors.textMuted });
-    expect(style(byText(r[2], "relay.example.com"))).toMatchObject({ fontFamily: "mono" });
-    expect(style(byText(r[3], "Can run commands")).fontFamily).not.toBe("mono");
-    expect(style(byText(r[4], "R45t cRB3 9vYh rDdE"))).toMatchObject({ fontFamily: "mono", color: stubColors.textBright });
+  it("the key card: compare it with the computer's, in mono groups of four", () => {
+    const key = cards(ready)[1]!;
+    expect(style(byText(key, "R45t cRB3 9vYh rDdE"))).toMatchObject({ fontFamily: "monoSemibold", fontSize: 20, color: stubColors.textBright });
+    expect(key.props.accessibilityLabel).toBe("Compare this key with the one on your computer’s screen, R45t cRB3 9vYh rDdE");
   });
-  it("view only, no relay: no Relay row and no relay note", () => {
+  it("view only, no relay: no relay line and no relay note; what it may do in a note", () => {
     const view = pairWith({ ...operate, relay: null, permission: "view" });
-    expect(rows(view).map((x) => x.props.accessibilityLabel)).toContain("Access: View only");
-    expect(rows(view).some((x) => (x.props.accessibilityLabel as string).startsWith("Relay"))).toBe(false);
-    expect(findAll(view, (n) => n.type === "Note").map(textOf)).toEqual(["Check the key matches the one on your computer's screen."]);
+    expect(cards(view)[0]!.props.accessibilityLabel).toBe("Computer, studio-mac, 192.168.1.24 · LAN");
+    expect(findAll(view, (n) => n.type === "Note").map(textOf)).toEqual(["This phone will see its tabs and panes. It cannot run commands or send keys."]);
+    expect(findAll(ready, (n) => n.type === "Note").map(textOf)[0]).toBe("This phone will see its tabs and panes and can run commands there.");
   });
   it("the notes: dim, then the amber already-paired, the red failure, the connecting line", () => {
     expect(findAll(ready, (n) => n.type === "Note")).toHaveLength(2);
     expect(findAll(ready, (n) => n.type === "WarningText")).toHaveLength(0);
     expect(textOf(findAll(pairWith(operate, { paired: true }), (n) => n.type === "WarningText")[0])).toBe("This computer is already paired. Pairing again replaces it.");
-    const failed = pairWith(operate, { phase: '{ t: "failed", message: "Could not reach the computer." }' });
+    const failed = pairWith(operate, { phase: '{ t: "failed", message: "Could not reach the computer.", rescan: false }' });
     expect(textOf(findAll(failed, (n) => n.type === "ErrorText")[0])).toBe("Could not reach the computer.");
     expect(button(failed, "Try again")).toBeDefined();
+    // a spent or expired code: trying it again cannot work, so the one way on is a new code (sweep C2)
+    const nav = router();
+    const spent = pairWith(operate, { phase: '{ t: "failed", message: "This pairing code has expired or was already used.", rescan: true }', router: nav });
+    expect(button(spent, "Try again")).toBeUndefined();
+    (button(spent, "Scan again")!.props.onPress as () => void)();
+    expect(nav.replace).toHaveBeenCalledWith("/scan");
+    expect([needsNewCode("auth"), needsNewCode("key_mismatch"), needsNewCode("invalid"), needsNewCode("unreachable"), needsNewCode("version")]).toEqual([true, true, true, false, false]);
     const pairing = pairWith(operate, { phase: '{ t: "pairing" }' });
     expect(byText(pairing, "Connecting to studio-mac…")).toBeDefined();
     expect(button(pairing, "Pair")!.props.disabled).toBe(true);
   });
-  it("Cancel and Pair in equal halves, 8 apart, under a hairline", () => {
+  it("R3: Pair full width over a neutral Cancel, stacked 8 apart, no rule over them", () => {
+    expect(buttons(ready).map((n) => [n.props.label, n.props.variant])).toEqual([
+      ["Pair", "primary"],
+      ["Cancel", undefined],
+    ]);
     const cancel = button(ready, "Cancel")!;
-    expect(style(cancel).flex).toBe(1);
-    expect(style(button(ready, "Pair")).flex).toBe(1);
-    expect(style(parentOf(ready, cancel))).toMatchObject({ flexDirection: "row", gap: 8, paddingTop: 10, borderTopWidth: 1 });
+    expect(style(cancel).flex).toBeUndefined();
+    expect(style(parentOf(ready, cancel))).toMatchObject({ gap: 8, paddingTop: 10 });
+    expect(style(parentOf(ready, cancel)).flexDirection).toBeUndefined();
+    expect(style(parentOf(ready, cancel)).borderTopWidth).toBeUndefined();
   });
-  it("not a pairing code: the line in the body's text, Scan again with the code mark", () => {
+  it("not a pairing code: the line in the body's text, Scan again the one primary", () => {
     const bad = pairWith(null);
     expect(findAll(bad, (n) => n.type === "PageHeader")[0]!.props.title).toBe("Not a pairing code");
     expect(style(byText(bad, "This link is not a valid Rift pairing link. Create a new code on your computer and try again."))).toMatchObject({ fontSize: 15, color: stubColors.text, paddingHorizontal: 20 });
-    expect(buttons(bad).map((n) => [n.props.label, n.props.variant, !!n.props.icon])).toEqual([["Scan again", "primary", true]]);
+    expect(buttons(bad).map((n) => [n.props.label, n.props.variant])).toEqual([["Scan again", "primary"]]);
   });
 });
 
 describe("App lock (Lock, LockNotRecognized, LockTooMany) and the privacy cover", () => {
-  const gate = (lock: { locked: boolean; covered: boolean }, error: string | null = null) => {
+  const gate = (lock: { locked: boolean; covered: boolean }, error: string | null = null, hosts: { conn: { status: string } }[] = [{ conn: { status: "open" } }]) => {
     const deps = uiDeps("ios", {
       "@/runtime": {
+        useApp: () => ({ hosts }),
         appLock: { unlock: vi.fn() },
         authenticate: vi.fn(() => Promise.resolve({ ok: false, message: "Cancelled." })),
         biometricSupport: () => Promise.resolve({ label: "Require Face ID" }),
@@ -269,6 +286,26 @@ describe("App lock (Lock, LockNotRecognized, LockTooMany) and the privacy cover"
     expect(style(byText(locked, "Rift is locked"))).toMatchObject({ fontSize: 20, marginTop: 22, textAlign: "center" });
     expect(style(byText(locked, "Your tabs stay connected."))).toMatchObject({ fontSize: 14.5, marginTop: 6, color: stubColors.textMuted });
     expect(findAll(locked, (n) => n.props.accessibilityRole === "alert")).toHaveLength(0);
+  });
+  // sweep B2 2026-12-11, class "copy that says nothing (or untrue)": the only computer refused this
+  // phone and the lock screen still said its tabs stay connected
+  it("the line is true for every state: connected, refused or offline, no computer", () => {
+    const line = (hosts: { conn: { status: string } }[]) => gate({ locked: true, covered: false }, null, hosts);
+    expect(byText(line([{ conn: { status: "failed" } }]), "Your tabs keep running on your computer.")).toBeTruthy();
+    expect(byText(line([{ conn: { status: "failed" } }]), "Your tabs stay connected.")).toBeFalsy();
+    expect(byText(line([{ conn: { status: "offline" } }, { conn: { status: "closed" } }]), "Your tabs keep running on your computers.")).toBeTruthy();
+    expect(byText(line([{ conn: { status: "failed" } }, { conn: { status: "open" } }]), "Your tabs stay connected.")).toBeTruthy();
+    const none = line([]);
+    for (const t of ["Your tabs stay connected.", "Your tabs keep running on your computer.", "Your tabs keep running on your computers."]) expect(byText(none, t)).toBeFalsy();
+  });
+  // sweep D 2026-12-11: docs/features.md quoted "Your tabs stay connected" as the lock screen's only line
+  it("the docs quote the line for each state, as the screen draws it", () => {
+    const docs = readFileSync(new URL("../../docs/features.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+    const at = docs.indexOf("the lock screen shows");
+    const lock = docs.slice(at, at + 400);
+    for (const t of ["Your tabs stay connected.", "Your tabs keep running on your computer."]) expect(lock).toContain(`"${t}"`);
+    expect(lock).toContain('"computers"');
+    expect(lock).toContain("no line with no computer paired");
   });
   it("the error in red, centred, 14 under the line", () => {
     for (const msg of ["Not recognized. Try again.", "Too many attempts. Unlock the device with its passcode, then try again."]) {
@@ -295,7 +332,7 @@ describe("App lock (Lock, LockNotRecognized, LockTooMany) and the privacy cover"
 
 describe("What's new (the WhatsNew sheet; the page shares the list)", () => {
   const notes = () =>
-    load("ui/ReleaseNotes.tsx", uiDeps("ios", { "@/changelog": { releaseName, releaseKey: (v: string, u: number) => `${v}-u${u}` } })) as {
+    load("ui/ReleaseNotes.tsx", uiDeps("ios", { "@/changelog": { releaseName, releaseKey: (v: string, u: number) => `${v}-u${u}` }, "@/months": { MONTHS } })) as {
       releaseLabel: (r: object) => string;
       releaseDay: (d: string) => string;
       ReleaseList: (p: object) => unknown;
@@ -308,15 +345,19 @@ describe("What's new (the WhatsNew sheet; the page shares the list)", () => {
     expect(notes().releaseDay("2026-01-31")).toBe("31 Jan");
     expect(notes().releaseDay("soon")).toBe("soon");
   });
-  it("the summary 14.5 in the body's text, group titles mono 11 in their colour, items 14 led by a coloured •", () => {
+  it("the summary 14.5 in the body's text, sentence-case captions, each item a card led by its group's mark (the Stitch render)", () => {
     const tree = render({ type: notes().ReleaseList, props: { releases: [latest, older], named: false, children: [] } });
     expect(style(byText(tree, "The pane is calmer."))).toMatchObject({ fontSize: 14.5, color: stubColors.text });
-    expect(style(byText(tree, "New"))).toMatchObject({ fontFamily: "mono", fontSize: 11, color: stubColors.accent, textTransform: "uppercase" });
-    expect(style(byText(tree, "Fixed"))).toMatchObject({ color: stubColors.warning });
+    // R10: the caption as written, never uppercased
+    expect(style(byText(tree, "New"))).toMatchObject({ fontSize: 13, color: stubColors.textMuted });
+    expect(style(byText(tree, "New")).textTransform).toBeUndefined();
     const item = findAll(tree, (n) => n.props.accessibilityLabel === "Open a tab in a folder — pick the folder.")[0]!;
-    expect(style(item)).toMatchObject({ flexDirection: "row", gap: 10 });
-    expect(style(byText(item, "•"))).toMatchObject({ color: stubColors.accent });
-    expect(style(findAll(item, (n) => n.type === "Text" && style(n).fontSize === 14 && style(n).flex === 1)[0])).toMatchObject({ color: stubColors.textSoft });
+    expect(style(item)).toMatchObject({ flexDirection: "row", borderRadius: 14, backgroundColor: stubColors.surface });
+    expect(findAll(item, (n) => n.type === "Icon")[0]!.props).toMatchObject({ name: "add", color: stubColors.accent });
+    const fixed = findAll(tree, (n) => n.props.accessibilityLabel === "Paths with spaces — fish too.")[0]!;
+    expect(findAll(fixed, (n) => n.type === "Icon")[0]!.props).toMatchObject({ name: "check", color: stubColors.warning });
+    expect(style(byText(item, "Open a tab in a folder"))).toMatchObject({ fontSize: 15, color: stubColors.textBright });
+    expect(style(byText(item, "pick the folder."))).toMatchObject({ fontSize: 13, color: stubColors.textMuted });
     // the older release: its name 14.5 600 with the day muted after a ·, its summary softer
     const name = findAll(tree, (n) => n.props.accessibilityRole === "header" && style(n).fontSize === 14.5)[0]!;
     expect(textOf(name)).toBe("0.10.0 · update 5 · 6 Dec");
@@ -324,11 +365,13 @@ describe("What's new (the WhatsNew sheet; the page shares the list)", () => {
     // the sheet names the first release in its subtitle, not in the list
     expect(findAll(tree, (n) => n.props.accessibilityRole === "header" && textOf(n).startsWith("0.11.0"))).toHaveLength(0);
   });
-  it("the sheet: one Done pinned, 20 in, no All changes or lead line; the page names the first release", () => {
+  it("the sheet: Done in its header (no footer button), 16 in, no All changes or lead line; the page names the first release", () => {
     const w = src("app/whats-new.tsx");
-    expect(w).toContain('title="What\'s new"');
-    expect(w).toContain('footer={<Button label="Done" variant="primary"');
-    expect(w).toContain("body: { paddingHorizontal: 20, paddingTop: 4 }");
+    expect(w).toContain('title="What’s new"');
+    // R4: What's new has no primary; it closes with the sheet header's Done (R2)
+    expect(w).not.toContain("footer=");
+    expect(w).not.toContain("<Button");
+    expect(w).toContain("body: { paddingHorizontal: 16, paddingTop: 4 }");
     expect(w).not.toContain("All changes");
     expect(w).not.toContain("Rift was updated");
     expect(src("app/changelog.tsx")).toContain("<ReleaseList releases={releases} named />");
@@ -355,22 +398,10 @@ describe("the start pages' foot buttons at the largest text sizes", () => {
 });
 
 describe("Pair at the accessibility text sizes", () => {
-  it("puts each value under its label, left-aligned (beside it both broke mid-word)", () => {
-    const link = { name: "studio-mac", key: "R45tcRB39vYhrDdEmorekey", addresses: ["192.168.1.24:7878"], relay: null, permission: "operate" };
-    const deps = pageDeps({
-      "expo-router": { useRouter: router, useLocalSearchParams: () => ({ link: "rift-remote://pair?x" }) },
-      "react-native": rn(),
-      "@/ui/theme": { ...themeStub, useStacked: () => true },
-      "@/ui/useActionScope": { useActionScope: () => ({ capture: () => () => true, leave: () => true }) },
-      "@/pairing": { parsePairLink: () => link },
-      "@/protocol/relay": { addressHost: (a: string) => a.replace(/:\d+$/, ""), relayHost: () => "" },
-      "@/runtime": { fleet: { pairedWith: () => false, pair: vi.fn() }, useApp: () => ({ hosts: [], ready: true, loadError: null }) },
-      "@/ui/Rows": { ROW_HEIGHT: { regular: 52, compact: 44 }, CardBox: "CardBox", Group: "Group" },
-    });
-    const { default: Pair } = load("app/pair.tsx", deps) as { default: () => unknown };
-    const tree = render({ type: Pair, props: { children: [] } });
-    const row = findAll(tree, (n) => n.props.accessibilityLabel === "Access: Can run commands")[0]!;
-    expect(style(row)).toMatchObject({ flexDirection: "column", alignItems: "flex-start" });
-    expect(style(byText(row, "Can run commands"))).toMatchObject({ textAlign: "left", flex: 0 });
+  it("each line of the cards wraps in full width (the cards are columns: nothing beside a value to break it mid-word)", () => {
+    const p = src("app/pair.tsx");
+    expect(p).not.toContain("flexDirection: \"row\", justifyContent: \"space-between\"");
+    expect(p).toMatch(/card: \{[^}]*gap: 4 \}/);
+    expect(p).not.toContain("useStacked");
   });
 });

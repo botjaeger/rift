@@ -1,5 +1,5 @@
 //! `fixtures/noise/xx.json`: a deterministic Noise transcript the
-//! TypeScript client replays (`mobile/`). Fixed static and ephemeral private
+//! TypeScript client replays (`mobile-next/`). Fixed static and ephemeral private
 //! keys (snow's `fixed_ephemeral_key_for_testing_only`), the handshake
 //! payloads from `fixtures/handshake/`, then two transport messages each
 //! way, alternating gateway → client, client → gateway (the gateway speaks

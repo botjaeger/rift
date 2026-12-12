@@ -1,14 +1,3 @@
-/** `252000` → `4m 12s`; under a minute `8.1s`. */
-export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  const s = Math.floor(ms / 1000);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  return h > 0 ? `${h}h ${m}m` : `${m}m ${sec}s`;
-}
-
 /** A running block's clock: `252000` → `4:12`, `3723000` → `1:02:03`. */
 export function formatClock(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -16,20 +5,6 @@ export function formatClock(ms: number): string {
   const m = Math.floor((s % 3600) / 60);
   const sec = String(s % 60).padStart(2, "0");
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
-}
-
-/** Last `max` lines of `text` and how many were hidden (a trailing newline is not a line). */
-export function tailLines(text: string, max: number): { shown: string; hidden: number } {
-  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
-  if (body === "") return { shown: "", hidden: 0 };
-  let idx = body.length;
-  for (let n = 0; n < max; n++) {
-    idx = body.lastIndexOf("\n", idx - 1);
-    if (idx === -1) return { shown: body, hidden: 0 };
-  }
-  let hidden = 0;
-  for (let i = 0; i < idx + 1; i++) if (body.charCodeAt(i) === 10) hidden++;
-  return { shown: body.slice(idx + 1), hidden };
 }
 
 /**

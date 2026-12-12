@@ -1,5 +1,5 @@
 //! LAN addresses and the relay, ported 1:1 from the app's
-//! `mobile/test/relay.test.ts` (the path labels are the app's UI and stay
+//! `mobile-next/test/relay.test.ts` (the path labels are the app's UI and stay
 //! there).
 
 mod common;

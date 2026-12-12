@@ -6,28 +6,23 @@ import { describe, expect, it } from "vitest";
 const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 describe("the redesign walk's fixes", () => {
-  it("shows a search's or filter's results from their top on All tabs", () => {
+  it("shows a search's or filter's results from their top on Home and the Tabs sheet", () => {
+    const home = src("src/ui/Home.tsx");
+    expect(home).toMatch(/scrollToOffset\(\{ offset: 0, animated: false \}\);\n {2}\}, \[filter, query\]\);/);
+    expect(home).toContain("ref={list}");
     const tabs = src("src/ui/AllTabs.tsx");
-    expect(tabs).toMatch(/scrollToOffset\(\{ offset: 0, animated: false \}\);\n {2}\}, \[filter, query\]\);/);
+    expect(tabs).toMatch(/scrollToOffset\(\{ offset: 0, animated: false \}\);\n {2}\}, \[query\]\);/);
     expect(tabs).toContain("ref={list}");
-  });
-  it("keeps Search keys above the keyboard on the Keys page", () => {
-    const keys = src("src/app/control-keys.tsx");
-    expect(keys).toContain("automaticallyAdjustKeyboardInsets");
-    expect(keys).toContain('<KeyboardAvoidingView style={styles.fill} behavior="padding" enabled={Platform.OS === "android"}>');
-  });
-  it("leaves no caret in the output when Back ends an Android selection", () => {
-    expect(src("src/ui/SelectableText.tsx")).toMatch(/if \(sel\.start === sel\.end\) \{[^}]*if \(Platform\.OS === "android"\) field\.current\?\.blur\(\);/);
   });
   it("lands on the root (All tabs) after pairing, not the old host page", () => {
     const pair = src("src/app/pair.tsx");
     expect(pair).toContain('router.dismissTo("/");');
     expect(pair).not.toContain('pathname: "/host/[key]"');
   });
-  it("says when the keychain could not be read, with Try again, instead of a blank All tabs", () => {
-    const portals = src("src/ui/AllTabs.tsx");
+  it("says when the keychain could not be read, with Try again, instead of a blank Home", () => {
+    const portals = src("src/ui/Home.tsx");
     // the AllTabsLoadError board: the page in place of the list, its small primary Try again
-    expect(portals).toContain("if (!sheet && s.loadError) {");
+    expect(portals).toContain("if (s.loadError) {");
     expect(portals).toContain('<Button label="Try again" variant="primary" size="small" onPress={() => void fleet.retryInit()}');
   });
   it("docks a question in the dock, never as a sheet over the output (UxAsk)", () => {
@@ -51,8 +46,15 @@ describe("the class: every copy shows the Copied toast", () => {
   };
   walk(new URL("../src", import.meta.url).pathname);
   it("each file that writes the clipboard draws a Toast or tells the pane", () => {
-    const copies = files.filter((f) => !f.endsWith("ui/SelectableText.tsx") && readFileSync(f, "utf8").includes("Clipboard.setStringAsync("));
-    expect(copies.some((f) => f.endsWith("app/block.tsx"))).toBe(true);
+    const copies = files.filter((f) => readFileSync(f, "utf8").includes("Clipboard.setStringAsync("));
+    expect(copies.some((f) => f.endsWith("ui/StreamTerminal.tsx"))).toBe(true);
     for (const f of copies) expect(readFileSync(f, "utf8"), f).toMatch(/<Toast text=|onCopied\(/);
+  });
+  it("a program's copy to the phone (fleet's copiedAt) shows the same toast (sweep A/B 2026-12-11)", () => {
+    const stream = readFileSync(new URL("../src/ui/StreamTerminal.tsx", import.meta.url), "utf8");
+    expect(stream).toMatch(/\?\.copiedAt;[\s\S]{0,400}flashCopied\(\);/);
+    // the fleet field is read somewhere in the app, never only set
+    const readers = files.filter((f) => /\.copiedAt\b/.test(readFileSync(f, "utf8")));
+    expect(readers.length).toBeGreaterThan(0);
   });
 });

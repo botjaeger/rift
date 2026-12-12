@@ -9,15 +9,18 @@ import { authenticate, biometricSupport, fleet, updateChecks, useApp, useUpdateC
 import { MAX_DEVICE_NAME, NOTIFY_AFTER_CHOICES, type NotifyPolicy } from "@/stores";
 import { APP_UPDATE } from "@/release";
 import { appearanceLabel } from "@/appearance";
-import { appVersionText } from "@/ui/format";
+import { refusal } from "@/ui/connStatus";
+import { appVersionText, spokenLabel } from "@/ui/format";
 import { hostDot } from "@/ui/hostDot";
 import { Icon } from "@/ui/Icon";
 import { ErrorText } from "@/ui/Notice";
 import { Button } from "@/ui/Button";
-import { CardBox, CHEVRON, ChoiceRow, Group, NavRow, Row, SettingsPage, SwitchRow, ValueRow } from "@/ui/Rows";
+import { RefusedPill } from "@/ui/RefusedPill";
+import { keptZoom, onKeptZoom, setKeptZoom, ZOOM_MAX, ZOOM_MIN, zoomPercent, zoomStep } from "@/paneView";
+import { ChoiceRow, NavRow, PageGroup, Row, RowCard, RowGlyph, SettingsPage, SwitchRow, ValueRow } from "@/ui/Rows";
 import { SaveError } from "@/ui/SaveError";
 import { hostMeta, notifyExample, ntfySummary, shortAfter, updateLine } from "@/ui/settingsText";
-import { mono, radius, ui, makeStyles, useColors } from "@/ui/theme";
+import { CONTROL_FONT_SCALE, mono, radius, ui, makeStyles, useColors, useStacked } from "@/ui/theme";
 import { useNow } from "@/ui/useNow";
 import { useActionScope } from "@/ui/useActionScope";
 
@@ -61,44 +64,69 @@ function DeviceName({ name }: { name: string }) {
     }
   };
   const shown = draft ?? name;
+  // at the accessibility text sizes the name goes under the label (the value rows' rule): beside it
+  // "Name" broke mid-word
+  const stacked = useStacked();
+  const field = (
+    <>
+        <Text style={[styles.nameInput, styles.measure]} numberOfLines={1} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+          {shown || "Phone name"}
+        </Text>
+        {stacked && !editing ? (
+          // at the accessibility sizes, at rest: the whole name, wrapped (a one-line field cut it; a
+          // multiline one lost its label); a tap puts the field in its place
+          <Text
+            style={[styles.nameInput, styles.nameInputUnder, styles.nameWrapped]}
+            accessibilityRole="button"
+            accessibilityLabel={spokenLabel("This phone's name", shown || "Phone name")}
+            accessibilityHint="Edits it. Shown on your computers when this phone connects or runs a command"
+            onPress={() => setEditing(true)}
+          >
+            {shown || "Phone name"}
+          </Text>
+        ) : (
+        <TextInput
+          ref={input}
+          autoFocus={stacked}
+          keyboardAppearance={colors.dark ? "dark" : "light"}
+          value={shown}
+          onChangeText={setDraft}
+          selection={editing ? undefined : NAME_START}
+          onFocus={() => {
+            setEditing(true);
+            setDraft((current) => current ?? name);
+          }}
+          onBlur={() => {
+            setEditing(false);
+            void save();
+          }}
+          onSubmitEditing={save}
+          maxLength={MAX_DEVICE_NAME}
+          returnKeyType="done"
+          placeholder="Phone name"
+          placeholderTextColor={colors.textMuted}
+          accessibilityLabel="This phone's name"
+          accessibilityHint="Shown on your computers when this phone connects or runs a command"
+          style={editing ? [styles.nameField, NAME_FIELD] : stacked ? [styles.nameInput, styles.nameInputUnder] : [styles.nameInput, { width: Math.min(NAME_MAX, Math.ceil(width) + 4) }]}
+        />
+        )}
+        {editing ? null : (
+          // the Computer page's Name row: a pencil (edits in place), never a › (that opens a page)
+          <View style={styles.chevron} importantForAccessibility="no">
+            <Icon name="edit" size={14} color={colors.textMuted} />
+          </View>
+        )}
+    </>
+  );
   return (
-    <Pressable accessible={false} onPress={() => input.current?.focus()}>
+    <Pressable accessible={false} onPress={() => (input.current ? input.current.focus() : setEditing(true))}>
     <Row first>
       <View style={styles.text}>
         <Text style={styles.label}>Name</Text>
         {editing ? null : <Text style={styles.detail}>Computers show it in toasts and logs</Text>}
+        {stacked ? <View style={styles.nameUnder}>{field}</View> : null}
       </View>
-      <Text style={[styles.nameInput, styles.measure]} numberOfLines={1} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-        {shown || "Phone name"}
-      </Text>
-      <TextInput
-        ref={input}
-        keyboardAppearance={colors.dark ? "dark" : "light"}
-        value={shown}
-        onChangeText={setDraft}
-        selection={editing ? undefined : NAME_START}
-        onFocus={() => {
-          setEditing(true);
-          setDraft((current) => current ?? name);
-        }}
-        onBlur={() => {
-          setEditing(false);
-          void save();
-        }}
-        onSubmitEditing={save}
-        maxLength={MAX_DEVICE_NAME}
-        returnKeyType="done"
-        placeholder="Phone name"
-        placeholderTextColor={colors.textMuted}
-        accessibilityLabel="This phone's name"
-        accessibilityHint="Shown on your computers when this phone connects or runs a command"
-        style={editing ? [styles.nameField, NAME_FIELD] : [styles.nameInput, { width: Math.min(NAME_MAX, Math.ceil(width) + 4) }]}
-      />
-      {editing ? null : (
-        <View style={styles.chevron} importantForAccessibility="no">
-          <Icon name="forward" size={CHEVRON} color={colors.textMuted} />
-        </View>
-      )}
+      {stacked ? null : field}
     </Row>
     </Pressable>
   );
@@ -110,6 +138,7 @@ function LongerThan({ value, onChange }: { value: number; onChange: (ms: number)
   return (
     <>
       <NavRow
+        first
         label="Only if it ran longer than"
         value={shortAfter(value)}
         expanded={open}
@@ -143,6 +172,7 @@ function OtherCommands({ value, onChange }: { value: NotifyPolicy; onChange: (v:
   return (
     <>
       <NavRow
+        first
         label="Other commands"
         value={POLICIES.find((p) => p.value === value)?.label}
         expanded={open}
@@ -167,6 +197,41 @@ function OtherCommands({ value, onChange }: { value: NotifyPolicy; onChange: (v:
         </View>
       ) : null}
     </>
+  );
+}
+
+/**
+ * This phone › Text size: the terminal's zoom every pane starts at, A− and A+ either side of it
+ * as ⋯ › Text size shows them (MoreMenu.tsx: the same zoom, the same steps; a pinch changes it
+ * too). Kept across runs (textZoom.ts).
+ */
+function TextSize() {
+  const styles = useStyles();
+  const [zoom, setZoom] = useState(keptZoom.value);
+  useEffect(() => onKeptZoom(setZoom), []);
+  const change = (z: number) => setZoom(setKeptZoom(z));
+  return (
+    <View
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel="Text size"
+      accessibilityValue={{ text: zoomPercent(zoom) }}
+      accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+      onAccessibilityAction={(e) => change(zoomStep(zoom, e.nativeEvent.actionName === "increment" ? 1 : -1))}
+    >
+      <Row first>
+        <View style={styles.text}>
+          <Text style={styles.label}>Text size</Text>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Smaller text" disabled={zoom <= ZOOM_MIN} onPress={() => change(zoomStep(zoom, -1))} hitSlop={6} style={({ pressed }) => [styles.step, zoom <= ZOOM_MIN && styles.stepOff, pressed && styles.pressed]}>
+          <Text style={styles.stepText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>A−</Text>
+        </Pressable>
+        <Text style={styles.zoom} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{zoomPercent(zoom)}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Larger text" disabled={zoom >= ZOOM_MAX} onPress={() => change(zoomStep(zoom, 1))} hitSlop={6} style={({ pressed }) => [styles.step, zoom >= ZOOM_MAX && styles.stepOff, pressed && styles.pressed]}>
+          <Text style={styles.stepText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>A+</Text>
+        </Pressable>
+      </Row>
+    </View>
   );
 }
 
@@ -216,25 +281,25 @@ function AppLock() {
     await fleet.updateSettings({ biometricLock: on });
   };
 
-  return (
-    <>
+  return shown || reason ? (
+    <RowCard>
       {shown ? (
-        <SwitchRow label="App lock" detail={bio} value={st.biometricLock} onChange={(v) => void setLock(v)} />
-      ) : reason ? (
-        <Row>
+        <SwitchRow first label="App lock" detail={bio} value={st.biometricLock} onChange={(v) => void setLock(v)} />
+      ) : (
+        <Row first>
           <View style={styles.text}>
             <Text style={styles.label}>App lock</Text>
             <Text style={styles.reason}>{reason}</Text>
           </View>
         </Row>
-      ) : null}
+      )}
       {error ? (
         <Row>
           <ErrorText style={styles.flex1}>{error}</ErrorText>
         </Row>
       ) : null}
-    </>
-  );
+    </RowCard>
+  ) : null;
 }
 
 /**
@@ -250,6 +315,7 @@ function ConfirmWithLock() {
   const runReady = st.biometricLock && st.askBeforeRun;
   return (
     <SwitchRow
+      first
       label={`Confirm with ${bio}`}
       detail={runReady ? "Before a confirmed command runs" : "Needs App lock and Ask before running"}
       value={runReady && st.authBeforeRun}
@@ -278,12 +344,14 @@ function About({ autoUpdate }: { autoUpdate: boolean }) {
   const checking = check.state === "checking";
   const line = updateLine(check, isUpdatePending, now);
   return (
-    <Group title="About">
-      <CardBox>
+    <PageGroup title="About">
+      <RowCard>
         <ValueRow first label="Version" value={text} />
-        {updateChecks.enabled ? (
-          <>
-            <Row>
+      </RowCard>
+      {updateChecks.enabled ? (
+        <>
+          <RowCard>
+            <Row first>
               <View style={styles.text}>
                 <Text style={styles.label}>Updates</Text>
                 <Text style={[styles.detail, line.fresh && styles.fresh, line.failed && styles.failed]} accessibilityLiveRegion="polite">
@@ -308,17 +376,22 @@ function About({ autoUpdate }: { autoUpdate: boolean }) {
                 />
               )}
             </Row>
+          </RowCard>
+          <RowCard>
             <SwitchRow
+              first
               label="Check automatically"
               detail="At launch and every 15 minutes"
               value={autoUpdate}
               onChange={(v) => void fleet.updateSettings({ autoUpdate: v })}
             />
-          </>
-        ) : null}
-        <NavRow label="What’s new" hint="The changes in each version of the app" onPress={() => router.push("/changelog")} />
-      </CardBox>
-    </Group>
+          </RowCard>
+        </>
+      ) : null}
+      <RowCard>
+        <NavRow first label="What’s new" hint="The changes in each version of the app" onPress={() => router.push("/changelog")} />
+      </RowCard>
+    </PageGroup>
   );
 }
 
@@ -335,75 +408,115 @@ export default function SettingsScreen() {
   const example = s.hosts[0]?.record.name ?? "studio-mac";
   return (
     <SettingsPage title="Settings" notice={<SaveError />}>
-      <Group title="Computers">
-        <CardBox>
-          {s.hosts.map((h, i) => (
-            <NavRow
-              key={h.record.key}
-              first={i === 0}
-              label={h.record.name}
-              detail={hostMeta({ conn: h.conn, viewOnly: !canOperate(h) })}
-              hint="Opens its settings"
-              // the computer's dot, as on its All tabs header
-              leading={<View style={[styles.dot, { backgroundColor: colors[hostDot(h)] }]} />}
-              onPress={() => router.push({ pathname: "/computer", params: { key: h.record.key } })}
-            />
-          ))}
+      <PageGroup title="Computers">
+        {s.hosts.map((h) => {
+          // a refusal says its name in the red pill, whose tap opens Connection (the pane's top bar's)
+          const refused = refusal(h.conn);
+          return (
+            <RowCard key={h.record.key}>
+              <View style={styles.hostRow}>
+                <View style={styles.hostMain}>
+                  <NavRow
+                    first
+                    label={h.record.name}
+                    detail={refused ? undefined : hostMeta({ conn: h.conn, viewOnly: !canOperate(h) })}
+                    chevron={!refused}
+                    accessibilityLabel={refused ? spokenLabel(h.record.name, "Can’t connect to it") : undefined}
+                    hint="Opens its settings"
+                    // the computer's dot, as on its All tabs header
+                    leading={<View style={[styles.dot, { backgroundColor: colors[hostDot(h)] }]} />}
+                    onPress={() => router.push({ pathname: "/computer", params: { key: h.record.key } })}
+                  />
+                </View>
+                {refused ? (
+                  <View style={styles.hostPill}>
+                    <RefusedPill word={refused} name={h.record.name} onPress={() => router.push({ pathname: "/connection", params: { key: h.record.key } })} />
+                  </View>
+                ) : null}
+              </View>
+            </RowCard>
+          );
+        })}
+        <RowCard>
+          {/* the Computers page's action, in its words (Stitch top-bar-settings: "+ Add a computer") */}
           <NavRow
-            first={s.hosts.length === 0}
-            // the board's words: "+ Pair a computer" in the accent, no tile and no ›
-            label="+ Pair a computer"
-            accessibilityLabel="Pair a computer"
-            accent
+            first
+            label="Add a computer"
+            leading={<RowGlyph name="add" tint={colors.textBright} />}
             chevron={false}
-            hint="Opens the camera to scan a code"
+            hint="Opens the camera to scan the code on your computer"
             onPress={() => router.push("/scan")}
           />
-        </CardBox>
-      </Group>
+        </RowCard>
+      </PageGroup>
 
-      <Group title="This phone">
-        <CardBox>
+      <PageGroup title="This phone">
+        <RowCard>
           <DeviceName name={s.deviceName} />
+        </RowCard>
+        <RowCard>
+          <TextSize />
+        </RowCard>
+        <RowCard>
           <NavRow
+            first
             label="Appearance"
             value={appearanceLabel(st.appearance)}
             hint="Opens the theme choices"
             onPress={() => router.push("/appearance")}
           />
-          <AppLock />
-        </CardBox>
-      </Group>
+        </RowCard>
+        <AppLock />
+        <RowCard>
+          <SwitchRow
+            first
+            label="Haptics"
+            detail="A tick on a hold, a copy and a held key"
+            value={st.haptics}
+            onChange={(v) => void fleet.updateSettings({ haptics: v })}
+          />
+        </RowCard>
+      </PageGroup>
 
-      <Group title="Notifications">
-        <CardBox>
+      <PageGroup title="Notifications">
+        <RowCard>
           <SwitchRow
             first
             label="Commands I ran from here"
             value={st.notifyMyCommands}
             onChange={(v) => void fleet.updateSettings({ notifyMyCommands: v })}
           />
+        </RowCard>
+        <RowCard>
           <OtherCommands value={st.notifyPolicy} onChange={(v) => void fleet.updateSettings({ notifyPolicy: v })} />
-          {st.notifyPolicy !== "off" ? (
+        </RowCard>
+        {st.notifyPolicy !== "off" ? (
+          <RowCard>
             <LongerThan value={st.notifyAfterMs} onChange={(ms) => void fleet.updateSettings({ notifyAfterMs: ms })} />
-          ) : null}
+          </RowCard>
+        ) : null}
+        <RowCard>
           <SwitchRow
+            first
             label="Show the command"
             detail={notifyExample(example, st.showCommandInNotification)}
             value={st.showCommandInNotification}
             onChange={(v) => void fleet.updateSettings({ showCommandInNotification: v })}
           />
+        </RowCard>
+        <RowCard>
           <NavRow
+            first
             label="While the app is closed"
             detail="Alerts through the ntfy app"
             value={ntfySummary(st.ntfyEnabled)}
             onPress={() => router.push("/settings-ntfy")}
           />
-        </CardBox>
-      </Group>
+        </RowCard>
+      </PageGroup>
 
-      <Group title="Running commands">
-        <CardBox>
+      <PageGroup title="Running commands">
+        <RowCard>
           <SwitchRow
             first
             label="Ask before running"
@@ -411,28 +524,34 @@ export default function SettingsScreen() {
             value={st.askBeforeRun}
             onChange={(v) => void fleet.updateSettings({ askBeforeRun: v })}
           />
+        </RowCard>
+        <RowCard>
           <ConfirmWithLock />
-        </CardBox>
-      </Group>
+        </RowCard>
+      </PageGroup>
 
-      <Group title="Panes">
-        <CardBox>
-          <SwitchRow
-            first
-            label="Wrap long lines"
-            detail="Off: wide output scrolls sideways"
-            value={st.wrapLines}
-            onChange={(v) => void fleet.updateSettings({ wrapLines: v })}
-          />
+      <PageGroup title="Panes">
+        <RowCard>
           <NavRow
+            first
             label="Keys"
             monoValue
             value={st.keySets.shell.map((id) => controlKey(id)?.label ?? id).join(" ") || "None"}
             hint="Choose and order the keys of each key set: Shell, Agent, Full screen"
             onPress={() => router.push("/control-keys")}
           />
-        </CardBox>
-      </Group>
+        </RowCard>
+        <RowCard>
+          {/* the Edit row sheet's switch, the same words (control-keys.tsx) */}
+          <SwitchRow
+            first
+            label="Key row with the keyboard closed"
+            detail="Over the keyboard it always shows: fn opens every key."
+            value={st.keyRowClosed}
+            onChange={(v) => void fleet.updateSettings({ keyRowClosed: v })}
+          />
+        </RowCard>
+      </PageGroup>
 
       <About autoUpdate={st.autoUpdate} />
     </SettingsPage>
@@ -449,14 +568,18 @@ const useStyles = makeStyles((colors) => ({
   failed: { color: colors.error },
   reason: { fontFamily: ui(400), flex: 1, color: colors.textMuted, fontSize: 13, lineHeight: 17 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  // the board's name: JetBrains Mono 14 in the softer text
+  // a computer's row with its refusal's pill at the right, 12 pt in (Computers' Try again)
+  hostRow: { flexDirection: "row", alignItems: "center" },
+  hostMain: { flex: 1, minWidth: 0 },
+  hostPill: { marginRight: 12 },
+  // the Computer page's name (Stitch top-bar-computer): Geist 15 medium in the bright text
   nameInput: {
-    fontFamily: mono,
+    fontFamily: ui(500),
     minHeight: 44,
     paddingVertical: 0,
     paddingHorizontal: 0,
-    color: colors.textSoft,
-    fontSize: 14,
+    color: colors.textBright,
+    fontSize: 15,
     textAlign: "right",
   },
   // `.field.focus` at 190 × 38: the card's ground, the accent's line, Geist 14.5 in the bright text
@@ -473,5 +596,16 @@ const useStyles = makeStyles((colors) => ({
     textAlign: "left",
   },
   measure: { position: "absolute", opacity: 0, minHeight: 0, right: 0, maxWidth: NAME_MAX },
+  // Text size's steps, as ⋯ › Text size draws them (MoreMenu.tsx `step`), on the row's card
+  step: { width: 44, height: 28, borderRadius: 14, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
+  stepOff: { opacity: 0.4 },
+  stepText: { fontFamily: ui(600), color: colors.textBright, fontSize: 13 },
+  pressed: { opacity: 0.7 },
+  zoom: { fontFamily: mono, color: colors.textSoft, fontSize: 14, minWidth: 44, textAlign: "center" },
   chevron: { width: 14, alignItems: "center" },
+  nameUnder: { flexDirection: "row", alignItems: "center", gap: 8 },
+  // under the label the name takes the row's width, from its start
+  nameInputUnder: { flex: 1, minWidth: 0, textAlign: "left" },
+  // the whole name at rest, on as many lines as it takes
+  nameWrapped: { paddingVertical: 11, lineHeight: 22 },
 }));

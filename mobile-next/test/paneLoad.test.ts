@@ -90,9 +90,13 @@ describe("paneLoad: the one line under the last screen (the UxReconnect board)",
     const gaveUp = paneLoad(input({ conn: conn({ status: "failed", failure: "gave_up", attempt: 5 }), view: "screen", heldSince: T0 }));
     expect(gaveUp.banner).toEqual({ title: "Can’t reach Sam’s MacBook Pro", suffix: "", detail: `Rift stopped after 5 tries. ${KEEP} ${from(T0)}`, tone: "bad", action: "Try now" });
     expect(paneLoad(input({ conn: conn({ status: "failed", failure: "gave_up", attempt: 1 }) })).banner!.detail).toBe(`Rift stopped trying. ${KEEP}`);
+    // sweep C2, class "A refusal shown as unreachable": another key or version is a refusal, never "Can’t reach", no Try now
     const other = paneLoad(input({ conn: conn({ status: "failed", failure: "key_mismatch" }) }));
-    expect(other.banner).toMatchObject({ title: "Can’t reach Sam’s MacBook Pro", tone: "bad", action: "Try now" });
-    expect(other.banner!.detail).toBe(`A different computer answered at this address (its key does not match). Not connected. ${KEEP}`);
+    expect(other.banner).toMatchObject({ title: "Can’t connect to Sam’s MacBook Pro", tone: "bad", action: null });
+    expect(other.banner!.detail).toBe("A different computer answered at this address (its key does not match). Not connected.");
+    expect(paneLoad(input({ conn: conn({ status: "failed", failure: "version" }) })).banner).toMatchObject({ title: "Can’t connect to Sam’s MacBook Pro", action: null });
+    const off = paneLoad(input({ conn: conn({ status: "failed", failure: "remote_off" }) }));
+    expect(off.banner).toMatchObject({ title: "Remote access is off on Sam’s MacBook Pro", detail: "Turn it on in Rift there (Settings › Remote access), then tap Try now.", tone: "quiet", action: "Try now" });
     const quit = paneLoad(input({ conn: conn({ status: "failed", failure: "host_quit" }) }));
     expect(quit.banner).toMatchObject({ title: "Rift quit on Sam’s MacBook Pro", detail: "Open Rift there, then tap Try now.", tone: "quiet", action: "Try now" });
   });

@@ -14,18 +14,14 @@ export interface Dragging {
   slot: number;
 }
 
-/** One list's drag state; `scrollEnabled` goes on the page's ScrollView so a drag never scrolls it. */
-export function useReorder(): { drag: Dragging; setDrag: (d: Dragging) => void; scrollEnabled: boolean } {
-  const [drag, setDrag] = useState<Dragging>({ active: null, slot: 0 });
-  return { drag, setDrag, scrollEnabled: drag.active === null };
-}
-
 /** What the row's pressable takes: Move up / Move down for a screen reader. */
 export interface RowHandle {
   accessibilityActions: { name: string; label: string }[];
   onAccessibilityAction: (e: AccessibilityActionEvent) => void;
   /** With `grip`: wraps the row's grip, which drags the row at once (the rest of the row stays a button). */
   grip: (node: ReactNode) => ReactNode;
+  /** The row is lifted: it draws its own soft shadow, on its own opaque ground (a wrapper with no ground cannot carry one). */
+  lifted: boolean;
 }
 
 /** The row's drag, made once: handlers read the latest props through `latest`, never while rendering. */
@@ -88,6 +84,7 @@ function makeRow(first: Props) {
     const down = stepTo(p.index, 1, p.count);
     return {
       grip,
+      lifted: p.drag.active === p.index,
       accessibilityActions: p.enabled
         ? [
             ...(up === null ? [] : [{ name: "moveUp", label: p.horizontal ? "Move left" : "Move up" }]),
@@ -160,9 +157,9 @@ export function ReorderRow(props: Props) {
     <Animated.View
       style={[
         props.horizontal && styleFlex,
-        // lifted (the AllTabsReorder board): a deep soft shadow under it, `tilt` turns it 1.2°
+        // lifted (the AllTabsReorder board): over the rest, `tilt` turns it 1.2°; its shadow is the row's own (`handle.lifted`)
         lifted
-          ? { zIndex: 2, elevation: 6, shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 20, shadowOffset: { width: 0, height: 18 }, transform: [move(row.dy), { rotate: props.tilt ? "-1.2deg" : "0deg" }] }
+          ? { zIndex: 2, transform: [move(row.dy), { rotate: props.tilt ? "-1.2deg" : "0deg" }] }
           : { zIndex: 0, transform: [move(shift)] },
       ]}
     >

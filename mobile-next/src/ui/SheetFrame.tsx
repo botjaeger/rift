@@ -8,9 +8,9 @@ import { makeStyles } from "./theme";
 
 /**
  * The frame of every board sheet (New tab, New pane, Attach, Change folder, Block, Run this?,
- * What's new, Connection): the sheet header (grabber, title, subtitle, ✕), the content, which
+ * What's new, Connection): the sheet header (grabber, title, subtitle, Done), the content, which
  * scrolls when it is longer than the sheet, and `footer`, the sheet's actions, pinned to its foot
- * under a hairline (the boards' `foot`: 10 pt over, 16 in, 34 pt to the screen's end, the home
+ * with no line over them (the boards' `foot`: 10 pt over, 16 in, 34 pt to the screen's end, the home
  * indicator's room). The root has the board's height (`board`): the sheet fits its content
  * (`fitToContents`), so a growing root would collapse it to nothing.
  */
@@ -22,6 +22,8 @@ export function SheetFrame({
   subtitleMono,
   subtitleLines,
   onClose,
+  onBack,
+  done,
   board,
   footer,
   bodyStyle,
@@ -37,6 +39,10 @@ export function SheetFrame({
   /** The subtitle's lines before it is cut (SheetHeader): 2 for a sentence. */
   subtitleLines?: number;
   onClose: () => void;
+  /** SheetHeader's ‹ (a drilled-down sheet). */
+  onBack?: () => void;
+  /** false: no Done (a confirmation sheet, R3). */
+  done?: boolean;
   board: SheetBoard;
   footer?: ReactNode;
   /** The content's gutter and gaps, when the board's differ (What's new: 18 pt in). */
@@ -77,7 +83,7 @@ export function SheetFrame({
       importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
     >
       <View onLayout={fit ? (e) => measure("head", e.nativeEvent.layout.height) : undefined}>
-        <SheetHeader title={title} subtitle={subtitle} subtitleColor={subtitleColor} titleMono={titleMono} subtitleMono={subtitleMono} subtitleLines={subtitleLines} onClose={onClose} />
+        <SheetHeader title={title} subtitle={subtitle} subtitleColor={subtitleColor} titleMono={titleMono} subtitleMono={subtitleMono} subtitleLines={subtitleLines} onClose={onClose} onBack={onBack} done={done} />
       </View>
       {fill ? (
         <View style={[styles.grow, styles.body, bodyStyle, { paddingBottom: footer ? 12 : foot }]}>{children}</View>
@@ -119,8 +125,8 @@ const useStyles = makeStyles((colors) => ({
   grow: { flex: 1 },
   hidden: { opacity: 0 },
   body: { gap: 12, paddingHorizontal: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
-  // `foot`: a hairline over the actions, 10 pt to them, 16 in
-  pinned: { paddingTop: 10, paddingHorizontal: 16, borderTopWidth: 1, borderTopColor: colors.soft, maxWidth: 560, width: "100%", alignSelf: "center" },
+  // `foot`: 10 pt over the actions, 16 in; flat (the Stitch renders draw no hairline over them)
+  pinned: { paddingTop: 10, paddingHorizontal: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
   buttons: { flexDirection: "row", gap: 8 },
   column: { flexDirection: "column", gap: 8 },
 }));

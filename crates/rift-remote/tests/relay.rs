@@ -836,6 +836,7 @@ impl Env {
             platform: "ios".into(),
             pair: pair.map(String::from),
             role: None,
+            started: None,
         };
         transport::connect(ws, key, &self.pinned, &hello, 4 << 20).map(|(c, _)| c)
     }
@@ -1224,6 +1225,7 @@ fn a_relay_flood_never_refuses_lan_phones() {
         platform: "android".into(),
         pair: Some(secret),
         role: None,
+        started: None,
     };
     let (mut ch, _) = transport::connect(ws, &key, &env.pinned, &hello, 4 << 20).unwrap();
     assert_eq!(recv(&mut ch)["t"], "welcome");

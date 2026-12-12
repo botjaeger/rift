@@ -5,6 +5,7 @@ use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, Weight, Wr
 use rift_renderer::{Layer, TextEngine, mono_family};
 
 use crate::state::PaneState;
+use crate::views::components as ui;
 use crate::views::glyphs;
 use crate::views::icons::{self, Icon};
 use crate::views::prompt_chips::{self, ChipView};
@@ -534,32 +535,17 @@ pub fn render(
         let mut next_x = gx + gw + 8.0;
         if show_key {
             let key = accept_key_text(config);
-            let kw = engine.measure(&key, 11.0, rift_renderer::FONT_SANS, Weight::NORMAL);
-            let chip = [next_x, chip_y, kw + 10.0, 16.0];
-            // inverted while hovered or its menu is open (Warp)
-            let inverted = ghost_ui.menu_open || hot(chip);
-            layer.bordered(
-                [chip[0], chip[1]],
-                [chip[2], chip[3]],
-                if inverted { edge } else { Color::TRANSPARENT },
-                edge,
-                4.0,
-                1.0,
-            );
-            let mut kb = Buffer::new(&mut engine.font_system, Metrics::new(11.0, 16.0));
-            kb.set_text(
-                &mut engine.font_system,
-                &key,
-                &Attrs::new().family(Family::Name(rift_renderer::FONT_SANS)),
-                Shaping::Advanced,
-                None,
-            );
-            layer.text(
-                kb,
-                (chip[0] + 5.0).round(),
-                chip[1] - 0.5,
-                if inverted { theme.bg } else { theme.text_dim },
-            );
+            let kw = ui::kbd_width(engine, &key);
+            // centred on the 16 px line the chip sat in
+            let chip = [next_x, chip_y + 8.0 - ui::KBD_H / 2.0, kw, ui::KBD_H];
+            // brighter while hovered or its menu is open
+            let lit = ghost_ui.menu_open || hot(chip);
+            let ink = if lit {
+                theme.text_bright
+            } else {
+                theme.text_dim
+            };
+            ui::kbd_ink(layer, engine, theme, [chip[0], chip[1]], &key, ink);
             ghost_rects.key = Some(chip);
             next_x = chip[0] + chip[2] + 8.0;
         }

@@ -10,8 +10,8 @@ bg = "#050505"                  # Warp background
 bg_chrome = "#000000"           # chrome sinks below the ground, as Rift draws it
 bg_gutter = "#000000"
 surface = "#1e1e1e"             # Warp surface_2 (menus, dialogs): fg @ 10%
-border = "#ffffff1a"            # Warp outline: fg @ 10%
-pane_border_inactive = "#ffffff21" # Warp split-pane divider: fg @ 13% over the panes (sampled)
+border = "#262629"              # Rift desktop spec `border` (2026-12-11 Stitch redesign)
+pane_border_inactive = "#262629" # spec: 1px #262629 between panes and docked panels
 
 fg = "#ffffff"                  # Warp foreground
 text_bright = "#ffffff"
@@ -41,3 +41,12 @@ command = "#19aad8"             # accent
 flag = "#a5d5fe"                # ANSI blue
 string = "#fefdc2"              # ANSI yellow
 ghost = "#696969"               # Warp hint text: fg @ 40%
+
+# The Rift desktop spec's surfaces and lines (Stitch redesign, 2026-12-11):
+# docs/audit/stitch-desktop/source/screens/spec-rift-desktop, section 1.
+[colors]
+card = "#0b0b0c"                # Cards pane, docked panels
+band = "#141416"                # block command row, chips, kbd, table heads
+selected = "#1a1a1d"            # selected block lift, active pill, active row
+selected_band = "#1e1e1e"       # a selected block's command row
+hairline = "#1c1c1f"            # 1px between blocks, inside cards

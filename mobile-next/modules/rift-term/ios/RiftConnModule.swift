@@ -121,6 +121,10 @@ public class RiftConnModule: Module {
       b?.close()
     }
 
+    /// Stops every connection in the process: the ones a reloaded JS runtime left behind
+    /// (never freed) close their sockets. Called once by a new runtime before its own.
+    Function("stopAll") { rift_conn_stop_all() }
+
     Function("start") { (id: Int) in self.box(id).map { rift_conn_start($0.conn) } }
     Function("stop") { (id: Int) in self.box(id).map { rift_conn_stop($0.conn) } }
     Function("suspend") { (id: Int, offline: Bool) in

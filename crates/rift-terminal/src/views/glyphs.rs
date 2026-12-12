@@ -50,8 +50,14 @@ pub(crate) fn epoch() -> std::time::Instant {
 }
 
 /// Seconds on the clock every chrome animation shares (spinners, the
-/// waiting agent's pulse), so they move in step.
+/// waiting agent's pulse, loading skeletons), so they move in step. It
+/// stands still at 0 while the user asks for reduced motion: a spinner
+/// then holds one frame, a pulse one shade. Views read time for motion
+/// only here (`motion_reads_the_one_clock`).
 pub fn anim_secs() -> f32 {
+    if crate::progress::reduce_motion() {
+        return 0.0;
+    }
     epoch().elapsed().as_secs_f32()
 }
 
@@ -66,7 +72,7 @@ pub fn draw_spinner(layer: &mut Layer, c: [f32; 2], size: f32, color: Color) {
     use std::f32::consts::TAU;
     let r = size * 0.36;
     let width = (size * 0.13).max(1.5);
-    let start = (epoch().elapsed().as_secs_f32() / SPIN_PERIOD).fract() * TAU;
+    let start = (anim_secs() / SPIN_PERIOD).fract() * TAU;
     // a third of a turn, as short round-capped chords
     let (sweep, steps) = (TAU / 3.0, 12);
     let point = |a: f32| [c[0] + r * a.cos(), c[1] + r * a.sin()];
@@ -113,5 +119,39 @@ mod tests {
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), glyphs.len(), "one name per glyph");
+    }
+
+    /// Reduced motion holds every animation still only if every one reads
+    /// `anim_secs`: a view keeping its own clock (the block spinner's did)
+    /// keeps turning.
+    #[test]
+    fn motion_reads_the_one_clock() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/views");
+        let mut own_clocks = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            // the code, not its tests (this one names the pattern)
+            let code = text
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or_default();
+            for (i, line) in code.lines().enumerate() {
+                let own = line.contains("epoch().elapsed()");
+                let the_clock =
+                    name == "glyphs.rs" && line.trim() == "epoch().elapsed().as_secs_f32()";
+                if own && !the_clock {
+                    own_clocks.push(format!("{name}:{}: {}", i + 1, line.trim()));
+                }
+            }
+        }
+        assert!(
+            own_clocks.is_empty(),
+            "animate with glyphs::anim_secs(): {own_clocks:#?}"
+        );
     }
 }

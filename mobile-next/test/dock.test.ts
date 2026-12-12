@@ -140,6 +140,6 @@ describe("the status bar follows the app's Night or Day (iOS asks the screen on 
   it("every screen sets it from the palette; the camera page keeps light", () => {
     // the app-wide StatusBar alone did nothing on iOS: with view-controller-based appearance on, each screen decides
     expect(layout).toContain('statusBarStyle: colors.dark ? "light" : "dark",');
-    expect(layout).toMatch(/name="scan" options=\{\{[^}]*\}, statusBarStyle: "light" \}\}/);
+    expect(layout).toMatch(/name="scan" options=\{page\("[^"]*", \{[^}]*\}, statusBarStyle: "light" \}\)\}/);
   });
 });

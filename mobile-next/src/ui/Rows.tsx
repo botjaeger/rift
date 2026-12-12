@@ -62,6 +62,9 @@ export function wordFitScale(label: string, room: number, fontScale: number, siz
  * control. `under`: it sits under its row's words (the accessibility text sizes, useStacked),
  * not beside them.
  */
+/** The switch's knob (R9: iOS's own, white on the accent and on the off track alike). */
+export const SWITCH_KNOB = "#ffffff";
+
 export function Toggle({ on, under }: { on: boolean; under?: boolean }) {
   const colors = useColors();
   const styles = useStyles();
@@ -195,7 +198,7 @@ export function Radio({ on }: { on: boolean }) {
   );
 }
 
-/** A row's icon in its tile (the boards' `.ico`: 30 pt, radius 7, the raised ground with a line, the icon in the accent). `tint`: the icon's own colour (Pair a computer). */
+/** A row's icon in its tile (the boards' `.ico`: 30 pt, radius 7, the raised ground with a line, the icon in the accent). `tint`: the icon's own colour. */
 export function RowIcon({ name, tint }: { name: IconName; tint?: string }) {
   const colors = useColors();
   const styles = useStyles();
@@ -252,7 +255,7 @@ export function ValueRow({
 /**
  * A row that opens something: label, detail, a value and a chevron (which turns down while
  * `expanded`). `leading` sits before the label (a status dot, a plus, a program's tile); `accent`
- * draws the label in the accent (Pair a computer), `destructive` in the error red with no chevron
+ * draws the label in the accent, `destructive` in the error red with no chevron
  * (Unpair this computer).
  */
 export function NavRow({
@@ -317,7 +320,7 @@ export function NavRow({
   const stacked = useStacked();
   const { width, fontScale } = useWindowDimensions();
   const shown = value ? (
-    <Text style={[styles.value, monoValue && styles.monoValue, stacked && styles.valueUnder]} numberOfLines={1} ellipsizeMode={path ? "head" : "tail"}>
+    <Text style={[styles.value, monoValue && styles.monoValue, stacked && styles.valueUnder]} numberOfLines={stacked && !path ? undefined : 1} ellipsizeMode={path ? "head" : "tail"}>
       {value}
     </Text>
   ) : null;
@@ -372,7 +375,12 @@ export function NavRow({
   );
 }
 
-/** Nothing | Failures | Everything: a radio group of equal segments (the identity's `.seg`). */
+/**
+ * Nothing | Failures | Everything: a radio group of equal segments (the identity's `.seg`; R7: the
+ * one control for views that exclude each other, Home's filter and the key panel's tabs). A
+ * segment may lead with a mark (`icon`: Home's state dots) and say more than it shows (`spoken`:
+ * "Needs you, 1" for a segment drawn as a dot and "1").
+ */
 export function Segmented<T extends string>({
   label,
   options,
@@ -380,7 +388,7 @@ export function Segmented<T extends string>({
   onChange,
 }: {
   label: string;
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; icon?: ReactNode; spoken?: string }[];
   value: T;
   onChange: (v: T) => void;
 }) {
@@ -393,7 +401,7 @@ export function Segmented<T extends string>({
           <Pressable
             key={o.value}
             accessibilityRole="radio"
-            accessibilityLabel={o.label}
+            accessibilityLabel={o.spoken ?? o.label}
             accessibilityState={{ checked: on }}
             aria-checked={on}
             // 34 pt segments, 44 pt to the touch (the group's padding and the slop)
@@ -401,7 +409,8 @@ export function Segmented<T extends string>({
             onPress={() => onChange(o.value)}
             style={[styles.segment, on && styles.segmentOn]}
           >
-            <Text style={[styles.segmentText, on && styles.segmentTextOn]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{o.label}</Text>
+            {o.icon}
+            <Text style={[styles.segmentText, on && styles.segmentTextOn]} maxFontSizeMultiplier={CONTROL_FONT_SCALE} numberOfLines={1}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -428,11 +437,106 @@ export function CardBox({ children, style }: { children: ReactNode; style?: Styl
 }
 
 /**
- * A Settings page (Settings, While the app is closed, a computer, Appearance): the page header
- * (‹ Back and the title, `subtitle` under it), then groups in a 16 pt gutter, 24 pt apart;
- * `notice` stays under the header.
+ * A sheet's list of rows apart (R13: the chip sheets, This pane): each row its own flat card,
+ * radius 14 on the surface with no line round it, 8 pt between rows. Give every row `first`: a
+ * card holds one row, so none draws the line over it.
  */
-export function SettingsPage({ title, subtitle, notice, children }: { title: string; subtitle?: string; notice?: ReactNode; children: ReactNode }) {
+export function RowStack({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const styles = useStyles();
+  return <View style={[styles.stack, style]}>{children}</View>;
+}
+
+/** One row's card in a RowStack (R13); `selected`: the current choice, on the accent's tint (Switch branch's branch). */
+export function RowCard({ children, selected }: { children: ReactNode; selected?: boolean }) {
+  const styles = useStyles();
+  // the tint laid over the card's surface, not the sheet's ground
+  return <View style={styles.rowCard}>{selected ? <View style={styles.rowCardOn}>{children}</View> : children}</View>;
+}
+
+/** A row's icon without a tile (the chip sheets and This pane, the Stitch renders): 16 pt in the accent, 20 pt wide. */
+export function RowGlyph({ name, tint }: { name: IconName; tint?: string }) {
+  const colors = useColors();
+  const styles = useStyles();
+  return (
+    <View style={styles.glyph} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+      <Icon name={name} size={16} color={tint ?? colors.accent} />
+    </View>
+  );
+}
+
+/**
+ * A pushed page's group (R13, the Stitch "Top bar" pages: Computers, a computer, Connection,
+ * Appearance, While the app is closed): an optional sentence-case caption (Geist 13, muted; `aside`
+ * at its right in JetBrains Mono: Text size's "12.5 pt"), then the group, round 14 pt on the
+ * page's faint fill (`tints.group`), 8 pt in, holding its rows as RowCards 8 pt apart (give every
+ * row `first`). `footer`: a muted note under it. `bare`: the caption over one card of its own,
+ * no group box around it (a computer's Key).
+ */
+export function PageGroup({
+  title,
+  aside,
+  footer,
+  bare,
+  children,
+  style,
+}: {
+  title?: string;
+  aside?: string;
+  footer?: string;
+  bare?: boolean;
+  children: ReactNode;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const styles = usePageStyles();
+  return (
+    <View style={[styles.group, style]}>
+      {title ? (
+        <View style={styles.caption}>
+          <Text style={styles.captionText} accessibilityRole="header" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            {title}
+          </Text>
+          {aside ? (
+            <Text style={styles.aside} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+              {aside}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+      {bare ? children : <View style={styles.box}>{children}</View>}
+      {footer ? <Text style={styles.footer}>{footer}</Text> : null}
+    </View>
+  );
+}
+
+const usePageStyles = makeStyles((colors) => ({
+  group: { gap: 8 },
+  caption: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12, paddingHorizontal: 4 },
+  captionText: { fontFamily: ui(500), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
+  aside: { fontFamily: mono, color: colors.textMuted, fontSize: 12.5, lineHeight: 17 },
+  // R13: radius 14, 8 pt in, its row cards 8 apart
+  box: { backgroundColor: colors.tints.group, borderRadius: 14, padding: 8, gap: 8 },
+  footer: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18, paddingHorizontal: 4 },
+}));
+
+/**
+ * A Settings page (Settings, While the app is closed, a computer, Appearance, Computers,
+ * Connection, Speed test): the page header (R1: ‹ Back and the title, `subtitle` under it), then
+ * groups in a 16 pt gutter, 24 pt apart (R13); `notice` stays under the header. `footer`: the
+ * page's one primary action (R4: Add a computer, Run a speed test), pinned to the screen's foot.
+ */
+export function SettingsPage({
+  title,
+  subtitle,
+  notice,
+  footer,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  notice?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
   const styles = useStyles();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -444,7 +548,7 @@ export function SettingsPage({ title, subtitle, notice, children }: { title: str
       {notice ? <View style={styles.page}>{notice}</View> : null}
       <ScrollView
         style={styles.fill}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
+        contentContainerStyle={{ paddingBottom: footer ? 16 : insets.bottom + 40 }}
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
         // iOS: the keyboard insets the page and scrolls a focused field above it
@@ -453,6 +557,7 @@ export function SettingsPage({ title, subtitle, notice, children }: { title: str
       >
         <View style={[styles.page, styles.body]}>{children}</View>
       </ScrollView>
+      {footer ? <View style={[styles.page, styles.pinned, { paddingBottom: Math.max(16, insets.bottom) }]}>{footer}</View> : null}
     </View>
   );
   // Android 15 draws edge to edge: the padding leaves room to scroll a field above the keyboard
@@ -471,12 +576,19 @@ export function SettingsPage({ title, subtitle, notice, children }: { title: str
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
   page: { maxWidth: 720, width: "100%", alignSelf: "center" },
-  body: { paddingTop: 18, paddingHorizontal: 12, gap: 18 },
+  // R13: 16 pt screen margins, 24 pt between groups
+  body: { paddingTop: 8, paddingHorizontal: 16, gap: 24 },
+  // R4: the page's one primary action, pinned to its foot, 16 pt in
+  pinned: { paddingTop: 8, paddingHorizontal: 16 },
   group: { gap: 8 },
   caption: { paddingHorizontal: 4 },
   // the boards' note under a group: 12.5 pt, 8 over, 24 in from the page's edge
   footer: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 12 },
-  card: { backgroundColor: colors.surface, borderRadius: radius.card, borderWidth: 1, borderColor: colors.hairline, overflow: "hidden" },
+  card: { backgroundColor: colors.surface, borderRadius: radius.card, overflow: "hidden" },
+  stack: { gap: 8 },
+  rowCard: { backgroundColor: colors.surface, borderRadius: 14, overflow: "hidden" },
+  rowCardOn: { backgroundColor: colors.tints.accentBadge },
+  glyph: { width: 20, alignItems: "center" },
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 8 },
   regular: { minHeight: ROW_HEIGHT.regular },
   compact: { minHeight: ROW_HEIGHT.compact, paddingVertical: 6 },
@@ -490,7 +602,7 @@ const useStyles = makeStyles((colors) => ({
   // `.row.sel`: the bright text's faint tint (no edge bar: the user's rule)
   current: { backgroundColor: colors.tints.selected },
   chevron: { width: 16, alignItems: "center" },
-  rowIcon: { width: 30, height: 30, borderRadius: 7, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
+  rowIcon: { width: 30, height: 30, borderRadius: 7, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
   turned: { transform: [{ rotate: "90deg" }] },
   // the radio's 20 pt mark: a 1.5 pt ring, or the accent filled
   radio: { width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center" },
@@ -508,14 +620,15 @@ const useStyles = makeStyles((colors) => ({
   monoLabel: { fontFamily: mono },
   // `.v.mono`: the value's 14 pt and colour, in JetBrains Mono
   monoValue: { fontFamily: mono },
-  // a long value (a theme file's name) wraps or cuts beside its label, never over it
-  value: { flexShrink: 1, maxWidth: "60%", textAlign: "right", fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 19 },
+  // a long value (a theme file's name) wraps or cuts beside its label, never over it; R9: every
+  // row's value right-aligned in JetBrains Mono, muted (Version, Access and Appearance as much as Keys)
+  value: { flexShrink: 1, maxWidth: "60%", textAlign: "right", fontFamily: mono, color: colors.textMuted, fontSize: 14, lineHeight: 19 },
   pathValue: { flex: 1, maxWidth: "100%", textAlign: "right", fontFamily: mono, fontSize: 12.5 },
   // under the label (the accessibility text sizes): from the label's edge, the row's whole width
   valueUnder: { flex: 0, maxWidth: "100%", textAlign: "left" },
-  // `.seg`: on the page's ground with a line, radius 8, 2 pt in; 32 pt segments, radius 6, 10 pt in
-  segments: { flexDirection: "row", padding: 2, borderRadius: 8, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.bg },
-  segment: { flex: 1, height: 32, paddingHorizontal: 10, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+  // `.seg` (R7: the neutral track, flat): the card's fill, radius 8, 2 pt in; 32 pt segments, radius 6, 10 pt in
+  segments: { flexDirection: "row", padding: 2, borderRadius: 8, borderWidth: 1, borderColor: "transparent", backgroundColor: colors.surface },
+  segment: { flex: 1, height: 32, paddingHorizontal: 10, borderRadius: 6, flexDirection: "row", gap: 5, alignItems: "center", justifyContent: "center" },
   segmentOn: { backgroundColor: colors.segmentOn },
   segmentText: { fontFamily: ui(400), color: colors.textSoft, fontSize: 13 },
   segmentTextOn: { color: colors.textBright },
@@ -523,6 +636,7 @@ const useStyles = makeStyles((colors) => ({
   track: { width: 44, height: 26, borderRadius: 13 },
   trackUnder: { marginTop: 8 },
   knob: { position: "absolute", top: 3, width: 20, height: 20, borderRadius: 10 },
-  knobOff: { left: 3, backgroundColor: colors.textMuted },
-  knobOn: { right: 3, backgroundColor: colors.onAccent },
+  // R9 "the same iOS switch" (Stitch top-bar-settings): a white knob on either track, in every theme
+  knobOff: { left: 3, backgroundColor: SWITCH_KNOB },
+  knobOn: { right: 3, backgroundColor: SWITCH_KNOB },
 }));

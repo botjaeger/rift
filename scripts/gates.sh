@@ -34,9 +34,9 @@ test     cargo test --workspace --locked, and each vendored crate (all features)
          locally on macOS the workspace tests run throttled (background QoS, 32 threads) like a loaded CI runner
 doc      cargo doc --workspace --no-deps --locked, rustdoc warnings denied
 shell    shellcheck on packaging/*.sh, scripts/*.sh, .githooks/*, bash hooks; zsh -n and fish --no-execute on their hooks
-docs     CLAUDE.md and AGENTS.md identical; every relative link in *.md resolves (vendored crates' upstream docs excepted)
-mobile   the Expo companion in mobile/ and its rewrite in mobile-next/: pnpm install --frozen-lockfile, typecheck, eslint, vitest
-         (mobile/'s incl. the shared protocol fixtures)
+docs     CLAUDE.md and AGENTS.md identical; every relative link in *.md resolves (vendored crates' upstream docs excepted);
+         DESIGN.md's metric tables match the constants they name (scripts/doc-metrics.py)
+mobile   the phone app in mobile-next/: pnpm install --frozen-lockfile, typecheck, eslint, vitest (incl. the shared protocol fixtures)
 mobile-core  the phone's Rust core (crates/rift-mobile) for the phones: clippy for Android (arm64-v8a, x86_64) and a linked arm64-v8a
          debug build through cargo-ndk (the NDK), clippy for iOS and its simulator (macOS: the SDK); its host tests are in test
 site     the website in site/: pnpm install --frozen-lockfile, its script tests, astro check and build (docs pages synced from docs/; the
@@ -173,6 +173,10 @@ gate_docs() {
     # vendored crates keep their upstream docs, whose links point into
     # repositories not copied here
     done < <(git ls-files --cached --others --exclude-standard '*.md' ':!vendor/*/*')
+    # DESIGN.md's metric tables state each named constant's value: the
+    # check reads both and fails on a drift (its self-test must catch one)
+    python3 scripts/doc-metrics.py --self-test || rc=1
+    python3 scripts/doc-metrics.py || rc=1
     # build output is never source: a native module's Gradle or Xcode build
     # folder must be ignored, or `git add` picks up thousands of files
     local built
@@ -187,11 +191,7 @@ gate_docs() {
 
 gate_mobile() {
     have pnpm || { echo "pnpm not installed (corepack enable)"; return 1; }
-    local app rc=0
-    for app in mobile mobile-next; do
-        phase "$app" bash -c "cd $app && pnpm install --frozen-lockfile && pnpm typecheck && pnpm lint && pnpm test" || rc=1
-    done
-    return "$rc"
+    phase "mobile-next" bash -c "cd mobile-next && pnpm install --frozen-lockfile && pnpm typecheck && pnpm lint && pnpm test"
 }
 
 # The phone's core builds for the phones' targets, installed here rather

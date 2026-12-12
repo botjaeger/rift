@@ -1,6 +1,7 @@
-//! Compare two finished blocks: a modal over the window with both
+//! Compare two finished blocks: a pane over the panes' area with both
 //! commands, exit codes, durations and directories, and a plain-text line
-//! diff of their outputs (`-` only in the first, `+` only in the second).
+//! diff of their outputs side by side (the first left, the second right;
+//! a line only in one side is washed red on the left, green on the right).
 //! Opens from a two-block selection's menu ("Compare outputs") or a block's
 //! "Compare with previous run" (the newest earlier finished block of this
 //! pane with the same exact command in the same local directory).
@@ -17,6 +18,9 @@ use std::time::{Duration, Instant, SystemTime};
 use rift_core::{BlockId, Color, Theme};
 use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, TextBounds, Weight};
 use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family};
+
+use crate::views::components as ui;
+use crate::views::icons::Icon;
 
 /// Most output bytes read per block.
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -369,7 +373,7 @@ impl CompareState {
 
     fn rows(&self) -> usize {
         match &self.phase {
-            Phase::Ready(r) => r.lines.len(),
+            Phase::Ready(r) => side_by_side(&r.lines).len(),
             Phase::Loading => 0,
         }
     }
@@ -466,6 +470,56 @@ impl CompareState {
     }
 }
 
+/// One side's line in a side-by-side row: (1-based line number, op, text).
+pub type Cell<'a> = Option<(usize, Op, &'a str)>;
+
+/// The diff as side-by-side rows: a common line on both sides; in a changed
+/// run, the removed lines (left) pair up with the added ones (right) in
+/// order, and the longer side's rest faces an empty cell.
+pub fn side_by_side(lines: &[(Op, String)]) -> Vec<(Cell<'_>, Cell<'_>)> {
+    let mut rows = Vec::with_capacity(lines.len());
+    let (mut na, mut nb) = (0usize, 0usize);
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].0 == Op::Same {
+            na += 1;
+            nb += 1;
+            let t = lines[i].1.as_str();
+            rows.push((Some((na, Op::Same, t)), Some((nb, Op::Same, t))));
+            i += 1;
+            continue;
+        }
+        // one changed run: its removals and additions, in order
+        let end = lines[i..]
+            .iter()
+            .position(|l| l.0 == Op::Same)
+            .map_or(lines.len(), |p| i + p);
+        let del: Vec<&str> = lines[i..end]
+            .iter()
+            .filter(|l| l.0 == Op::Del)
+            .map(|l| l.1.as_str())
+            .collect();
+        let ins: Vec<&str> = lines[i..end]
+            .iter()
+            .filter(|l| l.0 == Op::Ins)
+            .map(|l| l.1.as_str())
+            .collect();
+        for k in 0..del.len().max(ins.len()) {
+            let left = del.get(k).map(|t| {
+                na += 1;
+                (na, Op::Del, *t)
+            });
+            let right = ins.get(k).map(|t| {
+                nb += 1;
+                (nb, Op::Ins, *t)
+            });
+            rows.push((left, right));
+        }
+        i = end;
+    }
+    rows
+}
+
 /// Click targets of the last frame.
 #[derive(Default, Clone, Copy)]
 pub struct CompareHits {
@@ -473,12 +527,14 @@ pub struct CompareHits {
     pub close: [f32; 4],
 }
 
-const MODAL_W: f32 = 960.0;
-const PAD_X: f32 = 24.0;
-const HEADER_H: f32 = 56.0;
-const SIDE_H: f32 = 44.0;
-const FOOTER_H: f32 = 40.0;
-const ROW_H: f32 = 18.0;
+/// The pane head's height (spec: Compare outputs, `h-8`).
+const HEAD_H: f32 = 32.0;
+/// The comparison's own head: what is compared and the result (`h-10`).
+const SUB_H: f32 = 40.0;
+/// Each column's padding (`p-4`) and its head (the run and its exit).
+const COL_PAD: f32 = 16.0;
+const SIDE_H: f32 = 32.0;
+const ROW_H: f32 = 20.0;
 
 fn label(
     engine: &mut TextEngine,
@@ -509,232 +565,283 @@ fn cut(s: &str, n: usize) -> String {
     }
 }
 
+/// A side's run, for its column head: `Before · 3 min ago · ~/proj`.
+fn side_title(side: &Side, which: &str, now: SystemTime) -> String {
+    let mut parts = vec![which.to_string()];
+    if let Some(t) = side.finished {
+        parts.push(super::history::age(t, now));
+    }
+    if let Some(cwd) = &side.cwd {
+        let dir = super::editor::shorten_home(cwd);
+        parts.push(if side.remote {
+            format!("{dir} (remote host)")
+        } else {
+            dir
+        });
+    }
+    if side.restored {
+        parts.push("restored".into());
+    }
+    parts.join(" · ")
+}
+
+/// A side's exit, for the pill in its column head: `✓ 142ms`, `✕ 1 ·
+/// 184ms`, and its tone.
+fn side_exit(side: &Side, theme: &Theme) -> (String, Color) {
+    let dur = side.duration.map(super::terminal::format_duration);
+    match side.exit {
+        Some(0) => (dur.map_or("✓".into(), |d| format!("✓ {d}")), theme.success),
+        Some(c) => (
+            dur.map_or(format!("✕ {c}"), |d| format!("✕ {c} · {d}")),
+            theme.error,
+        ),
+        None => ("exit unknown".into(), theme.text_dim),
+    }
+}
+
+/// The comparison as a pane over the panes' area `area` (spec: Compare
+/// outputs): the pane head (title, ✕), the comparison's head (the command,
+/// how the first block was picked, the result), then the two outputs side
+/// by side, each under its run and exit. Cards draws it as a pane card,
+/// Classic edge to edge.
 pub fn render(
     layer: &mut Layer,
     engine: &mut TextEngine,
     theme: &Theme,
     state: &mut CompareState,
-    w: f32,
-    h: f32,
+    area: [f32; 4],
+    cards: bool,
 ) -> CompareHits {
-    layer.rect([0.0, 0.0], [w, h], Color::BLACK.with_alpha(0.55), 0.0);
-    let modal_w = MODAL_W.min(w - 32.0);
-    let modal_h = (h - 72.0).clamp(HEADER_H + SIDE_H * 2.0 + FOOTER_H + 60.0, 760.0);
-    let x = ((w - modal_w) / 2.0).round();
-    let y = ((h - modal_h) / 2.0).round();
-    layer.shadow(
-        [x, y + 10.0],
-        [modal_w, modal_h],
-        Color::BLACK.with_alpha(0.62),
-        8.0,
-        20.0,
-    );
-    layer.bordered(
-        [x, y],
-        [modal_w, modal_h],
-        theme.surface,
-        Color::WHITE.with_alpha(0.12),
-        8.0,
-        1.0,
+    let [x, y, w, h] = area.map(f32::round);
+    let radius = if cards { 8.0 } else { 0.0 };
+    if cards {
+        layer.bordered([x, y], [w, h], theme.card(), theme.border, radius, 1.0);
+    } else {
+        layer.rect([x, y], [w, h], theme.bg, 0.0);
+    }
+
+    // ── Cards: a pane head (icon, title, close); Classic has none, its ✕
+    // ends the comparison's head ──
+    let pad = 12.0;
+    let head_h = if cards { HEAD_H + 1.0 } else { 0.0 };
+    let sy = y + head_h;
+    let scy = sy + SUB_H / 2.0;
+    let close_cy = if cards { y + HEAD_H / 2.0 } else { scy };
+    let close = [x + w - pad - 24.0 + 4.0, close_cy - 12.0, 24.0, 24.0];
+    if cards {
+        super::icons::draw(
+            layer,
+            Icon::File,
+            [x + pad + 7.0, close_cy],
+            14.0,
+            theme.text_dim,
+        );
+        layer.text(
+            ui::sans(engine, "Compare outputs", 12.5, Weight::MEDIUM),
+            x + pad + 22.0,
+            ui::text_top(y, HEAD_H, 12.5),
+            theme.text_bright,
+        );
+        layer.hline(x + 1.0, y + HEAD_H, w - 2.0, 1.0, theme.hairline());
+    }
+    ui::icon_button(
+        layer,
+        theme,
+        [close[0] + 12.0, close_cy],
+        Icon::Close,
+        11.0,
+        ui::State::default(),
     );
 
-    // ── header: title, close ──
+    // ── the comparison's head: the command, the baseline; the result ──
+    let sum_right = if cards { x + w - pad } else { close[0] - 8.0 };
+    super::icons::draw(
+        layer,
+        Icon::Compare,
+        [x + pad + 7.0, scy],
+        14.0,
+        theme.accent,
+    );
+    let incomplete = state.a.gap().is_some()
+        || state.b.gap().is_some()
+        || matches!(&state.phase, Phase::Ready(r) if r.lines_cut || r.gave_up);
+    let summary = state.summary();
+    let sum_w = engine.measure(&summary, 12.0, mono_family(), Weight::NORMAL);
     layer.text(
-        label(engine, "Compare outputs", 17.0, FONT_SANS, Weight::SEMIBOLD),
-        x + PAD_X,
-        y + 17.0,
+        ui::mono(engine, &summary, 12.0, Weight::NORMAL),
+        sum_right - sum_w,
+        ui::text_top(sy, SUB_H, 12.0),
+        if incomplete {
+            theme.warning
+        } else {
+            theme.text_dim
+        },
+    );
+    let cmd = if state.b.command.is_empty() {
+        "(no command)".to_string()
+    } else {
+        cut(&state.b.command, 160)
+    };
+    let mut head = format!("Compare outputs · {cmd}");
+    if let Some(b) = &state.baseline {
+        head.push_str(&format!(" · {b}"));
+    }
+    let head_x = x + pad + 22.0;
+    let head = super::palette::elide_to(
+        engine,
+        &head,
+        12.0,
+        mono_family(),
+        (sum_right - sum_w - 16.0 - head_x).max(0.0),
+    );
+    layer.text(
+        ui::mono(engine, &head, 12.0, Weight::NORMAL),
+        head_x,
+        ui::text_top(sy, SUB_H, 12.0),
         theme.text_bright,
     );
-    if let Some(b) = &state.baseline {
-        let tw = engine.measure("Compare outputs", 17.0, FONT_SANS, Weight::SEMIBOLD);
-        layer.text(
-            label(engine, b, 12.0, FONT_SANS, Weight::NORMAL),
-            x + PAD_X + tw + 12.0,
-            y + 21.0,
-            theme.text_muted,
-        );
-    }
-    let close = [x + modal_w - 16.0 - 28.0, y + 14.0, 28.0, 28.0];
-    layer.rect(
-        [close[0], close[1]],
-        [close[2], close[3]],
-        Color::WHITE.with_alpha(0.06),
-        4.0,
-    );
-    super::close_icon(
-        layer,
-        [close[0] + close[2] / 2.0, close[1] + close[3] / 2.0],
-        4.0,
-        theme.text_muted,
-    );
-    layer.hline(x + 1.0, y + HEADER_H, modal_w - 2.0, 1.0, theme.border);
+    let body_top = sy + SUB_H;
+    layer.hline(x + 1.0, body_top, w - 2.0, 1.0, theme.hairline());
 
-    // ── the two blocks: mark, command, metadata (and what is missing) ──
+    // ── two columns: the run and its exit over each output ──
     let now = SystemTime::now();
-    let bounds_all = TextBounds {
-        left: x as i32,
-        top: y as i32,
-        right: (x + modal_w - PAD_X) as i32,
-        bottom: (y + modal_h) as i32,
-    };
-    for (i, (side, mark, color)) in [(&state.a, "−", theme.error), (&state.b, "+", theme.success)]
+    let col_w = ((w - 1.0) / 2.0).floor();
+    layer.rect(
+        [x + col_w, body_top + 1.0],
+        [1.0, (y + h - body_top - 1.0 - radius / 2.0).max(0.0)],
+        theme.border,
+        0.0,
+    );
+    let mut gap_h: f32 = 0.0;
+    for (i, (side, which)) in [(&state.a, "Before"), (&state.b, "After")]
         .into_iter()
         .enumerate()
     {
-        let sy = y + HEADER_H + 1.0 + i as f32 * SIDE_H;
+        let cx = x + i as f32 * (col_w + 1.0) + COL_PAD;
+        let cw = col_w - 2.0 * COL_PAD;
+        let top = body_top + COL_PAD;
+        let (exit, tone) = side_exit(side, theme);
+        let ew = ui::badge_width(engine, &exit);
+        ui::badge(
+            layer,
+            engine,
+            [cx + cw - ew, top + (SIDE_H - 20.0) / 2.0 - 4.0],
+            &exit,
+            tone,
+        );
+        let title = super::palette::elide_to(
+            engine,
+            &side_title(side, which, now),
+            12.0,
+            mono_family(),
+            (cw - ew - 12.0).max(0.0),
+        );
         layer.text(
-            label(engine, mark, 14.0, mono_family(), Weight::BOLD),
-            x + PAD_X,
-            sy + 6.0,
-            color,
+            ui::mono(engine, &title, 12.0, Weight::NORMAL),
+            cx,
+            top + 1.0,
+            theme.text_dim,
         );
-        let cmd = if side.command.is_empty() {
-            "(no command)".to_string()
-        } else {
-            cut(&side.command, 160)
-        };
-        layer.text_clipped(
-            label(engine, &cmd, 13.0, mono_family(), Weight::NORMAL),
-            x + PAD_X + 20.0,
-            sy + 6.0,
-            theme.text_bright,
-            bounds_all,
-        );
-        let mut meta = side.meta(now);
-        let gap = side.gap();
-        if let Some(g) = &gap {
-            meta.push_str(" · ");
-            meta.push_str(g);
+        layer.hline(cx, top + SIDE_H - 8.0, cw, 1.0, theme.hairline());
+        // what is missing from this side's output
+        if let Some(g) = side.gap() {
+            let g = super::palette::elide_to(engine, &g, 11.0, FONT_SANS, cw);
+            layer.text(
+                ui::sans(engine, &g, 11.0, Weight::NORMAL),
+                cx,
+                top + SIDE_H - 2.0,
+                theme.warning,
+            );
+            gap_h = 18.0;
         }
-        layer.text_clipped(
-            label(engine, &meta, 11.5, FONT_SANS, Weight::NORMAL),
-            x + PAD_X + 20.0,
-            sy + 24.0,
-            if gap.is_some() {
-                theme.warning
-            } else {
-                theme.text_dim
-            },
-            bounds_all,
-        );
     }
-    let body_top = y + HEADER_H + 1.0 + SIDE_H * 2.0;
-    layer.hline(x + 1.0, body_top, modal_w - 2.0, 1.0, theme.border);
-
-    // ── body: the diff rows on screen ──
-    let body_bottom = y + modal_h - FOOTER_H;
-    let rows_fit = (((body_bottom - body_top - 8.0) / ROW_H).floor() as usize).max(1);
+    let rows_top = body_top + COL_PAD + SIDE_H + gap_h;
+    let body_bottom = y + h - 8.0;
+    let rows_fit = (((body_bottom - rows_top) / ROW_H).floor() as usize).max(1);
     state.view_rows = rows_fit;
     state.scroll_by(0);
-    let bounds = TextBounds {
-        left: (x + 1.0) as i32,
-        top: body_top as i32,
-        right: (x + modal_w - 12.0) as i32,
-        bottom: body_bottom as i32,
-    };
     let center = |engine: &mut TextEngine, layer: &mut Layer, text: &str, color: Color| {
         let tw = engine.measure(text, 13.0, FONT_SANS, Weight::NORMAL);
         layer.text(
             label(engine, text, 13.0, FONT_SANS, Weight::NORMAL),
-            x + (modal_w - tw) / 2.0,
-            body_top + (body_bottom - body_top) / 2.0 - 9.0,
+            x + (w - tw) / 2.0,
+            rows_top + (body_bottom - rows_top) / 2.0 - 9.0,
             color,
         );
     };
     match &state.phase {
         Phase::Loading => center(engine, layer, "Comparing…", theme.text_muted),
-        Phase::Ready(r) if r.equal() => center(engine, layer, &state.summary(), theme.text_dim),
+        Phase::Ready(r) if r.equal() => center(engine, layer, &summary, theme.text_dim),
         Phase::Ready(r) => {
+            let rows = side_by_side(&r.lines);
+            // wide enough for either side's last line number
             let digits = r.lines.len().to_string().len();
-            for (row, (op, text)) in r.lines.iter().enumerate().skip(state.scroll).take(rows_fit) {
-                let ry = body_top + 4.0 + (row - state.scroll) as f32 * ROW_H;
-                let (mark, tint, fg) = match op {
-                    Op::Same => (" ", None, theme.text_ui),
-                    Op::Del => ("-", Some(theme.error), theme.text_bright),
-                    Op::Ins => ("+", Some(theme.success), theme.text_bright),
-                };
-                if let Some(t) = tint {
-                    layer.rect(
-                        [x + 1.0, ry],
-                        [modal_w - 2.0, ROW_H],
-                        t.with_alpha(0.14),
-                        0.0,
+            for (row, pair) in rows.iter().enumerate().skip(state.scroll).take(rows_fit) {
+                let ry = rows_top + (row - state.scroll) as f32 * ROW_H;
+                for (i, cell) in [pair.0, pair.1].into_iter().enumerate() {
+                    let cx = x + i as f32 * (col_w + 1.0) + COL_PAD;
+                    let cw = col_w - 2.0 * COL_PAD;
+                    let Some((n, op, text)) = cell else {
+                        // nothing on this side: the other side's change
+                        layer.rect([cx, ry], [cw, ROW_H], theme.band(), 2.0);
+                        continue;
+                    };
+                    let tint = match op {
+                        Op::Same => None,
+                        Op::Del => Some(theme.error),
+                        Op::Ins => Some(theme.success),
+                    };
+                    if let Some(t) = tint {
+                        layer.rect([cx, ry], [cw, ROW_H], t.with_alpha(0.15), 2.0);
+                    }
+                    let num = format!("{n:>digits$}");
+                    layer.text(
+                        label(engine, &num, 11.0, mono_family(), Weight::NORMAL),
+                        cx + 4.0,
+                        ry + 2.5,
+                        theme.text_muted,
                     );
-                    layer.rect([x + 1.0, ry], [3.0, ROW_H], t, 0.0);
-                }
-                let num = format!("{:>digits$}", row + 1);
-                layer.text(
-                    label(engine, &num, 11.5, mono_family(), Weight::NORMAL),
-                    x + 12.0,
-                    ry + 1.5,
-                    theme.text_muted,
-                );
-                let tx = x + 12.0 + (digits as f32 + 1.0) * 7.5;
-                layer.text(
-                    label(engine, mark, 12.5, mono_family(), Weight::NORMAL),
-                    tx,
-                    ry + 1.0,
-                    tint.unwrap_or(theme.text_muted),
-                );
-                if !text.is_empty() {
-                    layer.text_clipped(
-                        label(
-                            engine,
-                            &cut(text, ROW_CHARS),
-                            12.5,
-                            mono_family(),
-                            Weight::NORMAL,
-                        ),
-                        tx + 16.0,
-                        ry + 1.0,
-                        fg,
-                        bounds,
-                    );
+                    let tx = cx + 4.0 + (digits as f32 + 1.0) * 7.0;
+                    if !text.is_empty() {
+                        layer.text_clipped(
+                            label(
+                                engine,
+                                &cut(text, ROW_CHARS),
+                                12.0,
+                                mono_family(),
+                                Weight::NORMAL,
+                            ),
+                            tx,
+                            ry + 2.0,
+                            tint.unwrap_or(theme.text_ui),
+                            TextBounds {
+                                left: tx as i32,
+                                top: rows_top as i32,
+                                right: (cx + cw - 4.0) as i32,
+                                bottom: body_bottom as i32,
+                            },
+                        );
+                    }
                 }
             }
             // scrollbar when the rows overflow
-            if r.lines.len() > rows_fit {
-                let view_h = body_bottom - body_top;
-                let track = view_h - 16.0;
-                let thumb = (track * rows_fit as f32 / r.lines.len() as f32).max(24.0);
-                let max = (r.lines.len() - rows_fit) as f32;
-                let ty = body_top + 8.0 + (track - thumb) * (state.scroll as f32 / max);
+            if rows.len() > rows_fit {
+                let track = body_bottom - rows_top;
+                let thumb = (track * rows_fit as f32 / rows.len() as f32).max(24.0);
+                let max = (rows.len() - rows_fit) as f32;
+                let ty = rows_top + (track - thumb) * (state.scroll as f32 / max);
                 layer.rect(
-                    [x + modal_w - 8.0, ty],
+                    [x + w - 7.0, ty],
                     [3.0, thumb],
-                    Color::WHITE.with_alpha(0.18),
+                    theme.text_muted.with_alpha(0.5),
                     1.5,
                 );
             }
         }
     }
 
-    // ── footer: the result, keys ──
-    layer.hline(x, body_bottom, modal_w, 1.0, theme.border);
-    let incomplete = state.a.gap().is_some()
-        || state.b.gap().is_some()
-        || matches!(&state.phase, Phase::Ready(r) if r.lines_cut || r.gave_up);
-    layer.text(
-        label(engine, &state.summary(), 12.0, FONT_SANS, Weight::MEDIUM),
-        x + PAD_X,
-        body_bottom + 12.0,
-        if incomplete {
-            theme.warning
-        } else {
-            theme.text_ui
-        },
-    );
-    let keys = "↑↓ PgUp PgDn scroll · Esc close";
-    let kw = engine.measure(keys, 11.5, FONT_SANS, Weight::NORMAL);
-    layer.text(
-        label(engine, keys, 11.5, FONT_SANS, Weight::NORMAL),
-        x + modal_w - PAD_X - kw,
-        body_bottom + 12.5,
-        theme.text_muted,
-    );
-
     CompareHits {
-        card: [x, y, modal_w, modal_h],
+        card: [x, y, w, h],
         close,
     }
 }
@@ -756,6 +863,42 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("|")
+    }
+
+    #[test]
+    fn side_by_side_pairs_a_changed_run() {
+        let r = diff(
+            "basic ok\nunicode FAILED\nresult FAILED\nend\n",
+            "basic ok\nunicode ok\nresult ok\nextra\nend\n",
+            Limits::default(),
+        );
+        let rows = side_by_side(&r.lines);
+        let show: Vec<String> = rows
+            .iter()
+            .map(|(a, b)| {
+                let c = |c: &Cell| c.map_or("·".to_string(), |(n, _, t)| format!("{n}:{t}"));
+                format!("{}|{}", c(a), c(b))
+            })
+            .collect();
+        assert_eq!(
+            show,
+            [
+                "1:basic ok|1:basic ok",
+                "2:unicode FAILED|2:unicode ok",
+                "3:result FAILED|3:result ok",
+                "·|4:extra",
+                "4:end|5:end",
+            ]
+        );
+        // the scroll range counts these rows, not the unified diff's
+        let mut state = CompareState {
+            open: true,
+            phase: Phase::Ready(Box::new(r)),
+            view_rows: 2,
+            ..CompareState::default()
+        };
+        state.scroll_by(100);
+        assert_eq!(state.scroll, 3);
     }
 
     #[test]

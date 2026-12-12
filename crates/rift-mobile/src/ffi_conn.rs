@@ -72,6 +72,13 @@ pub extern "C" fn rift_conn_stop(conn: *const Conn) {
     with(conn, |c| c.stop())
 }
 
+/// Stops every connection in the process (a new JS runtime, before its
+/// own): those an earlier runtime left behind close their sockets.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_conn_stop_all() {
+    crate::conn::runtime::stop_all()
+}
+
 /// Stops until a restart: `offline` while the device has no network.
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_conn_suspend(conn: *const Conn, offline: bool) {

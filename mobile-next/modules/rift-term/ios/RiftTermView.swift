@@ -15,9 +15,11 @@ final class MetalHostView: UIView {
 ///
 /// Touch: drag and fling scroll (sideways too when the pane is wider than
 /// the view), pinch zooms (double tap resets), a 0.45 s hold selects the
-/// word and copies it, the handles move the selection's ends (copied on
-/// lift), and a tap clears a selection, opens a link or reaches JS as a
-/// cell (mouse or keyboard).
+/// word and a drag on from it extends the selection, the handles move the
+/// selection's ends (the system's loupe magnifies under the finger while
+/// either drags), and a tap clears a selection, opens a link or reaches JS
+/// as a cell (mouse or keyboard). Nothing is copied here: JS gets the
+/// selected text and its box (`onSelection`) and its bar copies it.
 final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
   let onStats = EventDispatcher()
   let onLink = EventDispatcher()
@@ -28,12 +30,39 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   let onScreen = EventDispatcher()
   /// The pinch zoom settled (the fingers lifted, a double tap): `zoom`, 0.6–2.
   let onZoom = EventDispatcher()
-  /// A selection began (a hold, select all) or ended (a tap, clearSelection).
+  /// The selection: `on`, its text and its box in view points (`left`, `top`, `right`,
+  /// `bottom`), told when it begins, changes, moves (a scroll, a zoom) and ends.
   let onSelection = EventDispatcher()
+  /// The view left the newest output (`away` true: a finger scrolled up) or came back to it.
+  let onFollow = EventDispatcher()
+  /// Two fingers swiped sideways: `dir` 1 leftward (the next tab), -1 rightward (the previous).
+  let onTabSwipe = EventDispatcher()
+  /// Find's matches: `count`, and `current` (1-based; 0 with none), told when either changes.
+  let onFindResult = EventDispatcher()
+  /// Find's query (empty: Find closed, no marks): every match tinted, the current one solid.
+  var findQuery: String = "" {
+    didSet { if findQuery != oldValue { runFind() } }
+  }
+  /// Find's count and current match as last told; when output last made it look again.
+  private var toldFind: (UInt32, UInt32) = (.max, .max)
+  private var findStale = false
+  private var lastFindRefresh: CFTimeInterval = 0
+  /// The matches the last find or refresh counted.
+  private var foundCount: UInt32 = 0
   private var selecting = false
+  /// The selection as last told: its text and box.
+  private var selectedText = ""
+  private var toldBox: [Float] = []
+  private var lastBoxTold: CFTimeInterval = 0
+  /// Away from the newest output, as last told (`onFollow`).
+  private var toldAway = false
+  /// The end a hold's drag moves (0 start, 1 end; they swap when one passes the other).
+  private var holdEnd: Int32 = 1
+  /// The system's magnifier over a dragged selection (UITextLoupeSession, iOS 17).
+  private var loupe: AnyObject?
 
   private let host = MetalHostView()
-  private let scroller = UIScrollView()
+  private let scroller = TermScroller()
   private let spacer = UIView()
   private var core: OpaquePointer?
   /// The core (rift_view_new_metal), nil while there is no layer size; RiftConnModule attaches it.
@@ -117,6 +146,15 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     g.delegate = self
     return g
   }()
+  /// Two fingers moving sideways switch tabs; up or down they scroll the document (the scroll
+  /// view's own pan, `TermScroller`). One finger never: it scrolls, holds to select.
+  private lazy var tabSwipe: UIPanGestureRecognizer = {
+    let g = UIPanGestureRecognizer(target: self, action: #selector(onTabSwipe(_:)))
+    g.minimumNumberOfTouches = 2
+    g.maximumNumberOfTouches = 2
+    g.delegate = self
+    return g
+  }()
 
   /// The desktop theme's tokens (see rift_view_set_palette).
   var palette: String? {
@@ -146,6 +184,8 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   /// A stored last screen (src/snapshot.rs) to paint until the computer's repaint replaces it:
   /// kept while the core is not up yet or may be built again, dropped once live output came.
   private var restoreData: Data?
+  /// Settings › Haptics: false, a hold that selects a word gives no tick.
+  var haptics = true
   /// Spike only: a full-screen program's screen over the demo.
   var demoFullScreen = false {
     didSet {
@@ -178,13 +218,14 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     scroller.delegate = self
     scroller.addSubview(spacer)
     addSubview(scroller)
-    for g in [pinch, doubleTap, singleTap, hold, handlePan] as [UIGestureRecognizer] {
+    for g in [pinch, doubleTap, singleTap, hold, handlePan, tabSwipe] as [UIGestureRecognizer] {
       scroller.addGestureRecognizer(g)
     }
     // a drag that starts on a handle moves the handle, not the document
     scroller.panGestureRecognizer.require(toFail: handlePan)
-    // two fingers pinch; they never drag the document (or stop following)
-    scroller.panGestureRecognizer.maximumNumberOfTouches = 1
+    // two fingers up or down scroll as one does; sideways they are the tab swipe's
+    // (TermScroller), and spreading or closing they pinch
+    scroller.panGestureRecognizer.maximumNumberOfTouches = 2
     isAccessibilityElement = false
     accessibilityCustomActions = [copyScreenAction()]
   }
@@ -249,11 +290,15 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       rift_view_feed_demo_full_screen(core, true)
     }
     if let data = restoreData { paint(data) }
+    // the system's loupe magnifies a dragged selection (beginLoupe): the core draws none
+    rift_view_set_system_loupe(core, true)
     rift_view_set_stall(core, UInt32(max(0, debugStallMs)))
     zoom = min(max(zoomProp, 0.6), 2)
     rift_view_set_fps(core, Float(window?.screen.maximumFramesPerSecond ?? 60))
     applyPalette()
     fit()
+    // a core built again finds again what Find holds
+    if !findQuery.isEmpty { runFind() }
     dirty = true
   }
 
@@ -301,10 +346,48 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     if scroller.contentSize.height != height || scroller.contentSize.width != width {
       scroller.contentSize = CGSize(width: width, height: height)
       spacer.frame = CGRect(x: 0, y: 0, width: width, height: height)
-      if following {
-        scroller.contentOffset.y = max(0, height - bounds.height)
-      }
     }
+    // following: at the newest output, also when only the view's height changed (the keyboard,
+    // the controls under it): the old offset left the newest rows under the bottom edge, or a
+    // black band past the document's end. The newest output is the rows in use, not the
+    // document's end: a shell's screen is blank under its prompt, and a view shorter than the
+    // screen (the keyboard up, the pane kept at its size) showed only those blank rows
+    let end = followY()
+    if following, scroller.contentOffset.y != end, !scroller.isDragging, !scroller.isDecelerating {
+      scroller.contentOffset.y = end
+    }
+  }
+
+  /// Where the view rests while it follows (rift_view_follow_offset), within the scroll view.
+  private func followY() -> CGFloat {
+    let bottom = max(0, scroller.contentSize.height - bounds.height)
+    guard let core = core else { return bottom }
+    return min(bottom, max(0, CGFloat(rift_view_follow_offset(core))))
+  }
+
+  /// Back to the newest output, following it again (the ↓ button).
+  func scrollToEnd() {
+    guard !wheelMode else { return }
+    following = true
+    awayFromCursor = false
+    // stops a glide in progress; the scroll view still reports it decelerating until the next
+    // turn of the run loop, so syncContent would leave the offset alone: set the end here
+    scroller.setContentOffset(scroller.contentOffset, animated: false)
+    syncContent()
+    scroller.contentOffset.y = followY()
+    // a program held tall: its cursor in view again on the next frame (showCursor)
+    if altScreen { cursorRow = .max }
+    dirty = true
+    tellFollow()
+  }
+
+  /// `onFollow` when the view left the newest output or came back to it: away while a finger
+  /// took it up from the bottom of a document (not a full-screen program at its own size).
+  private func tellFollow() {
+    let away = !wheelMode && !following && !atBottom()
+    guard away != toldAway else { return }
+    toldAway = away
+    onFollow(["away": away])
   }
 
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -341,8 +424,8 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   }
 
   /// A program held tall works where its cursor is, not at the bottom of its
-  /// thousand rows: when the cursor moved (or the program came), the view
-  /// scrolls just enough to show it. Never under the finger, nor once the
+  /// thousand rows (a pager at its page's top: `rift_view_cursor_row`): when
+  /// that row moved (or the program came), the view scrolls just enough to show it. Never under the finger, nor once the
   /// finger took the view away from the cursor (`awayFromCursor`).
   private func showCursor(_ core: OpaquePointer) {
     let row = rift_view_cursor_row(core)
@@ -361,6 +444,9 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       to = top + 3 * h - bounds.height
     }
     to = min(max(0, to), bottom)
+    // the document's end shows the row: rest there, following (three rows under the row
+    // stopped a pad short of it: ↓ shown, the footer cut)
+    if to > y, top >= bottom, top + h <= bottom + bounds.height { to = bottom }
     following = to >= bottom - 1
     if to != y { scroller.contentOffset.y = to }
   }
@@ -375,6 +461,11 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
 
   func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
     following = false
+  }
+
+  func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+    following = atBottom()
+    tellFollow()
   }
 
   func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
@@ -397,8 +488,9 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     }
   }
 
+  /// At the newest output (`followY`), or past it into the blank rows under a shell's prompt.
   private func atBottom() -> Bool {
-    scroller.contentOffset.y >= scroller.contentSize.height - scroller.bounds.height - 2
+    scroller.contentOffset.y >= followY() - 2
   }
 
   /// Where a finger left a program held tall: its cursor in view (follow
@@ -420,40 +512,146 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
 
   // MARK: - Selection and taps
 
-  private func copy(_ s: UnsafeMutablePointer<CChar>?) {
+  /// The selected text the core returned (freed here), kept for `onSelection`.
+  private func took(_ s: UnsafeMutablePointer<CChar>?) {
     guard let s = s else { return }
-    let text = String(cString: s)
+    selectedText = String(cString: s)
     rift_string_free(s)
-    guard !text.isEmpty else { return }
-    UIPasteboard.general.string = text
-    onCopy(["text": text])
   }
 
   func clearSelection() {
+    endLoupe()
     rift_view_clear_selection(core)
     dirty = true
     tellSelection()
   }
 
   func selectAll() {
-    copy(rift_view_select_all(core))
+    took(rift_view_select_all(core))
     dirty = true
     tellSelection()
   }
 
-  /// The selection grown to whole words (`line` false) or rows, copied.
+  /// The selection grown to whole words (`line` false) or rows.
   func widen(_ kind: String) {
-    copy(rift_view_widen_selection(core, kind == "line"))
+    took(rift_view_widen_selection(core, kind == "line"))
     dirty = true
     tellSelection()
   }
 
-  /// `onSelection` when a selection began or ended.
-  private func tellSelection() {
+  /// The selection's box in view points, [left, top, right, bottom], or none.
+  private func selectionBox() -> [Float] {
+    guard let core = core else { return [] }
+    rift_view_set_scroll(core, docScroll())
+    rift_view_set_scroll_x(core, Float(scroller.contentOffset.x))
+    var b: [Float] = [0, 0, 0, 0]
+    return b.withUnsafeMutableBufferPointer { rift_view_selection_bounds(core, $0.baseAddress) } ? b : []
+  }
+
+  /// `onSelection`: the selection began, changed or ended (`force`), or (from the frame) its
+  /// box moved under a scroll or a zoom.
+  private func tellSelection(force: Bool = true) {
     let on = core != nil && rift_view_has_selection(core)
-    guard on != selecting else { return }
-    selecting = on
-    onSelection(["on": on])
+    if !on {
+      selectedText = ""
+      toldBox = []
+      guard selecting else { return }
+      selecting = false
+      onSelection(["on": false])
+      return
+    }
+    let box = selectionBox()
+    guard force || !selecting || box != toldBox else { return }
+    selecting = true
+    toldBox = box
+    lastBoxTold = CACurrentMediaTime()
+    var e: [String: Any] = ["on": true, "text": selectedText]
+    if box.count == 4 {
+      e["left"] = Double(box[0])
+      e["top"] = Double(box[1])
+      e["right"] = Double(box[2])
+      e["bottom"] = Double(box[3])
+    }
+    onSelection(e)
+  }
+
+  /// The system's magnifier over a dragged selection end at `p` (iOS 17 on; the core draws
+  /// none, `rift_view_set_system_loupe`).
+  private func moveLoupe(to p: CGPoint) {
+    guard #available(iOS 17.0, *), let core = core else { return }
+    // the caret on the row under the finger
+    let h = CGFloat(rift_view_row_height(core))
+    let caret = CGRect(x: p.x, y: max(0, p.y - h / 2), width: 2, height: h)
+    if let session = loupe as? UITextLoupeSession {
+      session.move(to: p, withCaretRect: caret, trackingCaret: false)
+    } else {
+      loupe = UITextLoupeSession.begin(at: p, fromSelectionWidgetView: nil, in: self)
+    }
+  }
+
+  private func endLoupe() {
+    guard #available(iOS 17.0, *) else { return }
+    (loupe as? UITextLoupeSession)?.invalidate()
+    loupe = nil
+  }
+
+  // MARK: - Find
+
+  /// Find `findQuery` (empty: none): the newest match current and in view.
+  private func runFind() {
+    guard let core = core else { return }
+    findStale = false
+    foundCount = rift_view_find(core, findQuery)
+    dirty = true
+    tellFind()
+    revealMatch()
+  }
+
+  /// The next match (1) or the previous (-1), round past the ends, scrolled into view.
+  func findStep(_ delta: Int) {
+    guard let core = core, !findQuery.isEmpty else { return }
+    rift_view_find_step(core, Int32(max(-1, min(1, delta))))
+    dirty = true
+    tellFind()
+    revealMatch()
+  }
+
+  /// `onFindResult` when the count or the current match changed.
+  private func tellFind() {
+    guard let core = core else { return }
+    let count = findQuery.isEmpty ? 0 : foundCount
+    let current = count == 0 ? 0 : rift_view_find_current(core) + 1
+    guard (count, current) != toldFind else { return }
+    toldFind = (count, current)
+    onFindResult(["count": Int(count), "current": Int(current)])
+  }
+
+  /// The current match in view: scrolled to the middle when it is off the screen (up or down,
+  /// and sideways in a pane wider than the view). A full-screen program at its own size has no
+  /// history to scroll: its matches are on the screen.
+  private func revealMatch() {
+    guard let core = core, !wheelMode else { return }
+    rift_view_set_scroll(core, docScroll())
+    rift_view_set_scroll_x(core, Float(scroller.contentOffset.x))
+    var b: [Float] = [0, 0, 0, 0]
+    let found = b.withUnsafeMutableBufferPointer { rift_view_find_bounds(core, $0.baseAddress) }
+    guard found else { return }
+    let (left, top, right, bottom) = (CGFloat(b[0]), CGFloat(b[1]), CGFloat(b[2]), CGFloat(b[3]))
+    var o = scroller.contentOffset
+    if top < 0 || bottom > bounds.height {
+      let maxY = max(0, scroller.contentSize.height - bounds.height)
+      o.y = min(max(0, o.y + top - (bounds.height - (bottom - top)) / 2), maxY)
+    }
+    if left < 0 || right > bounds.width {
+      let maxX = max(0, scroller.contentSize.width - bounds.width)
+      o.x = min(max(0, o.x + left - 16), maxX)
+    }
+    guard o != scroller.contentOffset else { return }
+    following = false
+    scroller.contentOffset = o
+    following = atBottom()
+    tellFollow()
+    dirty = true
   }
 
   // MARK: - The last screen kept on the phone (src/snapshot.rs)
@@ -511,12 +709,26 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     return String(cString: s)
   }
 
+  /// A hold selects the word under the finger; dragging on from it moves the selection's
+  /// end (the start, once it passes it), the loupe over the finger; the lift ends it.
   @objc private func onHold(_ g: UILongPressGestureRecognizer) {
-    guard g.state == .began, let core = core else { return }
+    guard let core = core else { return }
     let p = g.location(in: self)
-    if let s = rift_view_select_word_at(core, Float(p.x), Float(p.y)) {
-      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-      copy(s)
+    switch g.state {
+    case .began:
+      rift_view_set_scroll(core, docScroll())
+      if let s = rift_view_select_word_at(core, Float(p.x), Float(p.y)) {
+        if haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        took(s)
+        holdEnd = 1
+      }
+    case .changed:
+      guard rift_view_has_selection(core) else { return }
+      holdEnd = rift_view_drag_handle(core, holdEnd, Float(p.x), Float(p.y))
+      moveLoupe(to: p)
+    default:
+      endLoupe()
+      if rift_view_has_selection(core) { took(rift_view_end_drag(core)) }
     }
     dirty = true
     tellSelection()
@@ -533,6 +745,11 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       let url = String(cString: s)
       rift_string_free(s)
       onLink(["url": url])
+      return
+    }
+    // a command block's header: the tap selects the block (or unselects it)
+    if !altScreen && rift_view_select_block_at(core, Float(p.x), Float(p.y)) {
+      dirty = true
       return
     }
     var row: Int32 = 0
@@ -590,7 +807,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     }
     let maxY = max(0, scroller.contentSize.height - bounds.height)
     let maxX = max(0, scroller.contentSize.width - bounds.width)
-    o.y = wasFollowing ? maxY : min(max(0, o.y), maxY)
+    o.y = wasFollowing ? followY() : min(max(0, o.y), maxY)
     o.x = min(max(0, o.x), maxX)
     following = wasFollowing
     scroller.contentOffset = o
@@ -603,9 +820,24 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   }
 
   override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+    if g === tabSwipe {
+      // sideways, and not while a selection is being dragged
+      guard let core = core, !rift_view_has_selection(core) else { return false }
+      return TermScroller.sideways(tabSwipe.velocity(in: self))
+    }
     guard g === handlePan else { return super.gestureRecognizerShouldBegin(g) }
     heldEnd = rift_view_handle_at(core, Float(touchDown.x), Float(touchDown.y))
     return heldEnd >= 0
+  }
+
+  /// The two-finger sideways swipe: once the fingers lift past 40 pt (or flicked), the tab beside.
+  @objc private func onTabSwipe(_ g: UIPanGestureRecognizer) {
+    guard g.state == .ended else { return }
+    let dx = g.translation(in: self).x
+    let vx = g.velocity(in: self).x
+    guard abs(dx) >= 40 || abs(vx) >= 500 else { return }
+    let left = abs(dx) >= 40 ? dx < 0 : vx < 0
+    onTabSwipe(["dir": left ? 1 : -1])
   }
 
   @objc private func onHandle(_ g: UIPanGestureRecognizer) {
@@ -614,11 +846,14 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     switch g.state {
     case .began, .changed:
       heldEnd = rift_view_drag_handle(core, heldEnd, Float(p.x), Float(p.y))
+      moveLoupe(to: p)
     default:
       heldEnd = -1
-      copy(rift_view_end_drag(core))
+      endLoupe()
+      took(rift_view_end_drag(core))
     }
     dirty = true
+    tellSelection()
   }
 
   // MARK: - Screen readers: one element per row on screen
@@ -757,10 +992,18 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
         following = true
         awayFromCursor = false
         syncContent()
-        scroller.contentOffset.y = max(0, scroller.contentSize.height - bounds.height)
+        scroller.contentOffset.y = followY()
       }
       if alt && !wheelMode { showCursor(core) }
+      if !findQuery.isEmpty { findStale = true }
       dirty = true
+    }
+    // output moved or added matches: looked for again at most 4 times a second
+    if findStale, l.timestamp - lastFindRefresh >= 0.25 {
+      findStale = false
+      lastFindRefresh = l.timestamp
+      foundCount = rift_view_find_refresh(core)
+      tellFind()
     }
     // at most 40 wheel messages a second, 50 lines each (the protocol's limits)
     if wheelMode || altScreen, abs(wheelPending) >= 1, l.timestamp - lastWheel >= 0.025 {
@@ -770,7 +1013,13 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       onWheel(["lines": n])
     }
     tellScreen(core, at: l.timestamp)
-    if selecting, !rift_view_has_selection(core) { tellSelection() }
+    if selecting, !rift_view_has_selection(core) {
+      tellSelection()
+    } else if selecting, l.timestamp - lastBoxTold >= 0.05 {
+      // a scroll or a zoom moved the selection: its bar follows it
+      tellSelection(force: false)
+    }
+    tellFollow()
     let moving = scroller.isDragging || scroller.isDecelerating
     // a gap counts only between two frames of one movement
     defer { wasMoving = moving }
@@ -807,5 +1056,21 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
         "contentHeight": Double(scroller.contentSize.height),
       ])
     }
+  }
+}
+
+/// The terminal's scroll view: two fingers moving sideways are the tab swipe's (RiftTermView
+/// `tabSwipe`), never a scroll; up or down they scroll as one finger does.
+final class TermScroller: UIScrollView {
+  /// More sideways than up or down, by half again.
+  static func sideways(_ v: CGPoint) -> Bool { abs(v.x) > abs(v.y) * 1.5 }
+
+  override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+    if g === panGestureRecognizer, panGestureRecognizer.numberOfTouches >= 2,
+      TermScroller.sideways(panGestureRecognizer.velocity(in: self))
+    {
+      return false
+    }
+    return super.gestureRecognizerShouldBegin(g)
   }
 }

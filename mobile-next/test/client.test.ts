@@ -276,14 +276,10 @@ describe("RiftClient session", () => {
     expect(client.connState.status).toBe("open");
   });
 
-  it("switching panes subscribes fresh; older requests carry the pane", () => {
+  it("switching panes subscribes fresh", () => {
     const { client, last } = connected(41);
-    client.requestOlder(1);
     client.subscribe(13);
-    expect(last().sent.slice(-2)).toEqual([
-      { t: "older", pane: 12, before: 1 },
-      { t: "subscribe", pane: 13, after: null },
-    ]);
+    expect(last().sent.slice(-1)).toEqual([{ t: "subscribe", pane: 13, after: null }]);
   });
 
   it("run, keys and forget go out with ids; acks and done come back", () => {

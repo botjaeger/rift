@@ -2,7 +2,6 @@
 // and where the screen goes afterwards. Pure.
 
 import type { CloseKind, Pane, Tab, Window } from "./protocol/types";
-import { programName } from "./now";
 import { findPane } from "./topology";
 
 /** Whether the pane is running a command (a program, not the prompt). */
@@ -29,31 +28,6 @@ export function closeConfirm(
     message: `${running} running ${running === 1 ? "command ends" : "commands end"} on your computer.`,
     action: kind === "tab" ? "Close tab" : "Close pane",
   };
-}
-
-/**
- * This pane's Close… (the UxThisPane board: asks once, always): the question and what it offers,
- * the pane (when its tab has others) then the tab. `title` is the tab's name.
- */
-export function closeChoice(tab: Tab, paneId: number, title: string): { title: string; message: string; kinds: CloseKind[] } {
-  const running = runningCount(tab, paneId, "tab");
-  const ends = running > 0 ? `${running} running ${running === 1 ? "command ends" : "commands end"} on your computer.` : "It closes on your computer too.";
-  if (tab.panes.length === 1) return { title: `Close “${title}”?`, message: ends, kinds: ["tab"] };
-  // the ClosePane board names what runs: "Running: pnpm dev in this pane, cargo watch in the tab."
-  const busy = tab.panes.filter(paneBusy);
-  const mine = busy.filter((p) => p.id === paneId).map(runningName);
-  const rest = busy.filter((p) => p.id !== paneId).map(runningName);
-  const where = [...(mine.length ? [`${mine.join(", ")} in this pane`] : []), ...(rest.length ? [`${rest.join(", ")} in the tab`] : [])].join(", ");
-  return {
-    title: `Close this pane of “${title}”?`,
-    message: running > 0 ? `Running: ${where}. ${running === 1 ? "It ends" : "They end"} on your computer.` : "Or the whole tab. It closes on your computer too.",
-    kinds: ["pane", "tab"],
-  };
-}
-
-/** What a busy pane runs, as its block shows it (`pnpm dev`): the running command, else the program. */
-function runningName(p: Pane): string {
-  return (p.running ? p.last_command?.trim() : "") || programName(p) || "a program";
 }
 
 /** What the toast says once it is closed. */

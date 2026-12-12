@@ -168,7 +168,7 @@ font_family   = "Hack"            # embedded Hack or JetBrains Mono, or any inst
                                   # fixed-width outline font (Menlo, Monaco, SF Mono…);
                                   # unknown names fall back to JetBrains Mono
 font_size     = 13.0              # points, clamped 8–28 when applied (⌘= / ⌘- / ⌘0 also write this)
-line_height   = 1.2               # multiplier, clamped 1.0–2.2 when applied
+line_height   = 1.4615            # multiplier (19/13: 19 px lines at 13 px), clamped 1.0–2.2 when applied
 cursor_style  = "block"           # block | bar | underline | hollow | double_underline
 cursor_hollow_unfocused = false   # outline the cursor outside the focused pane of the
                                   # focused window (off: it keeps cursor_style there)
@@ -270,7 +270,7 @@ scrollbar = "auto"                # auto (shown while the pane scrolls and under
 mask_secrets = false              # show tokens, keys and passwords as •••• (built-in
                                   # patterns + [[secret_patterns]]), masked in copies,
                                   # transcripts and on the phone (see Secret masking)
-dim_inactive_panes = true         # wash the unfocused split panes (Warp)
+dim_inactive_panes = false        # wash the unfocused split panes (Warp)
 inactive_pane_dim = 10            # that wash in %, clamped 1–40 (half on a light theme)
 focus_follows_mouse = false       # the split pane under the pointer takes focus
 close_on_exit = "always"          # always | never | graceful: when a pane's program

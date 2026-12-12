@@ -1,27 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  ANSWER_LABEL_CHARS,
   answerLabel,
+  backStep,
+  cutMiddle,
+  fitName,
   fitPlaceholder,
   messagePlaceholder,
   askContext,
   bareScreen,
-  cardKind,
   clampZoom,
-  failureMessage,
   firstLine,
-  cardLine,
-  moreLines,
-  hasMoreRows,
   isDoubleTap,
-  lastLines,
-  otherChoices,
-  outputLines,
-  parseTable,
-  cardMore,
-  pinchZoom,
-  sheetChip,
-  liveBlock,
-  visibleRows,
+  optionText,
+  askApproval,
+  askTitle,
   zoomStep,
   fitFontSize,
   fitSize,
@@ -31,26 +24,10 @@ import {
   screenView,
   boxImages,
   partSend,
-  firstMatchLine,
-  matchCount,
-  rowsBeforeMatch,
 } from "../src/paneView";
-import type { Block, Pane, Waiting } from "../src/protocol/types";
+import type { Pane, Waiting } from "../src/protocol/types";
 
 const pane = (id: number, extra: Partial<Pane> = {}): Pane => ({ id, active: false, cwd: null, job: null, last_command: null, last_exit: null, ...extra });
-const block = (extra: Partial<Block> = {}): Block => ({
-  id: 1,
-  command: "ls",
-  state: "done",
-  exit: 0,
-  duration_ms: 1200,
-  cwd: null,
-  branch: null,
-  output: "",
-  dropped: 0,
-  restored: false,
-  ...extra,
-});
 const waiting = (choices: string[], extra: Partial<Waiting> = {}): Waiting => ({
   kind: "choice",
   prompt: "Edit this file?",
@@ -68,13 +45,6 @@ describe("zoom", () => {
     expect(clampZoom(NaN)).toBe(1);
     expect(clampZoom(1.3)).toBe(1.3);
   });
-  it("a pinch scales the start zoom by the distance, within the limits", () => {
-    expect(pinchZoom({ distance: 100, zoom: 1 }, 150)).toBeCloseTo(1.5);
-    expect(pinchZoom({ distance: 100, zoom: 1.5 }, 400)).toBe(2);
-    expect(pinchZoom({ distance: 100, zoom: 1 }, 10)).toBe(0.6);
-    // a zero start distance leaves it
-    expect(pinchZoom({ distance: 0, zoom: 1.2 }, 50)).toBe(1.2);
-  });
   it("the buttons step by 15 % and stop at the limits", () => {
     expect(zoomStep(1, 1)).toBeCloseTo(1.15);
     expect(zoomStep(1, -1)).toBeCloseTo(1 / 1.15);
@@ -88,138 +58,48 @@ describe("zoom", () => {
   });
 });
 
-describe("block cards", () => {
-  it("tells success, failure and running apart; an unknown exit is a success", () => {
-    expect(cardKind(block())).toBe("ok");
-    expect(cardKind(block({ exit: 127 }))).toBe("fail");
-    expect(cardKind(block({ state: "running", exit: null }))).toBe("run");
-    expect(cardKind(block({ exit: null }))).toBe("ok");
-  });
-  it("shows the line a search matched, and says how many more lines there are", () => {
-    const out = "On branch main\n\nChanges not staged:\n\tmodified:   a.txt\n";
-    expect(cardLine(out)).toBe("On branch main");
-    expect(cardLine(out, "MODIFIED")).toBe("modified:   a.txt");
-    // a match only in the command (not the output): the first line
-    expect(cardLine(out, "git")).toBe("On branch main");
-    expect(cardLine("", "x")).toBe("");
-    // empty lines are not counted; lines the computer dropped are
-    expect(moreLines(out, 0)).toBe("2 more lines");
-    expect(moreLines("one\ntwo", 0)).toBe("1 more line");
-    expect(moreLines("one", 0)).toBeNull();
-    expect(moreLines("", 0)).toBeNull();
-    expect(moreLines("one", 1500)).toBe("1,500 more lines");
-  });
-  it("takes the first and the last lines without the empty ones", () => {
+describe("output lines", () => {
+  it("takes the first line without the empty ones", () => {
     expect(firstLine("\n  Already up to date.  \nmore\n")).toBe("Already up to date.");
     expect(firstLine("")).toBe("");
-    expect(lastLines("a\n\nb\nc\n", 2)).toEqual(["b", "c"]);
-  });
-  it("splits `prog: path: message` and falls back to the last line", () => {
-    expect(failureMessage("bash: scripts/prisma-admin.sh: No such file or directory\n")).toEqual({
-      text: "No such file or directory",
-      path: "scripts/prisma-admin.sh",
-    });
-    // a message that holds colons stays whole
-    expect(failureMessage("zsh: ./run.sh: permission denied: x")).toEqual({ text: "permission denied: x", path: "./run.sh" });
-    // the second part is words, not a path
-    expect(failureMessage("fatal: not a git repository: /tmp/x")).toEqual({ text: "fatal: not a git repository: /tmp/x", path: null });
-    expect(failureMessage("error: something broke\n\n")).toEqual({ text: "error: something broke", path: null });
-    expect(failureMessage("")).toBeNull();
-  });
-});
-
-const DOCKER = [
-  "CONTAINER ID   IMAGE         PORTS   STATUS",
-  "f96b9b3f4fcd   api-php       9000    Up 3 hours",
-  "8ed95103daa0   mysql:8       3306    Up 3 hours",
-  "2548c6ae33e1   postgres:16   5432    Up 3 hours",
-].join("\n");
-
-describe("parseTable", () => {
-  it("reads docker ps columns as list rows (image, id and port, status)", () => {
-    expect(parseTable(DOCKER)).toEqual([
-      { name: "api-php", meta: "f96b9b3f · 9000", state: "Up 3 hours" },
-      { name: "mysql:8", meta: "8ed95103 · 3306", state: "Up 3 hours" },
-      { name: "postgres:16", meta: "2548c6ae · 5432", state: "Up 3 hours" },
-    ]);
-  });
-  it("reads kubectl, with NAME as the name and STATUS as the state", () => {
-    const k = ["NAME        READY   STATUS    AGE", "api-0       1/1     Running   3d", "web-7d9f    2/2     Running   5h"].join("\n");
-    expect(parseTable(k)).toEqual([
-      { name: "api-0", meta: "1/1 · 3d", state: "Running" },
-      { name: "web-7d9f", meta: "2/2 · 5h", state: "Running" },
-    ]);
-  });
-  it("reads a header and one row (docker ps -a with one container)", () => {
-    expect(parseTable(DOCKER.split("\n").slice(0, 2).join("\n"))).toEqual([{ name: "api-php", meta: "f96b9b3f · 9000", state: "Up 3 hours" }]);
-    // the one row misaligned is plain output
-    expect(parseTable("CONTAINER ID   IMAGE         PORTS   STATUS\nf96b9b3f4fcd   api-php      9000     Up")).toBeNull();
-  });
-  it("says a card line is cut, with or without more lines", () => {
-    expect(cardMore("1 more line", true)).toBe("Line continues · 1 more line");
-    expect(cardMore(null, true)).toBe("Line continues");
-    expect(cardMore("1 more line", false)).toBe("1 more line");
-    expect(cardMore(null, false)).toBeNull();
-  });
-  it("keeps an empty middle column out of the meta", () => {
-    const t = ["ID      NAME    PORTS   STATUS", "ab12    one             Up", "cd34    two     80      Up"].join("\n");
-    expect(parseTable(t)?.map((r) => r.meta)).toEqual(["ab12", "cd34 · 80"]);
-  });
-  it("is null for output that is not a table", () => {
-    expect(parseTable("Already up to date.")).toBeNull();
-    expect(parseTable("total 8\n-rw-r--r--  1 me  staff  12 Oct  1 a.txt\n-rw-r--r--  1 me  staff  34 Oct  1 b.txt")).toBeNull();
-    // a header with two columns, or one lower-case
-    expect(parseTable("NAME   AGE\na   1\nb   2")).toBeNull();
-    expect(parseTable("Name   Ready   Status\na   1/1   Up\nb   1/1   Up")).toBeNull();
-    // a header alone
-    expect(parseTable(DOCKER.split("\n")[0]!)).toBeNull();
-    expect(parseTable("")).toBeNull();
-  });
-  it("negative control: one misaligned row, or a stray line, makes it plain output", () => {
-    expect(parseTable(DOCKER)).not.toBeNull();
-    const shifted = DOCKER.replace("8ed95103daa0   mysql:8       3306", "8ed95103daa0   mysql:8      3306 ");
-    expect(parseTable(shifted)).toBeNull();
-    expect(parseTable(`${DOCKER}\nnote: nothing to see here at all`)).toBeNull();
-    // the first column empty
-    expect(parseTable(DOCKER.replace("f96b9b3f4fcd", "            "))).toBeNull();
-  });
-});
-
-describe("the block sheet", () => {
-  it("names the status in its pill", () => {
-    expect(sheetChip(block({ state: "running", exit: null, duration_ms: 134000 }))).toEqual({ text: "● Running 2:14", tone: "running" });
-    expect(sheetChip(block({ exit: 127 }))).toEqual({ text: "✕ Failed with 127", tone: "failed" });
-    expect(sheetChip(block())).toEqual({ text: "✓ Succeeded", tone: "ok" });
-    expect(sheetChip(block({ exit: null }))).toEqual({ text: "Finished", tone: "done" });
-  });
-  it("keeps a running block's clock going between the gateway's updates", () => {
-    const running = block({ state: "running", exit: null, duration_ms: 36000 });
-    expect(sheetChip(liveBlock(running, 1000, 29000)).text).toBe("● Running 1:04");
-    // a clock read before the update arrived never counts backwards
-    expect(liveBlock(running, 5000, 4000).duration_ms).toBe(36000);
-    // the pane's start wins over a duration that was already old when the sheet opened
-    expect(liveBlock(running, 59000, 60000, 0).duration_ms).toBe(60000);
-    const done = block({ duration_ms: 2400 });
-    expect(liveBlock(done, 1000, 29000)).toBe(done);
-  });
-  it("counts the non-empty output lines", () => {
-    expect(outputLines("a\n\nb\n")).toBe("2 lines");
-    expect(outputLines("a")).toBe("1 line");
-    expect(outputLines("")).toBe("0 lines");
   });
 });
 
 describe("the agent's question card", () => {
   const w = waiting(["Yes", "Yes, allow all edits during this session (shift+tab)", "No, and tell Claude what to do differently (esc)"]);
-  it("labels the answers as the board does", () => {
-    expect(w.choices.map((_, i) => answerLabel(w, i))).toEqual(["Yes", "Yes, this session", "No, say why"]);
-    expect(answerLabel(waiting(["Allow once", "Yes, and don't ask again for npm", "No"]), 1)).toBe("Yes, always");
-    expect(answerLabel(waiting(["Bash(aws:*)", "Bash(curl:*)"]), 1)).toBe("Bash(curl:*)");
-    expect(answerLabel(waiting(["Apply the migration to the production database now"]), 0)).toBe("Apply the migration to…");
+  it("names an answer on one line in the program's own words, cut in the middle (alerts, toasts)", () => {
+    expect(w.choices.map(answerLabel)).toEqual(["Yes", "Yes, allow all edi…ring this session", "No, and tell Claud…to do differently"]);
+    expect(answerLabel("Bash(curl:*)")).toBe("Bash(curl:*)");
+    // the card's words exactly while they fit, never another wording
+    for (const c of ["Yes", "No", "Yes, and don't ask again for npm", "Bash(aws:*)"]) expect(answerLabel(c)).toBe(optionText(c));
+    // a long one keeps its start and its end (the folder), on one line
+    const long = answerLabel("Yes, and don't ask again for git push commands in ~/code/api");
+    expect(long).toBe("Yes, and don't ask…nds in ~/code/api");
+    expect([...long].length).toBe(ANSWER_LABEL_CHARS);
   });
-  it("lists the entries under the primary one", () => {
-    expect(otherChoices(w, 0)).toEqual([1, 2]);
-    expect(otherChoices(w, 1)).toEqual([0, 2]);
+  it("shows each option in the program's own words, less the key it names (R8)", () => {
+    expect(w.choices.map(optionText)).toEqual(["Yes", "Yes, allow all edits during this session", "No, and tell Claude what to do differently"]);
+    // a bracket that is part of the words stays
+    expect(optionText("Bash(aws:*)")).toBe("Bash(aws:*)");
+    expect(optionText("  Yes, and don't ask again for git push commands in ~/code/api  ")).toBe("Yes, and don't ask again for git push commands in ~/code/api");
+  });
+  it("reads a permission's tool and its one line from the lines above it (Claude needs your OK)", () => {
+    const bash = waiting(["Yes", "No"], { prompt: "Do you want to proceed?", context: ["Bash command", "", "  git push origin main", "  Push main to origin"] });
+    expect(askApproval(bash)).toEqual({ tool: "Bash", detail: "git push origin main" });
+    expect(askTitle(bash, "claude")).toBe("Claude needs your OK");
+    expect(askTitle(bash, "codex")).toBe("Codex needs your OK");
+    const edit = waiting(["Yes", "No"], { context: ["Edit file", "src/app.txt", "╌╌╌╌", "1 -one", "1 +ONE"] });
+    expect(askApproval(edit)).toEqual({ tool: "Edit", detail: "src/app.txt" });
+    expect(askApproval(waiting(["Yes", "No"], { context: ["Fetch", "https://example.com"] }))).toEqual({ tool: "Fetch", detail: "https://example.com" });
+  });
+  it("a plain question is no permission: its title says who asks", () => {
+    // no heading, a heading with nothing under it, a sentence that only starts like one
+    for (const context of [[], ["Bash command"], ["Pick one of these plans", "Plan A"], ["Searching files"]]) {
+      const q = waiting(["One", "Two"], { context });
+      expect(askApproval(q)).toBeNull();
+      expect(askTitle(q, "claude")).toBe("Claude Code asks");
+    }
+    expect(askApproval({ kind: "password", prompt: "Password:", choices: [], selected: 0, numbered: false, context: ["Bash command", "x"] })).toBeNull();
   });
   it("reads the context: file, changed rows, kept rows", () => {
     const ctx = askContext([
@@ -235,14 +115,11 @@ describe("the agent's question card", () => {
     expect(ctx.added).toBe(2);
     expect(ctx.removed).toBe(1);
     expect(ctx.meta).toEqual(["Edit file", "--- header"]);
-    expect(visibleRows(ctx, false).map((r) => [r.n, r.sign])).toEqual([[117, "-"], [117, "+"], [null, "+"]]);
-    expect(visibleRows(ctx, true)).toHaveLength(4);
-    expect(hasMoreRows(ctx)).toBe(true);
+    expect(ctx.rows.map((r) => [r.n, r.sign])).toEqual([[116, " "], [117, "-"], [117, "+"], [null, "+"]]);
   });
   it("takes a path inside `Update(...)`, and no file from prose", () => {
     expect(askContext(["Update(src/x.ts)", "3 +a"]).file).toBe("src/x.ts");
     expect(askContext(["Do you want to proceed?"]).file).toBeNull();
-    expect(hasMoreRows(askContext(["3 +a"]))).toBe(false);
   });
 });
 
@@ -398,20 +275,61 @@ describe("the command line while a program runs", () => {
 });
 
 describe("messagePlaceholder", () => {
-  it("names the program only when it fits on the box's one line", () => {
+  // the field after + and send (136 pt), 9 pt a mono character: 29 on the 402 pt phone, 26 on the 375
+  it("names the program; a long name is cut in the middle, never the field's Waiting…", () => {
     expect(messagePlaceholder("claude", 390)).toBe("Message for claude");
-    expect(messagePlaceholder("claude", 320)).toBe("Message");
-    expect(messagePlaceholder("a-program-with-a-long-name", 402)).toBe("Message");
+    expect(messagePlaceholder("claude", 320)).toBe("Message for claude");
+    expect(messagePlaceholder("a-program-with-a-long-name", 402)).toBe("Message for a-progra…ong-name");
+    expect(messagePlaceholder("a-program-with-a-long-name", 375)).toBe("Message for a-progr…g-name");
+    for (const w of [320, 375, 393, 402]) expect(messagePlaceholder("a-program-with-a-very-long-name-indeed", w)).toMatch(/^Message for .+….+$/);
+  });
+});
+
+describe("cutMiddle and fitName (a long program name in the composer)", () => {
+  it("keeps the head and the tail, the cut an ellipsis, the result within max", () => {
+    expect(cutMiddle("claude", 10)).toBe("claude");
+    expect(cutMiddle("abcdefghij", 5)).toBe("ab…ij");
+    expect(cutMiddle("abcdefghij", 6)).toBe("abc…ij");
+    for (const max of [3, 4, 7, 12]) expect([...cutMiddle("x".repeat(40), max)]).toHaveLength(max);
+  });
+
+  it("never cuts inside a character drawn from several code points", () => {
+    const family = "👨‍👩‍👧"; // three people joined by U+200D: 5 code points
+    // the cut would leave "👨" and a dangling joiner: the whole family goes instead
+    expect(cutMiddle(`ab${family}cdefghijkl`, 9)).toBe("ab…ijkl");
+    // the tail would start on a joiner: it starts after the family
+    expect(cutMiddle(`abcdefghij${family}k`, 7)).toBe("abc…k");
+    // an accent stays with its letter
+    expect(cutMiddle("abcde\u0301fghijklm", 11)).toBe("abcd…ijklm");
+  });
+
+  it("the whole text when it fits; else the name cut with the suffix kept; else the suffix dropped", () => {
+    expect(fitName("Message ", "claude", " · sends when back", 834)).toBe("Message claude · sends when back");
+    // 34 characters: the name cut to 8, the suffix kept
+    expect(fitName("Message ", "a-long-program-name", " · sends when back", 450)).toBe("Message a-lo…ame · sends when back");
+    // 29: no room for the suffix and a name of 6, so the name whole and no suffix
+    expect(fitName("Message ", "claude", " · sends when back", 402)).toBe("Message claude");
+    // the 320 pt screen: 20 characters, no room for the suffix and a name of 6
+    expect(fitName("Waiting for ", "a-long-program-name", " · back soon", 320)).toBe("Waiting for a-lo…ame");
+    expect(fitName("Waiting for ", "htop", "", 402)).toBe("Waiting for htop");
+  });
+});
+
+describe("backStep (the key panel's delete)", () => {
+  it("one character back, a surrogate pair as one", () => {
+    expect(backStep("abc", 3)).toBe(1);
+    expect(backStep("a😀", 3)).toBe(2);
+    expect(backStep("", 0)).toBe(0);
   });
 });
 
 describe("fitPlaceholder", () => {
-  // 15 pt mono, 9 pt a character: the 402 pt phone leaves 218 pt, 24 characters
+  // 15 pt mono, 9 pt a character: the 402 pt phone leaves 266 pt, 29 characters
   it("keeps the whole placeholder only when it fits on the field's line", () => {
-    expect(fitPlaceholder("Waiting for your computer…", "Waiting…", 402)).toBe("Waiting…");
-    expect(fitPlaceholder("Waiting for your computer…", "Waiting…", 834)).toBe("Waiting for your computer…");
-    expect(fitPlaceholder("x".repeat(24), "short", 402)).toBe("x".repeat(24));
-    expect(fitPlaceholder("x".repeat(25), "short", 402)).toBe("short");
+    expect(fitPlaceholder("Waiting for your computer…", "Waiting…", 320)).toBe("Waiting…");
+    expect(fitPlaceholder("Waiting for your computer…", "Waiting…", 402)).toBe("Waiting for your computer…");
+    expect(fitPlaceholder("x".repeat(29), "short", 402)).toBe("x".repeat(29));
+    expect(fitPlaceholder("x".repeat(30), "short", 402)).toBe("short");
   });
 });
 
@@ -431,24 +349,31 @@ describe("partSend", () => {
   });
 });
 
-describe("a block sheet opened from Search output", () => {
-  it("counts the matches, case folded", () => {
-    expect(matchCount("lib.rs   main.rs\nMain branch", "main")).toBe(2);
-    expect(matchCount("lib.rs", "main")).toBe(0);
-    expect(matchCount("lib.rs", "  ")).toBe(0);
+// sweep D 2026-12-11: less with the keyboard up, then q: the command line came back and the
+// keyboard left in one layout, measured while the keyboard still held the height; the program
+// stayed 41 rows in a 39-row view and git log's first line sat above the view's top
+describe("fitArea: the size a fit counts", () => {
+  it("a height that shrank under a hold is taken when the hold ends, with no new layout", async () => {
+    const { fitArea } = await import("../src/paneView");
+    const tall = { width: 402, height: 660 };
+    const short = { width: 402, height: 600 };
+    // the keyboard up: the program keeps its rows
+    const held = fitArea(tall, short, true);
+    expect(held).toBe(tall);
+    // the keyboard told gone: the same measured size now counts
+    expect(fitArea(held, short, false)).toBe(short);
+    // growing, or a new width, counts under a hold too
+    expect(fitArea(short, tall, true)).toBe(tall);
+    expect(fitArea(tall, { width: 300, height: 500 }, true)).toEqual({ width: 300, height: 500 });
+    // nothing changed: the same object (no render loop)
+    expect(fitArea(tall, { ...tall }, false)).toBe(tall);
   });
-  it("finds the first line that holds the words", () => {
-    expect(firstMatchLine("a\nb\nfound it\nfound again", "FOUND")).toBe(2);
-    expect(firstMatchLine("a\nb", "zzz")).toBe(-1);
-  });
-});
-
-describe("where a long output opens for a search", () => {
-  it("counts rows above the first match, wrapped lines as the rows they take", () => {
-    const text = ["short", "x".repeat(25), "", "the match", "after"].join("\n");
-    expect(rowsBeforeMatch(text, "match", false, 10)).toBe(3);
-    // 1 + 3 (25 cells at 10 a row) + 1 (an empty line is a row)
-    expect(rowsBeforeMatch(text, "match", true, 10)).toBe(5);
-    expect(rowsBeforeMatch(text, "nowhere", true, 10)).toBe(-1);
+  it("the terminal counts it again when the hold changes, not only on a layout", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/ui/StreamTerminal.tsx", import.meta.url), "utf8");
+    expect(src).toContain("const counted = fitArea(area, measured, holdsHeight);");
+    expect(src).toContain("if (counted !== area) setArea(counted);");
+    expect(src).toContain('Keyboard.addListener("keyboardDidHide", () => setKeyboardUp(false))');
+    expect(src).not.toMatch(/keyboardUp\.current/);
   });
 });

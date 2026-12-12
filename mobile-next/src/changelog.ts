@@ -1,4 +1,4 @@
-// The app's release notes (mobile/CHANGELOG.md, embedded as changelog.data.ts): parsed for
+// The app's release notes (CHANGELOG.md, embedded as changelog.data.ts): parsed for
 // What's New after an update and for Settings › About › What's New.
 
 /** One release: a native build (`update` 0) or over-the-air update N to it. */

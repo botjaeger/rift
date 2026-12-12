@@ -16,6 +16,7 @@ import { fromBase64Url, toBase64Url } from "./noise/bytes";
 import { keyPairFromPrivate, type KeyPair, type RandomBytes } from "./noise/noise";
 import { defaultKeySets, validKeySets, type KeySets } from "./controlKeys";
 import { isNtfyTopic, normalizeNtfyServer, NTFY_SERVER } from "./notify";
+import { clampZoom } from "./paneView";
 import { isAddress, normalizeRelayUrl } from "./pairing";
 import { isTheme, type Permission, type Theme } from "./protocol/types";
 import { BUILTIN_THEMES } from "./themes.data";
@@ -93,6 +94,8 @@ export interface HostRecord {
    * it holds that key: this is an old pairing of a computer paired again (`replacedPairing`).
    */
   replacedBy?: string;
+  /** The name was set on this phone (Computers › a computer › Name): a `welcome` keeps it. */
+  renamed?: boolean;
 }
 
 /**
@@ -131,17 +134,18 @@ export function isHostRecord(v: unknown): v is HostRecord {
     (h.os === undefined || (typeof h.os === "string" && h.os.length <= 64)) &&
     (h.version === undefined || (typeof h.version === "string" && h.version.length <= 64)) &&
     (h.seenAt === undefined || (typeof h.seenAt === "number" && Number.isSafeInteger(h.seenAt) && h.seenAt >= 0)) &&
-    (h.replacedBy === undefined || (typeof h.replacedBy === "string" && fromBase64Url(h.replacedBy)?.length === 32))
+    (h.replacedBy === undefined || (typeof h.replacedBy === "string" && fromBase64Url(h.replacedBy)?.length === 32)) &&
+    (h.renamed === undefined || typeof h.renamed === "boolean")
   );
 }
 
 export class HostsStore {
   constructor(private readonly kv: KeyValueStore) {}
 
-  private writing: Promise<void> = Promise.resolve();
+  private writing: Promise<unknown> = Promise.resolve();
 
   /** The index is shared by every host: each mutation must finish before the next reads it. */
-  private write(change: () => Promise<void>): Promise<void> {
+  private write<T>(change: () => Promise<T>): Promise<T> {
     const result = this.writing.then(change);
     this.writing = result.catch(() => undefined);
     return result;
@@ -184,7 +188,29 @@ export class HostsStore {
     });
   }
 
-  /** Refreshes an existing computer's metadata without changing its saved notification preference or re-pairing it. */
+  /**
+   * Changes one setting of a saved computer, applied to the record as stored when the write runs
+   * (never a copy taken earlier: a rename and a notification switch in flight together both
+   * stay). Resolves false when the computer is no longer saved.
+   */
+  async edit(key: string, change: (host: HostRecord) => HostRecord): Promise<boolean> {
+    return this.write(async () => {
+      const raw = await this.kv.get(hostEntry(key));
+      if (raw === null) return false;
+      const current: unknown = JSON.parse(raw);
+      if (!isHostRecord(current) || current.key !== key) return false;
+      const record = change(current);
+      if (!isHostRecord(record) || record.key !== key) throw new Error("invalid host record");
+      await this.kv.set(hostEntry(key), JSON.stringify(record));
+      return true;
+    });
+  }
+
+  /**
+   * Refreshes an existing computer's metadata without changing its saved notification preference,
+   * a name set on this phone (a refresh computed before a rename saved must not undo it), or
+   * re-pairing it.
+   */
   async refresh(host: HostRecord): Promise<void> {
     if (!isHostRecord(host)) throw new Error("invalid host record");
     return this.write(async () => {
@@ -192,8 +218,9 @@ export class HostsStore {
       if (raw === null) return;
       const current: unknown = JSON.parse(raw);
       if (!isHostRecord(current) || current.key !== host.key) return;
-      const { notifications: _, ...metadata } = host;
-      const record = current.notifications === false ? { ...metadata, notifications: false } : metadata;
+      const { notifications: _, renamed: _r, ...metadata } = host;
+      const named = current.renamed ? { ...metadata, name: current.name, renamed: true } : metadata;
+      const record = current.notifications === false ? { ...named, notifications: false } : named;
       await this.kv.set(hostEntry(host.key), JSON.stringify(record));
     });
   }
@@ -221,8 +248,6 @@ export interface Settings {
   askBeforeRun: boolean;
   /** "Notify me when my commands finish": every command run from this phone asks to be told. */
   notifyMyCommands: boolean;
-  /** "Wrap long lines" in block output (off: each block scrolls sideways). */
-  wrapLines: boolean;
   /** Which finished commands notify (besides "Notify me"): none, failed ones, or all. */
   notifyPolicy: NotifyPolicy;
   /** Only commands that ran at least this long notify (one of NOTIFY_AFTER_CHOICES). */
@@ -232,8 +257,10 @@ export interface Settings {
   biometricLock: boolean;
   /** With the lock and "Ask before running" on: authenticate before Run ("Run with Face ID"). */
   authBeforeRun: boolean;
-  /** The key row's three sets (Shell, Agent, Full screen), each its keys in order (ids from CONTROL_KEYS). */
+  /** The key row's three sets (Shell, Claude, Full screen), each its keys in order (ids from CONTROL_KEYS). */
   keySets: KeySets;
+  /** "Key row with the keyboard closed" (the Edit row sheet): over the keyboard it always shows. */
+  keyRowClosed: boolean;
   /** The ntfy server alerts go through (`https://<host>[:port]`; NTFY_SERVER unless self-hosted). */
   ntfyServer: string;
   /** "Alerts through ntfy". */
@@ -247,6 +274,10 @@ export interface Settings {
   autoUpdate: boolean;
   /** Settings › Appearance. */
   appearance: Appearance;
+  /** Settings › Text size: the terminal's zoom every pane starts at (a pinch and ⋯ › Text size change it too). */
+  textZoom: number;
+  /** Settings › Haptics: the app's own small vibrations (haptics.ts); the system's settings still apply. */
+  haptics: boolean;
 }
 
 export type NotifyPolicy = "off" | "failures" | "all";
@@ -277,7 +308,6 @@ export const DEFAULT_SETTINGS: Settings = {
   deviceName: null,
   askBeforeRun: false,
   notifyMyCommands: true,
-  wrapLines: true,
   notifyPolicy: "off",
   notifyAfterMs: 30_000,
   showCommandInNotification: false,
@@ -285,15 +315,24 @@ export const DEFAULT_SETTINGS: Settings = {
   // Takes effect only with the lock on, so turning the lock on also asks before running.
   authBeforeRun: true,
   keySets: defaultKeySets(),
+  keyRowClosed: true,
   ntfyServer: NTFY_SERVER,
   ntfyEnabled: false,
   ntfyTopic: null,
   autoUpdate: true,
   appearance: DEFAULT_APPEARANCE,
+  textZoom: 1,
+  haptics: true,
 };
 
 const SETTINGS_KEY = "rift.settings";
 export const MAX_DEVICE_NAME = 64;
+
+/** `text` cut to at most `max` UTF-16 units, never between the two halves of an emoji (a lone half is no text). */
+export function cutUnits(text: string, max: number): string {
+  const cut = text.slice(0, max);
+  return cut.length < text.length && /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
 
 export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
   const raw = await kv.get(SETTINGS_KEY);
@@ -302,13 +341,13 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
     const v = JSON.parse(raw) as Record<string, unknown>;
     const bool = (k: keyof Settings) => (typeof v[k] === "boolean" ? (v[k] as boolean) : (DEFAULT_SETTINGS[k] as boolean));
     return {
-      deviceName: typeof v.deviceName === "string" && v.deviceName.trim() !== "" ? v.deviceName.slice(0, MAX_DEVICE_NAME) : null,
+      deviceName: typeof v.deviceName === "string" && v.deviceName.trim() !== "" ? cutUnits(v.deviceName, MAX_DEVICE_NAME) : null,
       // Before the redesign "Confirm every command" (`confirmEveryCommand`, on by default). Every
       // save stored the whole object, so a stored value cannot tell a choice from the default:
       // as the user asked, it is not carried over and the new setting starts off.
       askBeforeRun: bool("askBeforeRun"),
       notifyMyCommands: bool("notifyMyCommands"),
-      wrapLines: bool("wrapLines"),
+      // "Wrap long lines" (`wrapLines`) went with the block cards: every pane is the terminal
       // Before Phase 3 a boolean `notifyDone` (long commands, failed or not).
       notifyPolicy:
         v.notifyPolicy === "off" || v.notifyPolicy === "failures" || v.notifyPolicy === "all"
@@ -327,6 +366,8 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
       authBeforeRun: bool("authBeforeRun"),
       // before the sets one list (`controlKeys`): a customised one is the Shell set now
       keySets: validKeySets(v.keySets, v.controlKeys),
+      // absent before the fn row: on, as the prototype has it
+      keyRowClosed: bool("keyRowClosed"),
       // Absent before ntfy: off, on ntfy.sh.
       ntfyServer:
         (typeof v.ntfyServer === "string" && normalizeNtfyServer(v.ntfyServer) === v.ntfyServer && v.ntfyServer) ||
@@ -338,6 +379,10 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
       autoUpdate: bool("autoUpdate"),
       // absent before Appearance: the computer's theme
       appearance: validAppearance(v.appearance),
+      // absent before Settings › Text size (the zoom was kept for one run): 100%
+      textZoom: typeof v.textZoom === "number" ? clampZoom(v.textZoom) : DEFAULT_SETTINGS.textZoom,
+      // absent before Settings › Haptics: on, as they always were
+      haptics: bool("haptics"),
     };
   } catch {
     return DEFAULT_SETTINGS;

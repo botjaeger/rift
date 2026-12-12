@@ -3,9 +3,10 @@
 //! shows until the pane's first command runs.
 
 use rift_core::{Color, Theme};
-use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, Weight};
+use rift_renderer::glyphon::Weight;
 use rift_renderer::{FONT_SANS, Layer, TextEngine};
 
+use crate::views::components as ui;
 use crate::views::icons::{self, Icon};
 
 /// One entry: icon, name, what it is for, shortcut chips.
@@ -14,29 +15,6 @@ pub struct Entry {
     pub title: &'static str,
     pub detail: &'static str,
     pub keys: Vec<String>,
-}
-
-const WIDTH: f32 = 560.0;
-const ROW_H: f32 = 36.0;
-
-fn sans(engine: &mut TextEngine, text: &str, size: f32, weight: Weight) -> Buffer {
-    let mut b = Buffer::new(&mut engine.font_system, Metrics::new(size, size * 1.3));
-    b.set_text(
-        &mut engine.font_system,
-        text,
-        &Attrs::new().family(Family::Name(FONT_SANS)).weight(weight),
-        Shaping::Advanced,
-        None,
-    );
-    b
-}
-
-fn lift(theme: &Theme, alpha: f32) -> Color {
-    if theme.is_light() {
-        Color::BLACK.with_alpha(alpha)
-    } else {
-        Color::WHITE.with_alpha(alpha)
-    }
 }
 
 /// The app icon (DESIGN.md "App icon"): a `#232326` tile with the `❯` in
@@ -85,13 +63,27 @@ pub fn logo(layer: &mut Layer, at: [f32; 2], size: f32) {
     layer.rect(c0, [c1[0] - c0[0], c1[1] - c0[1]], CURSOR, 16.0 * s);
 }
 
-/// The height the list needs; callers skip it when the pane is shorter.
+const WIDTH: f32 = 560.0;
+const ROW_H: f32 = ui::ROW_H_TALL;
+/// Space between rows (spec: `gap-1`).
+const ROW_GAP: f32 = 4.0;
+/// The card's padding (spec `card-pad`).
+const PAD: f32 = 16.0;
+/// The header: the 40 px logo tile, then 20 px to the first row.
+const HEAD_H: f32 = 40.0;
+const HEAD_GAP: f32 = 20.0;
+
+/// The height the card needs (border included); callers skip it when the
+/// pane is shorter.
 pub fn height(entries: usize) -> f32 {
-    40.0 + 20.0 + entries as f32 * (ROW_H + 2.0)
+    let rows = entries as f32 * ROW_H + entries.saturating_sub(1) as f32 * ROW_GAP;
+    2.0 + 2.0 * PAD + HEAD_H + HEAD_GAP + rows
 }
 
-/// Draw the list centred in `area` (the pane above its command line) and
-/// return each row's rect, in `entries` order.
+/// Draw the quick-actions card (spec: an outlined card, 560 px, the pane
+/// ground, radius 8 in Cards and 4 in Classic) centred in `area` (the pane
+/// above its command line) and return each row's rect, in `entries` order.
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     layer: &mut Layer,
     engine: &mut TextEngine,
@@ -100,37 +92,44 @@ pub fn render(
     subtitle: &str,
     entries: &[Entry],
     mouse: Option<(f32, f32)>,
+    cards: bool,
 ) -> Vec<[f32; 4]> {
-    let w = WIDTH.min(area[2] - 32.0);
-    let x = area[0] + (area[2] - w) / 2.0;
+    let cw = WIDTH.min(area[2] - 32.0);
     let total = height(entries.len());
-    let mut y = area[1] + ((area[3] - total) * 0.4).max(16.0);
-
-    // a backing of the pane ground keeps the text readable over a theme's
-    // background image or a translucent window (invisible on a plain ground)
-    layer.rect(
-        [x - 20.0, y - 20.0],
-        [w + 40.0, total + 24.0],
+    let cx = (area[0] + (area[2] - cw) / 2.0).round();
+    let cy = (area[1] + ((area[3] - total) / 2.0).max(16.0)).round();
+    // the pane ground, opaque enough to read over a background image or a
+    // translucent window
+    layer.bordered(
+        [cx, cy],
+        [cw, total],
         theme.bg.with_alpha(0.94),
-        8.0,
+        theme.border,
+        if cards { 8.0 } else { ui::RADIUS },
+        1.0,
     );
+    let x = cx + 1.0 + PAD;
+    let w = cw - 2.0 - 2.0 * PAD;
+    let mut y = cy + 1.0 + PAD;
 
     // header: the Rift logo, "New session", the shell and where it is
-    logo(layer, [x, y], 40.0);
+    logo(layer, [x, y], HEAD_H);
+    let tx = x + HEAD_H + 14.0;
     layer.text(
-        sans(engine, "New session", 17.0, Weight::SEMIBOLD),
-        x + 52.0,
+        ui::sans(engine, "New session", 17.0, Weight::SEMIBOLD),
+        tx,
         y + 1.0,
         theme.text_bright,
     );
-    let sub = super::palette::elide_to(engine, subtitle, 12.5, FONT_SANS, w - 52.0);
+    let mono = rift_renderer::mono_family();
+    let sub = super::palette::elide_to(engine, subtitle, 12.0, mono, x + w - tx);
     layer.text(
-        sans(engine, &sub, 12.5, Weight::NORMAL),
-        x + 52.0,
+        ui::mono(engine, &sub, 12.0, Weight::NORMAL),
+        tx,
         y + 23.0,
         theme.text_dim,
     );
-    y += 40.0 + 20.0;
+    y += HEAD_H + HEAD_GAP;
 
     let mut rects = Vec::with_capacity(entries.len());
     for e in entries {
@@ -138,53 +137,46 @@ pub fn render(
         let hot = mouse.is_some_and(|(mx, my)| {
             mx >= r[0] && mx < r[0] + r[2] && my >= r[1] && my < r[1] + r[3]
         });
-        if hot {
-            layer.rect([r[0], r[1]], [r[2], r[3]], lift(theme, 0.05), 4.0);
-        }
-        let cy = y + ROW_H / 2.0;
-        layer.rect([x + 12.0, cy - 14.0], [28.0, 28.0], lift(theme, 0.05), 4.0);
-        icons::draw(layer, e.icon, [x + 26.0, cy], 16.0, theme.text_dim);
+        ui::row(layer, theme, r, false, hot);
+        let my = y + ROW_H / 2.0;
+        // the action's icon on a 24 px bordered tile
+        let ix = x + 8.0;
+        layer.bordered(
+            [ix, my - 12.0],
+            [24.0, 24.0],
+            theme.surface,
+            theme.border,
+            ui::RADIUS,
+            1.0,
+        );
+        icons::draw(layer, e.icon, [ix + 12.0, my], 13.0, theme.text_dim);
+        let lx = ix + 24.0 + 12.0;
         layer.text(
-            sans(engine, e.title, 13.0, Weight::NORMAL),
-            x + 52.0,
-            cy - 8.5,
-            theme.text_ui,
+            ui::sans(engine, e.title, ui::UI_MD, Weight::MEDIUM),
+            lx,
+            ui::text_top(y, ROW_H, ui::UI_MD),
+            theme.text_bright,
         );
         // shortcut chips at the right, the description between
-        let mut kx = x + w - 12.0;
+        let mut kx = x + w - 8.0;
         for k in e.keys.iter().rev() {
-            let kw = (engine.measure(k, 11.0, FONT_SANS, Weight::NORMAL) + 12.0).max(20.0);
-            kx -= kw;
-            layer.bordered(
-                [kx, cy - 10.0],
-                [kw, 20.0],
-                lift(theme, 0.05),
-                lift(theme, 0.14),
-                3.0,
-                1.0,
-            );
-            let tw = engine.measure(k, 11.0, FONT_SANS, Weight::NORMAL);
-            layer.text(
-                sans(engine, k, 11.0, Weight::NORMAL),
-                (kx + (kw - tw) / 2.0).round(),
-                cy - 7.0,
-                theme.text_dim,
-            );
+            kx -= ui::kbd_width(engine, k);
+            ui::kbd(layer, engine, theme, [kx, my - ui::KBD_H / 2.0], k);
             kx -= 4.0;
         }
-        let tx = x + 52.0 + engine.measure(e.title, 13.0, FONT_SANS, Weight::NORMAL) + 12.0;
-        let room = kx - 8.0 - tx;
+        let dx = lx + engine.measure(e.title, ui::UI_MD, FONT_SANS, Weight::MEDIUM) + 12.0;
+        let room = kx - 8.0 - dx;
         if room > 40.0 {
-            let d = super::palette::elide_to(engine, e.detail, 13.0, FONT_SANS, room);
+            let d = super::palette::elide_to(engine, e.detail, ui::UI_SM, FONT_SANS, room);
             layer.text(
-                sans(engine, &d, 13.0, Weight::NORMAL),
-                tx,
-                cy - 8.5,
+                ui::sans(engine, &d, ui::UI_SM, Weight::NORMAL),
+                dx,
+                ui::text_top(y, ROW_H, ui::UI_SM),
                 theme.text_dim,
             );
         }
         rects.push(r);
-        y += ROW_H + 2.0;
+        y += ROW_H + ROW_GAP;
     }
     rects
 }

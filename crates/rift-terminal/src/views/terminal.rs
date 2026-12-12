@@ -79,29 +79,257 @@ fn snap_rect(pos: [f32; 2], size: [f32; 2], scale: f32) -> ([f32; 2], [f32; 2]) 
 /// Set when a frame drew blinking text: the app keeps repainting to blink it.
 pub static BLINK_DRAWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// `layout = "cards"`: blocks draw as the cards design has them (a band
-/// behind the command row, no rule beside a successful block, a ring
-/// around a selected one). The app sets it before each frame.
+/// `layout = "cards"`: the pane is a card (the sticky header's backdrop is
+/// the card, not the ground). Blocks draw the same in both layouts. The
+/// app sets it before each frame.
 pub static CARDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn cards() -> bool {
     CARDS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The rule beside a block on the desktop: [`state_rule`], except that in
-/// cards a successful block has none (transparent, so its output keeps
-/// the block indent). The phone's rules stay [`state_rule`].
-fn desk_rule(state: &BlockState, theme: &Theme) -> Option<Color> {
-    match state {
-        BlockState::Done { exit: Some(0), .. } if cards() => Some(Color::TRANSPARENT),
-        _ => state_rule(state, theme),
+/// Block content indent (spec `block-indent`): output and the command row's
+/// gutter start this far in from the block's left edge.
+pub const BLOCK_INDENT: f32 = 14.0;
+/// The hairline above each block (spec: 1 px).
+const HAIRLINE: f32 = 1.0;
+/// Gap between the hairline and the block's command row (spec `block-gap`).
+const BLOCK_GAP: f32 = 4.0;
+/// A command row's least height (spec: 28 px; taller fonts take a line).
+pub const HEADER_MIN: f32 = 28.0;
+/// The status gutter's width before the command (spec: 16 px) and the gap
+/// after it (8 px).
+const GUTTER_W: f32 = 16.0;
+const GUTTER_GAP: f32 = 8.0;
+
+/// A block's command row height for terminal lines `line_h` tall.
+pub fn header_band_h(line_h: f32) -> f32 {
+    HEADER_MIN.max(line_h)
+}
+
+/// A header display line's whole height: hairline, gap, command row.
+pub fn header_slot_h(line_h: f32) -> f32 {
+    HAIRLINE + BLOCK_GAP + header_band_h(line_h)
+}
+
+/// The inline block-filter bar's row ([`crate::views::search::render`] at a
+/// rect): padding, a 24 px row, padding; an invalid pattern's message adds
+/// [`FILTER_ERROR_H`].
+pub const FILTER_BAR_H: f32 = 44.0;
+pub const FILTER_ERROR_H: f32 = 22.0;
+/// The row that says an applied filter keeps no output line.
+pub const FILTER_EMPTY_H: f32 = 48.0;
+
+/// How many lines tall a display line is when taller than one: a header's
+/// slot, the inline filter bar, a filter's empty note. `None` for a plain
+/// line; `line_h` `None` counts every line as one.
+pub fn line_units(d: &DisplayLine, line_h: Option<f32>) -> Option<f32> {
+    let h = match d {
+        DisplayLine::Header(_) => line_h.map(header_slot_h),
+        DisplayLine::FilterBar { error, .. } => {
+            Some(FILTER_BAR_H + if *error { FILTER_ERROR_H } else { 0.0 })
+        }
+        DisplayLine::FilterEmpty(_) => Some(FILTER_EMPTY_H),
+        _ => return None,
+    };
+    Some(match (h, line_h) {
+        (Some(h), Some(lh)) => h / lh,
+        _ => 1.0,
+    })
+}
+
+/// Row geometry of a display list: each line is `line_h` tall, each block
+/// header [`header_slot_h`]. The one owner of display-line heights, the
+/// viewport window and `view_offset`'s limits: drawing and every mouse,
+/// scroll and jump in the app read it (`view_offset` stays counted in
+/// display lines, from the bottom).
+#[derive(Debug, Clone, Default)]
+pub struct RowGeom {
+    len: usize,
+    line_h: f32,
+    view_h: f32,
+    bottom_up: bool,
+    /// Indices of the lines taller than a line (headers, the inline filter
+    /// bar, a filter's empty note), ascending, with their heights.
+    tall: Vec<usize>,
+    heights: Vec<f32>,
+    /// `extra[k]`: what the first `k` tall lines add over a line each.
+    extra: Vec<f32>,
+}
+
+impl RowGeom {
+    /// `display` laid out in `grid`'s viewport (`grid.rows` lines of
+    /// `grid.line_h`). Without a grid: every line one unit, 24 shown.
+    pub fn new(display: &[DisplayLine], grid: Option<&GridLayout>) -> Self {
+        match grid {
+            Some(g) => Self::laid_out(
+                display,
+                Some(g.line_h),
+                g.rows as f32 * g.line_h,
+                g.bottom_up,
+            ),
+            None => Self::laid_out(display, None, 24.0, false),
+        }
+    }
+
+    /// `display` in a viewport `view_h` tall, lines `line_h` (`None`: every
+    /// line one unit).
+    fn laid_out(
+        display: &[DisplayLine],
+        line_h: Option<f32>,
+        view_h: f32,
+        bottom_up: bool,
+    ) -> Self {
+        let (tall, heights): (Vec<usize>, Vec<f32>) = display
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| Some((i, line_units(d, line_h)? * line_h.unwrap_or(1.0))))
+            .unzip();
+        let base = line_h.unwrap_or(1.0);
+        let mut extra = Vec::with_capacity(heights.len() + 1);
+        extra.push(0.0);
+        for h in &heights {
+            extra.push(extra.last().copied().unwrap_or(0.0) + (h - base));
+        }
+        RowGeom {
+            len: display.len(),
+            line_h: base,
+            view_h,
+            bottom_up,
+            tall,
+            heights,
+            extra,
+        }
+    }
+
+    /// Line `i`'s height.
+    pub fn height(&self, i: usize) -> f32 {
+        match self.tall.binary_search(&i) {
+            Ok(k) => self.heights[k],
+            Err(_) => self.line_h,
+        }
+    }
+
+    /// Height of lines `a..b`.
+    pub fn span(&self, a: usize, b: usize) -> f32 {
+        if b <= a {
+            return 0.0;
+        }
+        let (ka, kb) = (
+            self.tall.partition_point(|&i| i < a),
+            self.tall.partition_point(|&i| i < b),
+        );
+        (b - a) as f32 * self.line_h + self.extra[kb] - self.extra[ka]
+    }
+
+    fn fits(&self, h: f32) -> bool {
+        h <= self.view_h + 0.01
+    }
+
+    /// The first line of the longest run ending at `end` that fits.
+    fn fit_back(&self, end: usize) -> usize {
+        let (mut lo, mut hi) = (0, end);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.fits(self.span(mid, end)) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        lo
+    }
+
+    /// The end of the longest run starting at `start` that fits.
+    fn fit_fwd(&self, start: usize) -> usize {
+        let (mut lo, mut hi) = (start, self.len);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if self.fits(self.span(start, mid)) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        lo
+    }
+
+    /// The largest `view_offset`: the list's first line at the top.
+    pub fn max_offset(&self) -> usize {
+        if self.fits(self.span(0, self.len)) {
+            0
+        } else {
+            self.len - self.fit_fwd(0)
+        }
+    }
+
+    /// The lines shown at `offset` (clamped): `start..end`, and the first
+    /// one's y below the viewport top. The bottom line sits on the viewport
+    /// bottom, except at the very top of the list (its first line on the
+    /// viewport top) and for a list shorter than the viewport that is not
+    /// bottom-anchored.
+    pub fn window(&self, offset: usize) -> (usize, usize, f32) {
+        let max = self.max_offset();
+        let off = offset.min(max);
+        let end = self.len - off;
+        let start = self.fit_back(end);
+        let short = max == 0 && !self.bottom_up;
+        let y = if short || (max > 0 && off == max) {
+            0.0
+        } else {
+            self.view_h - self.span(start, end)
+        };
+        (start, end, y.max(0.0))
+    }
+
+    /// The offset that puts line `idx` at (or nearest) the viewport top.
+    pub fn offset_for_top(&self, idx: usize) -> usize {
+        (self.len - self.fit_fwd(idx.min(self.len))).min(self.max_offset())
+    }
+
+    /// The offset that puts line `idx` at the viewport bottom.
+    pub fn offset_for_bottom(&self, idx: usize) -> usize {
+        (self.len.saturating_sub(1).saturating_sub(idx)).min(self.max_offset())
+    }
+
+    /// The offset that brings line `idx` into view with the least move
+    /// from `offset`.
+    pub fn offset_showing(&self, idx: usize, offset: usize) -> usize {
+        let (start, end, _) = self.window(offset);
+        if idx < start {
+            self.offset_for_top(idx)
+        } else if idx >= end {
+            self.offset_for_bottom(idx)
+        } else {
+            offset.min(self.max_offset())
+        }
+    }
+
+    /// The display lines a page moves (what one viewport shows).
+    pub fn page(&self, offset: usize) -> usize {
+        let (start, end, _) = self.window(offset);
+        (end - start).max(1)
     }
 }
 
-/// Block content indent: 2px border + 14px padding (design).
-pub const BLOCK_INDENT: f32 = 16.0;
-/// Vertical gap between consecutive blocks' left borders (design 01).
-const BLOCK_GAP: f32 = 2.0;
+/// The visible row under y `my` in a frame's row cache (each row's `y` and
+/// `h`); `None` above the first row or below the last.
+pub fn row_at(rows: &[RowInfo], my: f32) -> Option<usize> {
+    let i = rows.partition_point(|r| r.y + r.h <= my);
+    rows.get(i).filter(|r| my >= r.y).map(|_| i)
+}
+
+/// [`row_at`], clamped to the first or last row.
+pub fn row_at_clamped(rows: &[RowInfo], my: f32) -> Option<usize> {
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        rows.partition_point(|r| r.y + r.h <= my)
+            .min(rows.len() - 1),
+    )
+}
+
 /// The jump-to-bottom-of-block button's size.
 pub const JUMP_BUTTON: f32 = 28.0;
 
@@ -130,11 +358,15 @@ pub enum RowKind {
 #[derive(Debug, Clone, Copy)]
 pub struct RowInfo {
     pub y: f32,
+    /// The row's height: a line, or a block header's slot.
+    pub h: f32,
     pub kind: RowKind,
 }
 
 #[derive(Default)]
 pub struct RenderOutput {
+    /// The inline block-filter bar's row, when its block is in view.
+    pub filter_bar: Option<[f32; 4]>,
     /// Header rects (minus chevron): click selects the block.
     pub hits: Vec<HitRect>,
     /// Chevron rects on block headers: click collapses.
@@ -146,6 +378,12 @@ pub struct RenderOutput {
     /// Duration rects on block headers (hover: the full time).
     pub duration_hits: Vec<HitRect>,
     pub display_len: usize,
+    /// The drawn list's row geometry (heights, window, offset limits).
+    pub geom: RowGeom,
+    /// What each visible block drew, one line per ground and header
+    /// (`dump`'s `anatomy`): marks, colours, and each fill's width
+    /// (`full` = the block's width; anything narrower would be a rule).
+    pub anatomy: Vec<String>,
     pub any_running: bool,
     /// Per visible row, top-to-bottom (see `RowKind`).
     pub rows: Vec<RowInfo>,
@@ -371,6 +609,14 @@ pub enum DisplayLine {
     Pad,
     /// A block filter's separator between runs of kept lines (context lines).
     Sep,
+    /// The block filter being edited: its bar's row, under the block's
+    /// header (index into the blocks snapshot).
+    FilterBar {
+        block: usize,
+        error: bool,
+    },
+    /// An applied filter that keeps no output line: the row that says so.
+    FilterEmpty(usize),
 }
 
 /// Build the pane's display-line list: every kept grid line, with block
@@ -398,6 +644,7 @@ pub fn build_display_list(
         None,
         &Hidden::default(),
         false,
+        None,
     )
 }
 
@@ -455,6 +702,11 @@ pub struct Hidden {
     pub seps: std::collections::HashSet<u64>,
     /// Each applied filter's block: (block, shown lines, output lines).
     pub counts: Vec<(BlockId, usize, usize)>,
+    /// The block whose filter is being edited (its bar goes inline under
+    /// the header), and whether its pattern is invalid (a taller bar).
+    pub bar: Option<(BlockId, bool)>,
+    /// Applied filters with a query that keep no output line.
+    pub empty: Vec<BlockId>,
 }
 
 /// Lines the display list skips: blank lines that belong to no block (between
@@ -472,6 +724,7 @@ pub fn filter_hidden(
     let Some(filters) = filters else {
         return hidden;
     };
+    hidden.bar = filters.editing().map(|f| (f.block, f.error.is_some()));
     let ranges: Vec<(&crate::views::block_filter::BlockFilter, (u64, u64))> = {
         let blocks = session.blocks.lock().unwrap();
         filters
@@ -512,6 +765,9 @@ pub fn filter_hidden(
                 hidden.seps.insert(start + i as u64);
             }
         }
+        if shown == 0 && total > 0 && !f.query.is_empty() {
+            hidden.empty.push(f.block);
+        }
         hidden.counts.push((f.block, shown, total));
     }
     hidden
@@ -525,7 +781,11 @@ pub fn filter_hidden(
 /// too; the blank screen rows past the live end (`live_end`) are left out,
 /// so a command just submitted or running stays down there instead of
 /// riding up on them. `spaced` (`block_spacing = "normal"`): a blank row
-/// above every block header that follows other rows.
+/// above every block header that follows other rows. `line_h`: the line
+/// height, so the padding fills the view's height, not its line count
+/// (headers and the filter rows are taller, [`line_units`]); `None` counts
+/// every line as one. The block filter being edited puts its bar's row
+/// under its block's header; a filter that keeps nothing, its empty row.
 #[allow(clippy::too_many_arguments)]
 pub fn build_display_list_filtered(
     blocks: &[Block],
@@ -539,6 +799,7 @@ pub fn build_display_list_filtered(
     bottom_up: Option<u64>,
     hidden: &Hidden,
     spaced: bool,
+    line_h: Option<f32>,
 ) -> Vec<DisplayLine> {
     let mut display: Vec<DisplayLine> = Vec::new();
     if alt_screen {
@@ -590,6 +851,12 @@ pub fn build_display_list_filtered(
                     display.push(DisplayLine::Pad);
                 }
                 display.push(DisplayLine::Header(bi));
+                if let Some((_, error)) = hidden.bar.filter(|(b, _)| *b == block.id) {
+                    display.push(DisplayLine::FilterBar { block: bi, error });
+                }
+                if !block.collapsed && hidden.empty.contains(&block.id) {
+                    display.push(DisplayLine::FilterEmpty(bi));
+                }
                 let next = if block.collapsed {
                     block.end.unwrap_or(o).max(o)
                 } else {
@@ -622,8 +889,16 @@ pub fn build_display_list_filtered(
     // so it starts at the top of the viewport, or (bottom_up) above it, so
     // it starts right above the input (Warp); they vanish once it fills
     // the screen
+    // free whole lines of the view below `from`, tall lines counted at their height
+    let free = |display: &[DisplayLine], from: usize| -> usize {
+        let used: f32 = display[from..]
+            .iter()
+            .map(|d| line_units(d, line_h).unwrap_or(1.0))
+            .sum();
+        (view_rows as f32 - used + 0.001).floor().max(0.0) as usize
+    };
     if let Some(at) = pad_at {
-        let pads = view_rows.saturating_sub(display.len() - at);
+        let pads = free(&display, at);
         let pad = std::iter::repeat_n(DisplayLine::Pad, pads);
         if bottom_up {
             display.splice(at..at, pad);
@@ -631,8 +906,8 @@ pub fn build_display_list_filtered(
             display.extend(pad);
         }
     }
-    if bottom_up && display.len() < view_rows {
-        let pads = view_rows - display.len();
+    if bottom_up {
+        let pads = free(&display, 0);
         display.splice(0..0, std::iter::repeat_n(DisplayLine::Pad, pads));
     }
     display
@@ -2440,7 +2715,10 @@ fn display_keys(display: &[DisplayLine], blocks: &[Block]) -> Vec<u64> {
         DisplayLine::Header(bi) => blocks
             .get(*bi)
             .map(|b| (b.suppressed_range().map_or(b.prompt_start, |r| r.0) << 16) | HEADER),
-        DisplayLine::Pad | DisplayLine::Sep => None,
+        DisplayLine::Pad
+        | DisplayLine::Sep
+        | DisplayLine::FilterBar { .. }
+        | DisplayLine::FilterEmpty(_) => None,
     };
     let mut keys = vec![0; display.len()];
     // backwards: pads and separators sort just before the next line
@@ -2543,6 +2821,7 @@ fn styled_display(
         Some(live_end(term, scrolled)),
         hidden,
         false,
+        None,
     );
     (display, rows)
 }
@@ -2794,7 +3073,10 @@ fn styled_rows(
         let rule = match dl {
             DisplayLine::Grid(abs) => grid_rule(*abs),
             DisplayLine::Header(bi) => state_rule(&blocks[*bi].state, theme),
-            DisplayLine::Pad | DisplayLine::Sep => None,
+            DisplayLine::Pad
+            | DisplayLine::Sep
+            | DisplayLine::FilterBar { .. }
+            | DisplayLine::FilterEmpty(_) => None,
         };
         if let Some(c) = rule {
             rules.push(((lead + i) as u16, hex8(rgb8(c))));
@@ -2809,7 +3091,10 @@ fn styled_rows(
             DisplayLine::Header(bi) => {
                 header_runs(&blocks[*bi], theme, cols, shows_context(blocks, *bi))
             }
-            DisplayLine::Pad | DisplayLine::Sep => Vec::new(),
+            DisplayLine::Pad
+            | DisplayLine::Sep
+            | DisplayLine::FilterBar { .. }
+            | DisplayLine::FilterEmpty(_) => Vec::new(),
         });
     }
     StyledRows {
@@ -2955,7 +3240,7 @@ fn header_runs(
         }
         if !duration.is_empty() {
             let gap = if badge.is_empty() { "" } else { " " };
-            runs.push(style(format!("{gap}{duration}"), theme.text_muted, 0));
+            runs.push(style(format!("{gap}{duration}"), theme.text_dim, 0));
         }
     }
     runs
@@ -3090,6 +3375,7 @@ pub fn render(
         (grid.bottom_up && !alt_screen).then(|| live_end(&term, scrolled)),
         &hidden,
         grid.spaced_blocks,
+        Some(grid.line_h),
     );
     if alt_screen {
         *view_offset = 0;
@@ -3097,10 +3383,25 @@ pub fn render(
     out.display_len = display.len();
 
     // ── viewport slice ──
-    let rows = grid.rows.min(display.len());
-    *view_offset = (*view_offset).min(display.len() - rows);
-    let start = display.len() - rows - *view_offset;
-    let visible = &display[start..start + rows];
+    // line heights differ (block headers are taller): the window comes
+    // from the row geometry, laid out from each line's height
+    let geom = RowGeom::new(&display, Some(grid));
+    *view_offset = (*view_offset).min(geom.max_offset());
+    let (start, end, top_y) = geom.window(*view_offset);
+    let visible = &display[start..end];
+    let rows = visible.len();
+    let (ys, hs): (Vec<f32>, Vec<f32>) = {
+        let mut y = grid.y + top_y;
+        (start..end)
+            .map(|i| {
+                let h = geom.height(i);
+                y += h;
+                (y - h, h)
+            })
+            .unzip()
+    };
+    let row_under = |my: f32| (0..rows).find(|&r| my >= ys[r] && my < ys[r] + hs[r]);
+    let view_bottom = grid.y + grid.rows as f32 * grid.line_h;
 
     // the overlay scrollbar's list and marks
     if grid.scrollbar && !alt_screen {
@@ -3141,10 +3442,13 @@ pub fn render(
                 }
             }
         }
+        // the thumb runs over the offsets there are (`max_offset`), so it
+        // meets both ends whatever the lines' heights
+        let max = geom.max_offset();
         out.scroll = Some(super::scrollbar::ScrollInfo {
             len: display.len(),
-            rows,
-            start,
+            rows: display.len() - max,
+            start: max - *view_offset,
             ticks,
         });
     }
@@ -3176,50 +3480,20 @@ pub fn render(
     // the last non-blank line, not at the bottom of the blank screen tail
     let live_end = live_end(&term, scrolled);
 
-    // selected blocks: abs row range and color for the highlight treatment;
-    // a selected failed block keeps its error color, any other takes the accent
-    let selected_ranges: Vec<(u64, u64, Color)> = blocks
-        .iter()
-        .filter(|b| selected.contains(&b.id))
-        .map(|b| {
-            (
-                b.prompt_start,
-                b.end.unwrap_or(live_end),
-                selection_color(theme, b),
-            )
-        })
-        .collect();
-    let sel_at = |abs: u64| {
-        selected_ranges
-            .iter()
-            .find(|(s, e, _)| abs >= *s && abs < *e)
-            .map(|r| r.2)
-    };
-    // cards: a selected block is ringed (drawn after the rows), its rule
-    // and rows stay as they are
-    let ring = cards();
-    let sel_rule = |abs: u64| if ring { None } else { sel_at(abs) };
-    let row_selected = |abs: u64| sel_rule(abs).is_some();
-    let header_sel_color = |b: &Block| selection_color(theme, b);
-
-    // only selected blocks get a wash; exit state lives on the left
-    // border and badge alone (design 01: unselected failed blocks are not tinted)
-    let row_bg = |abs: u64| -> Option<Color> { sel_rule(abs).map(|c| c.with_alpha(0.08)) };
-
-    // block membership for border drawing: abs line → block state color
-    let border_color = |abs: u64| {
+    // a block's output rows are indented; the live prompt's are not
+    let in_block = |abs: u64| {
         blocks
             .iter()
             .find(|b| abs >= b.prompt_start && abs < b.end.unwrap_or(live_end))
-            .and_then(|b| desk_rule(&b.state, theme))
+            .is_some_and(|b| !matches!(b.state, BlockState::Prompt))
     };
 
-    // which block a display line belongs to: the last row before a change
-    // of block shortens its border so blocks sit 2px apart (design 01:
-    // `margin-bottom: 2px` on every block)
+    // which block a display line belongs to
     let owner = |dl: &DisplayLine| -> Option<BlockId> {
         match dl {
-            DisplayLine::Header(bi) => Some(blocks[*bi].id),
+            DisplayLine::Header(bi)
+            | DisplayLine::FilterBar { block: bi, .. }
+            | DisplayLine::FilterEmpty(bi) => Some(blocks[*bi].id),
             DisplayLine::Grid(abs) => blocks
                 .iter()
                 .find(|b| *abs >= b.prompt_start && *abs < b.end.unwrap_or(u64::MAX))
@@ -3227,52 +3501,55 @@ pub fn render(
             DisplayLine::Pad | DisplayLine::Sep => None,
         }
     };
-    let border_h = |r: usize| -> f32 {
-        let this = owner(&visible[r]);
-        // a filter's separator row continues the block below it
-        let after = if visible.get(r + 1) == Some(&DisplayLine::Sep) {
-            r + 2
-        } else {
-            r + 1
-        };
-        let next = visible.get(after).and_then(owner);
-        if this.is_some() && next != this && visible.get(r + 1).is_some() {
-            grid.line_h - BLOCK_GAP
-        } else {
-            grid.line_h + 0.5
-        }
-    };
     // the block under the pointer, on any of its rows: its header shows
     // its buttons, not only while the pointer is on the header itself
     let pointed = grid
         .mouse
         .filter(|&(mx, my)| mx >= grid.x && mx < grid.right && my >= grid.y)
-        .and_then(|(_, my)| visible.get(((my - grid.y) / grid.line_h) as usize))
-        .and_then(owner);
+        .and_then(|(_, my)| row_under(my))
+        .and_then(|r| owner(&visible[r]));
     out.hovered_block = pointed;
     let mut last: Option<BlockId> = None;
+    let mut spans: Vec<BlockId> = Vec::new();
     for (r, dl) in visible.iter().enumerate() {
         let id = owner(dl);
         if let Some(id) = id {
-            let y = grid.y + r as f32 * grid.line_h;
+            let (y, h) = (ys[r], hs[r]);
             match out.block_spans.last_mut() {
-                Some(span) if last == Some(id) => span[3] = y + grid.line_h - span[1],
-                _ => out
-                    .block_spans
-                    .push([grid.x, y, grid.right - grid.x, grid.line_h]),
+                Some(span) if last == Some(id) => span[3] = y + h - span[1],
+                _ => {
+                    out.block_spans.push([grid.x, y, grid.right - grid.x, h]);
+                    spans.push(id);
+                }
             }
         }
         last = id;
     }
+
+    // block grounds, under everything else (quads draw in push order): a
+    // selected block lifts, a failed or interrupted one takes the error
+    // wash; nothing else is washed, and no block has a side rule or ring
+    if !alt_screen {
+        for (span, id) in out.block_spans.iter().zip(&spans) {
+            let Some(b) = blocks.iter().find(|b| b.id == *id) else {
+                continue;
+            };
+            if let Some((kind, c)) = block_ground(theme, b, selected.contains(id)) {
+                let (top, bottom) = (span[1].round(), (span[1] + span[3]).round());
+                layer.rect([span[0], top], [span[2], bottom - top], c, 4.0);
+                out.anatomy.push(format!(
+                    "ground {id} {kind} {} w={}",
+                    c.to_hex(),
+                    width_label(span[2], grid)
+                ));
+            }
+        }
+    }
+
     for (r, dl) in visible.iter().enumerate() {
-        let y = grid.y + r as f32 * grid.line_h;
+        let (y, h) = (ys[r], hs[r]);
         match dl {
             DisplayLine::Grid(abs) => {
-                let is_sel = !alt_screen && row_selected(*abs);
-                if !alt_screen && let Some(bg) = row_bg(*abs) {
-                    // block wash under content (quads draw in push order)
-                    wash_row(layer, grid, y, bg);
-                }
                 // a background block's first row: its output follows the
                 // prompt it landed after, which stays out; the output starts
                 // at the indent like every other row
@@ -3284,21 +3561,14 @@ pub fn render(
                         .find(|b| b.background && b.output_start == Some(*abs))
                         .map_or(0, |b| b.skip_cols)
                 };
-                let content_x = if alt_screen {
-                    grid.x
-                } else if let Some(color) = border_color(*abs) {
-                    if is_sel {
-                        let c = sel_rule(*abs).unwrap_or(theme.accent);
-                        layer.rect([grid.x, y], [3.0, border_h(r)], c, 0.0);
-                    } else {
-                        layer.rect([grid.x, y], [2.0, border_h(r)], color, 0.0);
-                    }
+                let content_x = if !alt_screen && in_block(*abs) {
                     grid.x + BLOCK_INDENT
                 } else {
                     grid.x
                 } - skip as f32 * grid.cell_w;
                 out.rows.push(RowInfo {
                     y,
+                    h,
                     kind: RowKind::Grid {
                         abs: *abs,
                         content_x,
@@ -3363,29 +3633,35 @@ pub fn render(
             DisplayLine::Pad => {
                 out.rows.push(RowInfo {
                     y,
+                    h,
+                    kind: RowKind::Pad,
+                });
+            }
+            DisplayLine::FilterBar { .. } => {
+                // the bar itself draws over it (`search::render` at this rect)
+                out.filter_bar = Some([grid.x, y, grid.right - grid.x, h]);
+                out.rows.push(RowInfo {
+                    y,
+                    h,
+                    kind: RowKind::Pad,
+                });
+            }
+            DisplayLine::FilterEmpty(bi) => {
+                let query = filter
+                    .and_then(|f| f.get(blocks[*bi].id))
+                    .map_or("", |f| f.query.as_str());
+                render_filter_empty(layer, engine, theme, grid, y, h, query);
+                out.anatomy
+                    .push(format!("filter-empty {} {:?}", blocks[*bi].id, query));
+                out.rows.push(RowInfo {
+                    y,
+                    h,
                     kind: RowKind::Pad,
                 });
             }
             DisplayLine::Sep => {
-                // the block's border runs on; a dashed rule marks the gap
-                // between two runs of kept lines
-                let next = visible[r + 1..].iter().find_map(|d| match d {
-                    DisplayLine::Grid(abs) => Some(*abs),
-                    _ => None,
-                });
-                if let Some(abs) = next {
-                    if let Some(bg) = row_bg(abs) {
-                        wash_row(layer, grid, y, bg);
-                    }
-                    if let Some(color) = border_color(abs) {
-                        let (w, c) = match sel_rule(abs) {
-                            Some(c) => (3.0, c),
-                            None => (2.0, color),
-                        };
-                        layer.rect([grid.x, y], [w, grid.line_h + 0.5], c, 0.0);
-                    }
-                }
-                let mid = (y + grid.line_h / 2.0).round();
+                // a dashed rule marks the gap between two runs of kept lines
+                let mid = (y + h / 2.0).round();
                 let mut x = grid.x + BLOCK_INDENT;
                 while x + 4.0 <= grid.right {
                     layer.rect([x, mid], [4.0, 1.0], theme.text_muted, 0.0);
@@ -3393,34 +3669,25 @@ pub fn render(
                 }
                 out.rows.push(RowInfo {
                     y,
+                    h,
                     kind: RowKind::Sep,
                 });
             }
             DisplayLine::Header(bi) => {
                 let block = &blocks[*bi];
                 let sel = selected.contains(&block.id);
-                if sel && !ring {
-                    wash_row(layer, grid, y, header_sel_color(block).with_alpha(0.08));
-                }
-                // block dividers: a rule above every header but the top
-                // row's, centred in the blank row of `block_spacing = "normal"`
-                if grid.block_dividers && r > 0 {
-                    let ry = if visible[r - 1] == DisplayLine::Pad {
-                        y - grid.line_h / 2.0
-                    } else {
-                        y - BLOCK_GAP / 2.0
-                    };
-                    layer.hline(grid.x, ry.round(), grid.right - grid.x, 1.0, theme.border);
-                }
                 out.rows.push(RowInfo {
                     y,
+                    h,
                     kind: RowKind::Header(block.id),
                 });
+                // the inline bar under the header says it while editing,
+                // except the last valid query behind an invalid pattern
                 let note = filter_notes
                     .iter()
                     .find(|(id, _)| *id == block.id)
+                    .filter(|_| hidden.bar != Some((block.id, false)))
                     .map(|(_, n)| n.as_str());
-                let bh = border_h(r);
                 let context = shows_context(&blocks, *bi);
                 render_header(
                     layer,
@@ -3429,7 +3696,6 @@ pub fn render(
                     grid,
                     block,
                     y,
-                    bh,
                     sel,
                     pointed == Some(block.id),
                     note,
@@ -3437,34 +3703,6 @@ pub fn render(
                     &mut out,
                 );
             }
-        }
-    }
-
-    // cards: a 1 px ring around each selected block's visible rows (the
-    // focus colour; a failed block keeps its error colour)
-    if ring && !alt_screen {
-        for b in blocks.iter().filter(|b| selected.contains(&b.id)) {
-            let mut rows = visible
-                .iter()
-                .enumerate()
-                .filter(|(_, dl)| owner(dl) == Some(b.id))
-                .map(|(r, _)| r);
-            let Some(first) = rows.next() else { continue };
-            let last = rows.next_back().unwrap_or(first);
-            let y0 = grid.y + first as f32 * grid.line_h;
-            let y1 = grid.y + (last + 1) as f32 * grid.line_h;
-            let edge = match b.state {
-                BlockState::Done { exit: Some(n), .. } if n != 0 => theme.error,
-                _ => theme.focus(),
-            };
-            layer.bordered(
-                [grid.x - 2.0, y0],
-                [grid.right - grid.x + 4.0, y1 - y0],
-                Color::TRANSPARENT,
-                edge,
-                6.0,
-                1.0,
-            );
         }
     }
 
@@ -3477,17 +3715,25 @@ pub fn render(
         && mx >= grid.x
         && mx < grid.right
         && my >= grid.y
-        && let Some(id) = visible
-            .get(((my - grid.y) / grid.line_h) as usize)
-            .and_then(owner)
+        && let Some(id) = row_under(my).and_then(|r| owner(&visible[r]))
         && visible.last().and_then(owner) == Some(id)
-        && display.get(start + rows).and_then(owner) == Some(id)
-        && visible.iter().filter(|d| owner(d) == Some(id)).count() as f32 * grid.line_h > 70.0
+        && display.get(end).and_then(owner) == Some(id)
+        && visible
+            .iter()
+            .zip(&hs)
+            .filter(|(d, _)| owner(d) == Some(id))
+            .map(|(_, h)| h)
+            .sum::<f32>()
+            > 70.0
     {
         let size = JUMP_BUTTON;
-        let bottom = grid.y + rows as f32 * grid.line_h;
         out.jump_bottom = Some((
-            [grid.right - 10.0 - size, bottom - 10.0 - size, size, size],
+            [
+                grid.right - 10.0 - size,
+                view_bottom - 10.0 - size,
+                size,
+                size,
+            ],
             id,
         ));
     }
@@ -3505,7 +3751,7 @@ pub fn render(
 
     // bookmark indicator dots on the right edge (position ∝ place in history)
     if !alt_screen {
-        let viewport_h = rows as f32 * grid.line_h;
+        let viewport_h = view_bottom - grid.y;
         for (idx, dl) in display.iter().enumerate() {
             if let DisplayLine::Header(bi) = dl {
                 let b = &blocks[*bi];
@@ -3521,6 +3767,7 @@ pub fn render(
         }
     }
 
+    out.geom = geom;
     out
 }
 
@@ -3554,8 +3801,8 @@ pub fn render_sticky_header(
         .find(|b| b.id == block_id)
         .cloned()?;
     let y = grid.y;
-    let rect = [grid.x, y, grid.right - grid.x, grid.line_h + 6.0];
-    // opaque backdrop + hairline
+    let rect = [grid.x, y, grid.right - grid.x, header_slot_h(grid.line_h)];
+    // opaque backdrop (the pane's own surface) + hairline under it
     layer.rect(
         [rect[0], rect[1] - 4.0],
         [rect[2], rect[3] + 4.0],
@@ -3563,29 +3810,17 @@ pub fn render_sticky_header(
         if cards() { theme.card() } else { theme.bg },
         0.0,
     );
-    layer.hline(
-        rect[0],
-        rect[1] + rect[3],
-        rect[2],
-        1.0,
-        Color::rgba(1.0, 1.0, 1.0, 0.07),
-    );
+    // the block's own ground under its header, as in the list
+    if let Some((_, c)) = block_ground(theme, &block, selected) {
+        layer.rect([rect[0], rect[1]], [rect[2], rect[3]], c, 0.0);
+    }
+    layer.hline(rect[0], rect[1] + rect[3], rect[2], 1.0, theme.hairline());
     let mut sink = RenderOutput::default();
     render_header(
-        layer,
-        engine,
-        theme,
-        grid,
-        &block,
-        y,
-        grid.line_h + 0.5,
-        selected,
-        pointed,
-        None,
+        layer, engine, theme, grid, &block, y, selected, pointed, None,
         // the sticky header stands for the blocks scrolled under it: always
         // its folder and branch
-        true,
-        &mut sink,
+        true, &mut sink,
     );
     Some(StickyHits {
         rect,
@@ -3595,12 +3830,70 @@ pub fn render_sticky_header(
     })
 }
 
-/// Edge and wash color of a selected block: a failed command stays red,
-/// anything else takes the accent.
-fn selection_color(theme: &Theme, block: &Block) -> Color {
-    match block.state {
-        BlockState::Done { exit: Some(n), .. } if n != 0 => theme.error,
-        _ => theme.accent,
+/// The row under a filtered block's header when its filter keeps no output
+/// line: a struck funnel in the error colour and `No output lines match "q".`
+fn render_filter_empty(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    grid: &GridLayout,
+    y: f32,
+    h: f32,
+    query: &str,
+) {
+    let mid = y + h / 2.0;
+    let ix = grid.x + BLOCK_INDENT + 6.0;
+    super::icons::draw(
+        layer,
+        super::icons::Icon::Filter,
+        [ix, mid],
+        12.0,
+        theme.error,
+    );
+    layer.line(
+        [ix - 6.0, mid - 6.0],
+        [ix + 6.0, mid + 6.0],
+        1.3,
+        theme.error,
+    );
+    let text = format!("No output lines match \"{query}\".");
+    layer.text(
+        super::components::sans(engine, &text, 12.0, Weight::NORMAL),
+        ix + 6.0 + GUTTER_GAP,
+        super::components::text_top(y, h, 12.0),
+        theme.text_dim,
+    );
+}
+
+/// A block's ground: the selected lift, else the error wash behind a
+/// failed or interrupted block; nothing for any other.
+fn block_ground(theme: &Theme, block: &Block, selected: bool) -> Option<(&'static str, Color)> {
+    let failed = matches!(block.state, BlockState::Done { exit: Some(n), .. } if n != 0);
+    if selected {
+        Some(("lift", ground_fill(theme, theme.selected())))
+    } else if failed {
+        Some(("wash", theme.error_wash()))
+    } else {
+        None
+    }
+}
+
+/// `full` for a fill as wide as the block (the grid), else its width.
+fn width_label(w: f32, grid: &GridLayout) -> String {
+    if (w - (grid.right - grid.x)).abs() < 0.5 {
+        "full".into()
+    } else {
+        format!("{w:.1}")
+    }
+}
+
+/// A fill that is part of a block (its band, its selected lift): at the
+/// window's opacity while it is translucent, as the card is.
+fn ground_fill(theme: &Theme, c: Color) -> Color {
+    if theme.ground_alpha < 1.0 {
+        c.with_alpha(theme.ground_alpha)
+    } else {
+        c
     }
 }
 
@@ -4082,25 +4375,6 @@ impl LineSize {
     }
 }
 
-/// Shared clock for running-block spinners (all spin in phase).
-fn block_spin_epoch() -> std::time::Instant {
-    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    *EPOCH.get_or_init(std::time::Instant::now)
-}
-
-/// A translucent wash over the row at `y`, snapped to whole pixels so
-/// neighbouring rows meet without overlapping (an overlap doubles the alpha
-/// into a seam line).
-fn wash_row(layer: &mut Layer, grid: &GridLayout, y: f32, color: Color) {
-    let (top, bottom) = (y.round(), (y + grid.line_h).round());
-    layer.rect(
-        [grid.x, top],
-        [grid.right - grid.x, bottom - top],
-        color,
-        0.0,
-    );
-}
-
 /// `s` fitted to `max` cells as the terminal counts them (a CJK char takes
 /// two, a combining mark none, a ZWJ emoji two): whole clusters only, with
 /// `…` when cut. Returns the text and its width in cells.
@@ -4137,6 +4411,47 @@ fn fit_cells(s: &str, max: usize) -> (String, usize) {
     (format!("{}…", &s[..byte]), cells + 1)
 }
 
+/// A block's state as its header shows it: the gutter mark and its colour
+/// (`None`: the running spinner), the status label at the right (`exit 1`,
+/// `^C 130`; none for success or running) and the duration's colour
+/// (`text_dim` once settled: 12 px text needs 4.5:1, `text_muted` misses
+/// it on the band).
+/// The one place a block state picks its marks, in both layouts.
+pub(crate) fn header_status(
+    state: &BlockState,
+    theme: &Theme,
+) -> Option<(Option<&'static str>, Color, Option<String>, Color)> {
+    Some(match state {
+        BlockState::Running { .. } => (None, theme.accent, None, theme.accent),
+        BlockState::Done { exit: Some(0), .. } => (Some("❯"), theme.success, None, theme.text_dim),
+        BlockState::Done {
+            exit: Some(130), ..
+        } => (
+            Some("✕"),
+            theme.error,
+            Some("^C 130".into()),
+            theme.text_dim,
+        ),
+        BlockState::Done { exit: Some(n), .. } => (
+            Some("✕"),
+            theme.error,
+            Some(format!("exit {n}")),
+            theme.text_dim,
+        ),
+        // no exit status (no shell integration): a quiet mark
+        BlockState::Done { exit: None, .. } => (Some("❯"), theme.text_muted, None, theme.text_dim),
+        BlockState::Prompt => return None,
+    })
+}
+
+/// One block header, the same in both layouts (spec "Block anatomy",
+/// option 1): a hairline across the top of the slot, a gap, then the
+/// command row on the band (the selected band on a selected block): the
+/// 16 px gutter's mark (green `❯`, red `✕`, the accent spinner while
+/// running), the command with its program in the accent, the folder and
+/// branch (or a note), and at the right the status label, the duration,
+/// `Selected`, and the copy and menu buttons while the block is pointed at
+/// or selected. `y` is the slot's top.
 #[allow(clippy::too_many_arguments)]
 fn render_header(
     layer: &mut Layer,
@@ -4145,223 +4460,84 @@ fn render_header(
     grid: &GridLayout,
     block: &Block,
     y: f32,
-    border_h: f32,
     selected: bool,
     pointed: bool,
     filter_note: Option<&str>,
     show_context: bool,
     out: &mut RenderOutput,
 ) {
-    let (border, badge_fg, badge_text) = match block.state {
-        BlockState::Running { .. } => (theme.accent, theme.warning, "running".to_string()),
-        // success needs no badge: the green rail says it, and a failure's
-        // badge then stands out
-        BlockState::Done { exit: Some(0), .. } => (theme.success, theme.success, String::new()),
-        BlockState::Done { exit: Some(n), .. } => (theme.error, theme.error, format!("✕ {n}")),
-        BlockState::Done { exit: None, .. } => (theme.text_muted, theme.text_muted, "—".into()),
-        BlockState::Prompt => return,
+    let Some((mark, mark_c, status, dur_c)) = header_status(&block.state, theme) else {
+        return;
     };
+    let slot_h = header_slot_h(grid.line_h);
+    let band_h = header_band_h(grid.line_h);
+    let band_y = y + HAIRLINE + BLOCK_GAP;
+    // text rows are a line tall, centred in the band
+    let ty = band_y + (band_h - grid.line_h) / 2.0;
+    let mid = band_y + band_h / 2.0;
+    let w = grid.right - grid.x;
 
-    // cards: the command row is a band across the block; a successful
-    // block has no rule (its ✓ follows the duration) and a selected one
-    // is ringed by the caller instead of the 3 px edge
-    let cards = cards();
-    let done_ok = matches!(block.state, BlockState::Done { exit: Some(0), .. });
-    if cards {
-        layer.rect(
-            [grid.x, y],
-            [grid.right - grid.x, grid.line_h],
-            theme.band_fill(),
-            0.0,
-        );
-        if !done_ok {
-            layer.rect([grid.x, y], [2.0, border_h], border, 0.0);
-        }
-    } else if selected {
-        // left border across the header row: the selected block's 3 px
-        // edge runs through its header too
-        layer.rect(
-            [grid.x, y],
-            [3.0, border_h],
-            selection_color(theme, block),
-            0.0,
-        );
+    // the hairline above the block (`block_dividers`: the louder border)
+    let line_c = if grid.block_dividers {
+        theme.border
     } else {
-        layer.rect([grid.x, y], [2.0, border_h], border, 0.0);
+        theme.hairline()
+    };
+    layer.hline(grid.x, y.round(), w, HAIRLINE, line_c);
+    let band = if selected {
+        theme.selected_band()
+    } else {
+        theme.band()
+    };
+    layer.rect([grid.x, band_y], [w, band_h], ground_fill(theme, band), 0.0);
+
+    // the gutter: the state mark, or the running spinner (10 px)
+    let gx = grid.x + BLOCK_INDENT;
+    match mark {
+        None => {
+            let (cx, cy) = (gx + GUTTER_W / 2.0, mid);
+            // the chrome's one clock: in step with every spinner, still
+            // under reduced motion
+            let phase = (super::glyphs::anim_secs() / 0.8).fract() * std::f32::consts::TAU;
+            for i in 0..9 {
+                let a = phase + i as f32 * std::f32::consts::TAU / 12.0;
+                layer.circle([cx + 4.0 * a.cos(), cy + 4.0 * a.sin()], 1.6, mark_c);
+            }
+        }
+        Some(m) => {
+            let weight = if m == "✕" {
+                Weight::SEMIBOLD
+            } else {
+                Weight::NORMAL
+            };
+            let mw = engine.measure(m, grid.font_size, mono_family(), weight);
+            let mbuf = make_text(
+                engine,
+                m,
+                grid.font_size,
+                grid.line_h,
+                mono_family(),
+                weight,
+            );
+            layer.text(mbuf, gx + (GUTTER_W - mw) / 2.0, ty, mark_c);
+        }
     }
 
-    let content_x = grid.x + BLOCK_INDENT;
-
-    // chevron
-    let dir = if block.collapsed {
-        super::Dir::Right
-    } else {
-        super::Dir::Down
-    };
-    super::chevron(
-        layer,
-        [content_x + 3.5, y + grid.line_h / 2.0],
-        3.0,
-        dir,
-        1.3,
-        theme.text_muted,
-    );
-
-    // left text must stop before the right-side badge/duration/copy group
-    let duration_text = match block.state {
-        // replayed transcript: never looks like a live command
-        BlockState::Done { duration, .. } if block.restored => {
-            format!("restored · {}", format_duration(duration))
-        }
-        BlockState::Done { duration, .. } => format_duration(duration),
-        BlockState::Running { started } => format_duration(started.elapsed()),
-        _ => String::new(),
-    };
-    // the duration is a right-aligned column at least six cells wide
-    // (`1m18s`, `9.99s`), so badges line up from header to header
-    let dur_cell = grid.cell_w * (12.0 / grid.font_size);
-    let duration_col = duration_text.chars().count().max(6) as f32 * dur_cell;
-    let duration_w = if duration_text.is_empty() {
-        0.0
-    } else {
-        duration_col + 11.0
-    };
-    let running = matches!(block.state, BlockState::Running { .. });
-    // running: a 9px spinner + 6px gap lead the label (design 02)
-    let spin_w = if running { 15.0 } else { 0.0 };
-    let badge_w = if badge_text.is_empty() {
-        0.0
-    } else {
-        badge_text.chars().count() as f32 * 6.8 + 16.0 + spin_w
-    };
-    // right side, from the edge: menu (⋮), copy icon, duration, badge pill
-    let right = grid.right;
-    let icon_w = 13.0;
-    let menu_w = 9.0;
-    let menu_x = right - menu_w - 4.0;
-    let icon_x = menu_x - icon_w - 9.0;
-    // cards: a successful block's ✓ sits after its duration
-    let check_w = if cards && done_ok { 16.0 } else { 0.0 };
-    let badge_left = icon_x - 10.0 - check_w - duration_w - badge_w;
-    // a gap before the pill, so "comm…" never touches it
-    let left_limit = badge_left - 10.0;
-
-    // command (bright), one line, ellipsized to the space it has
-    let cmd_x = content_x + 10.0 + 11.0;
-    let cmd = if block.command.is_empty() {
-        "—".to_string()
-    } else {
-        rift_core::secrets::mask(&block.command).replace('\n', " ⏎ ")
-    };
-    // the collapsed-output note ("4 lines hidden"), when no filter note
-    let hidden_note = match block.output_range() {
-        Some((s, e)) if filter_note.is_none() && block.collapsed => {
-            let n = e - s;
-            Some(format!("{n} line{} hidden", if n == 1 { "" } else { "s" }))
-        }
-        _ => None,
-    };
-    // a note keeps its room after the command (the command gives way down
-    // to eight cells, then the note is cut too)
-    let note_room = match (filter_note, &hidden_note) {
-        (Some(n), _) => engine.measure(n, 11.5, FONT_SANS, Weight::NORMAL) + 14.0 + 11.0,
-        (None, Some(n)) => engine.measure(n, 11.5, mono_family(), Weight::NORMAL) + 11.0 + 10.0,
-        (None, None) => 0.0,
-    };
-    let cmd_limit = (left_limit - note_room).max(cmd_x + 8.0 * grid.cell_w);
-    let fit = ((cmd_limit.min(left_limit) - cmd_x) / grid.cell_w)
-        .floor()
-        .max(1.0) as usize;
-    // cells as drawn: a CJK char is two, so counting chars ran it into
-    // the badge and past the pane
-    let (cmd, cmd_cells) = fit_cells(&cmd, fit);
-    let cmd_buf = make_command_text(engine, &cmd, grid.font_size, grid.line_h, theme);
-    layer.text(cmd_buf, cmd_x, y, theme.text_bright);
-
-    // a note cut to `room` px (`None` when not even "…" fits)
-    let fit_note = |engine: &mut TextEngine, note: &str, family, room: f32| {
-        let full: Vec<char> = note.chars().collect();
-        let mut note = note.to_string();
-        let mut tw = engine.measure(&note, 11.5, family, Weight::NORMAL);
-        let mut keep = full.len();
-        while tw > room && keep > 0 {
-            keep -= 1;
-            note = full[..keep]
-                .iter()
-                .collect::<String>()
-                .trim_end()
-                .to_string()
-                + "…";
-            tw = engine.measure(&note, 11.5, family, Weight::NORMAL);
-        }
-        (tw <= room).then_some((note, tw))
-    };
-
-    // collapsed note, else Warp-style prompt context: ~/path git:(branch)
-    let after_cmd_x = cmd_x + cmd_cells as f32 * grid.cell_w + 11.0;
-    if let Some(note) = filter_note {
-        // never under the badge and duration on the right
-        let room = left_limit - after_cmd_x - 14.0;
-        if let Some((note, tw)) = fit_note(engine, note, FONT_SANS, room) {
-            layer.rect(
-                [after_cmd_x - 2.0, y + (grid.line_h - 17.0) / 2.0],
-                [tw + 14.0, 17.0],
-                theme.warning.with_alpha(0.13),
-                5.0,
-            );
-            let nbuf = make_text(engine, &note, 11.5, grid.line_h, FONT_SANS, Weight::NORMAL);
-            layer.text(nbuf, after_cmd_x + 5.0, y, theme.warning);
-        }
-    } else if let Some(note) = &hidden_note {
-        // design 01: italic mono, muted; never under the badge either
-        let room = left_limit - after_cmd_x - 10.0;
-        if let Some((note, _)) = fit_note(engine, note, mono_family(), room) {
-            let mut nbuf = rift_renderer::glyphon::Buffer::new(
-                &mut engine.font_system,
-                rift_renderer::glyphon::Metrics::new(11.5, grid.line_h),
-            );
-            nbuf.set_text(
-                &mut engine.font_system,
-                &note,
-                &rift_renderer::glyphon::Attrs::new()
-                    .family(rift_renderer::glyphon::Family::Name(mono_family()))
-                    .style(rift_renderer::glyphon::Style::Italic),
-                rift_renderer::glyphon::Shaping::Advanced,
-                None,
-            );
-            layer.text(nbuf, after_cmd_x, y, theme.text_muted);
-        }
-    } else if show_context && let Some(mut ctx) = header_context(block) {
-        // context only where it fits whole (it is secondary to the command)
-        let ctx_w = engine.measure(&ctx, 11.5, mono_family(), Weight::NORMAL);
-        if after_cmd_x + 3.0 + ctx_w > left_limit {
-            ctx.clear();
-        }
-        let xbuf = make_text(
-            engine,
-            &ctx,
-            11.5,
-            grid.line_h,
-            mono_family(),
-            Weight::NORMAL,
-        );
-        layer.text(xbuf, after_cmd_x + 3.0, y, theme.text_dim);
-    }
-
-    // right side: badge pill, duration, copy icon, menu (⋮), laid out above
-
-    // the copy icon (two overlapping rounded-rect outlines, a check for a
-    // moment after a copy) and the menu's three stacked dots: only while
-    // the pointer is on the block (header or output) or the block is
-    // selected (their place stays reserved, so nothing shifts)
+    // ── right column, from the edge: menu, copy (drawn while pointed at or
+    // selected, the duration flush right otherwise; their hits stay, so a
+    // screen reader always finds them), duration, status label, `Selected` ──
     let hovered = pointed
         || grid
             .mouse
-            .is_some_and(|(mx, my)| mx >= grid.x && mx < right && my >= y && my < y + grid.line_h);
+            .is_some_and(|(mx, my)| mx >= grid.x && mx < grid.right && my >= y && my < y + slot_h);
     let copied = grid.copied == Some(block.id);
+    let mut x = grid.right - BLOCK_INDENT;
+    const BTN: f32 = 24.0;
+    let menu_x = x - BTN;
+    let copy_x = menu_x - 8.0 - BTN;
     if hovered || selected || copied {
-        let ic = theme.text_muted;
-        let cy = y + (grid.line_h - 13.0) / 2.0;
+        let ic = theme.text_dim;
+        let (icon_x, cy) = (copy_x + (BTN - 13.0) / 2.0, mid - 6.5);
         if copied {
             let (a, b, c) = (
                 [icon_x + 1.5, cy + 7.0],
@@ -4381,97 +4557,211 @@ fn render_header(
             );
             layer.bordered([icon_x, cy], [8.5, 8.5], Color::TRANSPARENT, ic, 2.0, 1.3);
         }
-        let mx = menu_x + menu_w / 2.0;
-        let my = y + grid.line_h / 2.0;
+        let mx = menu_x + BTN / 2.0;
         for dy in [-4.0, 0.0, 4.0] {
-            layer.circle([mx, my + dy], 2.4, ic);
+            layer.circle([mx, mid + dy], 2.4, ic);
         }
     }
-
-    // duration, right-aligned in its column (cards: then the ✓)
-    let mut cursor_x = icon_x - 10.0;
-    if check_w > 0.0 {
-        let cbuf = make_text(engine, "✓", 12.0, grid.line_h, FONT_SANS, Weight::MEDIUM);
-        layer.text(cbuf, cursor_x - 10.0, y, theme.success);
-        cursor_x -= check_w;
+    out.copy_hits.push(HitRect {
+        rect: [copy_x, band_y, BTN, band_h],
+        block: block.id,
+    });
+    out.menu_hits.push(HitRect {
+        rect: [menu_x, band_y, BTN, band_h],
+        block: block.id,
+    });
+    if hovered || selected || copied {
+        x = copy_x - 8.0;
     }
+    // tabular mono, 12 px (spec `term-sm`)
+    let small = 12.0;
+    let duration_text = match block.state {
+        // replayed transcript: never looks like a live command
+        BlockState::Done { duration, .. } if block.restored => {
+            format!("restored · {}", format_duration(duration))
+        }
+        BlockState::Done { duration, .. } => format_duration(duration),
+        BlockState::Running { started } => format_duration(started.elapsed()),
+        _ => String::new(),
+    };
+    // where the right column's text ends: its inset from the band's edge
+    // shows in the dump (`pad`)
+    let col_end = x;
     if !duration_text.is_empty() {
-        let w = duration_text.chars().count() as f32 * dur_cell;
+        let dw = engine.measure(&duration_text, small, mono_family(), Weight::NORMAL);
+        x -= dw;
         let dbuf = make_text(
             engine,
             &duration_text,
-            12.0,
+            small,
             grid.line_h,
             mono_family(),
             Weight::NORMAL,
         );
-        layer.text(dbuf, cursor_x - w, y, theme.text_muted);
+        layer.text(dbuf, x, ty, dur_c);
         out.duration_hits.push(HitRect {
-            rect: [cursor_x - w, y, w, grid.line_h],
+            rect: [x, band_y, dw, band_h],
             block: block.id,
         });
-        cursor_x -= duration_col + 11.0;
     }
-
-    // badge pill, right-aligned on the duration column; never taller than
-    // the row, so the pills of back-to-back headers do not overlap
-    let badge_x = cursor_x - badge_w;
-    let pill_h = 17.0f32.min(grid.line_h - 1.0);
-    if !badge_text.is_empty() {
-        layer.rect(
-            [badge_x, y + (grid.line_h - pill_h) / 2.0],
-            [badge_w, pill_h],
-            badge_fg.with_alpha(0.13),
-            5.0,
-        );
-        if running {
-            // 9px ring with its top quarter open, one turn per 0.8 s
-            let (cx, cy) = (badge_x + 8.0 + 4.5, y + grid.line_h / 2.0);
-            let phase =
-                (block_spin_epoch().elapsed().as_secs_f32() / 0.8).fract() * std::f32::consts::TAU;
-            for i in 0..9 {
-                let a = phase + i as f32 * std::f32::consts::TAU / 12.0;
-                layer.circle([cx + 3.7 * a.cos(), cy + 3.7 * a.sin()], 1.7, badge_fg);
-            }
-        }
-        let bbuf = make_text(
+    if let Some(label) = &status {
+        // `exit 1 · 26ms`: the label in the error colour, the dot muted
+        let sep = "·";
+        let sw = engine.measure(sep, small, mono_family(), Weight::NORMAL);
+        x -= 6.0 + sw;
+        let sbuf = make_text(
             engine,
-            &badge_text,
-            11.0,
-            pill_h,
+            sep,
+            small,
+            grid.line_h,
             mono_family(),
-            Weight::SEMIBOLD,
+            Weight::NORMAL,
         );
-        layer.text(
-            bbuf,
-            badge_x + 8.0 + spin_w,
-            y + (grid.line_h - pill_h) / 2.0 + 1.0,
-            badge_fg,
+        layer.text(sbuf, x, ty, theme.text_muted);
+        let lw = engine.measure(label, small, mono_family(), Weight::NORMAL);
+        x -= 6.0 + lw;
+        let lbuf = make_text(
+            engine,
+            label,
+            small,
+            grid.line_h,
+            mono_family(),
+            Weight::NORMAL,
         );
+        layer.text(lbuf, x, ty, theme.error);
+    }
+    if selected {
+        let label = "Selected";
+        let lw = engine.measure(label, 11.0, FONT_SANS, Weight::MEDIUM);
+        x -= 8.0 + lw;
+        let lbuf = make_text(engine, label, 11.0, grid.line_h, FONT_SANS, Weight::MEDIUM);
+        layer.text(lbuf, x, ty, theme.accent);
+    }
+    let badge_left = x;
+    // a gap before the right column, so "comm…" never touches it
+    let left_limit = badge_left - 12.0;
+
+    // ── the command, its program in the accent (syntax colours), one
+    // line, cut to the room it has ──
+    let cmd_x = gx + GUTTER_W + GUTTER_GAP;
+    let cmd = if block.command.is_empty() {
+        "—".to_string()
+    } else {
+        rift_core::secrets::mask(&block.command).replace('\n', " ⏎ ")
+    };
+    // the collapsed-output note ("▸ 4 lines hidden"), when no filter note
+    let hidden_note = match block.output_range() {
+        Some((s, e)) if filter_note.is_none() && block.collapsed => {
+            let n = e - s;
+            Some(format!(
+                "▸ {n} line{} hidden",
+                if n == 1 { "" } else { "s" }
+            ))
+        }
+        _ => None,
+    };
+    // a note keeps its room after the command (the command gives way down
+    // to eight cells, then the note is cut too)
+    let note_room = match (filter_note, &hidden_note) {
+        (Some(n), _) => engine.measure(n, 11.5, FONT_SANS, Weight::NORMAL) + 14.0 + 8.0,
+        (None, Some(n)) => engine.measure(n, small, mono_family(), Weight::NORMAL) + 8.0 + 10.0,
+        (None, None) => 0.0,
+    };
+    let cmd_limit = (left_limit - note_room).max(cmd_x + 8.0 * grid.cell_w);
+    let fit = ((cmd_limit.min(left_limit) - cmd_x) / grid.cell_w)
+        .floor()
+        .max(1.0) as usize;
+    // cells as drawn: a CJK char is two, so counting chars ran it into
+    // the right column and past the pane
+    let (cmd, cmd_cells) = fit_cells(&cmd, fit);
+    let cmd_buf = make_command_text(engine, &cmd, grid.font_size, grid.line_h, theme);
+    layer.text(cmd_buf, cmd_x, ty, theme.text_bright);
+
+    // a note cut to `room` px (`None` when not even "…" fits)
+    let fit_note = |engine: &mut TextEngine, note: &str, family, size: f32, room: f32| {
+        let full: Vec<char> = note.chars().collect();
+        let mut note = note.to_string();
+        let mut tw = engine.measure(&note, size, family, Weight::NORMAL);
+        let mut keep = full.len();
+        while tw > room && keep > 0 {
+            keep -= 1;
+            note = full[..keep]
+                .iter()
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+                + "…";
+            tw = engine.measure(&note, size, family, Weight::NORMAL);
+        }
+        (tw <= room).then_some((note, tw))
+    };
+
+    // a filter note, the collapsed note, else the prompt context after the
+    // command: `~/path git:(branch)`, 12 px dim
+    let after_cmd_x = cmd_x + cmd_cells as f32 * grid.cell_w + 8.0;
+    if let Some(note) = filter_note {
+        let room = left_limit - after_cmd_x - 14.0;
+        if let Some((note, tw)) = fit_note(engine, note, FONT_SANS, 11.5, room) {
+            layer.rect(
+                [after_cmd_x - 2.0, mid - 8.5],
+                [tw + 14.0, 17.0],
+                theme.warning.with_alpha(0.13),
+                4.0,
+            );
+            let nbuf = make_text(engine, &note, 11.5, grid.line_h, FONT_SANS, Weight::NORMAL);
+            layer.text(nbuf, after_cmd_x + 5.0, ty, theme.warning);
+        }
+    } else if let Some(note) = &hidden_note {
+        let room = left_limit - after_cmd_x - 10.0;
+        if let Some((note, _)) = fit_note(engine, note, mono_family(), small, room) {
+            let nbuf = make_text(
+                engine,
+                &note,
+                small,
+                grid.line_h,
+                mono_family(),
+                Weight::NORMAL,
+            );
+            layer.text(nbuf, after_cmd_x, ty, theme.text_dim);
+        }
+    } else if show_context && let Some(ctx) = header_context(block) {
+        // context only where it fits whole (it is secondary to the command)
+        let ctx_w = engine.measure(&ctx, small, mono_family(), Weight::NORMAL);
+        if after_cmd_x + ctx_w <= left_limit {
+            let xbuf = make_text(
+                engine,
+                &ctx,
+                small,
+                grid.line_h,
+                mono_family(),
+                Weight::NORMAL,
+            );
+            layer.text(xbuf, after_cmd_x, ty, theme.text_dim);
+        }
     }
 
-    // clickable regions: chevron collapses, the rest of the header selects
-    let chevron_w = BLOCK_INDENT + 22.0;
+    out.anatomy.push(format!(
+        "header {} mark={} mark_c={} status={:?} dur_c={} band={} band_w={} hairline={} hairline_w={} selected_label={} pad={:.0} restored={}",
+        block.id,
+        mark.unwrap_or("spinner"),
+        mark_c.to_hex(),
+        status.as_deref().unwrap_or(""),
+        dur_c.to_hex(),
+        band.to_hex(),
+        width_label(w, grid),
+        line_c.to_hex(),
+        width_label(w, grid),
+        selected,
+        grid.x + w - col_end,
+        block.restored
+    ));
+    // clickable regions: the gutter collapses, the rest of the slot selects
     out.chevron_hits.push(HitRect {
-        rect: [grid.x, y, chevron_w, grid.line_h],
+        rect: [grid.x, y, cmd_x - grid.x, slot_h],
         block: block.id,
     });
     out.hits.push(HitRect {
-        rect: [
-            grid.x + chevron_w,
-            y,
-            (badge_x - grid.x - chevron_w).max(0.0),
-            grid.line_h,
-        ],
-        block: block.id,
-    });
-    // copy and menu buttons
-    out.copy_hits.push(HitRect {
-        rect: [icon_x - 4.0, y, icon_w + 8.0, grid.line_h],
-        block: block.id,
-    });
-    out.menu_hits.push(HitRect {
-        rect: [menu_x - 4.0, y, menu_w + 8.0, grid.line_h],
+        rect: [cmd_x, y, (badge_left - cmd_x).max(0.0), slot_h],
         block: block.id,
     });
 }
@@ -4517,6 +4807,114 @@ pub fn remote_running(session: &Session) -> Option<rift_remote::protocol::PaneRu
 mod tests {
     use super::*;
     use std::time::Duration as StdDuration;
+
+    /// A geometry over `display` with `rows` lines of 15.6 px.
+    fn geom(display: &[DisplayLine], rows: usize, bottom_up: bool) -> RowGeom {
+        RowGeom::laid_out(display, Some(15.6), rows as f32 * 15.6, bottom_up)
+    }
+
+    #[test]
+    fn a_header_slot_is_hairline_gap_and_a_28px_row() {
+        assert_eq!(header_slot_h(15.6), 1.0 + 4.0 + 28.0);
+        // a font taller than the spec's row: the row is a line
+        assert_eq!(header_band_h(31.0), 31.0);
+    }
+
+    /// Without headers the geometry is the old line count: the window is
+    /// `rows` lines ending `offset` above the bottom.
+    #[test]
+    fn row_geometry_without_headers_counts_lines() {
+        let display = vec![DisplayLine::Grid(0); 100];
+        let g = geom(&display, 24, false);
+        assert_eq!(g.max_offset(), 76);
+        assert_eq!(g.window(0), (76, 100, 0.0));
+        assert_eq!(g.window(10).0..g.window(10).1, 66..90);
+        assert_eq!(g.window(500).0, 0, "clamped to the top");
+        assert_eq!(g.offset_for_top(30), 46);
+        assert_eq!(g.offset_for_bottom(30), 69);
+        assert_eq!(g.page(0), 24);
+        // a short list: top-anchored, no scrolling
+        let short = geom(&display[..5], 24, false);
+        assert_eq!((short.max_offset(), short.window(3)), (0, (0, 5, 0.0)));
+        // bottom-anchored: it sits on the viewport bottom
+        let low = geom(&display[..5], 24, true);
+        assert!((low.window(0).2 - 19.0 * 15.6).abs() < 1e-3);
+    }
+
+    /// With taller headers every window fits the viewport, the bottom line
+    /// sits on its bottom, the top of the list is reachable, and each
+    /// offset helper lands where it says.
+    #[test]
+    fn row_geometry_with_headers_fits_the_view_exactly() {
+        let mut display = Vec::new();
+        for b in 0..30 {
+            display.push(DisplayLine::Header(b));
+            for i in 0..(b % 4) {
+                display.push(DisplayLine::Grid((b * 10 + i) as u64));
+            }
+        }
+        let g = geom(&display, 24, false);
+        let view = 24.0 * 15.6;
+        let max = g.max_offset();
+        assert!(max > 0);
+        for off in 0..=max {
+            let (start, end, y) = g.window(off);
+            let used = g.span(start, end);
+            assert!(used <= view + 0.01, "offset {off}: {used} > {view}");
+            // nothing more fits above
+            if start > 0 {
+                assert!(used + g.height(start - 1) > view + 0.01, "offset {off}");
+            }
+            if off < max {
+                assert_eq!(end, display.len() - off);
+                assert!((y + used - view).abs() < 0.01, "bottom on the bottom");
+            } else {
+                assert_eq!((start, y), (0, 0.0), "the top of the list at the top");
+            }
+        }
+        for idx in [0, 5, 40, display.len() - 1] {
+            let (s, e, _) = g.window(g.offset_for_top(idx));
+            assert!(s <= idx && idx < e, "top {idx}: {s}..{e}");
+            let (s, e, _) = g.window(g.offset_for_bottom(idx));
+            assert!(s <= idx && idx < e, "bottom {idx}: {s}..{e}");
+            for from in [0, max / 2, max] {
+                let (s, e, _) = g.window(g.offset_showing(idx, from));
+                assert!(s <= idx && idx < e, "showing {idx} from {from}");
+            }
+        }
+    }
+
+    /// The row cache maps a y to the row whose slot holds it, headers by
+    /// their whole height.
+    #[test]
+    fn a_y_maps_to_the_row_whose_slot_holds_it() {
+        let rows = [
+            RowInfo {
+                y: 10.0,
+                h: 33.0,
+                kind: RowKind::Header(1),
+            },
+            RowInfo {
+                y: 43.0,
+                h: 15.6,
+                kind: RowKind::Pad,
+            },
+            RowInfo {
+                y: 58.6,
+                h: 15.6,
+                kind: RowKind::Sep,
+            },
+        ];
+        assert_eq!(row_at(&rows, 9.9), None);
+        assert_eq!(row_at(&rows, 10.0), Some(0));
+        assert_eq!(row_at(&rows, 42.9), Some(0));
+        assert_eq!(row_at(&rows, 43.0), Some(1));
+        assert_eq!(row_at(&rows, 74.0), Some(2));
+        assert_eq!(row_at(&rows, 74.3), None);
+        assert_eq!(row_at_clamped(&rows, 0.0), Some(0));
+        assert_eq!(row_at_clamped(&rows, 500.0), Some(2));
+        assert_eq!(row_at_clamped(&[], 5.0), None);
+    }
 
     #[test]
     fn row_backgrounds_meet_on_whole_device_pixels() {
@@ -5455,6 +5853,7 @@ mod tests {
                 None,
                 &Hidden::default(),
                 spaced,
+                None,
             )
         };
         use DisplayLine::*;
@@ -5500,6 +5899,7 @@ mod tests {
             None,
             &Hidden::default(),
             true,
+            None,
         );
         assert_eq!(d[0], Header(0));
     }
@@ -5711,6 +6111,7 @@ mod tests {
             None,
             &Hidden::default(),
             false,
+            None,
         );
         assert_eq!(d.len(), 8);
         assert_eq!(d[7], DisplayLine::Grid(7));
@@ -5738,6 +6139,7 @@ mod tests {
                 Some(u64::MAX),
                 &Hidden::default(),
                 false,
+                None,
             )
         };
         // one block (header + 3 lines) in a 6-row view: 2 pads above it
@@ -5811,6 +6213,7 @@ mod tests {
             Some(4),
             &Hidden::default(),
             false,
+            None,
         );
         let StyledRows {
             lines: rows,
@@ -6038,6 +6441,7 @@ mod tests {
             Some(8),
             &Hidden::default(),
             false,
+            None,
         );
         let StyledRows {
             lines: rows, rules, ..

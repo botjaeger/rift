@@ -36,6 +36,11 @@ const ICONS = {
   hourglass: { ios: "hourglass", android: "hourglass_top", web: "hourglass_top" },
   keyboard: { ios: "keyboard", android: "keyboard", web: "keyboard" },
   run: { ios: "arrow.up", android: "arrow_upward", web: "arrow_upward" },
+  // the terminal's ↓: back to the newest output
+  toEnd: { ios: "arrow.down", android: "arrow_downward", web: "arrow_downward" },
+  // Find's ↑ ↓: the previous and the next match
+  previous: { ios: "arrow.up", android: "arrow_upward", web: "arrow_upward" },
+  next: { ios: "arrow.down", android: "arrow_downward", web: "arrow_downward" },
   scan: { ios: "qrcode.viewfinder", android: "qr_code_scanner", web: "qr_code_scanner" },
   // a pane's avatar and the Terminal view switch
   terminal: { ios: "apple.terminal", android: "terminal", web: "terminal" },
@@ -49,6 +54,9 @@ const ICONS = {
   newLine: { ios: "text.append", android: "wrap_text", web: "wrap_text" },
   newTab: { ios: "plus.rectangle", android: "add_box", web: "add_box" },
   newPane: { ios: "rectangle.split.2x1", android: "vertical_split", web: "vertical_split" },
+  // the pane's ⋯ menu: Close pane, Select all output
+  closePane: { ios: "xmark.rectangle", android: "disabled_by_default", web: "disabled_by_default" },
+  selectAll: { ios: "list.bullet", android: "format_list_bulleted", web: "format_list_bulleted" },
   hideKeyboard: { ios: "keyboard.chevron.compact.down", android: "keyboard_hide", web: "keyboard_hide" },
 
   chevronDown: { ios: "chevron.down", android: "expand_more", web: "expand_more" },

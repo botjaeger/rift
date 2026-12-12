@@ -9,6 +9,7 @@ use rift_renderer::glyphon::{TextArea, TextBounds};
 use rift_renderer::{Gpu, QuadPipeline, Scene, SpritePipeline, TextEngine};
 
 use crate::emoji::EmojiCache;
+use crate::find::Found;
 use crate::select::{Cell, End};
 
 /// The fitted text size's bounds, in points, and the zoom's.
@@ -19,7 +20,7 @@ pub const MAX_ZOOM: f32 = 2.0;
 /// A handle answers a touch this wide around its knob (points).
 const HANDLE_REACH: f32 = 44.0;
 
-use crate::render::{self, Cells, Palette};
+use crate::render::{self, Cells, Fold, Palette};
 use crate::term::Pane;
 
 /// Frame-time counters the app's diagnostics read.
@@ -46,6 +47,16 @@ pub struct View {
     pane: SharedPane,
     pub palette: Palette,
     pub cells: Cells,
+    /// The pane's fold ([`render::fold`]) and block layout
+    /// ([`crate::chrome::layout`]), and what they were worked out for: the
+    /// output's generation, its rows, the view's height and width, the row
+    /// height.
+    #[allow(clippy::type_complexity)]
+    fold: std::cell::RefCell<(
+        (u64, usize, u32, u32, u32),
+        Fold,
+        Option<Arc<crate::chrome::Chrome>>,
+    )>,
     /// A cell's width per point of font size (the font never changes).
     per_pt: f32,
     /// Points.
@@ -66,6 +77,9 @@ pub struct View {
     handles: bool,
     /// A handle is being dragged: the loupe's point and cell.
     loupe: Option<([f32; 2], Cell)>,
+    /// The platform magnifies the dragged text itself (iOS: the system's
+    /// UITextLoupeSession): the core draws no loupe of its own.
+    pub system_loupe: bool,
     /// The display's frame budget in ms (8.3 at 120 Hz).
     pub budget_ms: f32,
     /// Benches only: every frame sleeps this long, the negative control
@@ -74,6 +88,8 @@ pub struct View {
     pub stats: FrameStats,
     /// Colour emoji the platform draws (on for Android).
     pub emoji: EmojiCache,
+    /// Find's query and matches (none while Find is closed).
+    found: Found,
 }
 
 impl View {
@@ -95,6 +111,7 @@ impl View {
             pane: Arc::new(Mutex::new(Pane::new(cols, rows))),
             palette: Palette::default(),
             cells,
+            fold: std::cell::RefCell::new(((u64::MAX, 0, 0, 0, 0), Fold::NONE, None)),
             per_pt,
             width,
             height,
@@ -104,10 +121,12 @@ impl View {
             preview: 1.0,
             handles: false,
             loupe: None,
+            system_loupe: false,
             budget_ms: 1000.0 / 60.0,
             stall_ms: 0,
             stats: FrameStats::default(),
             emoji: EmojiCache::default(),
+            found: Found::default(),
         }
     }
 
@@ -157,12 +176,67 @@ impl View {
     /// The document's height in points (the native scroll view's content),
     /// as drawn (with a pinch's preview scale).
     pub fn content_height(&self) -> f32 {
-        render::content_height(&self.pane(), &self.cells) * self.preview
+        let pane = self.pane();
+        render::content_height(&pane, &self.geo(&pane)) * self.preview
+    }
+
+    /// Where the view rests while it follows the newest output, in drawn
+    /// points from the document's top ([`follow_offset`]).
+    pub fn follow_offset(&self) -> f32 {
+        let k = self.preview;
+        let pane = self.pane();
+        follow_offset(&pane, &self.geo(&pane), self.height / k) * k
+    }
+
+    /// Find `query` (empty: Find closed, no matches); the current match is
+    /// the newest. Returns the count.
+    pub fn find(&mut self, query: &str) -> usize {
+        let pane = Arc::clone(&self.pane);
+        let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        self.found.set(&pane, query);
+        self.found.matches.len()
+    }
+
+    /// Find again after the document changed (no-op while Find is closed).
+    pub fn find_refresh(&mut self) -> usize {
+        let pane = Arc::clone(&self.pane);
+        let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        self.found.refresh(&pane);
+        self.found.matches.len()
+    }
+
+    /// The next match (`delta` 1) or the previous (-1), round past the ends.
+    pub fn find_step(&mut self, delta: i32) {
+        let pane = Arc::clone(&self.pane);
+        let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        self.found.step(delta, &pane);
+    }
+
+    /// Find's count and the current match's index (0 with none).
+    pub fn find_state(&self) -> (usize, usize) {
+        (self.found.matches.len(), self.found.current)
+    }
+
+    /// The current match's box in view points, `[left, top, right, bottom]`
+    /// (as [`selection_box`]); None without one.
+    pub fn find_bounds(&self) -> Option<[f32; 4]> {
+        let m = self.found.current()?;
+        let pane = self.pane();
+        let cols = pane.cols();
+        Some(selection_box(
+            &self.geo(&pane),
+            self.scroll_x,
+            self.scroll_y,
+            (m.start, m.end),
+            cols,
+        ))
     }
 
     /// The document's width in points: the pane's columns at this size.
     pub fn content_width(&self) -> f32 {
-        (self.cells.pad * 2.0 + self.pane().cols() as f32 * self.cells.width) * self.preview
+        let pane = self.pane();
+        let c = self.geo(&pane);
+        (c.left() + c.pad + pane.cols() as f32 * c.width) * self.preview
     }
 
     /// Draw the laid-out cells `k` times larger while a pinch is under way
@@ -192,8 +266,12 @@ impl View {
     /// between 7 and 14 pt, times `zoom` (60–200 %): a wider pane than
     /// fits at 7 pt scrolls sideways.
     pub fn fitted_font_size(&self, zoom: f32) -> f32 {
-        let cols = self.pane().cols().max(1) as f32;
-        let fit = (self.width - self.cells.pad * 2.0) / (cols * self.per_pt);
+        let pane = self.pane();
+        let cols = pane.cols().max(1) as f32;
+        // the blocks' gutter takes its share of the width
+        let left = self.geo(&pane).left();
+        drop(pane);
+        let fit = (self.width - left - self.cells.pad) / (cols * self.per_pt);
         // 5 % steps: a pinch re-lays the cells a dozen times, not on every
         // touch event; 100 % stays the exact fit
         let zoom = (zoom.clamp(MIN_ZOOM, MAX_ZOOM) * 20.0).round() / 20.0;
@@ -210,10 +288,10 @@ impl View {
 
     /// The document cell under a point of the view (points).
     pub fn cell_at(&self, x: f32, y: f32) -> Cell {
-        let c = &self.cells;
-        let col = ((x + self.scroll_x - c.pad) / c.width).floor().max(0.0) as usize;
-        let row = ((y + self.scroll_y - c.pad) / c.height).floor().max(0.0) as usize;
         let pane = self.pane();
+        let c = &self.geo(&pane);
+        let col = ((x + self.scroll_x - c.left()) / c.width).floor().max(0.0) as usize;
+        let row = c.row_at(y + self.scroll_y);
         Cell {
             row: row.min(pane.total_rows().saturating_sub(1)),
             col: col.min(pane.cols().saturating_sub(1)),
@@ -222,9 +300,12 @@ impl View {
 
     /// The selection handle within reach (44 pt) of a point, nearest first.
     pub fn handle_at(&self, x: f32, y: f32) -> Option<End> {
-        let (a, b) = self.pane().selection()?;
+        let pane = self.pane();
+        let (a, b) = pane.selection()?;
+        let cells = self.geo(&pane);
+        drop(pane);
         let dist = |c: Cell, end: End| {
-            let [kx, ky] = render::knob_at(&self.cells, self.scroll_x, self.scroll_y, c, end);
+            let [kx, ky] = render::knob_at(&cells, self.scroll_x, self.scroll_y, c, end);
             ((kx - x).powi(2) + (ky - y).powi(2)).sqrt()
         };
         let (ds, de) = (dist(a, End::Start), dist(b, End::End));
@@ -256,7 +337,9 @@ impl View {
     pub fn drag_handle(&mut self, end: End, x: f32, y: f32) -> End {
         let cell = self.cell_at(x, y);
         let moved = self.pane().move_end(end, cell);
-        self.loupe = Some(([x, y], cell));
+        if !self.system_loupe {
+            self.loupe = Some(([x, y], cell));
+        }
         match moved {
             Some((a, b)) if a == cell && b != cell => End::Start,
             Some((_, b)) if b == cell => End::End,
@@ -312,6 +395,20 @@ impl View {
         self.pane().cols()
     }
 
+    /// The selection's box in view points, `[left, top, right, bottom]`
+    /// ([`selection_box`]); None without a selection.
+    pub fn selection_bounds(&self) -> Option<[f32; 4]> {
+        let pane = self.pane();
+        let ends = pane.selection()?;
+        Some(selection_box(
+            &self.geo(&pane),
+            self.scroll_x,
+            self.scroll_y,
+            ends,
+            pane.cols(),
+        ))
+    }
+
     /// Whether anything is selected (output can clear a selection).
     pub fn has_selection(&self) -> bool {
         self.pane().selection().is_some()
@@ -337,9 +434,10 @@ impl View {
             .collect()
     }
 
-    /// The document row the cursor is on, as [`cursor_row`].
+    /// The document row a program held tall works at, which the view keeps
+    /// in sight ([`work_row`]: the cursor's, a pager's page top).
     pub fn cursor_row(&self) -> usize {
-        cursor_row(&self.pane())
+        work_row(&self.pane())
     }
 
     /// The screen's last `max_rows` rows with text, as [`screen_text`].
@@ -349,22 +447,75 @@ impl View {
 
     /// The document rows the view shows now: `first..last`.
     pub fn visible_rows(&self) -> std::ops::Range<usize> {
-        let c = &self.cells;
-        let first = ((self.scroll_y - c.pad) / c.height).floor().max(0.0) as usize;
-        let last = ((self.scroll_y + self.height - c.pad) / c.height)
-            .ceil()
-            .max(0.0) as usize;
-        let total = self.pane().total_rows();
+        let pane = self.pane();
+        let c = self.geo(&pane);
+        let first = c.row_at(self.scroll_y);
+        let last = c.row_at(self.scroll_y + self.height) + 1;
+        let total = pane.total_rows();
         first.min(total)..last.min(total)
     }
 
     /// A row's top in view points (for a screen reader's element frame).
     pub fn row_top(&self, row: usize) -> f32 {
-        self.cells.pad + row as f32 * self.cells.height - self.scroll_y
+        let pane = self.pane();
+        self.geo(&pane).row_y(row) - self.scroll_y
     }
 
     pub fn row_height(&self) -> f32 {
         self.cells.height
+    }
+
+    /// The cells with the pane's fold ([`render::fold`]), worked out again
+    /// only when the output, its rows or the view's height changed.
+    fn geo(&self, pane: &Pane) -> Cells {
+        let view_h = self.height / self.preview;
+        let view_w = self.width / self.preview;
+        let key = (
+            pane.generation,
+            pane.total_rows(),
+            view_h.to_bits(),
+            view_w.to_bits(),
+            self.cells.height.to_bits(),
+        );
+        let mut held = self.fold.borrow_mut();
+        if held.0 != key {
+            let f = render::fold(pane, &self.cells, view_h);
+            let chrome =
+                crate::chrome::layout(pane, &self.cells, view_w, Instant::now()).map(Arc::new);
+            *held = (key, f, chrome);
+        }
+        Cells {
+            fold: held.1,
+            chrome: held.2.clone(),
+            ..self.cells.clone()
+        }
+    }
+
+    /// A tap at a point of the view: on a block's header it selects the
+    /// block, or unselects it (each block on its own, as on the desktop).
+    /// Whether it was a header.
+    pub fn select_block_at(&mut self, y: f32) -> bool {
+        let pane = Arc::clone(&self.pane);
+        let mut pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let c = self.geo(&pane);
+        let Some(id) = c
+            .chrome
+            .as_ref()
+            .and_then(|ch| ch.header_under(y + self.scroll_y))
+            .map(|b| b.id)
+        else {
+            return false;
+        };
+        pane.marks.toggle(id);
+        pane.generation += 1;
+        true
+    }
+
+    /// The blocks a running command's clock is drawn in move on: the view
+    /// draws again (its generation moves) every 100 ms while one runs.
+    pub fn tick(&self) {
+        self.pane()
+            .tick(Instant::now(), std::time::Duration::from_millis(100));
     }
 
     /// Draw one frame at the current scroll position.
@@ -379,11 +530,12 @@ impl View {
         let (width, height) = (self.width / k, self.height / k);
         let pane = Arc::clone(&self.pane);
         let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let cells = self.geo(&pane);
         render::draw(
             &pane,
             &self.palette,
             &mut self.text,
-            &self.cells,
+            &cells,
             render::Viewport {
                 scroll_y: self.scroll_y / k,
                 width,
@@ -392,6 +544,7 @@ impl View {
                 scroll_x: self.scroll_x / k,
                 handles: self.handles,
                 loupe: self.loupe,
+                find: Some(&self.found),
             },
             &mut self.emoji,
             &mut self.scene,
@@ -496,17 +649,68 @@ impl View {
     }
 }
 
-/// The document row the cursor is on (0 = the oldest history row): where a
-/// program held tall works, so the view can show it there and not at the
-/// bottom of its thousand rows.
 /// The pane's text digest, as the desktop dump's `term_digest` (the
 /// connection's digest and the view's are this one).
 pub fn digest(pane: &Pane) -> String {
     crate::conn::digest::text_digest(&pane.term, crate::conn::digest::HISTORY)
 }
 
+/// The document row the cursor is on (0 = the oldest history row): where a
+/// program held tall works, so the view can show it there and not at the
+/// bottom of its thousand rows.
 pub fn cursor_row(pane: &Pane) -> usize {
     pane.history_rows() + usize::try_from(pane.term.grid().cursor.point.line.0).unwrap_or(0)
+}
+
+/// The row a full-screen program works at, which a view showing it held
+/// tall keeps in sight: its cursor's, except a pager's (less, man, git's
+/// pager): its cursor sits in the prompt on the screen's last row, under a
+/// page drawn from the screen's first row, and the page's top is what it
+/// shows first, as the computer's window does. A short document's page is
+/// its lines, then `~` filler down to that prompt a thousand rows down.
+/// A program that hides the cursor (Claude Code draws its own) works at its
+/// newest rows (its last row with text): its hidden cursor is no place to show,
+/// and moving it while the program redraws jumped the view up the document.
+pub fn work_row(pane: &Pane) -> usize {
+    let cursor = cursor_row(pane);
+    if pane.alt_screen() && !pane.cursor_shown() {
+        (0..pane.total_rows())
+            .rev()
+            .find(|&r| !pane.row_text(r).is_empty())
+            .unwrap_or(cursor)
+    } else if pane.alt_screen() && cursor + 1 == pane.total_rows() {
+        pane.history_rows()
+    } else {
+        cursor
+    }
+}
+
+/// The newest row that holds anything: the cursor's, or a row with text
+/// under it (a completion menu, a status line).
+pub fn last_used_row(pane: &Pane) -> usize {
+    let cursor = cursor_row(pane);
+    (cursor + 1..pane.total_rows())
+        .rev()
+        .find(|&r| !pane.row_text(r).is_empty())
+        .unwrap_or(cursor)
+}
+
+/// Where a view `view_h` points tall rests while it follows the newest
+/// output (points from the document's top), as a terminal window does: the
+/// screen's first row at the top while the rows in use fit under it,
+/// else the last row in use at the bottom; never past the document's end.
+/// A shell's screen rows under its prompt are blank until output reaches
+/// them: a view shorter than the screen (the keyboard up, the pane kept at
+/// its size) showed only those blank rows. A full-screen program fills its
+/// screen: the end.
+pub fn follow_offset(pane: &Pane, c: &Cells, view_h: f32) -> f32 {
+    let end = (render::content_height(pane, c) - view_h).max(0.0);
+    if pane.alt_screen() {
+        return end;
+    }
+    let used = c.row_y(last_used_row(pane)) + c.height + c.pad;
+    let screen_top = c.row_y(pane.history_rows()) - c.pad;
+    (used - view_h).max(screen_top).min(end).max(0.0)
 }
 
 /// The text of the pane's screen (not its history), one row a line with
@@ -523,6 +727,30 @@ pub fn screen_text(pane: &Pane, max_rows: usize) -> String {
     }
     let skip = rows.len().saturating_sub(max_rows);
     rows[skip..].join("\n")
+}
+
+/// The box a selection from `a` to `b` covers in view points, `[left, top,
+/// right, bottom]`: from its first row's top to its last row's bottom; on
+/// one row from its first cell to its last, over several rows the full
+/// width of the pane's `cols`. Where the floating selection bar goes.
+pub fn selection_box(
+    c: &Cells,
+    scroll_x: f32,
+    scroll_y: f32,
+    (a, b): (Cell, Cell),
+    cols: usize,
+) -> [f32; 4] {
+    let (first, last) = if a.row == b.row {
+        (a.col, b.col + 1)
+    } else {
+        (0, cols)
+    };
+    [
+        c.col_x(first as f32) - scroll_x,
+        c.row_y(a.row) - scroll_y,
+        c.col_x(last as f32) - scroll_x,
+        c.row_y(b.row) + c.height - scroll_y,
+    ]
 }
 
 /// Grow the pane's selection to whole words at both ends, or (`lines`) to
@@ -652,6 +880,53 @@ mod tests {
     }
 
     #[test]
+    fn a_view_shorter_than_the_screen_follows_the_rows_in_use() {
+        let c = Cells {
+            font_size: 10.0,
+            width: 6.0,
+            height: 10.0,
+            pad: 8.0,
+            fold: Fold::NONE,
+            chrome: None,
+        };
+        // a 40-row screen, the prompt under two rows of output: a view 10
+        // rows tall (the keyboard up) shows the top, not the blank rows 30-40
+        let mut p = Pane::new(40, 40);
+        p.feed(b"$ ls\r\nfile\r\n$ ");
+        let view_h = 10.0 * c.height;
+        assert_eq!(follow_offset(&p, &c, view_h), 0.0);
+        let end = render::content_height(&p, &c) - view_h;
+        assert!(end > 250.0, "the document's end is the blank rows");
+        // output past the view: the newest row at the bottom
+        for i in 0..20 {
+            p.feed(format!("line {i}\r\n").as_bytes());
+        }
+        assert_eq!(cursor_row(&p), 22);
+        let off = follow_offset(&p, &c, view_h);
+        let bottom = off + view_h;
+        assert_eq!(bottom, c.pad * 2.0 + 23.0 * c.height);
+        // a menu drawn under the prompt counts
+        p.feed(b"\x1b[s\x1b[30;1Hmenu\x1b[u");
+        assert_eq!(last_used_row(&p), 29);
+        // a full screen: the end, as before
+        assert_eq!(follow_offset(&p, &c, 40.0 * c.height + 16.0), 0.0);
+        // history, then a clear: the screen's top at the top (the old output above it)
+        let mut h = Pane::new(40, 10);
+        for i in 0..30 {
+            h.feed(format!("old {i}\r\n").as_bytes());
+        }
+        h.feed(b"\x1b[H\x1b[2J$ ");
+        let hist = h.history_rows() as f32;
+        assert!(hist > 0.0);
+        assert_eq!(follow_offset(&h, &c, 4.0 * c.height), hist * c.height);
+        // a full-screen program fills its screen: the document's end
+        let mut alt = Pane::new(40, 40);
+        alt.feed(b"\x1b[?1049h\x1b[Htop");
+        let end = render::content_height(&alt, &c) - view_h;
+        assert_eq!(follow_offset(&alt, &c, view_h), end);
+    }
+
+    #[test]
     fn cursor_row_counts_the_history_and_the_screen_line() {
         let mut p = Pane::new(20, 5);
         assert_eq!(cursor_row(&p), 0);
@@ -667,6 +942,141 @@ mod tests {
         assert_eq!(cursor_row(&tall), 2);
         tall.feed(b"\x1b[900;1H");
         assert_eq!(cursor_row(&tall), 899);
+    }
+
+    // sweep D 2026-12-11: `seq 1 400 | less` held tall opened on a wall of `~` (rows 970-1000
+    // of its thousand: the prompt and the filler over it), never the document's top
+    #[test]
+    fn a_pager_held_tall_is_shown_from_its_pages_top_not_its_prompt() {
+        // less on a thousand rows: 400 lines, `~` filler, `(END)` and the cursor on the last row
+        let mut less = Pane::new(20, 1000);
+        less.feed(b"\x1b[?1049h\x1b[H");
+        for i in 1..=400 {
+            less.feed(format!("{i}\r\n").as_bytes());
+        }
+        for _ in 401..1000 {
+            less.feed(b"~\r\n");
+        }
+        less.feed(b"(END)");
+        assert_eq!(cursor_row(&less), 999);
+        assert_eq!(work_row(&less), 0);
+        assert_eq!(less.row_text(work_row(&less)), "1");
+        // an agent's input box above its footer: its cursor
+        let mut agent = Pane::new(20, 1000);
+        agent.feed(b"\x1b[?1049h\x1b[1;1Hhead\x1b[999;1Hfooter\x1b[3;3H");
+        assert_eq!(work_row(&agent), 2);
+        // a shell at the bottom of its screen is no pager: the cursor
+        let mut shell = Pane::new(20, 5);
+        shell.feed(b"\x1b[5;1H$ ");
+        assert_eq!(work_row(&shell), 4);
+    }
+
+    /// Claude Code held 1000 rows tall: `chat` rows of chat from the top,
+    /// one blank row between messages, the input box and footer at the foot.
+    fn agent_tall(chat: usize) -> Pane {
+        let mut p = Pane::new(40, 1000);
+        p.feed(b"\x1b[?1049h\x1b[?25l\x1b[H");
+        for i in 0..chat {
+            if i % 3 == 2 {
+                p.feed(b"\r\n");
+            } else {
+                p.feed(format!("line {i}\r\n").as_bytes());
+            }
+        }
+        p.feed(b"\x1b[996;1H-----\x1b[997;1H> \x1b[998;1H-----\x1b[1000;1Hmanual mode on");
+        p
+    }
+
+    fn cells10() -> Cells {
+        Cells {
+            font_size: 10.0,
+            width: 6.0,
+            height: 10.0,
+            pad: 8.0,
+            fold: Fold::NONE,
+            chrome: None,
+        }
+    }
+
+    // 2026-12-11 phone, Stitch "Top bar · Claude short chat": held tall, a short chat sat at the
+    // top of the thousand rows and the phone opened on blank rows over the input box
+    #[test]
+    fn a_short_chat_held_tall_sits_over_the_input_box() {
+        let c = cells10();
+        // 600 rows of chat (more than a screen): the blank run to row 994 is one blank row
+        let p = agent_tall(600);
+        let f = render::fold(&p, &c, 400.0);
+        assert_eq!((f.start, f.len, f.lead), (600, 395, 0.0));
+        let g = Cells {
+            fold: f,
+            ..c.clone()
+        };
+        // the input box's row comes two rows under the chat's last row
+        assert_eq!(g.row_y(996) - g.row_y(598), 3.0 * c.height);
+        assert_eq!(g.row_y(600), g.row_y(995));
+        assert!(g.folded(700) && !g.folded(599) && !g.folded(995));
+        for r in [0, 598, 599, 995, 996, 999] {
+            assert_eq!(g.row_at(g.row_y(r) + 1.0), r, "row {r}");
+        }
+        // following: the view's foot is the footer, the chat right over the input box
+        let end = follow_offset(&p, &g, 400.0);
+        assert_eq!(end, render::content_height(&p, &g) - 400.0);
+        assert!(g.row_y(590) > end, "the chat's last rows are in view");
+        // one message: the whole document is shorter than the view, at its foot
+        let p = agent_tall(2);
+        let f = render::fold(&p, &c, 400.0);
+        assert_eq!((f.start, f.len), (3, 992));
+        let g = Cells {
+            fold: f,
+            ..c.clone()
+        };
+        assert_eq!(render::content_height(&p, &g), 400.0);
+        assert_eq!(follow_offset(&p, &g, 400.0), 0.0);
+        assert_eq!(g.row_y(999) + c.height + c.pad, 400.0);
+        assert_eq!(g.row_at(5.0), 0, "the space above the document is row 0's");
+    }
+
+    #[test]
+    fn only_a_tall_programs_blank_run_over_its_last_rows_folds() {
+        let c = cells10();
+        // a long chat fills the thousand rows: single blank rows between messages stay
+        let full = agent_tall(995);
+        assert_eq!(render::fold(&full, &c, 400.0), Fold::NONE);
+        // vim's `~` filler is no blank run
+        let mut vim = Pane::new(20, 1000);
+        vim.feed(b"\x1b[?1049h\x1b[Hone\r\n");
+        for _ in 1..999 {
+            vim.feed(b"~\r\n");
+        }
+        vim.feed(b"\"f\" 1L");
+        assert_eq!(render::fold(&vim, &c, 400.0), Fold::NONE);
+        // a shell's blank rows under its prompt, and a program at its own size, never fold
+        let mut shell = Pane::new(20, 1000);
+        shell.feed(b"$ ls\r\n\r\n\r\n\r\n$ ");
+        assert_eq!(render::fold(&shell, &c, 400.0), Fold::NONE);
+        let mut own = Pane::new(20, 40);
+        own.feed(b"\x1b[?1049h\x1b[Hchat\x1b[38;1H> \x1b[40;1Hfooter");
+        assert_eq!(render::fold(&own, &c, 400.0), Fold::NONE);
+    }
+
+    // 2026-12-11 phone: Claude Code held tall hides the cursor and leaves it in its input box
+    // (row 997 of 1000) or wherever its last redraw ended: a tab opened a row short of the end
+    // (↓ shown, the footer cut) and typing jumped the view up the document
+    #[test]
+    fn a_hidden_cursor_held_tall_works_at_the_newest_rows() {
+        let mut agent = Pane::new(20, 1000);
+        agent.feed(b"\x1b[?1049h\x1b[?25l\x1b[1;1Hchat\x1b[997;1H> \x1b[999;1Hfooter\x1b[997;3H");
+        assert_eq!(cursor_row(&agent), 996);
+        assert_eq!(work_row(&agent), 998);
+        // parked on the screen's last row: no pager's page top
+        agent.feed(b"\x1b[1000;1H");
+        assert_eq!(work_row(&agent), 998);
+        // parked up the screen mid-redraw: still the newest rows
+        agent.feed(b"\x1b[5;1H");
+        assert_eq!(work_row(&agent), 998);
+        // the cursor shown again: its row
+        agent.feed(b"\x1b[?25h");
+        assert_eq!(work_row(&agent), 4);
     }
 
     #[test]
@@ -706,5 +1116,33 @@ mod tests {
         primary.feed(b"a\r\nb\r\nc\r\nd\r\ne");
         select_screen(&mut primary, 3..5).unwrap();
         assert_eq!(primary.selected_text().as_deref(), Some("a\nb\nc\nd\ne"));
+    }
+
+    #[test]
+    fn the_selection_box_covers_its_rows_from_the_scrolled_view() {
+        let c = Cells {
+            font_size: 10.0,
+            width: 6.0,
+            height: 14.0,
+            pad: 8.0,
+            fold: Fold::NONE,
+            chrome: None,
+        };
+        let one_row = (Cell { row: 3, col: 2 }, Cell { row: 3, col: 4 });
+        // cells 2..=4 of row 3, the view scrolled 20 pt down and 6 pt right
+        assert_eq!(
+            selection_box(&c, 6.0, 20.0, one_row, 40),
+            [
+                8.0 + 12.0 - 6.0,
+                8.0 + 42.0 - 20.0,
+                8.0 + 30.0 - 6.0,
+                8.0 + 56.0 - 20.0
+            ]
+        );
+        // over two rows: the pane's whole width
+        let two_rows = (Cell { row: 3, col: 30 }, Cell { row: 4, col: 1 });
+        let [left, top, right, bottom] = selection_box(&c, 0.0, 0.0, two_rows, 40);
+        assert_eq!((left, right), (8.0, 8.0 + 240.0));
+        assert_eq!((top, bottom), (8.0 + 42.0, 8.0 + 70.0));
     }
 }

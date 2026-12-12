@@ -1,5 +1,5 @@
 //! A fake Rift gateway behind fake sockets, a fake clock, and the client
-//! between them: the port of the app's `mobile/test/helpers/gateway.ts`
+//! between them: the port of the app's `mobile-next/test/helpers/gateway.ts`
 //! and the setups of its client tests. Every socket the client opens gets
 //! a gateway with the key `gateway_for(url)` gives; its handshake replies
 //! wait in a queue until the test calls `deliver`.
@@ -233,6 +233,7 @@ pub fn setup(s: Setup) -> T {
             name: "Sam's iPhone".into(),
             platform: "ios".into(),
             pair: None,
+            started: None,
         },
         random: Box::new(move || random),
         retry: s.retry,

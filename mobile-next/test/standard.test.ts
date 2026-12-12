@@ -5,7 +5,7 @@ import type { Pane } from "../src/protocol/types";
 import { stubColors, themeStub } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
-// The Standard board's shared parts (Button, FilterChip, Field, PageHeader, SheetHeader, the
+// The Standard board's shared parts (Button, Field, PageHeader, SheetHeader, the
 // list rows' densities, a row's line in words), run as the app's own modules: props in, the
 // rendered labels, roles, variants and handlers out. Pixels stay device checks.
 
@@ -43,15 +43,15 @@ describe("Button: Primary, Secondary, Text, Destructive, Pairing; regular and sm
     expect(label({ variant: "primary" }).color).toBe(stubColors.onAccent);
     expect([stubColors.accent, stubColors.onAccent]).toEqual(["#19aad8", "#050505"]);
     // secondary: a quiet card button, the card's ground and its line
-    expect(box({})).toMatchObject({ backgroundColor: stubColors.surface, borderColor: stubColors.rim, borderWidth: 1 });
-    expect(stubColors.rim).toBe(stubColors.hairline);
+    // flat 2026: the neutral fill and no rim (the 1 pt stays transparent, so no size moves)
+    expect(box({})).toMatchObject({ backgroundColor: stubColors.surface, borderColor: "transparent", borderWidth: 1 });
     expect(label({}).color).toBe(stubColors.text);
     expect(box({ variant: "text" }).backgroundColor).toBeUndefined();
     expect(label({ variant: "text" }).color).toBe(stubColors.accent);
     // destructive (`.btn.danger`): the card button with red words, never the needs-you amber;
     // armed (Tap again to unpair): the red's tint and line
     expect(label({ variant: "destructive" }).color).toBe(stubColors.error);
-    expect(box({ variant: "destructive" })).toMatchObject({ backgroundColor: stubColors.surface, borderColor: stubColors.rim });
+    expect(box({ variant: "destructive" })).toMatchObject({ backgroundColor: stubColors.surface, borderColor: "transparent" });
     expect(box({ variant: "destructive", armed: true })).toMatchObject({ backgroundColor: stubColors.tints.errorBadge, borderColor: `${stubColors.error}66` });
     // pairing: the blue, the ink on it
     expect(box({ variant: "pairing" }).backgroundColor).toBe(stubColors.accent);
@@ -67,10 +67,10 @@ describe("Button: Primary, Secondary, Text, Destructive, Pairing; regular and sm
     expect(cursor[0]!.props.color).toBe(stubColors.onAccent);
     expect(findAll(draw({}), (n) => n.type === "WaitCursor")).toHaveLength(0);
   });
-  it("is 46 pt radius 10, 16 in, in Geist 500 15, small 34 pt radius 8 in 13.5 with a 44 pt hit area", () => {
-    expect(box({}).borderRadius).toBe(10);
+  it("is 48 pt radius 14 (R4), 16 in, in Geist 500 15, small 34 pt radius 8 in 13.5 with a 44 pt hit area", () => {
+    expect(box({}).borderRadius).toBe(14);
     expect(box({ size: "small" }).borderRadius).toBe(8);
-    expect([box({}).minHeight, box({}).paddingHorizontal]).toEqual([46, 16]);
+    expect([box({}).minHeight, box({}).paddingHorizontal]).toEqual([48, 16]);
     // a filled button keeps the weight: the board sets every `.btn` at 500
     expect(label({ variant: "primary" }).fontFamily).toBe("ui");
     expect([box({ size: "small" }).minHeight, box({ size: "small" }).paddingHorizontal]).toEqual([34, 12]);
@@ -79,42 +79,9 @@ describe("Button: Primary, Secondary, Text, Destructive, Pairing; regular and sm
     expect((draw({ size: "small" }) as Node).props.hitSlop).toEqual({ top: 5, bottom: 5 });
     expect((draw({}) as Node).props.hitSlop).toBeUndefined();
   });
-  it("reports disabled, and a toggle's state", () => {
+  it("reports disabled", () => {
     expect((draw({ disabled: true }) as Node).props.accessibilityState).toEqual({ disabled: true });
-    const on = draw({ pressed: true }) as Node;
-    expect(on.props.accessibilityRole).toBe("togglebutton");
-    expect(on.props.accessibilityState).toEqual({ checked: true, disabled: false });
-    expect(flat(on.props.style).backgroundColor).toBe(stubColors.tints.accentBadge);
-  });
-});
-
-describe("FilterChip: one filter, the chosen one filled", () => {
-  const { FilterChip } = load("ui/FilterChip.tsx", uiDeps("ios")) as { FilterChip: (p: object) => unknown };
-  const draw = (p: object) => render({ type: FilterChip, props: { label: "Working", onPress: () => {}, children: [], ...p } }) as Node;
-  it("says its word and count, as a toggle", () => {
-    const chip = draw({ count: 2, selected: false });
-    expect(chip.props.accessibilityLabel).toBe("Working 2");
-    expect(chip.props.accessibilityRole).toBe("togglebutton");
-    expect(chip.props.accessibilityState).toEqual({ checked: false, disabled: false });
-    expect(textOf(chip)).toBe("Working 2");
-    expect(draw({ selected: false }).props.accessibilityLabel).toBe("Working");
-  });
-  it("fills the chosen one in the bright text's tone, the rest a chip (raised, with a line), 32 pt round", () => {
-    const on = flat(draw({ count: 2, selected: true }).props.style);
-    const off = flat(draw({ count: 2, selected: false }).props.style);
-    expect(on.backgroundColor).toBe(stubColors.bone);
-    expect(stubColors.bone).toBe(stubColors.textBright);
-    expect(off.backgroundColor).toBe(stubColors.raised);
-    expect(off.borderColor).toBe(stubColors.rim);
-    expect([on.height, on.borderRadius, on.paddingHorizontal]).toEqual([32, 16, 12]);
-    expect(draw({ count: 2, selected: true }).props.accessibilityState).toEqual({ checked: true, disabled: false });
-  });
-  it("a mono chip (the New board's folders) draws its word in JetBrains Mono 12, chosen or not", () => {
-    for (const selected of [false, true]) {
-      const word = findAll(draw({ label: "~/code/api", mono: true, selected }), (n) => n.type === "Text")[0]!;
-      expect(flat(word.props.style)).toMatchObject({ fontFamily: "mono", fontSize: 12 });
-    }
-    expect(flat(findAll(draw({ selected: false }), (n) => n.type === "Text")[0]!.props.style).fontFamily).toBe("ui");
+    expect((draw({}) as Node).props.accessibilityRole).toBe("button");
   });
 });
 
@@ -130,7 +97,7 @@ describe("Field: 46 pt, radius 10, an optional icon, Geist (or mono), the accent
     expect(input.props.placeholderTextColor).toBe(stubColors.placeholder);
     expect(findAll(tree, (n) => n.type === "Icon")[0]!.props).toMatchObject({ name: "search", size: 17, color: stubColors.textMuted });
     const box = flat((tree as Node).props.style);
-    expect([box.height, box.borderRadius, box.backgroundColor, box.borderColor]).toEqual([46, 10, stubColors.surface, stubColors.hairline]);
+    expect([box.height, box.borderRadius, box.backgroundColor, box.borderColor]).toEqual([46, 10, stubColors.surface, "transparent"]);
     expect([box.paddingLeft, box.paddingRight]).toEqual([12, 8]);
   });
   it("draws no icon when given none, mono words for a link, and the red line on an error", () => {
@@ -138,7 +105,7 @@ describe("Field: 46 pt, radius 10, an optional icon, Geist (or mono), the accent
     expect(findAll(tree, (n) => n.type === "Icon")).toHaveLength(0);
     expect(flat(findAll(tree, (n) => n.type === "TextInput")[0]!.props.style).fontFamily).toBe("mono");
     expect(flat((tree as Node).props.style).borderColor).toBe(stubColors.error);
-    expect(flat((draw({}) as Node).props.style).borderColor).toBe(stubColors.hairline);
+    expect(flat((draw({}) as Node).props.style).borderColor).toBe("transparent");
   });
   it("draws its rim in the accent while it has focus, and still calls the caller's focus handlers", () => {
     // one render: the focus flag comes from useState, so a field drawn focused shows the accent rim
@@ -184,19 +151,31 @@ describe("PageHeader: ‹ Back (✕ only for a camera or a lock), a title, a sub
     expect(header.map(textOf)).toEqual(["Tabs"]);
     expect(textOf(tree)).toContain("studio-mac · 30 tabs");
   });
-  it("centres the title in Geist 600 16 (no ›), the subtitle in 12 muted, between the boxed back and a 40 pt spacer", () => {
+  it("R1: the round 36 pt ‹, then the title left in Geist 600 22 (no ›), the context under it in 13 muted, nothing on the right", () => {
     const tree = draw({ back: () => {}, subtitle: "macOS · paired 14 Oct" }) as Node;
     const title = findAll(tree, (n) => n.props.accessibilityRole === "header")[0]!;
-    expect(flat(title.props.style)).toMatchObject({ fontFamily: "ui", fontSize: 16, color: stubColors.textBright, textAlign: "center" });
+    expect(flat(title.props.style)).toMatchObject({ fontFamily: "ui", fontSize: 22, color: stubColors.textBright });
+    expect(flat(title.props.style).textAlign).toBeUndefined();
     expect(findAll(tree, (n) => n.type === "Text" && textOf(n) === "›")).toHaveLength(0);
     const sub = findAll(tree, (n) => n.type === "Text" && textOf(n) === "macOS · paired 14 Oct")[0]!;
-    expect(flat(sub.props.style)).toMatchObject({ fontSize: 12, color: stubColors.textMuted, textAlign: "center" });
-    // the boxed `.ib`, with or without a count
-    expect(flat(one(tree, "Back").props.style)).toMatchObject({ width: 40, height: 40, backgroundColor: stubColors.glass, borderColor: stubColors.glassRim });
-    expect(flat(tree.props.style)).toMatchObject({ minHeight: 48, paddingHorizontal: 12, gap: 8 });
-    // no action: a 40 pt spacer keeps the title centred
+    expect(flat(sub.props.style)).toMatchObject({ fontSize: 13, color: stubColors.textMuted });
+    expect(flat(sub.props.style).textAlign).toBeUndefined();
+    // R1's back: round, 36, on the neutral fill
+    expect(flat(one(tree, "Back").props.style)).toMatchObject({ width: 36, height: 36, borderRadius: 18, backgroundColor: stubColors.surface });
+    expect(flat(tree.props.style)).toMatchObject({ minHeight: 48, paddingHorizontal: 16, gap: 12 });
+    // no action: the back and the title alone, no spacer
     const kids = (tree.props.children as unknown[]).flat().filter(Boolean) as Node[];
-    expect(flat(kids.at(-1)!.props.style)).toMatchObject({ width: 40, height: 40 });
+    expect(kids).toHaveLength(2);
+  });
+  it("keeps ‹ centred on the title's line with a subtitle under it (Connection: one ‹ height on every page)", () => {
+    // without a subtitle the row centres a 36 pt ‹ and a 28 pt title: the title's line is 4 pt down
+    const plain = draw({ back: () => {} }) as Node;
+    expect(flat(plain.props.style).alignItems).toBe("center");
+    const sub = draw({ back: () => {}, subtitle: "MacBook Pro" }) as Node;
+    expect(flat(sub.props.style).alignItems).toBe("flex-start");
+    const text = (sub.props.children as unknown[]).flat().filter(Boolean)[1] as Node;
+    const title = findAll(sub, (n) => n.props.accessibilityRole === "header")[0]!;
+    expect(flat(text.props.style).marginTop).toBe((36 - (flat(title.props.style).lineHeight as number)) / 2);
   });
   it("goes Back with ‹ on every page, the camera page too (the New Pairing board)", () => {
     const tree = draw({ back: () => {} });
@@ -211,18 +190,29 @@ describe("PageHeader: ‹ Back (✕ only for a camera or a lock), a title, a sub
   });
 });
 
-describe("SheetHeader: grabber, title, subtitle, round ✕, always", () => {
+describe("SheetHeader (R2): grabber, title, subtitle, Done; never a ✕", () => {
   const draw = (platform: "ios" | "android" | "web", p: object, r = router()) => {
     const { SheetHeader } = load("ui/SheetHeader.tsx", uiDeps(platform, { "expo-router": { useRouter: () => r } })) as { SheetHeader: (p: object) => unknown };
     return render({ type: SheetHeader, props: { title: "New tab", children: [], ...p } });
   };
-  it("has the title as a header, the subtitle, and a ✕ named Close on every platform", () => {
+  it("has the title as a header, the subtitle, and Done (words, no ✕) on every platform", () => {
     for (const platform of ["ios", "android", "web"] as const) {
       const tree = draw(platform, { subtitle: "On studio-mac" });
       expect(findAll(tree, (n) => n.props.accessibilityRole === "header").map(textOf)).toEqual(["New tab"]);
       expect(textOf(tree)).toContain("On studio-mac");
-      expect(one(tree, "Close").props.accessibilityRole).toBe("button");
+      expect(one(tree, "Done").props.accessibilityRole).toBe("button");
+      expect(textOf(one(tree, "Done"))).toBe("Done");
+      expect(findAll(tree, (n) => n.type === "Icon" && n.props.name === "close")).toHaveLength(0);
+      expect(findAll(tree, (n) => n.props.accessibilityLabel === "Back")).toHaveLength(0);
     }
+  });
+  it("a confirmation has no Done (R3); a drilled-down sheet a round 36 pt ‹ before its title", () => {
+    expect(findAll(draw("ios", { done: false }), (n) => n.props.accessibilityLabel === "Done")).toHaveLength(0);
+    const onBack = vi.fn();
+    const back = one(draw("ios", { onBack }), "Back");
+    expect(flat(back.props.style)).toMatchObject({ width: 36, height: 36, borderRadius: 18, backgroundColor: stubColors.surface });
+    (back.props.onPress as () => void)();
+    expect(onBack).toHaveBeenCalledOnce();
   });
   it("draws the boards' 36 × 5 grabber on every platform (the system's is off: iOS 27 draws a wider one)", () => {
     const grabbers = (platform: "ios" | "android" | "web") => findAll(draw(platform, {}), (n) => flat(n.props.style).width === 36 && flat(n.props.style).height === 5);
@@ -233,10 +223,10 @@ describe("SheetHeader: grabber, title, subtitle, round ✕, always", () => {
   });
   it("closes through onClose, else goes back", () => {
     const onClose = vi.fn();
-    (one(draw("ios", { onClose }), "Close").props.onPress as () => void)();
+    (one(draw("ios", { onClose }), "Done").props.onPress as () => void)();
     expect(onClose).toHaveBeenCalledOnce();
     const r = router();
-    (one(draw("ios", {}, r), "Close").props.onPress as () => void)();
+    (one(draw("ios", {}, r), "Done").props.onPress as () => void)();
     expect(r.back).toHaveBeenCalledOnce();
   });
 });
@@ -273,14 +263,15 @@ describe("list rows: one row in two densities", () => {
     expect(flat(label.props.style).color).toBe(stubColors.error);
     expect(findAll(tree, (n) => n.type === "Icon")).toHaveLength(0);
   });
-  it("sets the label or the value in JetBrains Mono when asked, at their own sizes; Geist otherwise", () => {
+  it("sets every value in JetBrains Mono (R9), the label when asked, at their own sizes; Geist otherwise", () => {
     const text = (p: object, s: string) => {
       const tree = render({ type: rows.NavRow, props: { onPress: () => {}, children: [], ...p } });
       return flat(findAll(tree, (n) => n.type === "Text" && textOf(n) === s)[0]!.props.style);
     };
     expect(text({ label: "Keys", value: "Tab ⌃C", monoValue: true }, "Tab ⌃C")).toMatchObject({ fontFamily: themeStub.mono, fontSize: 14, color: stubColors.textMuted });
     expect(text({ label: "localhost:5173", value: "/", monoLabel: true }, "localhost:5173")).toMatchObject({ fontFamily: themeStub.mono, fontSize: 15, color: stubColors.textBright });
-    expect(text({ label: "Keys", value: "Tab ⌃C" }, "Tab ⌃C").fontFamily).not.toBe(themeStub.mono);
+    // R9: a row's value is mono whether or not it is keys (Version, Access, Appearance)
+    expect(text({ label: "Access", value: "Can run commands" }, "Can run commands")).toMatchObject({ fontFamily: themeStub.mono, color: stubColors.textMuted });
     expect(text({ label: "localhost:5173", value: "/" }, "localhost:5173").fontFamily).not.toBe(themeStub.mono);
   });
   const long = "Aurora Borealis Midnight Variant with Extra Contrast for Late Ni…";
@@ -317,14 +308,14 @@ describe("the boards' switch, radio, icon tile, segments, boxed buttons, sheet h
     ChoiceRow: (p: object) => unknown;
     RowIcon: (p: object) => unknown;
   };
-  it("draws a 44 × 26 track with a round 20 pt knob 3 pt in: the accent when on, a step over the card when off, no line (`.tog`)", () => {
+  it("draws a 44 × 26 track with a round white 20 pt knob 3 pt in (R9, the iOS switch): the accent when on, a step over the card when off, no line (`.tog`)", () => {
     const track = (on: boolean) => render({ type: rows.Toggle, props: { on, children: [] } }) as Node;
     for (const on of [true, false]) {
       const t = track(on);
       expect(flat(t.props.style)).toMatchObject({ width: 44, height: 26, borderRadius: 13, backgroundColor: on ? stubColors.accent : stubColors.switchOff });
       expect(flat(t.props.style).borderWidth).toBeUndefined();
       const knob = flat((t.props.children[0] as Node).props.style);
-      expect(knob).toMatchObject({ width: 20, height: 20, borderRadius: 10, top: 3, ...(on ? { right: 3, backgroundColor: stubColors.onAccent } : { left: 3, backgroundColor: stubColors.textMuted }) });
+      expect(knob).toMatchObject({ width: 20, height: 20, borderRadius: 10, top: 3, ...(on ? { right: 3 } : { left: 3 }), backgroundColor: "#ffffff" });
     }
   });
   it("leads a choice with its 20 pt radio: a ring, or the accent filled with a check on the current row's ground", () => {
@@ -343,13 +334,14 @@ describe("the boards' switch, radio, icon tile, segments, boxed buttons, sheet h
   });
   it("draws a row's icon in a 30 pt tile, radius 7, raised with a line, the icon 16 in the accent (`.ico`)", () => {
     const tile = render({ type: rows.RowIcon, props: { name: "wifi", children: [] } }) as Node;
-    expect(flat(tile.props.style)).toMatchObject({ width: 30, height: 30, borderRadius: 7, borderWidth: 1, borderColor: stubColors.hairline, backgroundColor: stubColors.raised });
+    expect(flat(tile.props.style)).toMatchObject({ width: 30, height: 30, borderRadius: 7, backgroundColor: stubColors.raised });
+    expect(flat(tile.props.style).borderWidth).toBeUndefined();
     expect(findAll(tile, (n) => n.type === "Icon")[0]!.props).toMatchObject({ name: "wifi", size: 16, color: stubColors.accent });
   });
   it("draws the segments on the page's ground with a line, the chosen one raised (`.seg`)", () => {
     const { Segmented } = load("ui/Rows.tsx", deps()) as { Segmented: (p: object) => unknown };
     const tree = render({ type: Segmented, props: { label: "Notify", value: "a", options: [{ value: "a", label: "Night" }, { value: "b", label: "Day" }], onChange: () => {}, children: [] } }) as Node;
-    expect(flat(tree.props.style)).toMatchObject({ padding: 2, borderRadius: 8, borderWidth: 1, borderColor: stubColors.hairline, backgroundColor: stubColors.bg });
+    expect(flat(tree.props.style)).toMatchObject({ padding: 2, borderRadius: 8, borderColor: "transparent", backgroundColor: stubColors.surface });
     const [on, off] = findAll(tree, (n) => n.props.accessibilityRole === "radio");
     expect(flat(on!.props.style)).toMatchObject({ height: 32, borderRadius: 6, backgroundColor: stubColors.segmentOn });
     expect(flat(off!.props.style).backgroundColor).toBeUndefined();
@@ -364,16 +356,16 @@ describe("the boards' switch, radio, icon tile, segments, boxed buttons, sheet h
     expect(findAll(row, (n) => flat(n.props.style).width === 44 && flat(n.props.style).height === 26)).toHaveLength(1);
     // This pane's switches are the same rows; the pane draws no switch of its own
     const sheet = readFileSync(new URL("../src/app/this-pane.tsx", import.meta.url), "utf8");
-    expect(sheet.match(/<SwitchRow\b/g)).toHaveLength(2);
+    expect(sheet.match(/<SwitchRow\b/g)).toHaveLength(1);
     expect(readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8")).not.toContain("<Toggle");
   });
-  it("puts a settings page on the ink with no rule under its header, cards 12 pt in, groups 18 pt apart, captions 20 pt in", () => {
+  it("puts a settings page on the ink with no rule under its header, cards 16 pt in, groups 24 pt apart (R13), captions 20 pt in", () => {
     const tree = render({ type: rows.SettingsPage, props: { title: "Settings", children: [] } }) as Node;
     expect(flat(tree.props.style).backgroundColor).toBe(stubColors.bg);
     const scroll = findAll(tree, (n) => n.type === "ScrollView")[0]!;
     expect(flat(scroll.props.style).backgroundColor).toBe(stubColors.bg);
     const body = flat((scroll.props.children[0] as Node).props.style);
-    expect([body.paddingTop, body.paddingHorizontal, body.gap]).toEqual([18, 12, 18]);
+    expect([body.paddingTop, body.paddingHorizontal, body.gap]).toEqual([8, 16, 24]);
     expect(findAll(tree, (n) => flat(n.props.style).borderBottomWidth === 1)).toHaveLength(0);
     const { Group } = load("ui/Rows.tsx", deps()) as { Group: (p: object) => unknown };
     const group = render({ type: Group, props: { title: "Computers", children: [] } }) as Node;
@@ -385,7 +377,8 @@ describe("the boards' switch, radio, icon tile, segments, boxed buttons, sheet h
   it("draws the header's boxed buttons 40 pt radius 10 (`.ib`), bare in a bar, 44 to the touch", () => {
     const { IconButton } = load("ui/Screen.tsx", uiDeps("ios")) as { IconButton: (p: object) => unknown };
     const b = render({ type: IconButton, props: { glass: true, icon: "back", label: "Back", onPress: () => {}, children: [] } }) as Node;
-    expect(flat(b.props.style)).toMatchObject({ width: 40, height: 40, borderRadius: 10, backgroundColor: stubColors.glass, borderColor: stubColors.glassRim });
+    expect(flat(b.props.style)).toMatchObject({ width: 40, height: 40, borderRadius: 10, backgroundColor: stubColors.glass });
+    expect(flat(b.props.style).borderWidth).toBeUndefined();
     expect([stubColors.glass, stubColors.glassRim]).toEqual([stubColors.surface, stubColors.hairline]);
     expect(b.props.hitSlop).toBe(2);
     const bare = render({ type: IconButton, props: { bare: true, icon: "back", label: "Back", onPress: () => {}, children: [] } }) as Node;
@@ -397,16 +390,19 @@ describe("the boards' switch, radio, icon tile, segments, boxed buttons, sheet h
     const size = (icon: string) => findAll(render({ type: IconButton, props: { glass: true, icon, label: icon, onPress: () => {}, children: [] } }), (n) => n.type === "Icon")[0]!.props.size;
     expect([size("back"), size("add"), size("settings")]).toEqual([undefined, 12, 16]);
   });
-  it("lays the sheet header out as `.sh`: 6 over, 10 under, 16 in, a Geist 600 17 title, a 32 pt raised ✕ 44 to the touch, a mono subtitle 13/17", () => {
+  it("lays the sheet header out as `.sh`: 6 over, 10 under, 16 in, a Geist 600 17 title, Done in the accent with no fill 44 to the touch, a mono subtitle 13/17", () => {
     const { SheetHeader } = load("ui/SheetHeader.tsx", uiDeps("android", { "expo-router": { useRouter: router } })) as { SheetHeader: (p: object) => unknown };
     const tree = render({ type: SheetHeader, props: { title: "Change folder", subtitle: "~/code/project1", subtitleMono: true, children: [] } }) as Node;
     const row = flat((tree.props.children[1] as Node).props.style);
-    expect([row.paddingTop, row.paddingBottom, row.paddingHorizontal, row.gap, row.alignItems]).toEqual([6, 10, 16, 10, "center"]);
+    // ‹ and Done centred on the title's line (one height on every sheet, a subtitle under it or not)
+    expect([row.paddingTop, row.paddingBottom, row.paddingHorizontal, row.gap, row.alignItems]).toEqual([6, 10, 16, 10, "flex-start"]);
     const title = findAll(tree, (n) => n.props.accessibilityRole === "header")[0]!;
     expect(flat(title.props.style)).toMatchObject({ fontFamily: "ui", fontSize: 17, color: stubColors.textBright });
-    const close = one(tree, "Close");
-    expect([flat(close.props.style).width, flat(close.props.style).height, flat(close.props.style).backgroundColor, close.props.hitSlop]).toEqual([32, 32, stubColors.raised, 6]);
-    expect(findAll(close, (n) => n.type === "Icon")[0]!.props).toMatchObject({ name: "close", size: 12, color: stubColors.textSoft });
+    const done = one(tree, "Done");
+    expect(flat(done.props.style).backgroundColor).toBeUndefined();
+    const slop = done.props.hitSlop as { top: number; bottom: number };
+    expect((flat(done.props.style).minHeight as number) + slop.top + slop.bottom).toBe(44);
+    expect(flat(findAll(done, (n) => n.type === "Text")[0]!.props.style)).toMatchObject({ color: stubColors.accent, fontSize: 15 });
     const sub = findAll(tree, (n) => n.type === "Text" && textOf(n) === "~/code/project1")[0]!;
     expect(flat(sub.props.style)).toMatchObject({ fontFamily: "mono", fontSize: 13, lineHeight: 17 });
     const grabber = findAll(tree, (n) => flat(n.props.style).width === 36 && flat(n.props.style).height === 5)[0]!;
@@ -432,19 +428,22 @@ describe("the standard is wired into every page and sheet", () => {
   const routes = [...readdirSync(new URL("../src/app", import.meta.url)).filter((f) => f.endsWith(".tsx") && !f.startsWith("_") && !f.startsWith("+")).map((f) => `app/${f}`), "app/host/[key]/index.tsx"];
   const SHEETS = ["attach", "block", "chips", "confirm", "connection", "diff", "local-page", "new", "new-pane", "new-tab", "pane-chips", "this-pane", "whats-new"];
   // the root page keeps its large title; Settings' pages draw PageHeader through SettingsPage
-  const PAGE_VIA = { "app/index.tsx": "FirstRun", "app/settings.tsx": "SettingsPage", "app/settings-ntfy.tsx": "SettingsPage", "app/computer.tsx": "SettingsPage", "app/appearance.tsx": "SettingsPage" } as Record<string, string>;
+  const PAGE_VIA = { "app/index.tsx": "FirstRun", "app/settings.tsx": "SettingsPage", "app/settings-ntfy.tsx": "SettingsPage", "app/computer.tsx": "SettingsPage", "app/appearance.tsx": "SettingsPage", "app/speed.tsx": "SettingsPage" } as Record<string, string>;
   it("pages draw PageHeader, sheets SheetHeader", () => {
     for (const r of routes) {
       const name = r.slice(4, -4);
       const text = src(r);
-      if (name === "connection") expect(src("ui/ConnectionSheet.tsx")).toContain("<SheetFrame");
+      // R1's pushed pages (Computers, Connection) draw SettingsPage's PageHeader
+      if (name === "connection") expect(src("ui/ConnectionPage.tsx")).toContain("<SettingsPage");
       // All tabs (the old Tabs and Panes routes) is one sheet; a computer's old page leads to it
       else if (name === "tabs" || name === "panes") expect(text, r).toContain('<AllTabs mode="sheet" />');
       else if (name === "host/[key]/index") expect(text, r).toContain('<Redirect href={{ pathname: "/tabs", params: { key } }} />');
-      else if (name === "computers") expect(text, r).toContain("<SheetFrame");
+      else if (name === "computers") expect(text, r).toContain("<SettingsPage");
       // the New sheet (the old New tab and New pane routes land on it)
       else if (["new", "new-tab", "new-pane"].includes(name)) expect(text, r).toContain("<NewSheet");
       else if (["attach", "block", "confirm", "whats-new", "local-page"].includes(name)) expect(text, r).toContain("<SheetFrame");
+      // the Edit row sheet (Settings › Keys, the key panel's Edit row)
+      else if (name === "control-keys") expect(text, r).toContain('<SheetFrame board="keyRow"');
       // This pane (the old pane-chips route lands on it)
       else if (name === "this-pane") expect(text, r).toContain('<SheetFrame board="thisPane"');
       else if (name === "pane-chips") expect(text, r).toContain("<ThisPaneScreen />");
@@ -457,34 +456,32 @@ describe("the standard is wired into every page and sheet", () => {
     expect(src("ui/NewSheet.tsx")).toContain("<SheetFrame");
     expect(src("ui/Rows.tsx")).toContain("<PageHeader");
   });
-  it("All tabs closes with its sheet header's ✕ (the root draws no ✕); Diagnostics has the app's header, not the system's", () => {
-    expect(src("ui/AllTabs.tsx")).toContain('<SheetHeader title="All tabs" subtitle={subtitle} onClose={close} />');
-    // the root's large title (the AllTabs board: Geist 600 28), a header, no ✕
-    expect(src("ui/AllTabs.tsx")).toMatch(/<Text style=\{styles\.pageTitle\} accessibilityRole="header"[^>]*>\s*All tabs\s*<\/Text>/);
-    expect(src("ui/AllTabs.tsx")).toContain("pageTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 28");
+  it("Tabs closes with its sheet header's Done (Home draws no ✕); Diagnostics has the app's header, not the system's", () => {
+    expect(src("ui/AllTabs.tsx")).toContain('<SheetHeader title={host ? tabListTitle(model.total, name) : "Tabs"} onClose={close} />');
+    // Home's title (the Home render): Rift's mark, then "Tabs", a header, no ✕
+    expect(src("ui/Home.tsx")).toMatch(/<TitleMark \/>\s*<Text style=\{styles\.title\} accessibilityRole="header"[^>]*>\s*Tabs\s*<\/Text>/);
+    expect(src("ui/Home.tsx")).toContain("title: { fontFamily: ui(600), color: colors.textBright, fontSize: 22");
     expect(src("app/_layout.tsx")).toContain('name="diagnostics" options={{ headerShown: false');
   });
   it("destructive actions are red, never the needs-you orange", () => {
-    expect(src("app/this-pane.tsx")).toContain('variant="destructive" style={styles.action} label="Close…"');
+    // Close pane and Close tab live in the ⋯ menu only (one action, one control), in red words
+    expect(src("ui/MoreMenu.tsx")).toContain("color={red ? colors.error");
+    expect(src("app/this-pane.tsx")).not.toContain("Close…");
     expect(src("app/computer.tsx")).toMatch(/<Button\s+variant="destructive"/);
     expect(src("app/control-keys.tsx")).not.toContain("colors.warning");
-    expect(src("ui/BlockCards.tsx")).not.toContain("colors.warning");
     expect(src("app/settings-ntfy.tsx")).toContain('variant="destructive"');
   });
-  it("Paste link, Pair, Diagnostics and Keys sit on the bg under the header's chrome, as Settings does", () => {
-    for (const page of ["app/add.tsx", "app/pair.tsx", "app/diagnostics.tsx", "app/control-keys.tsx"]) {
+  it("Paste link, Pair and Diagnostics sit on the bg under the header's chrome, as Settings does", () => {
+    for (const page of ["app/add.tsx", "app/pair.tsx", "app/diagnostics.tsx"]) {
       expect(src(page), page).toContain("fill: { flex: 1, backgroundColor: colors.bg },");
       expect(src(page), page).toContain("<PageHeader");
     }
   });
-  it("a selection draws in the theme's selection colour, in a block and on a program's screen", () => {
-    // the selection colour, except on iOS in a field holding a link: iOS draws detected links in the
-    // field's tint, which the translucent selection colour left unreadable (about 2:1)
-    expect(src("ui/SelectableText.tsx")).toContain('selectionColor={Platform.OS === "ios" && links.length > 0 ? colors.accent : colors.selection}');
+  it("a selection draws in the theme's selection colour on a program's screen", () => {
     // the screen's: the core draws it in the palette's selection slot, which is the theme's own
     // (the pane's palette is the theme's raw tokens, `terminalPalette`)
     expect(src("ui/StreamTerminal.tsx")).toContain("palette={colors.term}");
-    expect(src("terminal.ts")).toMatch(/\[theme\.fg, theme\.bg, theme\.accent, theme\.text_dim, theme\.selection,/);
+    expect(src("terminal.ts")).toMatch(/\[\s*theme\.fg,\s*theme\.bg,\s*theme\.accent,\s*theme\.text_dim,\s*theme\.selection,/);
   });
 });
 

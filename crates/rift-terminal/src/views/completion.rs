@@ -1,9 +1,10 @@
+use rift_core::Theme;
 use rift_core::completion::{Completion, MenuMatch};
-use rift_core::{Color, Theme};
 use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, TextBounds, Weight};
 use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family, text_color};
 
 use crate::state::{ClickTarget, Hit};
+use crate::views::components::{self as ui, sans};
 use crate::views::icons::{self, Icon};
 
 /// How a row matches the word being completed, and its matched
@@ -236,56 +237,6 @@ const PAD_X: f32 = 16.0;
 /// longer name (a deep path) is cut rather than push the column away.
 const DESC_COL_MAX: usize = 40;
 
-fn sans(engine: &mut TextEngine, text: &str, size: f32, weight: Weight) -> Buffer {
-    let mut b = Buffer::new(&mut engine.font_system, Metrics::new(size, size * 1.35));
-    b.set_text(
-        &mut engine.font_system,
-        text,
-        &Attrs::new().family(Family::Name(FONT_SANS)).weight(weight),
-        Shaping::Advanced,
-        None,
-    );
-    b
-}
-
-fn lift(theme: &Theme, alpha: f32) -> Color {
-    if theme.is_light() {
-        Color::BLACK.with_alpha(alpha)
-    } else {
-        Color::WHITE.with_alpha(alpha)
-    }
-}
-
-/// A key cap: the glyph on a hairline-bordered chip; returns its width.
-pub fn key_cap(
-    layer: &mut Layer,
-    engine: &mut TextEngine,
-    theme: &Theme,
-    key: &str,
-    x: f32,
-    cy: f32,
-) -> f32 {
-    // a cap written as a macOS glyph reads as a word off macOS (⏎ → Enter)
-    let key = rift_core::keybindings::cap_for(key, rift_core::keybindings::Platform::current());
-    let kw = engine.measure(key, 10.5, FONT_SANS, Weight::MEDIUM);
-    let w = (kw + 10.0).max(18.0);
-    layer.bordered(
-        [x, cy - 9.0],
-        [w, 18.0],
-        lift(theme, 0.05),
-        lift(theme, 0.14),
-        3.0,
-        1.0,
-    );
-    layer.text(
-        sans(engine, key, 10.5, Weight::MEDIUM),
-        (x + (w - kw) / 2.0).round(),
-        cy - 7.5,
-        theme.text_dim,
-    );
-    w
-}
-
 /// Footer of a docked panel: key caps and what they do, from `x`.
 pub fn key_hints(
     layer: &mut Layer,
@@ -297,30 +248,25 @@ pub fn key_hints(
     right: f32,
 ) {
     let mut kx = x;
-    let platform = rift_core::keybindings::Platform::current();
     for (keys, label) in hints {
         // caps are written as macOS glyphs: words off macOS (⏎ → Enter)
-        let keys: Vec<&str> = keys
-            .iter()
-            .map(|k| rift_core::keybindings::cap_for(k, platform))
-            .collect();
         let lw = engine.measure(label, 11.5, FONT_SANS, Weight::NORMAL);
         let keys_w: f32 = keys
             .iter()
-            .map(|k| (engine.measure(k, 10.5, FONT_SANS, Weight::MEDIUM) + 10.0).max(18.0) + 4.0)
+            .map(|k| ui::key_cap_width(engine, k) + 4.0)
             .sum();
         if kx + keys_w + 2.0 + lw > right {
             break;
         }
         for k in keys.iter() {
-            kx += key_cap(layer, engine, theme, k, kx, cy) + 4.0;
+            kx += ui::key_cap(layer, engine, theme, k, kx, cy) + 4.0;
         }
         kx += 2.0;
         layer.text(
             sans(engine, label, 11.5, Weight::NORMAL),
             kx,
             cy - 7.8,
-            theme.text_muted,
+            theme.text_dim,
         );
         kx += lw + 16.0;
     }
@@ -394,9 +340,9 @@ pub fn render(
     };
 
     layer.rect([x, y], [w, panel_h], theme.bg, 0.0);
-    layer.hline(x, y, w, 1.0, lift(theme, 0.1));
+    layer.hline(x, y, w, 1.0, theme.border);
     if !at_bottom {
-        layer.hline(x, y + panel_h - 1.0, w, 1.0, lift(theme, 0.1));
+        layer.hline(x, y + panel_h - 1.0, w, 1.0, theme.border);
     }
     layer.set_clip(Some(([x, y, w, panel_h], 0.0)));
 
@@ -414,14 +360,6 @@ pub fn render(
         .to_string();
     let tx = x + 8.0;
     let lw = engine.measure(label, 11.0, FONT_SANS, Weight::SEMIBOLD) + 0.66 * label.len() as f32;
-    let cw = engine.measure(&count, 11.0, FONT_SANS, Weight::MEDIUM);
-    let tab_w = 10.0 + lw + 5.0 + cw + 10.0;
-    layer.rect(
-        [tx + 8.0, y + HEADER_H - 2.0],
-        [tab_w - 16.0, 2.0],
-        theme.accent,
-        0.0,
-    );
     let mut lb = Buffer::new(&mut engine.font_system, Metrics::new(11.0, 14.0));
     lb.set_text(
         &mut engine.font_system,
@@ -440,10 +378,10 @@ pub fn render(
         theme.text_bright,
     );
     layer.text(
-        sans(engine, &count, 11.0, Weight::MEDIUM),
+        ui::tnum(engine, &count, 11.0, Weight::MEDIUM),
         tx + 10.0 + lw + 5.0,
         y + (HEADER_H - 14.85) / 2.0,
-        theme.text_muted,
+        theme.text_dim,
     );
     layer.hline(x, y + HEADER_H, w, 1.0, theme.border);
 
@@ -481,11 +419,7 @@ pub fn render(
         let hot = mouse.is_some_and(|(mx, my)| {
             mx >= rect[0] && mx < rect[0] + rect[2] && my >= rect[1] && my < rect[1] + rect[3]
         });
-        if selected {
-            layer.rect([x, ry], [w, ROW_H], lift(theme, 0.07), 0.0);
-        } else if hot {
-            layer.rect([x, ry], [w, ROW_H], lift(theme, 0.04), 0.0);
-        }
+        ui::row(layer, theme, [x + 4.0, ry, w - 8.0, ROW_H], selected, hot);
         hits.push(Hit {
             rect,
             target: ClickTarget::CompletionRow(idx),
@@ -547,11 +481,9 @@ pub fn render(
         let plain = Attrs::new()
             .family(Family::Name(mono_family()))
             .color(text_color(if hint {
-                theme.text_muted
-            } else if selected {
-                theme.text_bright
+                theme.text_dim
             } else {
-                theme.text_ui
+                ui::row_ink(theme, selected)
             }));
         let strong = Attrs::new()
             .family(Family::Name(mono_family()))
@@ -583,16 +515,7 @@ pub fn render(
         );
         if desc_w > 0.0 && desc_x > name_x + 40.0 {
             let dbuf = sans(engine, &item.description, 12.0, Weight::NORMAL);
-            layer.text(
-                dbuf,
-                desc_x,
-                ry + (ROW_H - 16.2) / 2.0,
-                if selected {
-                    theme.text_dim
-                } else {
-                    theme.text_muted
-                },
-            );
+            layer.text(dbuf, desc_x, ry + (ROW_H - 16.2) / 2.0, theme.text_dim);
         }
     }
 
@@ -625,9 +548,9 @@ mod tests {
     use super::*;
 
     /// Shortcut text written with macOS glyphs (⌃ ⌥ ⇧ ⌘) reads as words
-    /// off macOS: a literal must go through `words` / `cap_for` / `hint`,
-    /// be a key cap drawn by `key_hints` / `key_cap`, or sit in a
-    /// macOS-only branch. A new bare "⌘S" fails here.
+    /// off macOS: a literal must go through `words` / `words_for` /
+    /// `cap_for` / `hint`, be a key cap drawn by `key_hints` /
+    /// `components::key_cap`, or sit in a macOS-only branch. A new bare "⌘S" fails here.
     #[test]
     fn glyph_shortcuts_are_translated_off_macos() {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -649,18 +572,40 @@ mod tests {
         for f in files {
             let src = std::fs::read_to_string(&f).unwrap();
             let lines: Vec<&str> = src.lines().collect();
+            // a `#[cfg(test)]` item is skipped to its closing brace (tests
+            // assert on the text itself); the code after it is still read
+            // (app.rs has a test module part-way down)
+            let mut in_test: Option<i32> = None;
             for (i, line) in lines.iter().enumerate() {
                 let t = line.trim_start();
                 if t.starts_with("#[cfg(test)]") {
-                    break; // tests assert on the text itself
+                    in_test = Some(0);
+                    continue;
+                }
+                if let Some(depth) = in_test.as_mut() {
+                    let opened = *depth > 0 || line.contains('{');
+                    *depth += line.matches('{').count() as i32;
+                    *depth -= line.matches('}').count() as i32;
+                    if opened && *depth <= 0 {
+                        in_test = None;
+                    }
+                    continue;
                 }
                 if t.starts_with("//") {
                     continue;
                 }
-                // chips joined by hand read "CtrlShiftD" off macOS
-                if line.contains(".chips().concat()") {
+                // caps joined by hand read "CtrlShiftD" off macOS
+                if [
+                    ".chips().concat()",
+                    "chips.concat()",
+                    "keys.concat()",
+                    "caps.concat()",
+                ]
+                .iter()
+                .any(|p| line.contains(p))
+                {
                     bare.push(format!(
-                        "{}:{}: {t} (use Binding::label)",
+                        "{}:{}: {t} (use Binding::label or keybindings::caps_label)",
                         f.display(),
                         i + 1
                     ));
@@ -677,7 +622,7 @@ mod tests {
                 // on the line or the one before (a wrapped call, or a
                 // comment naming where it is translated)
                 let translated = lines[i.saturating_sub(1)..=i].iter().any(|l| {
-                    ["words(", "cap_for(", "hint(", "(&["]
+                    ["words(", "words_for(", "cap_for(", "hint(", "(&["]
                         .iter()
                         .any(|w| l.contains(w))
                 });

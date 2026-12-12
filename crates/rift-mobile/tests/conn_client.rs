@@ -1,5 +1,5 @@
 //! The connection lifecycle, ported 1:1 from the app's
-//! `mobile/test/client.test.ts` (handshake, addresses, session, key
+//! `mobile-next/test/client.test.ts` (handshake, addresses, session, key
 //! mismatch across paths, path status, closing). The pane subscription,
 //! screens, outputs and input pacing stay in the app (its messages pass
 //! through the core): their tests are not here; resuming is the byte
@@ -917,6 +917,34 @@ fn a_probe_of_a_quit_computer_that_finds_nothing_still_says_rift_quit() {
 }
 
 #[test]
+fn remote_access_turned_off_ends_as_remote_off_never_as_a_quit() {
+    let mut t = connected();
+    t.recv(0, json!({"t":"closing","reason":"remote_off"}));
+    assert_eq!(js(t.client.conn_state())["closing"]["reason"], "remote_off");
+    t.drop_sock(0);
+    let s = js(t.client.conn_state());
+    assert_eq!(
+        (
+            s["status"].clone(),
+            s["failure"].clone(),
+            s["retryInMs"].clone()
+        ),
+        (json!("failed"), json!("remote_off"), json!(null))
+    );
+    // the app's quiet round finds nothing: still off, not "Rift quit" or "gave up"
+    t.call(|c, now, net| c.probe(now, net));
+    let i = t.last();
+    t.drop_sock(i);
+    assert_eq!(js(t.client.conn_state())["failure"], "remote_off");
+    // turned on again: Try again connects
+    t.call(|c, now, net| c.restart(now, net, false));
+    let i = t.last();
+    t.connect(i);
+    t.recv(i, welcome());
+    assert_eq!(js(t.state())["status"], "open");
+}
+
+#[test]
 fn a_quit_ends_as_host_quit_without_retrying_try_again_starts_over() {
     let mut t = connected();
     t.recv(0, json!({"t":"closing","reason":"quit"}));
@@ -999,4 +1027,6 @@ fn the_gateways_fixture_welcome_and_closing_are_understood() {
     );
     t.recv(0, read("closing-update.json"));
     assert!(t.client.conn_state().closing.is_some());
+    t.recv(0, read("closing-remote-off.json"));
+    assert_eq!(js(t.client.conn_state())["closing"]["reason"], "remote_off");
 }

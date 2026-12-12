@@ -22,6 +22,10 @@ class RiftTermModule : Module() {
         view.setDemoFullScreen(on)
       }
 
+      Prop("haptics") { view: RiftTermView, on: Boolean? ->
+        view.haptics = on ?: true
+      }
+
       Prop("zoom") { view: RiftTermView, z: Double ->
         view.setZoom(z.toFloat())
       }

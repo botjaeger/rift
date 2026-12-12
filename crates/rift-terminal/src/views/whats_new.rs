@@ -12,7 +12,10 @@ use std::sync::Arc;
 use rift_core::changelog::Release;
 use rift_core::{Color, Theme};
 use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, TextBounds, Weight, Wrap};
-use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family, text_color};
+use rift_renderer::{FONT_SANS, Layer, TextEngine, text_color};
+
+use crate::views::components as ui;
+use crate::views::icons::Icon;
 
 #[derive(Default)]
 pub struct WhatsNewState {
@@ -158,7 +161,7 @@ fn section_color(theme: &Theme, title: &str) -> Color {
         "new" | "added" => theme.accent,
         "improved" | "changed" => theme.success,
         "fixed" => theme.warning,
-        _ => theme.text_muted,
+        _ => theme.text_dim,
     }
 }
 
@@ -167,7 +170,7 @@ fn layout_colors(theme: &Theme) -> [Color; 7] {
         theme.accent,
         theme.success,
         theme.warning,
-        theme.text_muted,
+        theme.text_dim,
         theme.text_bright,
         theme.text_dim,
         theme.text_ui,
@@ -290,7 +293,7 @@ pub fn render(
         [x, y],
         [modal_w, modal_h],
         theme.surface,
-        Color::WHITE.with_alpha(0.12),
+        theme.border,
         8.0,
         1.0,
     );
@@ -309,33 +312,17 @@ pub fn render(
             format!("v{} · {}", latest.version, latest.date)
         };
         let title_w = engine.measure("What's new", 19.0, FONT_SANS, Weight::SEMIBOLD);
-        let pill_w = engine.measure(&pill, 11.0, mono_family(), Weight::MEDIUM) + 16.0;
         let px = x + PAD_X + title_w + 12.0;
-        layer.rect(
-            [px, y + 25.0],
-            [pill_w, 20.0],
-            theme.accent.with_alpha(0.14),
-            4.0,
-        );
-        layer.text(
-            label(engine, &pill, 11.0, mono_family(), Weight::MEDIUM),
-            px + 8.0,
-            y + 27.5,
-            theme.accent,
-        );
+        ui::status_chip(layer, engine, [px, y + 25.0], &pill, None, theme.accent);
     }
     let close = [x + modal_w - 16.0 - 28.0, y + 20.0, 28.0, 28.0];
-    layer.rect(
-        [close[0], close[1]],
-        [close[2], close[3]],
-        Color::WHITE.with_alpha(0.06),
-        4.0,
-    );
-    super::close_icon(
+    ui::icon_button(
         layer,
+        theme,
         [close[0] + close[2] / 2.0, close[1] + close[3] / 2.0],
-        4.0,
-        theme.text_muted,
+        Icon::Close,
+        11.0,
+        ui::State::default(),
     );
     layer.hline(x + 1.0, y + HEADER_H, modal_w - 2.0, 1.0, theme.border);
 
@@ -414,7 +401,7 @@ pub fn render(
         label(engine, "Esc to close", 11.5, FONT_SANS, Weight::NORMAL),
         x + PAD_X,
         body_bottom + 23.0,
-        theme.text_muted,
+        theme.text_dim,
     );
     let done_w = 96.0;
     let done = [

@@ -18,6 +18,7 @@ use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, Style, Wei
 use rift_renderer::{Scene, Sprite, block_element, mono_family, text_color};
 
 use crate::emoji::EmojiCache;
+use crate::find::Found;
 use crate::select::{Cell, End};
 
 use crate::term::Pane;
@@ -37,14 +38,21 @@ pub struct Palette {
     /// Selected cells' ground (the theme's `selection`).
     pub selection: Color,
     pub ansi: [Color; 16],
+    /// A block's duration (the theme's `text_muted`), its ok mark
+    /// (`success`), its failed mark, status and wash (`error`).
+    pub muted: Color,
+    pub success: Color,
+    pub error: Color,
 }
 
 impl Palette {
     /// A palette from the desktop theme's tokens (protocol `Theme`), as
     /// hex colours separated by spaces: `fg bg accent text_dim selection`,
     /// the 16 ANSI colours, then `cursor` (21 tokens without it, from a
-    /// desktop that does not send it: the cursor is the accent); none at
-    /// all is the default. None when any is missing or malformed.
+    /// desktop that does not send it: the cursor is the accent), then
+    /// `text_muted success error` for the blocks (25 tokens; without them
+    /// Dark Default's); none at all is the default. None when any is
+    /// missing or malformed.
     pub fn from_tokens(s: &str) -> Option<Palette> {
         let colors: Vec<Color> = s
             .split_whitespace()
@@ -55,10 +63,14 @@ impl Palette {
             // no theme: the default
             return Some(Palette::default());
         }
-        if colors.len() != 21 && colors.len() != 22 {
+        if ![21, 22, 25].contains(&colors.len()) {
             return None;
         }
+        let d = Palette::default();
         Some(Palette {
+            muted: colors.get(22).copied().unwrap_or(d.muted),
+            success: colors.get(23).copied().unwrap_or(d.success),
+            error: colors.get(24).copied().unwrap_or(d.error),
             fg: colors[0],
             bg: colors[1],
             cursor: colors.get(21).copied().unwrap_or(colors[2]),
@@ -81,6 +93,9 @@ impl Default for Palette {
             accent: h("#19aad8"),
             dim: h("#9b9b9b"),
             selection: h("#76a7fa66"),
+            muted: h("#828282"),
+            success: h("#1ca05a"),
+            error: h("#ff8272"),
             ansi: [
                 "#616161", "#ff8272", "#b4fa72", "#fefdc2", "#a5d5fe", "#ff8ffd", "#d0d1fe",
                 "#f1f1f1", "#8e8e8e", "#ffc4bd", "#d6fcb9", "#fefdd5", "#c1e3fe", "#ffb1fe",
@@ -92,13 +107,39 @@ impl Default for Palette {
 }
 
 /// Cell geometry in points.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Cells {
     pub font_size: f32,
     pub width: f32,
     pub height: f32,
     /// Space left of column 0 and above document row 0.
     pub pad: f32,
+    /// Blank rows not drawn, and space above row 0 ([`fold`]).
+    pub fold: Fold,
+    /// The command blocks' layout ([`crate::chrome::layout`]): rows placed
+    /// in their blocks, the text after the gutter.
+    pub chrome: Option<std::sync::Arc<crate::chrome::Chrome>>,
+}
+
+/// Rows `start..start + len` drawn at no height, and `lead` points of
+/// space above the document's first row: a full-screen program held tall
+/// draws a short chat at the top of its thousand rows and its input box at
+/// the bottom, blank rows between (Claude Code); the run is skipped so the
+/// chat sits over the input box, and a document then shorter than the view
+/// sits at the view's bottom (the Stitch "Claude short chat" screens).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Fold {
+    pub start: usize,
+    pub len: usize,
+    pub lead: f32,
+}
+
+impl Fold {
+    pub const NONE: Fold = Fold {
+        start: 0,
+        len: 0,
+        lead: 0.0,
+    };
 }
 
 impl Cells {
@@ -108,7 +149,99 @@ impl Cells {
             width: engine.mono_cell_width(font_size),
             height: (font_size * 1.4).round(),
             pad: 8.0,
+            fold: Fold::NONE,
+            chrome: None,
         }
+    }
+
+    /// Column 0's left edge: after the blocks' gutter when there are blocks.
+    pub fn left(&self) -> f32 {
+        if self.chrome.is_some() {
+            crate::chrome::TEXT_X
+        } else {
+            self.pad
+        }
+    }
+
+    /// Column `col`'s left edge in the document.
+    pub fn col_x(&self, col: f32) -> f32 {
+        self.left() + col * self.width
+    }
+
+    /// Row `row`'s top, in points from the document's top. A folded row
+    /// sits where the row after the fold does, at no height.
+    pub fn row_y(&self, row: usize) -> f32 {
+        if let Some(c) = &self.chrome {
+            return c.row_y(row);
+        }
+        let f = self.fold;
+        let shown = if row < f.start {
+            row
+        } else if row < f.start + f.len {
+            f.start
+        } else {
+            row - f.len
+        };
+        f.lead + self.pad + shown as f32 * self.height
+    }
+
+    /// The row at `y` points from the document's top (clamped to row 0
+    /// above it; past the end it counts on).
+    pub fn row_at(&self, y: f32) -> usize {
+        if let Some(c) = &self.chrome {
+            return c.row_at(y, self.pad);
+        }
+        let f = self.fold;
+        let shown = ((y - f.lead - self.pad) / self.height).floor().max(0.0) as usize;
+        if shown < f.start {
+            shown
+        } else {
+            shown + f.len
+        }
+    }
+
+    /// Whether row `row` is folded away (not drawn).
+    pub fn folded(&self, row: usize) -> bool {
+        if let Some(c) = &self.chrome {
+            return c.hidden(row);
+        }
+        row >= self.fold.start && row < self.fold.start + self.fold.len
+    }
+}
+
+/// The fold a view `view_h` points tall gives `pane` ([`Fold`]): only a
+/// full-screen program held tall, only the last run of two or more blank
+/// rows above its last row with text (an agent's input box and footer),
+/// kept as one blank row.
+pub fn fold(pane: &Pane, cells: &Cells, view_h: f32) -> Fold {
+    if !pane.alt_screen() || pane.wheel_goes_to_program() {
+        return Fold::NONE;
+    }
+    let total = pane.total_rows();
+    let Some(last) = (0..total).rev().find(|&r| !pane.row_text(r).is_empty()) else {
+        return Fold::NONE;
+    };
+    let mut r = last;
+    let (a, b) = loop {
+        // the next blank row up, then how far its run goes
+        let Some(end) = (0..r).rev().find(|&i| pane.row_text(i).is_empty()) else {
+            return Fold::NONE;
+        };
+        let start = (0..end)
+            .rev()
+            .find(|&i| !pane.row_text(i).is_empty())
+            .map_or(0, |i| i + 1);
+        if end > start {
+            break (start, end + 1);
+        }
+        r = start;
+    };
+    let len = b - a - 1;
+    let doc = cells.pad * 2.0 + (total - len) as f32 * cells.height;
+    Fold {
+        start: a + 1,
+        len,
+        lead: (view_h - doc).max(0.0),
     }
 }
 
@@ -276,12 +409,16 @@ fn wants_color_emoji(engine: &mut TextEngine, c: char, family: Option<&'static s
             && !engine.family_covers(mono_family(), c))
 }
 
+/// `ink`: columns whose text takes this colour (the current find match, on
+/// the solid accent).
 fn build_row(
     pane: &Pane,
     pal: &Palette,
     engine: &mut TextEngine,
     doc_row: usize,
     platform_emoji: bool,
+    ink: Option<(std::ops::Range<usize>, Color)>,
+    selected: Option<std::ops::Range<usize>>,
 ) -> RowDraw {
     let grid = pane.term.grid();
     let row = &grid[pane.line(doc_row)];
@@ -308,9 +445,10 @@ fn build_row(
         if flags.contains(Flags::DIM) {
             fg = fg.mix(bg, 0.34);
         }
-        if flags.contains(Flags::HIDDEN) {
-            fg = bg;
-        }
+        let hidden = flags.contains(Flags::HIDDEN);
+        let ink = ink.as_ref().filter(|(c, _)| c.contains(&col)).map(|i| i.1);
+        let selected = selected.as_ref().is_some_and(|c| c.contains(&col));
+        fg = cell_ink(pal, fg, bg, hidden, ink, selected);
         let span_cols = if flags.contains(Flags::WIDE_CHAR) {
             2
         } else {
@@ -328,8 +466,9 @@ fn build_row(
         if flags.contains(Flags::STRIKEOUT) {
             out.lines.push((col, span_cols, fg, true));
         }
-        let mut c = cell.c;
-        if !flags.contains(Flags::HIDDEN) && (is_art(c) || drawn_record(engine, c)) {
+        // concealed: no glyph at all (a colour emoji ignores its ink)
+        let mut c = if hidden { ' ' } else { cell.c };
+        if !hidden && (is_art(c) || drawn_record(engine, c)) {
             out.art.push((col, c, fg));
             c = ' ';
         }
@@ -344,7 +483,7 @@ fn build_row(
         let segment = &mut out.segments.last_mut().expect("one segment").1;
         let mut text = String::new();
         text.push(if c == '\0' || c == '\t' { ' ' } else { c });
-        if let Some(z) = cell.zerowidth() {
+        if let Some(z) = cell.zerowidth().filter(|_| !hidden) {
             text.extend(z);
         }
         let family = if alone {
@@ -426,12 +565,16 @@ fn shape(engine: &mut TextEngine, spans: &[Span], cells: &Cells) -> std::sync::A
 
 /// The document's height in points.
 pub fn content_height(pane: &Pane, cells: &Cells) -> f32 {
-    cells.pad * 2.0 + pane.total_rows() as f32 * cells.height
+    if let Some(c) = &cells.chrome {
+        return c.end() + cells.pad;
+    }
+    let f = cells.fold;
+    f.lead + cells.pad * 2.0 + (pane.total_rows() - f.len) as f32 * cells.height
 }
 
 /// The part of the document a view shows, in points.
 #[derive(Debug, Clone, Copy)]
-pub struct Viewport {
+pub struct Viewport<'a> {
     /// How far the view's top is down the document.
     pub scroll_y: f32,
     pub width: f32,
@@ -445,6 +588,69 @@ pub struct Viewport {
     /// A handle being dragged: the loupe over the finger at this point
     /// (view coordinates) showing this cell.
     pub loupe: Option<([f32; 2], Cell)>,
+    /// Find's matches: tinted, the current one on the solid accent.
+    pub find: Option<&'a Found>,
+}
+
+/// A find match's ground: the accent at this alpha at most (the current one
+/// solid), less where the text on it would read below `FIND_CONTRAST`.
+pub const FIND_TINT: f32 = 0.3;
+/// The least contrast of a match's text on its ground (WCAG AA).
+pub const FIND_CONTRAST: f32 = 4.5;
+
+/// The ground of a match that is not the current one: the accent at
+/// `FIND_TINT`, thinned in steps of 0.02 (to 0.1 at least) until the
+/// palette's text reads on it (Solarized Dark's text is 5.6 on its own page).
+pub fn find_tint(pal: &Palette) -> Color {
+    let reads = |a: f32| pal.fg.contrast(pal.bg.mix(pal.accent, a)) >= FIND_CONTRAST;
+    let alpha = (0..=10)
+        .map(|step| FIND_TINT - step as f32 * 0.02)
+        .find(|&a| reads(a))
+        .unwrap_or(0.1);
+    pal.accent.with_alpha(alpha)
+}
+
+/// The current match's text on the solid accent: the page's colour, moved
+/// toward white or black where it reads below `FIND_CONTRAST`.
+pub fn find_ink(pal: &Palette) -> Color {
+    pal.bg.with_min_contrast(pal.accent, FIND_CONTRAST)
+}
+
+/// A cell's text colour: `fg` on its ground `bg`; the current find match's
+/// `ink`, or lifted to read on the selection (`selected`). Concealed text
+/// (`hidden`) takes its ground's colour everywhere: a match or a selection
+/// never shows it.
+pub fn cell_ink(
+    pal: &Palette,
+    fg: Color,
+    bg: Color,
+    hidden: bool,
+    ink: Option<Color>,
+    selected: bool,
+) -> Color {
+    match ink {
+        _ if hidden => bg,
+        Some(ink) => ink,
+        None if selected => selected_ink(pal, fg, bg),
+        None => fg,
+    }
+}
+
+/// The least contrast of selected text on the selection's tint (WCAG AA).
+pub const SELECTION_CONTRAST: f32 = 4.5;
+
+/// What a selected cell's text is drawn on: the theme's `selection`, at its
+/// own alpha, over the cell's ground (`under`), as one opaque colour.
+pub fn selection_ground(pal: &Palette, under: Color) -> Color {
+    under
+        .with_alpha(1.0)
+        .mix(pal.selection.with_alpha(1.0), pal.selection.a)
+}
+
+/// A selected cell's text: its own colour where it reads on the selection's
+/// tint over the cell's ground (`under`), else lifted until it does.
+pub fn selected_ink(pal: &Palette, fg: Color, under: Color) -> Color {
+    fg.with_min_contrast(selection_ground(pal, under), SELECTION_CONTRAST)
 }
 
 /// Diameter of a selection handle's knob, in points.
@@ -459,7 +665,7 @@ pub fn draw(
     pal: &Palette,
     engine: &mut TextEngine,
     cells: &Cells,
-    view: Viewport,
+    view: Viewport<'_>,
     emoji: &mut EmojiCache,
     scene: &mut Scene,
 ) -> std::ops::Range<usize> {
@@ -471,29 +677,47 @@ pub fn draw(
         scroll_x,
         handles,
         loupe,
+        find,
     } = view;
+    let find = find.filter(|f| f.active());
+    let cols = pane.cols();
     let selection = pane.selection();
     scene.clear();
     let total = pane.total_rows();
-    let top = (scroll_y - cells.pad).max(0.0);
-    let first = ((top / cells.height).floor() as usize).min(total);
-    let last = (((scroll_y + view_h - cells.pad) / cells.height)
-        .ceil()
-        .max(0.0) as usize
-        + 1)
-    .min(total);
+    let first = cells.row_at(scroll_y).min(total);
+    let last = (cells.row_at(scroll_y + view_h) + 2).min(total);
     let cursor = pane.term.grid().cursor.point;
     let show_cursor = pane.term.mode().contains(TermMode::SHOW_CURSOR);
     let cursor_row = pane.history_rows() as i64 + cursor.line.0 as i64;
     let layer = scene.layer(0);
     layer.rect([0.0, 0.0], [view_w, view_h], pal.bg, 0.0);
+    if let Some(chrome) = &cells.chrome {
+        crate::chrome::draw_grounds(chrome, pal, scroll_y, view_w, view_h, scene);
+    }
     let mut rows = Vec::with_capacity(last.saturating_sub(first));
-    for r in first..last {
-        rows.push((r, build_row(pane, pal, engine, r, emoji.enabled)));
+    let (tint, current_ink) = (find_tint(pal), find_ink(pal));
+    for r in (first..last).filter(|&r| !cells.folded(r)) {
+        // a block's header stands for its prompt row (or above it)
+        if let Some(b) = cells.chrome.as_ref().and_then(|c| c.header_at(r)) {
+            crate::chrome::draw_header(b, pal, engine, cells, scroll_x, scroll_y, view_w, scene);
+            if !b.inserted {
+                continue;
+            }
+        }
+        // the current match's text, on the solid accent, takes the page's colour
+        let ink = find
+            .and_then(|f| f.on_row(r).find(|(_, current)| *current))
+            .and_then(|(m, _)| m.cols_on(r, cols))
+            .map(|c| (c, current_ink));
+        let selected = selection.and_then(|sel| pane.selected_cols(r, sel));
+        rows.push((
+            r,
+            build_row(pane, pal, engine, r, emoji.enabled, ink, selected),
+        ));
     }
     for (r, row) in rows {
-        let y = cells.pad + r as f32 * cells.height - scroll_y;
-        let x = |col: usize| cells.pad + col as f32 * cells.width - scroll_x;
+        let y = cells.row_y(r) - scroll_y;
+        let x = |col: usize| cells.col_x(col as f32) - scroll_x;
         let layer = scene.layer(0);
         for (c0, n, color) in &row.backs {
             layer.rect(
@@ -502,6 +726,17 @@ pub fn draw(
                 *color,
                 0.0,
             );
+        }
+        for (m, current) in find.into_iter().flat_map(|f| f.on_row(r)) {
+            if let Some(span) = m.cols_on(r, cols) {
+                let ground = if current { pal.accent } else { tint };
+                layer.rect(
+                    [x(span.start), y],
+                    [span.len() as f32 * cells.width, cells.height],
+                    ground,
+                    0.0,
+                );
+            }
         }
         if let Some(cols) = selection.and_then(|sel| pane.selected_cols(r, sel)) {
             layer.rect(
@@ -610,8 +845,8 @@ pub fn knob_at(cells: &Cells, scroll_x: f32, scroll_y: f32, c: Cell, end: End) -
         End::End => (c.col as f32 + 1.0, cells.height),
     };
     [
-        cells.pad + col * cells.width - scroll_x,
-        cells.pad + c.row as f32 * cells.height + dy - scroll_y,
+        cells.col_x(col) - scroll_x,
+        cells.row_y(c.row) + dy - scroll_y,
     ]
 }
 
@@ -662,6 +897,8 @@ fn draw_loupe(
         width: cw,
         height: h,
         pad: 0.0,
+        fold: Fold::NONE,
+        chrome: None,
     };
     let buf = shape(engine, &spans, &loupe_cells);
     layer.text(buf, left + 8.0, top, pal.fg);
@@ -672,6 +909,76 @@ fn draw_loupe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn palette(fg: &str, bg: &str, accent: &str) -> Palette {
+        Palette {
+            fg: Color::hex(fg).unwrap(),
+            bg: Color::hex(bg).unwrap(),
+            accent: Color::hex(accent).unwrap(),
+            ..Palette::default()
+        }
+    }
+
+    #[test]
+    fn find_marks_keep_the_text_readable() {
+        // Dark Default: the full tint, the page's colour on the accent
+        let dark = palette("#ffffff", "#050505", "#19aad8");
+        assert_eq!(find_tint(&dark).a, FIND_TINT);
+        assert_eq!(find_ink(&dark), dark.bg);
+        // Solarized Dark: its text reads 5.6 on its own page; the tint thins
+        // until it reads 4.5, and the dark ink on the blue is pushed darker
+        let sol = palette("#93a1a1", "#002b36", "#268bd2");
+        let tint = find_tint(&sol);
+        assert!(tint.a < FIND_TINT && tint.a >= 0.1, "{}", tint.a);
+        let ground = sol.bg.mix(sol.accent, tint.a);
+        assert!(sol.fg.contrast(ground) >= FIND_CONTRAST);
+        assert!(find_ink(&sol).contrast(sol.accent) >= FIND_CONTRAST);
+        assert!(sol.bg.contrast(sol.accent) < FIND_CONTRAST);
+    }
+
+    #[test]
+    fn concealed_text_stays_unseen_on_a_match_or_a_selection() {
+        let pal = Palette::default();
+        let ink = find_ink(&pal);
+        for (ink, selected) in [
+            (None, false),
+            (Some(ink), false),
+            (None, true),
+            (Some(ink), true),
+        ] {
+            assert_eq!(cell_ink(&pal, pal.fg, pal.bg, true, ink, selected), pal.bg);
+        }
+        assert_eq!(cell_ink(&pal, pal.fg, pal.bg, false, Some(ink), true), ink);
+        assert_eq!(cell_ink(&pal, pal.fg, pal.bg, false, None, false), pal.fg);
+    }
+
+    #[test]
+    fn selected_text_reads_on_the_selection() {
+        // Dark Default: #76a7fa at 40 % over the page
+        let dark = Palette::default();
+        let ground = selection_ground(&dark, dark.bg);
+        assert!((ground.a - 1.0).abs() < f32::EPSILON);
+        // the dim text and the ANSI greys fall short on it as they are...
+        assert!(dark.dim.contrast(ground) < SELECTION_CONTRAST);
+        assert!(dark.ansi[8].contrast(ground) < SELECTION_CONTRAST);
+        // ...and every colour the pane draws reads once selected
+        for fg in [dark.fg, dark.dim, dark.accent]
+            .into_iter()
+            .chain(dark.ansi)
+        {
+            let ink = selected_ink(&dark, fg, dark.bg);
+            assert!(
+                ink.contrast(ground) >= SELECTION_CONTRAST,
+                "{fg:?} -> {ink:?}"
+            );
+        }
+        // a colour that already reads keeps itself
+        assert_eq!(selected_ink(&dark, dark.fg, dark.bg), dark.fg);
+        // a cell with its own ground (a red background) is judged on that
+        let red = Color::hex("#ff0000").unwrap();
+        let ink = selected_ink(&dark, dark.fg, red);
+        assert!(ink.contrast(selection_ground(&dark, red)) >= SELECTION_CONTRAST);
+    }
 
     #[test]
     fn a_palette_comes_from_the_theme_tokens() {

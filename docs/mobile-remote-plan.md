@@ -18,7 +18,7 @@ your pocket,” not another generic SSH client.
 Phases 0–2 are built: the gateway (crate `rift-remote`, started from
 Settings › Remote access), the relay (`rift-terminal relay`, `rift-relay`,
 `packaging/relay.Dockerfile`), the companion in
-[`mobile/`](../mobile/README.md), the wire format in
+[`mobile-next/`](../mobile-next/README.md), the wire format in
 [remote-protocol.md](remote-protocol.md) and the
 [threat model](mobile-threat-model.md). Decisions taken: Noise XX
 (`Noise_XX_25519_ChaChaPoly_BLAKE2s`) over WebSocket; the desktop key pinned
@@ -33,8 +33,8 @@ terminal screen of full-screen programs with typed text and hardware-keyboard
 mappings, a configurable control-key row, block actions, paging of earlier
 output, and notification policies (failed only, a minimum duration, per
 computer); see [remote-protocol.md](remote-protocol.md) § Phase 3. The
-redesign that followed (the Claude Design boards; `mobile/README.md` ›
-Screens): Hosts lists computers as cards and a host its tabs, a cold start
+redesign that followed (the Claude Design boards):
+Hosts lists computers as cards and a host its tabs, a cold start
 reopens the last host and pane, a pane shows blocks only and switches to the
 screen by itself while a full-screen program runs, Run sends at once (the
 confirmation is the opt-in "Ask before running"), commands run from the phone
@@ -48,18 +48,17 @@ without echo, a coding agent's menu, an unread request for input), what runs
 answers a menu or a password from the phone; a pane picker switches panes within a tab and
 fold successes; a Run sheet uses the desktop's completion and the pane's
 history (`complete`); "Needs you" alerts with Yes / No / Open and a Live
-Activity per "Notify me" on the lock screen (`mobile/README.md` › Needs you
-alerts; without APNs both work only while the app runs).
+Activity per "Notify me" on the lock screen (without APNs both work only
+while the app runs).
 
-In development, not released: a rewrite in `mobile-next/` (plan:
-`docs/workstreams/mobile-rewrite-plan.md`) keeps the Expo screens and draws
+The app was then rewritten in `mobile-next/` (plan:
+`docs/workstreams/mobile-rewrite-plan.md`), which replaced the first one: it keeps the Expo screens and draws
 the terminal with Rift's own Rust core (`crates/rift-mobile`), so a
 full-screen program scrolls on the phone as fast as on the desktop. The phone
 follows a pane's output as bytes (feature `stream`) into its own terminal and
 holds a coding agent's or a pager's full screen 1000 rows tall while the window is not in use
 (feature `tall`); see [remote-protocol.md](remote-protocol.md) § Byte stream.
-The released app (`mobile/`) keeps the screen and stitched pages and ignores
-the byte stream. The rewrite also has the phone UX redesign: a new identity
+The rewrite also has the phone UX redesign: a new identity
 (Geist and JetBrains Mono, Night and Day), a bottom dock with a tab switcher,
 the message box and one key row (three key sets, an arrow nub), one *All tabs*
 sheet in place of the Portals, Tabs and Panes pages and the computer menu, one

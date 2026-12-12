@@ -182,11 +182,11 @@ describe("settings", () => {
   it("defaults, saves and loads; ignores bad fields", async () => {
     const kv = new MemoryStore();
     expect(await loadSettings(kv)).toEqual(DEFAULT_SETTINGS);
-    expect(DEFAULT_SETTINGS).toMatchObject({ askBeforeRun: false, notifyMyCommands: true, wrapLines: true });
+    expect(DEFAULT_SETTINGS).toMatchObject({ askBeforeRun: false, notifyMyCommands: true });
     expect(DEFAULT_SETTINGS.showCommandInNotification).toBe(false);
     await saveSettings(kv, { ...DEFAULT_SETTINGS, deviceName: "Pixel", notifyPolicy: "failures" });
     expect(await loadSettings(kv)).toEqual({ ...DEFAULT_SETTINGS, deviceName: "Pixel", notifyPolicy: "failures" });
-    kv.data.set("rift.settings", JSON.stringify({ askBeforeRun: "no", wrapLines: 0, deviceName: "  " }));
+    kv.data.set("rift.settings", JSON.stringify({ askBeforeRun: "no", notifyMyCommands: 0, deviceName: "  " }));
     expect(await loadSettings(kv)).toEqual(DEFAULT_SETTINGS);
   });
 
@@ -219,14 +219,17 @@ describe("settings", () => {
       expect(s.askBeforeRun).toBe(false);
       expect(s).not.toHaveProperty("confirmEveryCommand");
       // the switches that did not exist before take their defaults
-      expect(s).toMatchObject({ notifyMyCommands: true, wrapLines: true });
+      expect(s).toMatchObject({ notifyMyCommands: true });
     }
     // once saved under the new name, the choice is kept
-    await saveSettings(kv, { ...DEFAULT_SETTINGS, askBeforeRun: true, notifyMyCommands: false, wrapLines: false });
-    expect(await loadSettings(kv)).toMatchObject({ askBeforeRun: true, notifyMyCommands: false, wrapLines: false });
+    await saveSettings(kv, { ...DEFAULT_SETTINGS, askBeforeRun: true, notifyMyCommands: false });
+    expect(await loadSettings(kv)).toMatchObject({ askBeforeRun: true, notifyMyCommands: false });
     // a stored value of the wrong type is the default
-    kv.data.set("rift.settings", JSON.stringify({ wrapLines: "yes" }));
-    expect((await loadSettings(kv)).wrapLines).toBe(true);
+    kv.data.set("rift.settings", JSON.stringify({ notifyMyCommands: "yes" }));
+    expect((await loadSettings(kv)).notifyMyCommands).toBe(true);
+    // the dropped "Wrap long lines" switch is not carried (every pane is the terminal)
+    kv.data.set("rift.settings", JSON.stringify({ wrapLines: false }));
+    expect(await loadSettings(kv)).not.toHaveProperty("wrapLines");
     // the dropped "Keys under the command line" switch is not carried (the row always shows)
     kv.data.set("rift.settings", JSON.stringify({ showKeys: true }));
     expect(await loadSettings(kv)).not.toHaveProperty("showKeys");
@@ -258,9 +261,9 @@ describe("settings", () => {
     }
   });
 
-  it("key sets: the UxKeys board's three by default; the one list before them moves into Shell when customised", async () => {
+  it("key sets: phone plan §4's three by default; the one list before them moves into Shell when customised", async () => {
     const kv = new MemoryStore();
-    expect(DEFAULT_SETTINGS.keySets).toEqual({ shell: ["tab", "ctrl+c", "ctrl+r", "|", "~", "-"], agent: ["esc", "shift+tab", "enter", "/", "@", "ctrl+c"], screen: ["esc", ":", "ctrl", "tab", "q", "ctrl+c"] });
+    expect(DEFAULT_SETTINGS.keySets).toEqual({ shell: ["esc", "tab", "ctrl", "alt", "|", "~"], agent: ["esc", "ctrl", "tab", "/", "@"], screen: ["esc", "ctrl", "q", "/", "f9"] });
     // a list stored as an old default: never customised, every set its default
     kv.data.set("rift.settings", JSON.stringify({ controlKeys: ["ctrl+c", "esc", "tab", "ctrl", "up", "down"] }));
     expect((await loadSettings(kv)).keySets).toEqual(DEFAULT_SETTINGS.keySets);
@@ -359,5 +362,16 @@ describe("last view", () => {
     expect(restoreTarget(last, [{ key }])).toEqual(last);
     expect(restoreTarget(last, [])).toBeNull();
     expect(restoreTarget(null, [{ key }])).toBeNull();
+  });
+});
+
+describe("cutUnits: a cut never splits an emoji", () => {
+  it("drops the lone first half the cut would leave", async () => {
+    const { cutUnits } = await import("../src/stores");
+    expect(cutUnits("abc", 64)).toBe("abc");
+    // "📱" is two UTF-16 units: a cut at 4 keeps "abc" and drops its first half
+    expect(cutUnits("abc📱d", 4)).toBe("abc");
+    expect(cutUnits("abc📱d", 5)).toBe("abc📱");
+    expect(cutUnits("ab📱", 4)).toBe("ab📱");
   });
 });

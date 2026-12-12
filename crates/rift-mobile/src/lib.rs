@@ -8,11 +8,14 @@
 pub mod android;
 #[cfg(target_os = "android")]
 pub mod android_conn;
+pub mod blocks;
+pub mod chrome;
 pub mod conn;
 pub mod demo;
 pub mod emoji;
 pub mod ffi;
 pub mod ffi_conn;
+pub mod find;
 pub mod render;
 pub mod select;
 pub mod snapshot;

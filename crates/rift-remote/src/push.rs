@@ -207,7 +207,7 @@ pub(crate) struct Alert {
 const MAX_TITLE_COMMAND: usize = 40;
 
 /// `ms` as "113ms", "8.4s", "12s", "2m 5s" or "1h 2m". The app words it the
-/// same (`mobile/src/notifyText.ts`).
+/// same (`mobile-next/src/notifyText.ts`).
 pub fn duration_text(ms: u64) -> String {
     if ms < 1000 {
         return format!("{ms}ms");

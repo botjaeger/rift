@@ -8,6 +8,69 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## Unreleased
+
+A calmer, more consistent look in both layouts: blocks, tabs, panels,
+menus and dialogs now share one design.
+
+### New
+
+- **Compare side by side** — comparing two blocks now opens as a pane
+  view, with the earlier run on the left and the later one on the right.
+- **Palette while it loads** — when other windows' tabs take a moment to
+  list, the palette says *Searching…* and how many matches it has so far
+  instead of looking empty.
+- **Clearer save dialog** — saving output or exporting the buffer opens a
+  dialog with the path; a folder that does not exist, or a path that is a
+  folder, is shown in red under it before you press Save.
+
+### Improved
+
+- **Command blocks** — one look in Cards and Classic: a hairline above each
+  block, a green ❯ or red ✕ before the command (a spinner while it runs),
+  and the result at the right end, `exit 1 · 26ms` or `^C 130 · 1.74s`.
+  Failed and interrupted blocks get a faint red wash. A selected block is
+  lifted and says *Selected*; no more coloured side rules or rings.
+- **Block filter** — the filter's bar now sits right under the block's
+  header, and a filter that keeps nothing says *No output lines match*.
+- **Find** — the counter reads `3 of 12`, and an invalid regular
+  expression shows its error on a line under the bar.
+- **Tabs** — Classic tabs are 140 px in a 36 px strip with an accent rule
+  on the active one; Cards tabs are pills in a 44 px strip. The focused pane
+  of a split shows a *Focused* pill.
+- **Side tab rail** — 240 px wide, headed *Tabs* with a + button; each row
+  shows the last command's time or exit code at its right end.
+- **Recent tabs** (⌃Tab) — each row shows the tab's status, its folder and
+  last command, and how long ago you used it.
+- **Selected rows** — lists, menus, the rail and the switchers mark the
+  selected row the same way everywhere, with a fill and no side stripe.
+- **Notifications** — the filters read *All*, *Unread* and *Errors* with
+  their counts, and each empty list says what will show up there.
+- **History and menus** — the history pane is a card in Cards with clearer
+  empty states; menus have roomier 32 px rows.
+- **Default themes** — Dark Default and Light Default have new, more
+  readable chrome colours, and secondary text is kept readable on every
+  surface.
+- **Screen readers** — the focused pane of a split is announced as
+  *focused*, as its *Focused* pill shows; the block filter's match count
+  and a block's collapsed state are read out too.
+- **Tab names** — Recent tabs and the palette name tabs as the strip
+  does (`project1 · 2`), and a cut title keeps its ` · 2`.
+- **Panel names** — the panels are called *Files* and *Changes* in both
+  layouts, on their buttons, tooltips and the toolbar editor.
+- **Reduce motion** — spinners and loading pulses stand still when the
+  system asks for reduced motion.
+
+### Fixed
+
+- **zsh** — output without a final newline no longer ends in a stray `%`
+  and a row of spaces.
+- **Narrow split panes** — in Cards a narrow focused pane keeps its title
+  (the *Focused* pill gives way first).
+- **Line height** — the default line height is now 19 px at 13 px text,
+  and inactive split panes are no longer dimmed by default
+  (`dim_inactive_panes`).
+
 ## 0.42.0 — 2026-12-08
 
 ### New

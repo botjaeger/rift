@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { folderChips, folderName, launchAsks, launchCommands, launchProgram, launchVisit, PROGRAMS, READY_TRIES, runWhenReady } from "../src/launch";
+import { folderChips, folderName, launchAsks, launchCommands, launchProgram, launchVisit, PROGRAMS, READY_TRIES, runWhenReady, withRun } from "../src/launch";
 import { DEFAULT_SETTINGS } from "../src/stores";
 import type { ActionResult } from "../src/fleet";
 
@@ -8,13 +8,17 @@ const shell = PROGRAMS.find((p) => p.id === "shell")!;
 const busy: ActionResult = { ok: false, code: "busy", message: "a command is running" };
 
 describe("the New sheet's tiles", () => {
-  it("are Claude Code, Codex, OpenCode and Shell, in the board's order", () => {
+  it("are Shell and Claude, in the New tab render's order", () => {
     expect(PROGRAMS.map((p) => [p.title, p.command])).toEqual([
-      ["Claude Code", "claude"],
-      ["Codex", "codex"],
-      ["OpenCode", "opencode"],
       ["Shell", null],
+      ["Claude", "claude"],
     ]);
+  });
+  it("a shell started to run a command (Home's search): the command alone, or after the cd with &&", () => {
+    expect(withRun([], "pnpm dev")).toEqual(["pnpm dev"]);
+    expect(withRun(["cd '/Users/me/code/web'"], " pnpm dev ")).toEqual(["cd '/Users/me/code/web' && pnpm dev"]);
+    expect(withRun(["cd '/x'"], "  ")).toEqual(["cd '/x'"]);
+    expect(withRun([], undefined)).toEqual([]);
   });
   it("name a folder by its last part", () => {
     expect(folderName("/Users/me/code/project1")).toBe("project1");

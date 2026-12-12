@@ -122,10 +122,33 @@ pub struct Conn {
     events: Arc<Queue>,
     open: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Its place in [`LIVE`].
+    id: u64,
+}
+
+/// Every connection not yet freed, for [`stop_all`]: a JS reload drops the
+/// app's objects without freeing them, and each kept its sockets.
+/// A live connection's id and how to reach its loop.
+type Live = (u64, Sender<Cmd>, Arc<Wake>);
+static LIVE: Mutex<Vec<Live>> = Mutex::new(Vec::new());
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Stops every connection in this process (as [`Conn::stop`]): a new JS
+/// runtime calls it before it makes its own, so the objects an earlier one
+/// left behind (a reload, "Restart now" after an update) close their sockets
+/// instead of holding the gateway's slots. Their handles stay valid.
+pub fn stop_all() {
+    for (_, tx, wake) in LIVE.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        if tx.send(Cmd::Stop).is_ok() {
+            wake.wake();
+        }
+    }
 }
 
 impl Conn {
-    pub fn new(opts: Options) -> Result<Conn, String> {
+    pub fn new(mut opts: Options) -> Result<Conn, String> {
+        // the gateway keeps the newest object's sessions (a reload leaves the old ones)
+        opts.hello.started.get_or_insert_with(now_ms);
         let client = Client::new(opts).ok_or("no gateway address")?;
         let wake = Arc::new(Wake::new().map_err(|e| e.to_string())?);
         let events = Arc::new(Queue::default());
@@ -149,12 +172,17 @@ impl Conn {
             .name("rift-conn".into())
             .spawn(move || engine.run())
             .map_err(|e| e.to_string())?;
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        LIVE.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((id, tx.clone(), Arc::clone(&wake)));
         Ok(Conn {
             tx,
             wake,
             events,
             open,
             thread: Some(thread),
+            id,
         })
     }
 
@@ -237,6 +265,9 @@ impl Conn {
 
 impl Drop for Conn {
     fn drop(&mut self) {
+        LIVE.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(id, _, _)| *id != self.id);
         self.cmd(Cmd::Shutdown);
         if let Some(t) = self.thread.take() {
             let _ = t.join();

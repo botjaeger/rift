@@ -138,8 +138,8 @@ output is private.
 | `test` | `cargo test --workspace --locked`, and each vendored crate (all features; built into `target/vendor`); `scripts/release-manifest.py --self-test`. Locally on macOS the workspace tests run once, throttled (`taskpolicy -c background`, 32 threads, after a full-speed build), which reproduces the timing of CI's few slow cores; CI and Linux run them plainly |
 | `doc` | `cargo doc --workspace --no-deps --locked` with rustdoc warnings denied |
 | `shell` | `shellcheck` on packaging, scripts, git hooks and the bash hooks; `zsh -n` and `fish --no-execute` on the zsh and fish hooks |
-| `docs` | `CLAUDE.md` and `AGENTS.md` are identical; relative Markdown link targets exist (heading anchors are not checked; the vendored crates' upstream docs excepted) |
-| `mobile` | In `mobile/` and then `mobile-next/`: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (vitest; `mobile/`'s decode `crates/rift-remote/fixtures/`, the files the Rust protocol tests decode too) |
+| `docs` | `CLAUDE.md` and `AGENTS.md` are identical; relative Markdown link targets exist (heading anchors are not checked; the vendored crates' upstream docs excepted); every value DESIGN.md's metric tables give a named constant equals the constant in the source (`scripts/doc-metrics.py`: a row whose numbers do not pair up with its constants one to one is paired in its `ROWS`, never skipped) |
+| `mobile` | In `mobile-next/`: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (vitest; decodes `crates/rift-remote/fixtures/`, the files the Rust protocol tests decode too) |
 | `mobile-core` | The phone's Rust core (`crates/rift-mobile`) for the phones' targets, which it installs with `rustup target add`: `clippy` for Android (`arm64-v8a`, `x86_64`) and a linked `arm64-v8a` build through `cargo ndk`, `clippy` for `aarch64-apple-ios` and `aarch64-apple-ios-sim`. macOS only (the iOS SDK); its host tests run in `test` |
 | `site` | In `site/`: `pnpm install --frozen-lockfile`, `pnpm test` (the docs transforms and key tables), `pnpm check`, `pnpm build` (syncs the docs pages from `docs/`, reads the latest public release: needs the network) |
 | `release` | `cargo build --release --locked` |
@@ -306,8 +306,17 @@ assistive technology's action request (`click`, `focus`, `blur`, `expand`,
 `collapse`, `scroll_into_view`, `show_context_menu`) to the node with that
 label, through the handler VoiceOver's and Orca's requests reach; only
 `click` presses. Headless, `fault clipboard` makes the clipboard backend
-unavailable and `fault opener` the OS opener missing (`fault none` clears
-both), so their error toasts can be asserted.
+unavailable and `fault opener` the OS opener missing, so their error toasts
+can be asserted; `fault slow_load MS` makes the file viewer's background
+read take MS longer and `fault slow_palette MS` the palette's listing of
+other windows, so their loading states can be shot (`fault none` clears
+all).
+
+**Pointer anchors.** Any pointer step (`move`, `click`, `dblclick`,
+`rclick`, `mclick`, `press`, `release`) takes an anchor in place of `x y`:
+`tab:N` is the centre of tab N as last drawn (`tab:2+30`: 30 px right of
+it), whatever the tab widths; `on:LABEL` the centre of the control the
+accessibility tree names (`dblclick on:Group 1 group, 2 tabs`).
 
 **Links.** `link rift://…` opens a `rift://` link through the same handler
 the macOS Apple Event and a second process's control request reach.
@@ -356,8 +365,7 @@ rift-mobile       the phone's core: alacritty Term + rift-renderer into a CAMeta
   ├── rift-remote
   └── rift-color      the Color type alone, shared by rift-core and rift-renderer
 
-mobile/           Expo companion (iOS, Android): pnpm, outside the Cargo workspace
-mobile-next/      its native rewrite: Expo app hosting rift-mobile in the rift-term module (modules/rift-term)
+mobile-next/      the phone app (iOS, Android): Expo, pnpm, outside the Cargo workspace; hosts rift-mobile in the rift-term module (modules/rift-term)
 site/             the website (Astro, pnpm): docs pages built from docs/, deployed by .github/workflows/site.yml
 ```
 
@@ -549,7 +557,7 @@ phone app release independently:
 | Product | Tag | Version | Changelog | Reaches users as |
 |---|---|---|---|---|
 | Terminal | `vX.Y.Z` | `[workspace.package]` in `Cargo.toml` | `CHANGELOG.md` | the steps above |
-| Phone app (`mobile/`) | `app-vX.Y.Z` (native build), `app-vX.Y.Z-uN` (over-the-air update N to it) | `mobile/app.json` (+ `mobile/package.json`); `APP_UPDATE` in `mobile/src/release.ts` | `mobile/CHANGELOG.md` | an EAS update (`mobile/scripts/eas.sh update`) while the native code is unchanged, else a native build installed on the devices |
+| Phone app (`mobile-next/`) | `app-vX.Y.Z` (native build), `app-vX.Y.Z-uN` (over-the-air update N to it) | `mobile-next/app.json` (+ `mobile-next/package.json`); `APP_UPDATE` in `mobile-next/src/release.ts` | `mobile-next/CHANGELOG.md` | an EAS update (`mobile-next/scripts/eas.sh update`) while the native code is unchanged, else a native build installed on the devices |
 
 Each app tag is annotated with the `runtime ios=<fp> android=<fp>`
 fingerprints it targets (`runtimeVersion` policy `fingerprint`): an update
@@ -557,19 +565,10 @@ reaches only the installed builds with the same fingerprint, so an OTA
 release keeps the version, and a change to native code, the version or
 `package.json` `scripts` needs a native build.
 
-**Native iOS build under Xcode 27.** `mobile/ios/` is generated
-(`npx expo prebuild -p ios`, git-ignored); never edit it by hand. Xcode 27
-(Swift 6.4) writes module selectors into `.swiftinterface` files
-(`extension __ObjC::expo…`), which `expo-modules-jsi`'s
-`apple/scripts/build-xcframework.sh` does not strip (`/^extension __ObjC\./`),
-so `ExpoModulesCore` fails with `cannot find type '__ObjC::expo'`. Until an
-`expo-modules-jsi` release fixes it (a dependency bump would change the
-fingerprint), patch the pattern to `/^extension __ObjC[.:]/` in that script (a
-transitive dependency: `mobile/node_modules/.pnpm/expo-modules-jsi@*/node_modules/expo-modules-jsi`;
-the fingerprint does not cover it), delete the `.build-hash` of the `ios-arm64*` slices in
-`apple/Products/ExpoModulesJSI.xcframework`, and keep
-`EXPO_USE_PRECOMPILED_MODULES` `false` (the generated
-`ios/Podfile.properties.json`). Re-apply after every `pnpm install`.
+**Native builds.** `mobile-next/ios/` and `android/` are generated
+(`npx expo prebuild`, git-ignored); never edit them by hand. The app links
+the Rust core, so build it first (`pnpm core:ios`, `pnpm core:android`;
+`mobile-next/README.md` › Run).
 
 ### Release signing
 

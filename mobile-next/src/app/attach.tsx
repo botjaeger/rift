@@ -12,9 +12,9 @@ import { pickFile } from "@/pickFile";
 import { pickLibraryPhoto, takePhoto } from "@/pickPhoto";
 import { useApp, useLock } from "@/runtime";
 import { SheetFrame } from "@/ui/SheetFrame";
-import { ErrorText } from "@/ui/Notice";
+import { ErrorText, Note, WarningText } from "@/ui/Notice";
 import type { IconName } from "@/ui/Icon";
-import { CardBox, NavRow, RowIcon } from "@/ui/Rows";
+import { NavRow, RowCard, RowGlyph, RowStack } from "@/ui/Rows";
 import { makeStyles } from "@/ui/theme";
 
 const PASTE_LINE = "Text, an image or a file from the clipboard";
@@ -108,9 +108,13 @@ export default function AttachSheet() {
   return (
     // "To claude on MacBook Pro": the program it goes to, else this pane
     <SheetFrame board="attach" fit title="Attach" subtitle={`To ${inProgram && program ? program : "this pane"} on ${name || "a computer not found"}`} onClose={close} bodyStyle={styles.body}>
-      {before && !error ? <ErrorText style={styles.line}>{before}</ErrorText> : null}
+      {/* said before anything went wrong: a muted note at a prompt, a caution for an old Rift; red
+          (and announced at once) only for what failed (R5: red is for errors and destructive words) */}
+      {before && !error ? (
+        inProgram ? <WarningText style={styles.line}>{before}</WarningText> : <Note style={styles.line}>{before}</Note>
+      ) : null}
       {error ? <ErrorText style={styles.line}>{error}</ErrorText> : null}
-      <CardBox>
+      <RowStack>
         {/* The same clipboard read as the key row's Paste. iOS's own paste control (no "Allow Paste"
             prompt) got no paste on a phone inside this sheet, which iOS draws scaled. */}
         {/* at a prompt the AttachAtPrompt board draws it at .45: an image or file has no program to
@@ -144,30 +148,32 @@ export default function AttachSheet() {
             />
           </>
         ) : null}
-      </CardBox>
+      </RowStack>
     </SheetFrame>
   );
 }
 
-/** One way in (the Attach board's `irow`): the route's icon in the kit's tile, its line under it, no ›. */
-function Row({ icon, title, line, rule, disabled, onPress }: { icon: IconName; title: string; line: string; rule?: boolean; disabled: boolean; onPress: () => void }) {
+/** One way in (the Stitch "Top bar · Attach" render): its own flat card (R13), the route's icon, its line under it, no ›. */
+function Row({ icon, title, line, disabled, onPress }: { icon: IconName; title: string; line: string; rule?: boolean; disabled: boolean; onPress: () => void }) {
   return (
-    <NavRow
-      first={!rule}
-      label={title}
-      detail={line}
-      accessibilityLabel={spokenLabel(title, line)}
-      disabled={disabled}
-      chevron={false}
-      leading={<RowIcon name={icon} />}
-      onPress={onPress}
-    />
+    <RowCard>
+      <NavRow
+        first
+        label={title}
+        detail={line}
+        accessibilityLabel={spokenLabel(title, line)}
+        disabled={disabled}
+        chevron={false}
+        leading={<RowGlyph name={icon} />}
+        onPress={onPress}
+      />
+    </RowCard>
   );
 }
 
-// the board's list 12 pt from the sheet's edges; a note over it 20 in (8 more), 10 above the list
+// R13: the rows 16 pt from the sheet's edges, 8 apart; a note over them 4 further in, 10 above
 const useStyles = makeStyles(() => ({
-  body: { paddingHorizontal: 12, gap: 10 },
-  line: { paddingHorizontal: 8 },
+  body: { paddingHorizontal: 16, gap: 10 },
+  line: { paddingHorizontal: 4 },
   atPrompt: { opacity: 0.45 },
 }));

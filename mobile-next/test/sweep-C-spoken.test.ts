@@ -27,7 +27,7 @@ describe("the class: a label joining interpolated parts by hand", () => {
   walk(src);
   // a part then a position or fixed words: nothing there can repeat the part
   const ALLOWED = [
-    "ui/ControlRow.tsx: accessibilityLabel={`${keyName(k)}, ${i + 1} of ${ids.length}`}",
+    "app/control-keys.tsx: accessibilityLabel={`${keyName(k)}, ${i + 1} of ${MAX_ROW_KEYS}`}",
     'ui/Composer.tsx: accessibilityLabel={`${r.text}, ${r.source}${first ? ", Return takes it" : ""}`}',
     "ui/Composer.tsx: accessibilityLabel={`${m.text}. ${m.sending ?",
   ];

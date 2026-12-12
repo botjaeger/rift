@@ -126,11 +126,4 @@ describe("the program screen and its selection (the New Screen and selection boa
     expect(Math.round(11 * terminal.LINE_RATIO)).toBe(15);
     expect(Math.round(10.5 * terminal.LINE_RATIO)).toBe(15);
   });
-  it("gives Android's block handles the accent, apart from the selection's ground", () => {
-    const field = src("ui/SelectableText.tsx");
-    // the selection colour, except on iOS in a field holding a link: iOS draws detected links in the
-    // field's tint, which the translucent selection colour left unreadable (about 2:1)
-    expect(field).toContain('selectionColor={Platform.OS === "ios" && links.length > 0 ? colors.accent : colors.selection}');
-    expect(field).toContain("selectionHandleColor={colors.accent}");
-  });
 });

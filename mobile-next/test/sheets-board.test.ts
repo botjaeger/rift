@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { BUILTIN_THEMES } from "../src/themes.data";
+import { contrast, paletteFrom, type Palette } from "../src/ui/palette";
 import { describe, expect, it, vi } from "vitest";
 import { stubColors, themeStub } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
@@ -21,32 +23,32 @@ const { SHEET_HEIGHTS, SHEET_TOP_ROOM, sheetHeight, sheetUnder } = load("ui/shee
 
 describe("sheet heights: the boards', to the screen's end", () => {
   it("each board sheet has its board's height on the 402 × 874 phone", () => {
-    expect(SHEET_HEIGHTS).toEqual({ attach: 400, folder: 700, block: 640, new: 640, confirm: 330, whatsNew: 640, connection: 700, localPage: 560, localPageBlocked: 260, allTabs: 790, computers: 560, thisPane: 788 });
+    expect(SHEET_HEIGHTS).toEqual({ attach: 400, folder: 700, new: 640, confirm: 330, whatsNew: 640, localPage: 560, localPageBlocked: 260, allTabs: 790, thisPane: 788, keyRow: 452 });
     // up to the room under the status bar (874 − 62 − 24 = 788): All tabs' 790 (an 844 pt board's) stops there
     for (const board of Object.keys(SHEET_HEIGHTS)) expect(sheetHeight(board, 874, 62), board).toBe(Math.min(SHEET_HEIGHTS[board]!, 874 - 62 - SHEET_TOP_ROOM));
     expect(sheetHeight("allTabs", 874, 62)).toBe(788);
   });
   it("a short screen keeps the sheet clear of the status bar", () => {
     // an iPhone SE: 667 tall, 20 pt status bar
-    expect(sheetHeight("block", 667, 20)).toBe(667 - 20 - SHEET_TOP_ROOM);
+    expect(sheetHeight("new", 667, 20)).toBe(667 - 20 - SHEET_TOP_ROOM);
     // a short sheet keeps its board's height
     expect(sheetHeight("confirm", 667, 20)).toBe(330);
-    expect(sheetHeight("block", 100, 80)).toBe(0);
+    expect(sheetHeight("new", 100, 80)).toBe(0);
   });
   it("on iOS the content leaves the room the system adds under it (the home indicator's inset)", () => {
     expect(sheetUnder("ios", 34)).toBe(34);
     expect(sheetUnder("android", 48)).toBe(0);
-    expect(sheetHeight("connection", 874, 62, sheetUnder("ios", 34))).toBe(700 - 34);
+    expect(sheetHeight("folder", 874, 62, sheetUnder("ios", 34))).toBe(700 - 34);
   });
   it("every board sheet sizes to its content and draws no system grabber", () => {
     const layout = src("app/_layout.tsx");
-    for (const name of ["new", "new-tab", "new-pane", "attach", "whats-new", "block", "connection", "confirm"]) {
+    for (const name of ["new", "new-tab", "new-pane", "attach", "whats-new", "confirm"]) {
       const at = layout.indexOf(`name="${name}"`);
       const options = layout.slice(at, layout.indexOf("/>", at));
       expect(options, name).toContain('sheetAllowedDetents: "fitToContents"');
       expect(options, name).toContain("sheetGrabberVisible: false");
     }
-    // every chip menu fits what it holds (Changes and Change branch too: three rows were a
+    // every chip menu fits what it holds (Changes and Switch branch too: three rows were a
     // short list in a sheet three quarters of the screen tall)
     const chips = layout.slice(layout.indexOf('name="chips"'), layout.indexOf('name="pane-chips"'));
     expect(chips).toContain('sheetAllowedDetents: "fitToContents"');
@@ -56,11 +58,9 @@ describe("sheet heights: the boards', to the screen's end", () => {
     const boards: Record<string, string> = {
       "app/attach.tsx": "attach",
       "ui/NewSheet.tsx": "new",
-      "app/block.tsx": "block",
       "app/confirm.tsx": "confirm",
       "app/whats-new.tsx": "whatsNew",
       "app/chips.tsx": "folder",
-      "ui/ConnectionSheet.tsx": "connection",
     };
     for (const [file, board] of Object.entries(boards)) expect(src(file), file).toContain(`board="${board}"`);
   });
@@ -76,7 +76,7 @@ describe("SheetFrame: the header, the content scrolling, the actions pinned to t
       "@/runtime": { useLock: () => ({ locked: false, covered: false }) },
     });
     const { SheetFrame } = load("ui/SheetFrame.tsx", deps) as { SheetFrame: (p: object) => unknown };
-    return render({ type: SheetFrame, props: { board: "block", title: "npm test", onClose: vi.fn(), footer, children: [{ type: "Text", props: { children: ["body"] } }] } }) as Node;
+    return render({ type: SheetFrame, props: { board: "new", title: "New", onClose: vi.fn(), footer, children: [{ type: "Text", props: { children: ["body"] } }] } }) as Node;
   };
   const parts = (root: Node) => (root.props.children as unknown[]).flat().filter(Boolean) as Node[];
 
@@ -91,13 +91,15 @@ describe("SheetFrame: the header, the content scrolling, the actions pinned to t
   it("header, scrolling content, then the foot with the actions", () => {
     const root = frame("ios", { type: "Button", props: { label: "Run again", children: [] } });
     const [head, body, foot] = parts(root);
-    expect(findAll(head, (n) => n.props.accessibilityRole === "header").map(textOf)).toEqual(["npm test"]);
+    expect(findAll(head, (n) => n.props.accessibilityRole === "header").map(textOf)).toEqual(["New"]);
     expect(body!.type).toBe("ScrollView");
     expect(style(body)).toMatchObject({ flex: 1 });
     expect(findAll(foot, (n) => n.type === "Button" && n.props.label === "Run again")).toHaveLength(1);
     // the board's `foot`: a hairline over it, 10 pt to the actions, 16 in; iOS: the system's 34 pt
     // under the content is the board's 34
-    expect(style(foot)).toMatchObject({ paddingTop: 10, paddingHorizontal: 16, paddingBottom: 0, borderTopWidth: 1, borderTopColor: stubColors.soft });
+    expect(style(foot)).toMatchObject({ paddingTop: 10, paddingHorizontal: 16, paddingBottom: 0 });
+    // the Stitch renders (Run this?): no hairline over the actions
+    expect(style(foot).borderTopWidth).toBeUndefined();
   });
   it("Android: the foot is 34 pt over the navigation bar", () => {
     const [, , foot] = parts(frame("android", { type: "Button", props: { label: "Done", children: [] } }));
@@ -106,15 +108,17 @@ describe("SheetFrame: the header, the content scrolling, the actions pinned to t
   it("no actions: no foot", () => {
     expect(parts(frame("ios", null))).toHaveLength(2);
   });
-  it("Run this?, Block, What's new and Connection pin their actions; the New sheet its confirmation", () => {
-    for (const f of ["app/block.tsx", "app/confirm.tsx", "app/whats-new.tsx", "ui/ConnectionSheet.tsx"]) expect(src(f), f).toMatch(/footer=\{/);
+  it("Run this? pins its actions, Connection its one primary (R4); What's new has none (its header's Done); the New sheet its confirmation", () => {
+    for (const f of ["app/confirm.tsx", "ui/ConnectionPage.tsx"]) expect(src(f), f).toMatch(/footer=\{/);
+    expect(src("app/whats-new.tsx")).not.toMatch(/footer=\{/);
     expect(src("ui/NewSheet.tsx")).toContain("footer = <ConfirmProgramButtons");
     expect(src("ui/NewSheet.tsx")).toContain("footer={footer}");
     // equal halves 8 apart; a column keeps each button's height (no flex: 1 in it)
     expect(src("ui/SheetFrame.tsx")).toContain('buttons: { flexDirection: "row", gap: 8 }');
     expect(src("ui/SheetFrame.tsx")).toContain('column: { flexDirection: "column", gap: 8 }');
-    expect(src("app/confirm.tsx").match(/style=\{styles\.flex\}/g)).toHaveLength(2);
-    expect(src("app/block.tsx").match(/style=\{styles\.flex\}/g)).toHaveLength(3);
+    // Run this? (R3): Run over Cancel, each full width
+    expect(src("app/confirm.tsx")).toContain("<SheetButtons column>");
+    expect(src("app/confirm.tsx")).not.toContain("styles.flex");
   });
 });
 
@@ -134,26 +138,10 @@ describe("the sheets' contents", () => {
     expect(src("ui/NewSheet.tsx")).toContain("<Text style={{ color: colors.accent }}>› </Text>");
     expect(c).toContain("padding: 12,");
   });
-  it("Block (the BlockSheet board): the command as a mono title, grey subtitle with the duration (the folder on its own line), a mono caption, 150 pt of output growing into the sheet when longer", () => {
-    const b = src("app/block.tsx");
-    expect(b).toContain('titleMono={!!block && command !== ""}');
-    expect(b).not.toContain("subtitleColor");
-    expect(b).toContain("outTitle: { flex: 1, fontFamily: mono, color: colors.textMuted, fontSize: 11");
-    // a block that is gone says so in the body, not as a subtitle
-    expect(b).toContain(">This block is gone.</Text>");
-    expect(b).toContain("spacedDuration(block!.duration_ms)");
-    // the subtitle no longer repeats the folder, cut at its end
-    expect(b).not.toMatch(/spacedDuration\(block!\.duration_ms\),\s+place\[0\]/);
-    expect(b).toContain('textTransform: "uppercase"');
-    expect(b).toContain("outBox: { height: 172,");
-    expect(b).toContain("outGrow: { height: undefined, flexGrow: 1, flexBasis: 0, minHeight: 172 }");
-    expect(b).toContain("size={12} lineHeight={18}");
-    expect(b).toContain("SelectableText text={`$ ${command");
-  });
-  it("Change folder (the ChangeFolder board): 52 pt rows with the kit's 30 pt tile, the name in mono, a ›; the field and its line 8 apart", () => {
+  it("Change folder (Stitch top-bar-change-folder): 52 pt rows apart, a folder icon, the name in mono, a ›; the path and its line 8 apart", () => {
     const c = src("app/chips.tsx");
     expect(c).toMatch(/<MenuRow\s+key=\{d\}/);
-    expect(c).toContain('leading={<RowIcon name={d === ".." ? "chevronUp" : "folder"} />}');
+    expect(c).toContain('leading={<RowGlyph name={up ? "chevronUp" : "folder"} />}');
     expect(c).toContain('row: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, paddingHorizontal: 14 }');
     expect(c).toContain("fieldGroup: { gap: 8, paddingBottom: 8 }");
   });
@@ -164,16 +152,29 @@ describe("the sheets' contents", () => {
 describe("Settings (the Settings board)", () => {
   const s = src("app/settings.tsx");
   it("words: App lock's Face ID, no detail under Commands I ran from here, no Notifications footer", () => {
-    expect(s).toContain("<SwitchRow label=\"App lock\" detail={bio}");
+    expect(s).toContain("<SwitchRow first label=\"App lock\" detail={bio}");
     expect(s).not.toContain("When a command you ran from this phone finishes");
     expect(s).not.toContain("Nothing notifies for the pane on screen");
     expect(s).toContain('detail="Shows the command first. ⌃C always sends at once."');
-    expect(s).toContain('detail="Off: wide output scrolls sideways"');
+    // no Wrap long lines: every pane is the terminal (it went with the block cards)
+    expect(s).not.toContain('label="Wrap long lines"');
     // the key row always shows (the UxKeys board): no "Keys under the command line" switch
     expect(s).not.toContain('label="Keys under the command line"');
-    expect(s).toContain('<NavRow label="What’s new"');
-    // "+ Pair a computer" in the accent, no tile, spoken without the plus
-    expect(s).toMatch(/label="\+ Pair a computer"\s+accessibilityLabel="Pair a computer"\s+accent\s+chevron=\{false\}/);
+    expect(s).toContain('<NavRow first label="What’s new"');
+    // the Computers page's action in its words, a + before it, no › (Stitch top-bar-settings)
+    expect(s).toMatch(/label="Add a computer"\s+leading=\{<RowGlyph name="add" tint=\{colors\.textBright\} \/>\}\s+chevron=\{false\}/);
+    expect(s).not.toContain("Pair a computer\"");
+  });
+  it("is the Stitch top-bar-settings page: sentence-case groups of flat row cards, in its order", () => {
+    const page = s.slice(s.indexOf("export default function SettingsScreen"));
+    const groups = [...page.matchAll(/<PageGroup title="([^"]+)"|<About /g)].map((m) => m[1] ?? "About");
+    expect(groups).toEqual(["Computers", "This phone", "Notifications", "Running commands", "Panes", "About"]);
+    expect(s).toContain('<PageGroup title="About">');
+    expect(s).not.toMatch(/<Group\b|<CardBox\b/);
+    // This phone: Text size (the zoom, kept), Haptics; Panes: the key row with the keyboard closed
+    expect(s).toContain("<TextSize />");
+    expect(s).toMatch(/label="Haptics"[\s\S]{0,120}value=\{st\.haptics\}/);
+    expect(s).toMatch(/label="Key row with the keyboard closed"[\s\S]{0,120}value=\{st\.keyRowClosed\}/);
   });
   it("Other commands is a row with its value; the choices open under it, the › gone while open", () => {
     expect(s).toContain("<OtherCommands value={st.notifyPolicy}");
@@ -185,13 +186,13 @@ describe("Settings (the Settings board)", () => {
   it("Keys: the keys as the row's value in mono (the SettingsLower board)", () => {
     expect(s).toMatch(/label="Keys"\s+monoValue\s+value=\{st\.keySets\.shell/);
   });
-  it("Name: JetBrains Mono 14 hugging the name, and a ›; renaming: a 190 × 38 field, no line under the label", () => {
-    expect(s).toContain("fontFamily: mono,\n    minHeight: 44,\n    paddingVertical: 0,\n    paddingHorizontal: 0,\n    color: colors.textSoft,\n    fontSize: 14,\n    textAlign: \"right\"");
+  it("Name: the Computer page's Name row (the render): Geist 500 15 bright hugging the name, and a pencil; renaming: a 190 × 38 field, no line under the label", () => {
+    expect(s).toContain("fontFamily: ui(500),\n    minHeight: 44,\n    paddingVertical: 0,\n    paddingHorizontal: 0,\n    color: colors.textBright,\n    fontSize: 15,\n    textAlign: \"right\"");
     expect(s).toContain("width: Math.min(NAME_MAX, Math.ceil(width) + 4)");
     expect(s).toContain("const NAME_FIELD = { width: 190, height: 38 };");
     expect(s).toContain("style={editing ? [styles.nameField, NAME_FIELD] :");
     expect(s).toContain("{editing ? null : <Text style={styles.detail}>Computers show it in toasts and logs</Text>}");
-    expect(s).toMatch(/<Icon name="forward" size=\{CHEVRON\}/);
+    expect(s).toContain('<Icon name="edit" size={14} color={colors.textMuted} />');
   });
   it("Confirm with Face ID stays, dimmed, without biometrics (the SettingsNoBiometrics board)", () => {
     const confirm = s.slice(s.indexOf("function ConfirmWithLock"), s.indexOf("function About"));
@@ -207,7 +208,7 @@ describe("Settings (the Settings board)", () => {
     expect(s).toContain("failed: { color: colors.error },");
   });
   it("While the app is closed: the caption over the card", () => {
-    expect(src("app/settings-ntfy.tsx")).toContain('<Group title="Alerts through ntfy" footer={footer}>');
+    expect(src("app/settings-ntfy.tsx")).toContain('<PageGroup title="ntfy push" footer={footer}>');
   });
   it("What’s new page (the WhatsNewPage board): the board's title, every release named, 12 pt over and 20 pt in", () => {
     const page = src("app/changelog.tsx");
@@ -222,53 +223,67 @@ describe("Settings (the Settings board)", () => {
   });
 });
 
-describe("Appearance (the Appearance boards)", () => {
+describe("Appearance (R1, the Stitch Appearance render): the four themes, More themes, the two switches", () => {
   const set = vi.fn();
-  const page = (appearance: Record<string, string>) => {
+  const page = (appearance: Record<string, string>, theme: Record<string, unknown> = themeStub) => {
     const deps = uiDeps("ios", {
+      "@/ui/palette": { contrast },
       "@/appearance": { computerDetail: () => "studio-mac uses Dracula now" },
       "@/runtime": { fleet: { updateSettings: set }, useApp: () => ({ settings: { appearance }, hosts: [], lastView: null, lastTheme: null }) },
-      "@/themes.data": { BUILTIN_THEMES: Array.from({ length: 13 }, (_, i) => ({ name: `Theme ${i}`, dark: true })) },
-      "@/ui/Rows": { CardBox: "CardBox", ChoiceRow: "ChoiceRow", Group: "Group", SettingsPage: "SettingsPage" },
+      "@/themes.data": { BUILTIN_THEMES },
+      "@/ui/Rows": { NavRow: "NavRow", PageGroup: "PageGroup", RowCard: "RowCard", SettingsPage: "SettingsPage", SwitchRow: "SwitchRow" },
       "@/ui/SaveError": { SaveError: "SaveError" },
       "@/ui/inView": inView,
-      "@/ui/theme": themeStub,
+      "@/ui/theme": theme,
     });
     const { default: Appearance } = load("app/appearance.tsx", deps) as { default: () => unknown };
     return render({ type: Appearance, props: { children: [] } });
   };
   const tree = page({ mode: "computer" });
+  const radios = (t: unknown) => findAll(t, (n) => n.props.accessibilityRole === "radio");
 
-  it("the board's words; the settings rows' height and no › on Choose a theme (AppearanceChoose draws none)", () => {
-    const rows = findAll(tree, (n) => n.type === "ChoiceRow");
-    expect(rows.map((r) => [r.props.label, r.props.detail])).toEqual([
-      ["Same as the computer", "studio-mac uses Dracula now"],
-      ["Match this phone", "Light Default by day, Dark Default at night"],
-      ["Choose a theme", "The same 13 themes as the terminal"],
+  it("a preview the colour of its card keeps an edge (Light Default's white on Paper's card), the others none", () => {
+    const of = (name: string) => paletteFrom(BUILTIN_THEMES.find((t) => t.name === name)!);
+    const edged = (t: unknown) =>
+      radios(t).map((r) => [r.props.accessibilityLabel, (r.props.children as Node[]).filter(Boolean).some((c) => style(c).borderWidth === 1)]);
+    const onPaper = page({ mode: "theme", theme: "Paper" }, { ...themeStub, useColors: () => of("Paper"), makeStyles: (f: (c: Palette) => object) => () => f(of("Paper")), paletteOf: paletteFrom });
+    expect(edged(onPaper)).toEqual([["Dark Default", false], ["Light Default", true], ["Graphite", false], ["Paper", false]]);
+  });
+
+  it("R10: the grid shows Dark Default, Light Default, Graphite and Paper only, two to a row", () => {
+    expect(radios(tree).map((r) => r.props.accessibilityLabel)).toEqual(["Dark Default", "Light Default", "Graphite", "Paper"]);
+    const cell = findAll(tree, (n) => n.type === "View" && findAll(n, (m) => m === radios(tree)[0]).length > 0 && style(n).width === "50%");
+    expect(cell).toHaveLength(1);
+  });
+  it("More themes holds the rest of the terminal's, open by itself when one of them is chosen", () => {
+    const more = findAll(tree, (n) => n.type === "NavRow")[0]!;
+    expect(more.props).toMatchObject({ label: "More themes", value: String(BUILTIN_THEMES.length - 4), expanded: false });
+    const other = BUILTIN_THEMES.map((t) => t.name).find((n) => !["Dark Default", "Light Default", "Graphite", "Paper"].includes(n))!;
+    const open = page({ mode: "theme", theme: other });
+    expect(radios(open)).toHaveLength(BUILTIN_THEMES.length);
+    expect(findAll(open, (n) => n.type === "NavRow")[0]!.props.label).toBe("Fewer themes");
+  });
+  it("a chosen theme ringed in the accent; a tap chooses one", () => {
+    const grid = page({ mode: "theme", theme: "Graphite" });
+    const chosen = radios(grid).find((r) => r.props.accessibilityLabel === "Graphite")!;
+    expect(chosen.props.accessibilityState).toEqual({ checked: true });
+    const ring = flat(typeof chosen.props.style === "function" ? (chosen.props.style as (s: object) => unknown)({ pressed: false }) : chosen.props.style);
+    expect(ring).toMatchObject({ borderWidth: 2, borderColor: stubColors.accent });
+    (radios(grid)[3]!.props.onPress as () => void)();
+    expect(set).toHaveBeenCalledWith({ appearance: { mode: "theme", theme: "Paper" } });
+  });
+  it("R9: Follow the computer's theme and Match this phone are switches; off goes back to the theme shown", () => {
+    const sw = findAll(tree, (n) => n.type === "SwitchRow");
+    expect(sw.map((r) => [r.props.label, r.props.value])).toEqual([
+      ["Follow the computer’s theme", true],
+      ["Match this phone", false],
     ]);
-    for (const r of rows) {
-      expect(r.props.trailing).toBeUndefined();
-      expect(r.props.minHeight).toBeUndefined();
-    }
-    expect(textOf(tree)).not.toContain("stays on this phone");
-    expect(textOf(tree)).toContain("With several computers paired, a pane uses its own computer’s theme");
-  });
-  it("no swatches until Choose a theme is chosen (the Appearance board)", () => {
-    expect(findAll(tree, (n) => n.props.accessibilityRole === "radio")).toHaveLength(0);
-  });
-  it("chosen: a five-column grid of 52 pt swatches with their names, each a choice (the AppearanceChoose board)", () => {
-    const grid = page({ mode: "theme", theme: "Theme 8" });
-    const swatches = findAll(grid, (n) => n.props.accessibilityRole === "radio");
-    expect(swatches).toHaveLength(13);
-    for (const s of swatches) expect(style(s).width).toBe("20%");
-    const square = (s: Node) => (s.props.children as Node[])[0]!;
-    expect(style(square(swatches[0]!))).toMatchObject({ width: 52, height: 52, borderRadius: 12, borderWidth: 1, padding: 6, alignItems: "flex-end", justifyContent: "flex-end" });
-    // the chosen one ringed (2 pt) and its name bright
-    expect(style(square(swatches[8]!))).toMatchObject({ borderWidth: 2, borderColor: stubColors.accent });
-    expect(swatches[8]!.props.accessibilityState).toEqual({ checked: true });
-    expect(textOf(swatches[4])).toBe("Theme 4");
-    (swatches[4]!.props.onPress as () => void)();
-    expect(set).toHaveBeenCalledWith({ appearance: { mode: "theme", theme: "Theme 4" } });
+    expect(sw[0]!.props.detail).toBe("studio-mac uses Dracula now");
+    (sw[1]!.props.onChange as (on: boolean) => void)(true);
+    expect(set).toHaveBeenCalledWith({ appearance: { mode: "phone" } });
+    (sw[0]!.props.onChange as (on: boolean) => void)(false);
+    expect(set).toHaveBeenLastCalledWith({ appearance: { mode: "theme", theme: "Dark Default" } });
+    expect(String(findAll(tree, (n) => n.type === "PageGroup")[0]!.props.footer)).toContain("With several computers paired, a pane uses its own computer’s theme");
   });
   it("a choice leads with the radio's mark (the boards' `radio`): the accent filled with a check", () => {
     expect(src("ui/Rows.tsx")).toContain("radioOn: { backgroundColor: colors.accent },");

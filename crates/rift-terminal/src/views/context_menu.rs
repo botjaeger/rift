@@ -1,8 +1,9 @@
 use rift_core::{BlockId, Color, Theme};
 use rift_pty::PaneId;
-use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, Weight};
+use rift_renderer::glyphon::Weight;
 use rift_renderer::{FONT_SANS, Layer, TextEngine};
 
+use crate::views::components::{self as ui, sans};
 use crate::views::icons::{self, Icon};
 
 /// Context-menu actions: block actions (right-click a block / ⌃M), tab
@@ -231,24 +232,13 @@ impl ContextMenuState {
     }
 }
 
-pub const MENU_W: f32 = 240.0;
+/// Spec: context menu, 224 px wide, 32 px rows.
+pub const MENU_W: f32 = 224.0;
 /// The widest a menu grows for a long label and its shortcut; past it a
 /// label (a profile's name) ends in … before the shortcut.
 const MENU_MAX_W: f32 = 320.0;
-pub const ROW_H: f32 = 28.0;
+pub const ROW_H: f32 = 32.0;
 const SEP_H: f32 = 9.0;
-
-fn sans(engine: &mut TextEngine, text: &str, size: f32, weight: Weight) -> Buffer {
-    let mut b = Buffer::new(&mut engine.font_system, Metrics::new(size, size * 1.35));
-    b.set_text(
-        &mut engine.font_system,
-        text,
-        &Attrs::new().family(Family::Name(FONT_SANS)).weight(weight),
-        Shaping::Advanced,
-        None,
-    );
-    b
-}
 
 /// The row icon of an action (none for a few plain ones).
 fn icon(action: MenuAction) -> Option<Icon> {
@@ -426,11 +416,7 @@ pub fn render(
         4.0,
         14.0,
     );
-    let edge = if theme.is_light() {
-        Color::BLACK.with_alpha(0.12)
-    } else {
-        Color::WHITE.with_alpha(0.1)
-    };
+    let edge = theme.border;
     layer.bordered([x, y], [menu_w, menu_h], theme.surface, edge, 4.0, 1.0);
 
     let mut rects = Vec::new();
@@ -441,18 +427,12 @@ pub fn render(
             ry += sep_h;
         }
         let rect = [x + 4.0, ry, menu_w - 8.0, row_h];
-        if state.selected == Some(i) && item.enabled {
-            layer.rect(
-                [rect[0], rect[1]],
-                [rect[2], rect[3]],
-                theme.accent.with_alpha(0.18),
-                3.0,
-            );
-        }
+        let selected = state.selected == Some(i) && item.enabled;
+        ui::row(layer, theme, rect, selected, false);
         let base = if destructive(item.action) {
             theme.error
         } else {
-            theme.text_ui
+            ui::row_ink(theme, selected)
         };
         let color = if item.enabled {
             base
@@ -464,13 +444,7 @@ pub fn render(
         if let MenuAction::SetTabColor(_, Some(c)) = item.action {
             layer.circle([rect[0] + 16.0, cy], 10.0, tab_color(theme, c));
         } else if item.radio == Some(true) {
-            icons::draw(
-                layer,
-                Icon::Check,
-                [rect[0] + 16.0, cy],
-                14.0,
-                theme.text_dim,
-            );
+            icons::draw(layer, Icon::Check, [rect[0] + 16.0, cy], 14.0, theme.accent);
         } else if let Some((key, rgba)) = &item.image {
             let px = crate::shell_icon::PX;
             layer.sprites.push(rift_renderer::Sprite {
@@ -519,7 +493,7 @@ pub fn render(
                 if destructive(item.action) && item.enabled {
                     theme.error.with_alpha(0.8)
                 } else {
-                    theme.text_muted
+                    theme.text_dim
                 },
             );
         }

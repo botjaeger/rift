@@ -25,8 +25,11 @@ function Corners() {
 }
 
 /**
- * "Pair a computer" (the ScanAsk, ScanLive, ScanWrong and ScanBlocked boards): the camera reads the code Rift shows. The camera's black
- * page keeps Dark Default's colours whatever the app's theme (palette.ts, CAMERA_TEXT).
+ * "Add a computer" (the Stitch "Top bar · Add a computer" render, R1 page; the ScanAsk, ScanLive,
+ * ScanWrong and ScanBlocked boards): a square viewfinder with four accent corners reads the code
+ * Rift shows, the menu path under it; "Paste a pairing link" (neutral, R4) at the foot, under
+ * Allow camera (the one primary) until the camera may be used. The camera's black page keeps
+ * Dark Default's colours whatever the app's theme (palette.ts, CAMERA_TEXT).
  */
 export default function ScanScreen() {
   return (
@@ -45,9 +48,11 @@ function ScanPage() {
   const window = useWindowDimensions();
   // the board's 264 pt frame, smaller on a narrow or short phone (320 × 568) so the copy and
   // its buttons stay in sight; the page scrolls if they still do not fit
-  const frame = Math.max(200, Math.min(264, window.width - 48, window.height - 420));
+  const frame = Math.max(200, Math.min(288, window.width - 102, window.height - 360));
   const [permission, requestPermission] = useCameraPermissions();
   const [wrongCode, setWrongCode] = useState(false);
+  // the camera could not start (none on this device, or another app holds it): said, not a dead frame
+  const [noCamera, setNoCamera] = useState(false);
   const handled = useRef(false);
 
   const onScanned = ({ data }: BarcodeScanningResult) => {
@@ -67,36 +72,47 @@ function ScanPage() {
   const askOrBlocked = permission !== null && !granted;
   return (
     <View style={styles.fill}>
-      <PageHeader title="Pair a computer" back={close} />
+      <PageHeader title="Add a computer" back={close} />
       {/* the Scan boards: the viewfinder 36 under the header, the heading and its line centred
           under it, and at the foot Allow camera (or Open Settings) over the paste link */}
       <ScrollView style={styles.flex} contentContainerStyle={styles.body}>
-        <View style={[styles.viewfinder, { width: frame, height: frame }]} accessible={!granted} accessibilityLabel="Camera view with a frame for the code">
+        <View style={[styles.viewfinder, { width: frame, height: frame }]} accessible={!granted || noCamera} accessibilityLabel="Camera view with a frame for the code">
           {granted ? (
             <CameraView
               style={StyleSheet.absoluteFill}
               facing="back"
               barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
               onBarcodeScanned={onScanned}
+              onMountError={() => setNoCamera(true)}
               accessibilityLabel="Camera viewfinder"
             />
-          ) : (
+          ) : null}
+          {!granted || noCamera ? (
             <View style={styles.cameraMark}>
-              <Icon name="camera" size={40} color={colors.textDim} />
+              <Icon name="scan" size={36} color={colors.textMuted} />
+              <Text style={styles.markText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>Scan QR code</Text>
             </View>
-          )}
+          ) : null}
           <Corners />
         </View>
         <View style={styles.copy}>
-          <Text style={styles.title} accessibilityRole="header">
-            {askOrBlocked && blocked ? "Camera access is off" : "Scan the code on your computer"}
-          </Text>
+          {askOrBlocked && blocked ? (
+            <Text style={styles.title} accessibilityRole="header">
+              Camera access is off
+            </Text>
+          ) : granted && noCamera ? (
+            <Text style={styles.title} accessibilityRole="header">
+              The camera is not available
+            </Text>
+          ) : null}
           <Text style={[styles.text, wrongCode && granted && styles.wrong]} accessibilityLiveRegion="polite">
             {askOrBlocked && blocked
               ? "Rift may not use the camera. Turn it on in Settings, or paste the pairing link instead."
-              : granted && wrongCode
+              : granted && noCamera
+                ? "This phone’s camera could not start. Paste the pairing link instead."
+                : granted && wrongCode
                 ? "That QR code is not a Rift pairing code."
-                : "Rift › Settings › Remote access › Pair a phone"}
+                : "On your computer: Rift › Settings › Remote access › Pair a phone"}
           </Text>
         </View>
       </ScrollView>
@@ -109,26 +125,29 @@ function ScanPage() {
             <Button label="Allow camera" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="primary" onPress={() => void requestPermission()} />
           )
         ) : null}
-        <Button label="Paste a pairing link" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="text" icon={<Icon name="link" size={16} color={colors.accent} />} onPress={() => router.replace("/add")} />
+        {/* R4: neutral, never a second accent button */}
+        <Button label="Paste a pairing link" maxFontSizeMultiplier={CONTROL_FONT_SCALE} onPress={() => router.replace("/add")} />
       </View>
     </View>
   );
 }
 
-const C = 34;
+const C = 24;
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.camera },
   flex: { flex: 1 },
-  body: { flexGrow: 1, alignItems: "center", paddingTop: 36, paddingHorizontal: 24, paddingBottom: 16 },
-  viewfinder: { borderRadius: 16, overflow: "hidden" },
-  cameraMark: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
-  // `.corner`: 34 pt, a 3 pt accent line, rounded 14 on the frame's own corner
+  // the render: the viewfinder centred in the room over the foot
+  body: { flexGrow: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24, paddingVertical: 16 },
+  viewfinder: { borderRadius: 16, overflow: "hidden", backgroundColor: colors.viewfinder },
+  cameraMark: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", gap: 10 },
+  markText: { fontFamily: ui(500), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
+  // the render's corners: 24 pt, a 3 pt accent line, 16 in from the frame's edge, rounded 4
   corner: { position: "absolute", width: C, height: C, borderColor: colors.accent },
-  tl: { left: 0, top: 0, borderLeftWidth: 3, borderTopWidth: 3, borderTopLeftRadius: 14 },
-  tr: { right: 0, top: 0, borderRightWidth: 3, borderTopWidth: 3, borderTopRightRadius: 14 },
-  bl: { left: 0, bottom: 0, borderLeftWidth: 3, borderBottomWidth: 3, borderBottomLeftRadius: 14 },
-  br: { right: 0, bottom: 0, borderRightWidth: 3, borderBottomWidth: 3, borderBottomRightRadius: 14 },
-  copy: { alignSelf: "stretch", paddingTop: 26, paddingHorizontal: 4, gap: 8 },
+  tl: { left: 16, top: 16, borderLeftWidth: 3, borderTopWidth: 3, borderTopLeftRadius: 4 },
+  tr: { right: 16, top: 16, borderRightWidth: 3, borderTopWidth: 3, borderTopRightRadius: 4 },
+  bl: { left: 16, bottom: 16, borderLeftWidth: 3, borderBottomWidth: 3, borderBottomLeftRadius: 4 },
+  br: { right: 16, bottom: 16, borderRightWidth: 3, borderBottomWidth: 3, borderBottomRightRadius: 4 },
+  copy: { alignSelf: "stretch", paddingTop: 24, paddingHorizontal: 4, gap: 8 },
   title: { fontFamily: ui(600), color: colors.textBright, fontSize: 19, lineHeight: 25, textAlign: "center" },
   text: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14.5, lineHeight: 21, textAlign: "center" },
   // a refusal, said in words at full strength (orange is for "needs you" only)

@@ -11,28 +11,28 @@ import { confirmDestructive } from "./confirm";
 /**
  * Close a pane or tab of a computer (feature `close`): asks first when a command runs in it,
  * closes, and says so (`onDone`, else the screen reader). When the pane on screen (`current`) is
- * among what closed, the screen moves to a pane beside it, else to Portals; `afterSheet` also
- * dismisses the sheet the close was started from. Refusals go to `onError`.
+ * among what closed, the screen moves to a pane beside it, else to Home; `beforeMove` runs first
+ * (the Tabs sheet closes itself, so the pane beside takes the closed one's place under it).
+ * Refusals go to `onError`.
  */
 export function useClose(
   hostKey: string,
   current: number,
   onError: (message: string | null) => void,
   onDone?: (text: string) => void,
-  afterSheet?: boolean,
-): (paneId: number, kind: CloseKind, asked?: boolean) => void {
+  beforeMove?: () => void,
+): (paneId: number, kind: CloseKind) => void {
   const router = useRouter();
   const scope = useActionScope(`${hostKey}:${current}`);
   // one at a time: a second tap while the first is out would close two
   const busy = useRef(false);
-  return (paneId, kind, asked = false) => {
+  return (paneId, kind) => {
     if (busy.current) return;
     const windows = fleet.state.hosts.find((h) => h.record.key === hostKey)?.windows ?? [];
     const loc = findPane(windows, paneId);
     if (!loc) return;
     const title = kind === "tab" ? tabTitle(loc.tab) : `${tabTitle(loc.tab)} · pane ${loc.paneIndex + 1}`;
-    // `asked`: the caller already asked (This pane's Close…): never a second question
-    const ask = asked ? null : closeConfirm(kind, title, runningCount(loc.tab, paneId, kind));
+    const ask = closeConfirm(kind, title, runningCount(loc.tab, paneId, kind));
     const isCurrent = scope.capture();
     busy.current = true;
     void (async () => {
@@ -50,8 +50,8 @@ export function useClose(
           return;
         }
         AccessibilityInfo.announceForAccessibility(text);
+        beforeMove?.();
         const next = afterClose(windows, paneId, kind);
-        if (afterSheet) router.dismiss();
         if (next === null) router.dismissTo("/");
         else
           router.replace({

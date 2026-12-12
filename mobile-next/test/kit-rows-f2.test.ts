@@ -103,9 +103,9 @@ describe("SheetHeader: a sentence of a subtitle takes 2 lines", () => {
     expect(labelText(draw(SheetHeader, { title: "Change folder", subtitle: "~/code/api" }), "~/code/api").props.numberOfLines).toBe(1);
     expect(labelText(draw(SheetHeader, { title: "Time on this tab", subtitle: sub, subtitleLines: 2 }), sub).props.numberOfLines).toBe(2);
   });
-  it("the chip menus: a folder or branch on one line, every other menu's sentence on 2 (TimeOnTab, Docker, Python)", () => {
+  it("the chip sheets: the changes' counts on one line, every other menu's sentence on 2 (TimeOnTab, Docker, Python)", () => {
     const chips = readFileSync(new URL("../src/app/chips.tsx", import.meta.url), "utf8");
-    expect(chips).toContain('subtitleLines={menu === "dirs" || menu === "branches" ? 1 : 2}');
+    expect(chips).toContain('subtitleLines={menu === "changes" ? 1 : 2}');
     const frame = readFileSync(new URL("../src/ui/SheetFrame.tsx", import.meta.url), "utf8");
     expect(frame).toContain("subtitleLines={subtitleLines}");
   });
@@ -120,7 +120,7 @@ describe("SheetHeader: a sentence of a subtitle takes 2 lines", () => {
   });
   it("Open on GitHub leads with the link icon (PullRequest board)", () => {
     const chips = readFileSync(new URL("../src/app/chips.tsx", import.meta.url), "utf8");
-    expect(chips).toContain('leading={<RowIcon name="link" />}');
-    expect(chips).not.toContain('<RowIcon name="pullRequest" />');
+    expect(chips).toContain('leading={<RowGlyph name="link" />}');
+    expect(chips).not.toContain('name="pullRequest"');
   });
 });

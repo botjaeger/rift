@@ -2,16 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import * as chips from "../src/chips";
 import type { HostView } from "../src/fleet";
 import * as launch from "../src/launch";
-import * as sheetCopy from "../src/ui/sheetCopy";
 import type { Pane, Tab } from "../src/protocol/types";
 import { DEFAULT_SETTINGS } from "../src/stores";
 import * as topology from "../src/topology";
-import { findAll, flat, load, react, render, textOf, uiDeps, type Node } from "./helpers/render";
+import { findAll, flat, load, react, render, uiDeps, type Node } from "./helpers/render";
 import { stubColors } from "./helpers/themeStub";
 
-// The New sheet (the UxNew board): New tab | Split this tab, recent folders as chips with the
-// pane's own first and chosen, the program tiles that start it, the footer line. The old New tab
-// and New pane routes land on it.
+// The New tab sheet (the Stitch New tab render): the Shell and Claude tiles, the recent folders
+// with the pane's own first and chosen, Browse…, Open at the foot. The old New tab and New pane
+// routes land on it.
 
 const pane = (id: number, cwd: string | null): Pane => ({ id, active: true, cwd, job: null, last_command: null, last_exit: null }) as Pane;
 const tab = (index: number, title: string, panes: Pane[]): Tab => ({ index, title, active: index === 0, panes }) as Tab;
@@ -34,6 +33,8 @@ interface Opts {
   chosen?: string;
   /** The computer takes the folder with the open (feature `open_cwd`). */
   opensIn?: boolean;
+  /** Sets the chosen tile (the sheet's first useState) as a tap would have. */
+  program?: "shell" | "claude";
 }
 
 function sheet(o: Opts = {}) {
@@ -44,7 +45,7 @@ function sheet(o: Opts = {}) {
     noteFolder: vi.fn(),
   };
   const host = mbp();
-  // the hooks' setters, in call order: [mode, chosen folder] of the sheet, then useLaunch's
+  // the hooks' setters, in call order: [tile, chosen folder] of the sheet, then useLaunch's
   const setters: ReturnType<typeof vi.fn>[] = [];
   let states = 0;
   const reactStub = {
@@ -54,6 +55,7 @@ function sheet(o: Opts = {}) {
       const set = vi.fn();
       setters.push(set);
       const value = typeof initial === "function" ? (initial as () => unknown)() : initial;
+      if (i === 0 && o.program) return [launch.PROGRAMS.find((p) => p.id === o.program), set];
       return [i === 1 && o.chosen !== undefined ? o.chosen : value, set];
     },
   };
@@ -73,16 +75,14 @@ function sheet(o: Opts = {}) {
       useLock: () => ({ locked: false, covered: false }),
     },
     "./Avatar": { Tile: "Tile" },
-    "./sheetCopy": sheetCopy,
     "./Button": { Button: "Button" },
-    "./FilterChip": { FilterChip: "FilterChip" },
     "./newTab": {
       basePane: () => 3,
       canNewPane: () => o.splittable ?? true,
       openNewTab: async (_h: HostView, _c: () => boolean, beside: number | null, cwd: string | null = null) => fleet.openShell("mbp", beside ?? 3, "tab", cwd),
     },
     "./Notice": { ErrorText: "ErrorText" },
-    "./Rows": { Group: "Group", Segmented: "Segmented" },
+    "./Rows": { CHEVRON: 12, Group: "Group", RowCard: "RowCard", RowStack: "RowStack" },
     "./SheetFrame": { SheetFrame: "SheetFrame", SheetButtons: "SheetButtons" },
     "./StartTab": { canStartTab: () => false, StartTab: "StartTab" },
   });
@@ -96,76 +96,86 @@ function sheet(o: Opts = {}) {
   return { tree, router, fleet, setters, ConfirmProgram, confirmTitle, SheetNote };
 }
 
-const chipLabels = (tree: unknown) => findAll(tree, (n) => n.type === "FilterChip").map((n) => n.props.label);
-const tiles = (tree: unknown) => findAll(tree, (n) => n.props.accessibilityRole === "button" && String(n.props.accessibilityHint ?? "").endsWith("starts it"));
+const folderLabels = (tree: unknown) => findAll(tree, (n) => n.props.accessibilityRole === "radio" && String(n.props.accessibilityLabel).startsWith("~")).map((n) => n.props.accessibilityLabel);
+const tiles = (tree: unknown) => findAll(tree, (n) => n.props.accessibilityRole === "radio" && /^(Shell|Claude),/.test(String(n.props.accessibilityLabel)));
 const tile = (tree: unknown, title: string) => tiles(tree).find((n) => String(n.props.accessibilityLabel).startsWith(`${title},`))!;
+const frameOf = (tree: unknown) => findAll(tree, (n) => n.type === "SheetFrame")[0]!;
+/** The sheet's foot: Open (or Run this?'s buttons). */
+const openButton = (tree: unknown) => frameOf(tree).props.footer as { type: unknown; props: { label: string; variant: string; onPress: () => void } };
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-describe("New sheet: title, switch, folders, tiles, footer", () => {
+describe("New tab sheet (the Stitch New tab render): tiles, recent folders, Browse…, Open", () => {
   const s = sheet({ recent: ["/Users/me/code/project2", "/Users/me/code/project1", "/Users/me/code/api"] });
 
-  it("is titled New, on the computer", () => {
-    const frame = findAll(s.tree, (n) => n.type === "SheetFrame")[0]!;
-    expect([frame.props.title, frame.props.subtitle, frame.props.board]).toEqual(["New", "MacBook Pro", "new"]);
+  it("is titled New tab, with Done (R2) and no subtitle", () => {
+    const frame = frameOf(s.tree);
+    expect([frame.props.title, frame.props.subtitle, frame.props.board, frame.props.done]).toEqual(["New tab", undefined, "new", true]);
   });
 
-  it("opened from a pane that can split: New tab | Split this tab, New tab chosen", () => {
-    const seg = findAll(s.tree, (n) => n.type === "Segmented")[0]!;
-    expect((seg.props.options as { label: string }[]).map((x) => x.label)).toEqual(["New tab", "Split this tab"]);
-    expect(seg.props.value).toBe("tab");
-  });
-
-  it("folder chips: the pane's own first (with the folder mark) and chosen, then recent ones once, then Other…", () => {
-    expect(chipLabels(s.tree)).toEqual(["~/code/project1", "~/code/project2", "~/code/api", "Other…"]);
-    const chipNodes = findAll(s.tree, (n) => n.type === "FilterChip");
-    expect(chipNodes.map((n) => n.props.selected)).toEqual([true, false, false, false]);
-    expect(chipNodes.map((n) => n.props.icon ?? null)).toEqual(["folder", null, null, null]);
-    // the New board: every folder chip's word in JetBrains Mono, Other… too
-    expect(chipNodes.map((n) => n.props.mono)).toEqual([true, true, true, true]);
-  });
-
-  it("four tiles in the board's order, each saying where it starts", () => {
-    expect(tiles(s.tree).map((n) => n.props.accessibilityLabel)).toEqual([
-      "Claude Code, starts in project1",
-      "Codex, starts in project1",
-      "OpenCode, starts in project1",
-      "Shell, starts in project1",
+  it("two tiles, Shell then Claude, Shell chosen; a tap chooses, it starts nothing", async () => {
+    expect(tiles(s.tree).map((n) => [n.props.accessibilityLabel, (n.props.accessibilityState as { checked: boolean }).checked])).toEqual([
+      ["Shell, MacBook Pro", true],
+      ["Claude, agent · MacBook Pro", false],
     ]);
+    (tile(s.tree, "Claude").props.onPress as () => void)();
+    await settle();
+    expect(s.fleet.openShell).not.toHaveBeenCalled();
+    expect(s.setters[0]!).toHaveBeenCalledWith(expect.objectContaining({ id: "claude" }));
   });
 
-  it("the footer: a tap starts it, on the computer, beside the tab", () => {
-    expect(findAll(s.tree, (n) => n.type === "Text").map(textOf)).toContain("A tap starts it. On MacBook Pro, beside project1.");
+  it("recent folders: the pane's own first and chosen with ✓, then the computer's recent ones once; then Browse…", () => {
+    expect(folderLabels(s.tree)).toEqual(["~/code/project1, this pane's folder", "~/code/project2", "~/code/api"]);
+    const rows = findAll(s.tree, (n) => n.props.accessibilityRole === "radio" && String(n.props.accessibilityLabel).startsWith("~"));
+    expect(rows.map((n) => (n.props.accessibilityState as { checked: boolean }).checked)).toEqual([true, false, false]);
+    expect(rows.map((n) => findAll(n, (m) => m.type === "Icon" && m.props.name === "check").length)).toEqual([1, 0, 0]);
+    expect(findAll(s.tree, (n) => n.props.accessibilityLabel === "Browse…")).toHaveLength(1);
+  });
+
+  it("Open: the sheet's one primary (R4), pinned at its foot", () => {
+    expect(openButton(s.tree).props).toMatchObject({ label: "Open", variant: "primary" });
+    expect(findAll(s.tree, (n) => n.type === "Button" && n.props.variant === "primary")).toHaveLength(0);
   });
 });
 
-describe("New sheet: what changes it", () => {
-  it("no recent folders yet: the pane's folder and Other… only", () => {
-    expect(chipLabels(sheet().tree)).toEqual(["~/code/project1", "Other…"]);
+describe("New tab sheet: what changes it", () => {
+  it("no recent folders yet: the pane's folder only, and Browse…", () => {
+    expect(folderLabels(sheet().tree)).toEqual(["~/code/project1, this pane's folder"]);
   });
 
-  it("without a pane to split (All tabs' + New tab) the switch is absent", () => {
-    expect(findAll(sheet({ params: { key: "mbp", from: "sheet" } }).tree, (n) => n.type === "Segmented")).toHaveLength(0);
-    expect(findAll(sheet({ splittable: false }).tree, (n) => n.type === "Segmented")).toHaveLength(0);
+  it("from Home (no pane): the active pane's folder first, said as such", () => {
+    expect(folderLabels(sheet({ params: { key: "mbp", from: "home" } }).tree)).toEqual(["~/code/project1, the active pane's folder"]);
   });
 
-  it("a chip tapped is chosen; the tiles then say they start there", () => {
+  it("opened with mode split from a pane that can split: titled Split this tab; with no pane to split, New tab", () => {
+    expect(frameOf(sheet({ initial: "split" }).tree).props.title).toBe("Split this tab");
+    expect(frameOf(sheet({ initial: "split", splittable: false }).tree).props.title).toBe("New tab");
+  });
+
+  it("a folder tapped is chosen (tinted, ✓)", () => {
     const s = sheet({ recent: ["/Users/me/code/api"], chosen: "/Users/me/code/api" });
-    expect(findAll(s.tree, (n) => n.type === "FilterChip").map((n) => n.props.selected)).toEqual([false, true, false]);
-    expect(tile(s.tree, "Codex").props.accessibilityLabel).toBe("Codex, starts in api");
+    const rows = findAll(s.tree, (n) => n.props.accessibilityRole === "radio" && String(n.props.accessibilityLabel).startsWith("~"));
+    expect(rows.map((n) => (n.props.accessibilityState as { checked: boolean }).checked)).toEqual([false, true]);
   });
 
-  it("Other… opens today's Change folder browser for the pane", () => {
+  it("Browse… opens today's Change folder browser for the pane", () => {
     const s = sheet();
-    const other = findAll(s.tree, (n) => n.type === "FilterChip" && n.props.label === "Other…")[0]!;
-    (other.props.onPress as () => void)();
+    (findAll(s.tree, (n) => n.props.accessibilityLabel === "Browse…")[0]!.props.onPress as () => void)();
     expect(s.router.push).toHaveBeenCalledWith({ pathname: "/chips", params: { key: "mbp", pane: "3", menu: "dirs" } });
   });
+
+  it("Home's search runs its command in the new shell: the Shell tile says so, Open types it", async () => {
+    const s = sheet({ params: { key: "mbp", from: "home", run: "pnpm dev" } });
+    expect(tile(s.tree, "Shell").props.accessibilityLabel).toBe("Shell, runs pnpm dev");
+    openButton(s.tree).props.onPress();
+    await settle();
+    expect(s.fleet.run.mock.calls.map((c) => c[2])).toEqual(["pnpm dev"]);
+  });
 });
 
-describe("New sheet: a tile starts it", () => {
+describe("New tab sheet: Open starts the chosen tile", () => {
   it("Ask before running off: opens the tab beside the pane, types the program, keeps the folder, goes there", async () => {
-    const s = sheet();
-    (tile(s.tree, "Claude Code").props.onPress as () => void)();
+    const s = sheet({ program: "claude" });
+    openButton(s.tree).props.onPress();
     await settle();
     expect(s.fleet.openShell).toHaveBeenCalledWith("mbp", 3, "tab", null);
     expect(s.fleet.run.mock.calls.map((c) => c[2])).toEqual(["claude"]);
@@ -176,16 +186,16 @@ describe("New sheet: a tile starts it", () => {
   });
 
   it("another folder chosen: cd there first, the program only once there; that folder is kept", async () => {
-    const s = sheet({ recent: ["/Users/me/code/api"], chosen: "/Users/me/code/api" });
-    (tile(s.tree, "Claude Code").props.onPress as () => void)();
+    const s = sheet({ program: "claude", recent: ["/Users/me/code/api"], chosen: "/Users/me/code/api" });
+    openButton(s.tree).props.onPress();
     await settle();
     expect(s.fleet.run.mock.calls.map((c) => c[2])).toEqual(["cd /Users/me/code/api && claude"]);
     expect(s.fleet.noteFolder).toHaveBeenCalledWith("mbp", "/Users/me/code/api");
   });
 
   it("Split this tab in another folder: the split pane goes there before the program starts", async () => {
-    const s = sheet({ initial: "split", recent: ["/Users/me/code/api"], chosen: "/Users/me/code/api" });
-    (tile(s.tree, "Claude Code").props.onPress as () => void)();
+    const s = sheet({ program: "claude", initial: "split", recent: ["/Users/me/code/api"], chosen: "/Users/me/code/api" });
+    openButton(s.tree).props.onPress();
     await settle();
     expect(s.fleet.openShell).toHaveBeenCalledWith("mbp", 3, "pane", null);
     // typed into the new pane (42), not the one split
@@ -193,52 +203,59 @@ describe("New sheet: a tile starts it", () => {
   });
 
   it("a computer that takes the folder with the open: the tab opens there, the program typed with no cd", async () => {
-    const s = sheet({ recent: ["/Users/me/code/api"], chosen: "/Users/me/code/api", opensIn: true });
-    (tile(s.tree, "Claude Code").props.onPress as () => void)();
+    const s = sheet({ program: "claude", recent: ["/Users/me/code/api"], chosen: "/Users/me/code/api", opensIn: true });
+    openButton(s.tree).props.onPress();
     await settle();
     expect(s.fleet.openShell).toHaveBeenCalledWith("mbp", 3, "tab", "/Users/me/code/api");
     expect(s.fleet.run.mock.calls.map((c) => c[2])).toEqual(["claude"]);
     expect(s.fleet.noteFolder).toHaveBeenCalledWith("mbp", "/Users/me/code/api");
   });
 
-  it("a chosen folder its chip no longer shows (gone from the computer) falls back to the pane's own", async () => {
-    const s = sheet({ recent: [], chosen: "/Users/me/code/gone" });
-    expect(tile(s.tree, "Shell").props.spokenLabel ?? tile(s.tree, "Shell").props.accessibilityLabel).toContain("project1");
-    (tile(s.tree, "Claude Code").props.onPress as () => void)();
+  it("a chosen folder its row no longer shows (gone from the computer) falls back to the pane's own", async () => {
+    const s = sheet({ program: "claude", recent: [], chosen: "/Users/me/code/gone" });
+    openButton(s.tree).props.onPress();
     await settle();
     expect(s.fleet.run.mock.calls.map((c) => c[2])).toEqual(["claude"]);
     expect(s.fleet.noteFolder).toHaveBeenCalledWith("mbp", "/Users/me/code/project1");
   });
 
-  it("Split this tab splits the pane", async () => {
+  it("Split this tab splits the pane; a shell in its own folder types nothing", async () => {
     const s = sheet({ initial: "split" });
-    expect(findAll(s.tree, (n) => n.type === "Segmented")[0]!.props.value).toBe("split");
-    (tile(s.tree, "Shell").props.onPress as () => void)();
+    openButton(s.tree).props.onPress();
     await settle();
     expect(s.fleet.openShell).toHaveBeenCalledWith("mbp", 3, "pane", null);
     expect(s.fleet.run).not.toHaveBeenCalled();
   });
 
   it("Ask before running on: nothing is sent; Run this? holds what it will type", async () => {
-    const s = sheet({ askBeforeRun: true });
-    (tile(s.tree, "Codex").props.onPress as () => void)();
+    const s = sheet({ program: "claude", askBeforeRun: true });
+    openButton(s.tree).props.onPress();
     await settle();
     expect(s.fleet.openShell).not.toHaveBeenCalled();
     expect(s.fleet.run).not.toHaveBeenCalled();
     const asked = s.setters.flatMap((set) => set.mock.calls.map((c) => c[0])).find((v) => typeof v === "object" && v !== null && "commands" in v);
-    expect(asked).toMatchObject({ program: { id: "codex" }, commands: ["codex"], folder: "/Users/me/code/project1" });
+    expect(asked).toMatchObject({ program: { id: "claude" }, commands: ["claude"], folder: "/Users/me/code/project1" });
     const confirm = render({ type: s.ConfirmProgram, props: { start: asked, host: "MacBook Pro", children: [] } });
     // the NewAsk board: the question is the sheet's title (the program's name), the body the commands
     expect(findAll(confirm, (n: Node) => n.props.accessibilityRole === "header")).toHaveLength(0);
-    expect(s.confirmTitle(asked, "MacBook Pro")).toBe("Run Codex on MacBook Pro?");
-    expect(findAll(confirm, (n: Node) => n.props.accessibilityLabel === "Command: codex")).toHaveLength(1);
+    expect(s.confirmTitle(asked, "MacBook Pro")).toBe("Run Claude on MacBook Pro?");
+    expect(findAll(confirm, (n: Node) => n.props.accessibilityLabel === "Command: claude")).toHaveLength(1);
   });
 
   it("Ask before running on, a shell in its own folder types nothing: it starts at once", async () => {
     const s = sheet({ askBeforeRun: true });
-    (tile(s.tree, "Shell").props.onPress as () => void)();
+    openButton(s.tree).props.onPress();
     await settle();
     expect(s.fleet.openShell).toHaveBeenCalledTimes(1);
+  });
+
+  it("Ask before running on, Home's command: Run this? holds it before anything is typed", async () => {
+    const s = sheet({ askBeforeRun: true, params: { key: "mbp", from: "home", run: "rm -rf build" } });
+    openButton(s.tree).props.onPress();
+    await settle();
+    expect(s.fleet.openShell).not.toHaveBeenCalled();
+    const asked = s.setters.flatMap((set) => set.mock.calls.map((c) => c[0])).find((v) => typeof v === "object" && v !== null && "commands" in v);
+    expect(asked).toMatchObject({ program: { id: "shell" }, commands: ["rm -rf build"] });
   });
 });
 

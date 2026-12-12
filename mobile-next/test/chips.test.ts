@@ -8,19 +8,17 @@ import {
   NO_COMPLETIONS,
   agoText,
   branchRows,
-  branchText,
   chipCommand,
   childPath,
   parentPath,
   suggesting,
-  chipsSpoken,
   completionRows,
   completionSource,
-  diffChipText,
   dirRows,
+  hostHome,
+  paneHome,
   promptChips,
   shellQuote,
-  splitPath,
   splitTyped,
   tildePath,
 } from "../src/chips";
@@ -55,18 +53,15 @@ describe("prompt chips (the shared topology fixture)", () => {
       branch: { name: "main", ahead: 1, behind: 0, dirty: true },
       diff: { files: 3, added: 42, removed: 7 },
     });
-    expect(branchText(c.branch!)).toBe("main ↑1");
-    expect(chipsSpoken(c)).toBe("In ~/rift; branch main, 1 ahead, uncommitted changes; 3 files changed, 42 lines added, 7 removed");
   });
 
   it("a pane outside a repository has no git chips; one with no known folder no folder chip", () => {
     expect(promptChips(pane13, null, true)).toEqual({ cwd: null, branch: null, diff: null });
   });
 
-  it("a clean tree has no changed-files chip; behind shows ↓", () => {
+  it("a clean tree has no changed-files chip", () => {
     const c = promptChips({ ...pane12, git: { ...pane12.git!, dirty: false, files: 0, added: 0, removed: 0, ahead: 0, behind: 2 } }, null, true);
     expect(c.diff).toBeNull();
-    expect(branchText(c.branch!)).toBe("main ↓2");
   });
 
   it("an older gateway (no git feature): the branch from the newest block, no ahead/behind, no diff", () => {
@@ -83,6 +78,43 @@ describe("prompt chips (the shared topology fixture)", () => {
     expect(tildePath("/root/x")).toBe("~/x");
     expect(tildePath("/Users")).toBe("/Users");
     expect(tildePath("/opt/Users/me")).toBe("/opt/Users/me");
+  });
+
+  // the computer's real home, as its folder chip says it: the phone shortens exactly as the desktop
+  const cwdChip = (text: string) => ({ kind: "cwd", icon: "dim", full: [{ text, tone: "bright" }], short: [{ text: text.split("/").at(-1)!, tone: "bright" }] });
+  it("with the computer's home known, exactly that home is ~, wherever it lives (a scratch HOME, a volume)", () => {
+    const home = "/private/tmp/w/desk/home";
+    expect(tildePath(`${home}/code/api`, home)).toBe("~/code/api");
+    expect(tildePath(home, home)).toBe("~");
+    // another user's folder is not this computer's home: as is, as the desktop draws it
+    expect(tildePath("/Users/someone/x", home)).toBe("/Users/someone/x");
+    // a sibling that only starts like the home is not in it
+    expect(tildePath(`${home}2/x`, home)).toBe(`${home}2/x`);
+    expect(tildePath("/Volumes/work/me/code", "/Volumes/work/me")).toBe("~/code");
+  });
+
+  it("reads the home from the pane's folder chip; none when the chip is missing or not a ~ path", () => {
+    expect(paneHome({ cwd: "/private/tmp/w/desk/home/code/api", chips: [cwdChip("~/code/api")] })).toBe("/private/tmp/w/desk/home");
+    expect(paneHome({ cwd: "/Volumes/work/me", chips: [cwdChip("~")] })).toBe("/Volumes/work/me");
+    expect(paneHome({ cwd: "/Volumes/work/me/", chips: [cwdChip("~")] })).toBe("/Volumes/work/me");
+    expect(paneHome({ cwd: "/opt/x", chips: [cwdChip("/opt/x")] })).toBeNull();
+    expect(paneHome({ cwd: "/opt/x", chips: [cwdChip("~/y")] })).toBeNull();
+    expect(paneHome({ cwd: "/opt/x", chips: undefined })).toBeNull();
+    expect(paneHome({ cwd: null, chips: [cwdChip("~")] })).toBeNull();
+    expect(paneHome(null)).toBeNull();
+    // the first pane that tells it, across the computer's windows
+    const pane = (cwd: string | null, chip?: string) => ({ cwd, chips: chip ? [cwdChip(chip)] : undefined });
+    expect(hostHome([{ tabs: [{ panes: [pane("/opt"), pane("/srv/me/a", "~/a")] }] }])).toBe("/srv/me");
+    expect(hostHome([{ tabs: [{ panes: [pane("/opt")] }] }])).toBeNull();
+    expect(hostHome(undefined)).toBeNull();
+  });
+
+  it("the folder chip shortens by the computer's home, not by where homes usually live (batch 4 guard)", () => {
+    const home = "/private/tmp/w/desk/home";
+    const c = promptChips({ ...pane12, cwd: `${home}/code/api`, chips: [cwdChip("~/code/api")] }, null, true);
+    expect(c.cwd).toBe("~/code/api");
+    // without the chip it is left whole: never a wrong ~
+    expect(promptChips({ ...pane12, cwd: `${home}/code/api`, chips: undefined }, null, true).cwd).toBe(`${home}/code/api`);
   });
 
   it("decodes git only when well formed", () => {
@@ -178,8 +210,6 @@ describe("chip menu commands (as the desktop's chip_menu.rs builds them)", () =>
     expect(branchRows(["main", "feat"], "fe")).toEqual([{ name: "feat", create: false }, { name: "fe", create: true }]);
     expect(branchRows(["main"], "main")).toEqual([{ name: "main", create: false }]);
     for (const bad of ["two words", "-x", "a:b", "x~1"]) expect(branchRows([], bad)).toEqual([]);
-    expect(splitPath("crates/rift-pty/src/session.rs")).toEqual({ name: "session.rs", folder: "crates/rift-pty/src" });
-    expect(splitPath("README.md")).toEqual({ name: "README.md", folder: "" });
   });
 
   it("decodes the chip answers only within their bounds", () => {
@@ -209,12 +239,6 @@ describe("suggestions: only while typing (text in the field, the field focused)"
     expect(suggesting(" ", true)).toBe(true);
     // and gone again as the field empties
     expect(["", "git", ""].map((d) => suggesting(d, true))).toEqual([false, true, false]);
-  });
-
-  it("the changed-files chip: the count with +adds −dels", () => {
-    expect(diffChipText({ files: 3, added: 42, removed: 7 })).toBe("3 files +42 −7");
-    expect(diffChipText({ files: 1, added: 1, removed: 0 })).toBe("1 file +1 −0");
-    expect(diffChipText({ files: 2, added: 0, removed: 0 })).toBe("2 files");
   });
 
   it("typed part bright, remainder dim; a completion that rewrites the line shares only its start", () => {

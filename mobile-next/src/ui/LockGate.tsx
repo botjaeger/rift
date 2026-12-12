@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Keyboard, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { dismissKeyboard } from "../../modules/rift-keys";
-import { appLock, authenticate, biometricSupport, useLock } from "@/runtime";
+import { appLock, authenticate, biometricSupport, useApp, useLock } from "@/runtime";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { Mark } from "./Splash";
@@ -49,8 +49,20 @@ export function LockGate({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * The lock screen's line under its title, true for every state: a computer connected, the tabs
+ * stay connected; none (refused, offline, reconnecting), they keep running there; no computer
+ * paired, no line.
+ */
+export function lockLine(hosts: readonly { conn: { status: string } }[]): string | null {
+  if (hosts.length === 0) return null;
+  if (hosts.some((h) => h.conn.status === "open")) return "Your tabs stay connected.";
+  return hosts.length === 1 ? "Your tabs keep running on your computer." : "Your tabs keep running on your computers.";
+}
+
 function LockScreen({ covered }: { covered: boolean }) {
   const styles = useStyles();
+  const line = lockLine(useApp().hosts);
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
@@ -90,7 +102,7 @@ function LockScreen({ covered }: { covered: boolean }) {
         <Text style={styles.title} accessibilityRole="header">
           Rift is locked
         </Text>
-        <Text style={styles.text}>Your tabs stay connected.</Text>
+        {line ? <Text style={styles.text}>{line}</Text> : null}
         {error ? (
           // the kit's red note, centred under the lines (Not recognized, Too many attempts)
           <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="assertive">

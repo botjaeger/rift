@@ -1,7 +1,7 @@
 // The app's palette at runtime (palette.ts makes it from a theme; the root layout provides the
 // one Settings › Appearance resolves to) and the identity's faces: Geist for prose, JetBrains
 // Mono for titles, labels, commands and output. The fonts are embedded at build time (app.json, expo-font
-// `fonts`; mobile/assets/fonts). Android takes no weight from fontWeight on a custom family, so
+// `fonts`; assets/fonts). Android takes no weight from fontWeight on a custom family, so
 // every weight is a family of its own, and no style sets fontWeight (test/fonts.test.ts).
 //
 // Colours are never read at module load: a component reads them with `useColors()`, and its
@@ -134,7 +134,7 @@ export const TOUCH = 44;
  * and fields 10 (`.btn`, `.field`; a small button 8), lists and cards 8 (`.list`, `.card`), sheets
  * 14 (`.sheet`); filter chips are 32 pt pills (16); icon buttons 10 (`.ib`).
  */
-export const radius = { control: 8, small: 8, button: 10, field: 10, chip: 16, card: 8, sheet: 14 } as const;
+export const radius = { control: 8, small: 8, button: 14, field: 10, chip: 16, card: 8, sheet: 14 } as const;
 
 /** `#rrggbb` with an alpha byte (`tint(colors.accent, 0x22)`): the mockups' tinted grounds. */
 export const tint = withAlpha;

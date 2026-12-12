@@ -22,6 +22,9 @@ use rift_core::{Color, Theme};
 use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, TextBounds, Weight, Wrap};
 use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family};
 
+use crate::views::components as ui;
+use crate::views::icons::Icon;
+
 /// What a row reports (drives its badge).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -72,7 +75,7 @@ impl Filter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Filter::All => "All tabs",
+            Filter::All => "All",
             Filter::Unread => "Unread",
             Filter::Errors => "Errors",
         }
@@ -173,16 +176,18 @@ struct ListLayout {
     height: f32,
 }
 
-pub const CARD_W: f32 = 420.0;
+pub const CARD_W: f32 = 384.0;
 pub const TOAST_W: f32 = 360.0;
 /// Toasts shown at once (Warp: two).
 pub const MAX_TOASTS: usize = 2;
 // Metrics match Warp's inbox at the same card width (13 px header and
 // details, 12 px meta line, 24 px badges).
-const PAD_X: f32 = 18.0;
-const HEADER_H: f32 = 44.0;
-const CHIPS_H: f32 = 38.0;
-const CHIP_H: f32 = 26.0;
+const PAD_X: f32 = 16.0;
+const HEADER_H: f32 = 46.0;
+const CHIPS_H: f32 = 34.0;
+const CHIP_H: f32 = 24.0;
+/// The unread dot at a row's right edge (spec: Notifications, `w-1.5`).
+const DOT: f32 = 6.0;
 const ICON: f32 = 24.0;
 const TEXT_X: f32 = PAD_X + ICON + 12.0;
 const TITLE_SIZE: f32 = 13.0;
@@ -587,7 +592,15 @@ pub fn render(
 
     let list_top = y + HEADER_H + CHIPS_H + 1.0;
     let max_h = (h - y - 12.0).max(HEADER_H + CHIPS_H + 80.0);
-    let empty_h = 96.0;
+    let (empty_title, empty_hint) = match state.filter {
+        Filter::All => (
+            "Nothing yet",
+            "Finished commands, errors, and background alerts will show up here.",
+        ),
+        Filter::Unread => ("Nothing unread", "You're all caught up."),
+        Filter::Errors => ("No errors", "Commands that fail will show up here."),
+    };
+    let empty_h = ui::overlay_empty_height(engine, card_w, empty_hint);
     let body_h = if shown.is_empty() {
         empty_h
     } else {
@@ -613,36 +626,38 @@ pub fn render(
         [x, y],
         [card_w, card_h],
         theme.surface,
-        Color::WHITE.with_alpha(0.12),
+        theme.border,
         8.0,
         1.0,
     );
 
     // ── header: title, "Mark all as read", ✕ ──
     layer.text(
-        label(engine, "Notifications", 13.5, Weight::MEDIUM),
+        label(engine, "Notifications", ui::UI_MD, Weight::SEMIBOLD),
         x + PAD_X,
-        y + 14.0,
+        ui::text_top(y + 12.0, 24.0, ui::UI_MD),
         theme.text_bright,
     );
-    let close = [x + card_w - 10.0 - 24.0, y + 10.0, 24.0, 24.0];
-    super::close_icon(
+    let close = [x + card_w - 12.0 - 24.0, y + 12.0, 24.0, 24.0];
+    ui::icon_button(
         layer,
+        theme,
         [close[0] + 12.0, close[1] + 12.0],
-        4.0,
-        theme.text_ui,
+        Icon::Close,
+        11.0,
+        ui::State::default(),
     );
     let unread = entries.iter().filter(|e| e.unread).count();
     let mut mark_read = [0.0; 4];
     if unread > 0 {
         let text = "Mark all as read";
-        let tw = engine.measure(text, META_SIZE, FONT_SANS, Weight::MEDIUM);
-        mark_read = [close[0] - 6.0 - tw - 16.0, y + 11.0, tw + 16.0, 22.0];
+        let tw = engine.measure(text, ui::UI_XS, FONT_SANS, Weight::NORMAL);
+        mark_read = [close[0] - 8.0 - tw, y + 12.0, tw, 24.0];
         layer.text(
-            label(engine, text, META_SIZE, Weight::MEDIUM),
-            mark_read[0] + 8.0,
-            mark_read[1] + 3.0,
-            theme.accent,
+            label(engine, text, ui::UI_XS, Weight::NORMAL),
+            mark_read[0],
+            ui::text_top(mark_read[1], 24.0, ui::UI_XS),
+            theme.text_dim,
         );
     }
 
@@ -652,31 +667,22 @@ pub fn render(
     for filter in Filter::ALL {
         let n = entries.iter().filter(|e| filter.matches(e)).count();
         let text = format!("{} ({n})", filter.label());
-        let tw = engine.measure(&text, META_SIZE, FONT_SANS, Weight::MEDIUM);
-        let r = [cx, y + HEADER_H, tw + 16.0, CHIP_H];
+        // the counts in tabular figures
         let on = state.filter == filter;
-        if on {
-            layer.rect(
-                [r[0], r[1]],
-                [r[2], r[3]],
-                theme.accent.with_alpha(0.16),
-                4.0,
-            );
-        }
+        let weight = if on { Weight::MEDIUM } else { Weight::NORMAL };
+        let tw = ui::tnum_width(engine, &text, ui::UI_XS, weight);
+        let r = [cx, y + HEADER_H, tw + 20.0, CHIP_H];
+        let ink = ui::choice(layer, theme, r, on, false);
         layer.text(
-            label(engine, &text, META_SIZE, Weight::MEDIUM),
-            r[0] + 8.0,
-            r[1] + (CHIP_H - META_SIZE * 1.35) / 2.0,
-            if on {
-                theme.text_bright
-            } else {
-                theme.text_dim
-            },
+            ui::tnum(engine, &text, ui::UI_XS, weight),
+            r[0] + 10.0,
+            ui::text_top(r[1], CHIP_H, ui::UI_XS),
+            ink,
         );
         chips.push((r, filter));
-        cx += r[2] + 4.0;
+        cx += r[2] + 6.0;
     }
-    layer.hline(x + 1.0, list_top - 1.0, card_w - 2.0, 1.0, theme.border);
+    layer.hline(x + 1.0, list_top - 1.0, card_w - 2.0, 1.0, theme.hairline());
 
     // ── rows ──
     let clip = TextBounds {
@@ -687,17 +693,14 @@ pub fn render(
     };
     let mut rows = Vec::new();
     if shown.is_empty() {
-        let msg = match state.filter {
-            Filter::All => "No notifications",
-            Filter::Unread => "Nothing unread",
-            Filter::Errors => "No errors",
-        };
-        let mw = engine.measure(msg, DETAIL_SIZE, FONT_SANS, Weight::NORMAL);
-        layer.text(
-            label(engine, msg, DETAIL_SIZE, Weight::NORMAL),
-            x + (card_w - mw) / 2.0,
-            list_top + (empty_h - 18.0) / 2.0,
-            theme.text_muted,
+        ui::overlay_empty(
+            layer,
+            engine,
+            theme,
+            [x, list_top, card_w, empty_h],
+            Icon::Inbox,
+            empty_title,
+            empty_hint,
         );
     }
     let bottom = y + card_h;
@@ -712,14 +715,13 @@ pub fn render(
             card_w - 2.0,
             (ry + row.h).min(bottom) - ry.max(list_top),
         ];
-        if state.selected == Some(pos) {
-            layer.rect(
-                [rect[0] + 5.0, rect[1]],
-                [rect[2] - 10.0, rect[3]],
-                Color::WHITE.with_alpha(0.06),
-                4.0,
-            );
-        }
+        ui::row(
+            layer,
+            theme,
+            [rect[0] + 5.0, rect[1], rect[2] - 10.0, rect[3]],
+            state.selected == Some(pos),
+            false,
+        );
         rows.push((rect, entry.id));
         let fully_in = |top: f32, height: f32| top >= list_top && top + height <= bottom - 1.0;
         let mut ty = ry + ROW_PAD;
@@ -736,14 +738,16 @@ pub fn render(
                 scale,
                 [x, list_top, card_w, card_h - (list_top - y)],
             );
-            if entry.unread {
-                layer.circle([x + 9.0, icon_top + ICON / 2.0], 6.0, theme.accent);
-            }
+        }
+        // unread: a dot at the row's right edge, centred on the row
+        let dot_y = ry + row.h / 2.0;
+        if entry.unread && fully_in(dot_y - DOT, 2.0 * DOT) {
+            layer.circle([x + card_w - PAD_X - DOT / 2.0, dot_y], DOT, theme.accent);
         }
         let tx = x + TEXT_X;
         let ago = relative_time(entry.age_secs);
         let ago_w = engine.measure(&ago, META_SIZE, FONT_SANS, Weight::NORMAL);
-        let ago_x = x + card_w - PAD_X - ago_w;
+        let ago_x = x + card_w - PAD_X - DOT - 10.0 - ago_w;
         let meta = row.source.is_some() || row.branch.is_some();
         // on the title's first line, the age sits on the title's baseline
         let ago_y = if meta { ty } else { ty + 1.5 };
@@ -752,7 +756,7 @@ pub fn render(
                 label(engine, &ago, META_SIZE, Weight::NORMAL),
                 ago_x,
                 ago_y,
-                theme.text_muted,
+                theme.text_dim,
                 clip,
             );
         }
@@ -858,14 +862,7 @@ pub fn render_toasts(
             8.0,
             14.0,
         );
-        layer.bordered(
-            [x, y],
-            [tw, h],
-            theme.surface,
-            Color::WHITE.with_alpha(0.12),
-            8.0,
-            1.0,
-        );
+        layer.bordered([x, y], [tw, h], theme.surface, theme.border, 8.0, 1.0);
         // badge and text block both centred on the card's height
         badge(
             layer,
@@ -895,11 +892,13 @@ pub fn render_toasts(
             layer.text(d, text_x, ty + 2.0, theme.text_dim);
         }
         let close = [x + tw - 30.0, y + 8.0, 22.0, 22.0];
-        super::close_icon(
+        ui::icon_button(
             layer,
+            theme,
             [close[0] + 11.0, close[1] + 11.0],
-            3.5,
-            theme.text_muted,
+            Icon::Close,
+            10.0,
+            ui::State::default(),
         );
         hits.push(ToastHit {
             id: e.id,

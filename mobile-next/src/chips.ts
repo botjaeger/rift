@@ -6,9 +6,6 @@ import type { PaneState } from "./protocol/store";
 import type { Pane } from "./protocol/types";
 import { paneBranch } from "./topology";
 
-/** Which of the folder, branch and changes menus a chip opens (feature `chips`). */
-export type ChipMenuKind = "dirs" | "branches" | "changes";
-
 export interface PromptChips {
   /** The pane's directory, home shortened to `~`; null when unknown. */
   cwd: string | null;
@@ -18,12 +15,46 @@ export interface PromptChips {
 }
 
 /**
- * `/Users/me/rift` → `~/rift` (macOS and Linux home folders, and root's); anything else as is.
- * The phone does not know the computer's home, so it goes by where homes live.
+ * `/Users/me/rift` → `~/rift`, as the desktop shortens it. With the computer's home known (`home`,
+ * from its folder chip: `paneHome`, `hostHome`) exactly that home is `~`, wherever it lives;
+ * without, it goes by where homes live (macOS and Linux home folders, and root's). Anything else as is.
  */
-export function tildePath(path: string): string {
+export function tildePath(path: string, home?: string | null): string {
+  if (home) {
+    if (path === home) return "~";
+    if (path.startsWith(`${home}/`)) return `~${path.slice(home.length)}`;
+    return path;
+  }
   const m = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(\/.*)?$/.exec(path);
   return m ? `~${m[2] ?? ""}` : path;
+}
+
+/**
+ * The computer's home folder, from what its folder chip says of `pane` (feature `prompt_chips`):
+ * the desktop draws the pane's folder with its own home as `~` ("~/code/api" for
+ * `/Volumes/work/me/code/api`), so the home is the folder less the chip's rest. Null when the
+ * chip is missing or names the folder some other way.
+ */
+export function paneHome(pane: Pick<Pane, "cwd" | "chips"> | null | undefined): string | null {
+  const cwd = pane?.cwd?.replace(/(.)\/+$/, "$1");
+  const chip = pane?.chips?.find((c) => c.kind === "cwd");
+  if (!cwd || !cwd.startsWith("/") || !chip) return null;
+  const text = chip.full.map((p) => p.text).join("").trim();
+  if (text === "~") return cwd;
+  if (!text.startsWith("~/")) return null;
+  const rest = text.slice(1);
+  if (!cwd.endsWith(rest) || cwd.length === rest.length) return null;
+  const home = cwd.slice(0, cwd.length - rest.length);
+  return home.startsWith("/") ? home : null;
+}
+
+/** The computer's home, from the first of its panes whose folder chip tells it (`paneHome`); null when none does. */
+export function hostHome(windows: readonly { tabs: readonly { panes: readonly Pick<Pane, "cwd" | "chips">[] }[] }[] | null | undefined): string | null {
+  for (const w of windows ?? []) for (const t of w.tabs) for (const p of t.panes) {
+    const home = paneHome(p);
+    if (home) return home;
+  }
+  return null;
 }
 
 /**
@@ -34,9 +65,10 @@ export function tildePath(path: string): string {
 export function promptChips(pane: Pane | null, state: PaneState | null, gitFeature: boolean): PromptChips {
   const cwd = pane?.cwd ?? state?.blocks.at(-1)?.cwd ?? null;
   const git = gitFeature ? (pane?.git ?? null) : null;
+  const home = paneHome(pane);
   if (git) {
     return {
-      cwd: cwd ? tildePath(cwd) : null,
+      cwd: cwd ? tildePath(cwd, home) : null,
       branch: { name: git.branch, ahead: git.ahead, behind: git.behind, dirty: git.dirty },
       diff: git.dirty && git.files > 0 ? { files: git.files, added: git.added, removed: git.removed } : null,
     };
@@ -44,39 +76,10 @@ export function promptChips(pane: Pane | null, state: PaneState | null, gitFeatu
   // with the feature, no `git` means the pane is not in a repository
   const fallback = gitFeature ? null : paneBranch(state);
   return {
-    cwd: cwd ? tildePath(cwd) : null,
+    cwd: cwd ? tildePath(cwd, home) : null,
     branch: fallback ? { name: fallback, ahead: 0, behind: 0, dirty: false } : null,
     diff: null,
   };
-}
-
-/** `main ↑1 ↓2` (arrows only when non-zero). */
-export function branchText(b: { name: string; ahead: number; behind: number }): string {
-  return [b.name, b.ahead > 0 ? `↑${b.ahead}` : null, b.behind > 0 ? `↓${b.behind}` : null].filter(Boolean).join(" ");
-}
-
-/** What a screen reader says for the chips, in one line. */
-export function chipsSpoken(c: PromptChips): string {
-  const parts: string[] = [];
-  if (c.cwd) parts.push(`In ${c.cwd}`);
-  if (c.branch) {
-    const b = c.branch;
-    parts.push(
-      [
-        `branch ${b.name}`,
-        b.ahead > 0 ? `${b.ahead} ahead` : null,
-        b.behind > 0 ? `${b.behind} behind` : null,
-        b.dirty ? "uncommitted changes" : null,
-      ]
-        .filter(Boolean)
-        .join(", "),
-    );
-  }
-  if (c.diff) {
-    const d = c.diff;
-    parts.push(`${d.files} ${d.files === 1 ? "file" : "files"} changed, ${d.added} lines added, ${d.removed} removed`);
-  }
-  return parts.join("; ");
 }
 
 /**
@@ -161,12 +164,6 @@ export function dirRows(parent: boolean, dirs: readonly string[], query: string)
   return [...(parent && q === "" ? [".."] : []), ...dirs.filter((d) => d.toLowerCase().includes(q))];
 }
 
-/** A changed file's name and folder (`crates/rift-pty/src/session.rs` → `session.rs`, `crates/rift-pty/src`). */
-export function splitPath(path: string): { name: string; folder: string } {
-  const i = path.lastIndexOf("/");
-  return i === -1 ? { name: path, folder: "" } : { name: path.slice(i + 1), folder: path.slice(0, i) };
-}
-
 /** "2 h ago", "5 min ago", "just now", "3 days ago". */
 export function agoText(ms: number): string {
   const min = Math.floor(ms / 60_000);
@@ -187,12 +184,6 @@ export const suggesting = (draft: string, focused: boolean): boolean => focused 
 export const NO_COMPLETIONS = "No completions · Run runs it as typed";
 /** The same while a program runs: the line goes to it, not to the shell. */
 export const NO_COMPLETIONS_PROGRAM = "No completions · Send sends it as typed";
-
-/** The changed-files chip's text: `3 files +42 −7` (the counts the gateway sent for the diff). */
-export function diffChipText(d: { files: number; added: number; removed: number }): string {
-  const files = `${d.files} ${d.files === 1 ? "file" : "files"}`;
-  return d.added > 0 || d.removed > 0 ? `${files} +${d.added} −${d.removed}` : files;
-}
 
 /** One completion as the row draws it: what is typed (bright), the rest (dim), and where it comes from. */
 export interface CompletionRow {
@@ -252,4 +243,52 @@ export function returnTakes(draft: string, typed: string, first: string | undefi
     if (typed.slice(0, i) + typed.slice(i + 1) === draft) return first;
   }
   return null;
+}
+
+// --- chip sheets: blocked actions and diff line numbers -----------------------------------------
+
+/**
+ * Why a chip action cannot run now, or null: a folder or branch pick types `cd` / `git checkout`
+ * at the pane's prompt, so while Claude or another program runs there (`program`, now.ts
+ * `runningProgram`; `agent`: it is a coding agent) the line would go to that program instead.
+ * Browsing the folders and branches still works; only the action is held ("Quit Claude to cd").
+ */
+export function chipBlocked(program: string | null, agent: boolean, action: ChipAction["kind"]): string | null {
+  if (program === null && !agent) return null;
+  const who = agent ? "Claude" : program!;
+  return action === "cd" ? `Quit ${who} to cd` : action === "run" ? `Quit ${who} to run this` : `Quit ${who} to switch branch`;
+}
+
+/** A diff line as the Diff sheet draws it: its number in the file (the new file's; a removed line the old one's), none for a hunk header. */
+export interface DiffRow {
+  kind: "@" | " " | "+" | "-";
+  text: string;
+  num: number | null;
+}
+
+/**
+ * Numbers the lines of a diff from its hunk headers (`@@ -14,6 +14,10 @@`): a removed line counts
+ * in the old file, an added or kept one in the new. Lines before any header, or under a header it
+ * cannot read, have no number.
+ */
+export function diffRows(lines: readonly (readonly ["@" | " " | "+" | "-", string])[]): DiffRow[] {
+  let oldN: number | null = null;
+  let newN: number | null = null;
+  return lines.map(([kind, text]) => {
+    if (kind === "@") {
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
+      oldN = m ? Number(m[1]) : null;
+      newN = m ? Number(m[2]) : null;
+      return { kind, text, num: null };
+    }
+    if (kind === "-") {
+      const num = oldN;
+      if (oldN !== null) oldN++;
+      return { kind, text, num };
+    }
+    const num = newN;
+    if (newN !== null) newN++;
+    if (kind === " " && oldN !== null) oldN++;
+    return { kind, text, num };
+  });
 }

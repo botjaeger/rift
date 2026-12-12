@@ -81,7 +81,7 @@ const DONE_PROBE: usize = 4;
 const DONE_RUNNING: usize = 64;
 /// A client counts as following its pane only when heard from this
 /// recently: the app pings every 15 s (`PING_INTERVAL_MS` in
-/// `mobile/src/protocol/client.ts`), so a live one is never older than that
+/// `mobile-next/src/protocol/client.ts`), so a live one is never older than that
 /// plus a round trip; a dropped connection stops counting after this, not
 /// after the 45 s idle timeout.
 pub const FOLLOW_FRESH: Duration = Duration::from_secs(20);
@@ -516,6 +516,35 @@ struct Hub {
 }
 
 impl Hub {
+    /// A device's session whose connection object was made at `started`
+    /// ends the device's sessions made no later (an app reloaded on the
+    /// phone leaves its old objects connected, each holding a slot): true
+    /// when it ended any. Only sessions that said when (never an older
+    /// app's, never a tunnel); the key is proven by the Noise handshake, so
+    /// only the device itself can end its own.
+    fn replace(&mut self, key: &[u8; KEY_LEN], started: Option<u64>) -> bool {
+        let Some(t) = started else { return false };
+        let mut any = false;
+        for c in self.clients.values() {
+            if c.key == *key && c.started.is_some_and(|u| u <= t) {
+                let _ =
+                    c.end
+                        .compare_exchange(LIVE, DISPLACED, Ordering::AcqRel, Ordering::Acquire);
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Whether the device holds a session made after `started`: this one is
+    /// an object its app left behind, and gives way.
+    fn superseded(&self, key: &[u8; KEY_LEN], started: Option<u64>) -> bool {
+        let Some(t) = started else { return false };
+        self.clients
+            .values()
+            .any(|c| c.key == *key && c.started.is_some_and(|u| u > t))
+    }
+
     /// Drop the feeds (and their replay rings) of panes that are gone:
     /// neither in the topology (`all`) nor followed by a client (`followed`).
     /// Only a followed pane is refreshed, and only that read notices a pane
@@ -608,6 +637,8 @@ struct Slot {
     permission: Permission,
     since: SystemTime,
     via: Via,
+    /// When its app made the connection object (hello `started`).
+    started: Option<u64>,
 }
 
 impl Slot {
@@ -1084,11 +1115,13 @@ impl<S> Shared<S> {
     /// 15 s): what a dropped network left behind, each otherwise taking a slot
     /// until the idle timeout. Never one still heard: a phone paired twice
     /// holds two live ones, and ending them brings both straight back. The
-    /// key is proven by the handshake. False when it holds none: `busy`.
-    fn displace(&self, key: &[u8; KEY_LEN]) -> bool {
+    /// key is proven by the handshake. A session whose app says when its
+    /// connection object was made (`started`) also ends the device's sessions
+    /// made no later ([`Hub::replace`]). False when it ends none: `busy`.
+    fn displace(&self, key: &[u8; KEY_LEN], started: Option<u64>) -> bool {
         let silent = self.config.idle_timeout / 2;
-        let hub = self.hub.lock().unwrap();
-        let mut any = false;
+        let mut hub = self.hub.lock().unwrap();
+        let mut any = hub.replace(key, started);
         let ends = hub
             .clients
             .values()
@@ -1966,7 +1999,12 @@ pub(crate) fn connection<S: Source, T: Socket>(
     };
     // only an authenticated operate device may send more (`allow_uploads`)
     let ch = Channel::new(ws, noise, MAX_CLIENT_MESSAGE);
-    if busy && !shared.displace(&ch.remote_static()) {
+    // a session's hello says when its connection object was made
+    let started = serde_json::from_slice::<ClientHello>(&payload)
+        .ok()
+        .filter(|h| h.role.is_none())
+        .and_then(|h| h.started);
+    if busy && !shared.displace(&ch.remote_static(), started) {
         refuse(
             ch,
             ServerMsg::error(ErrorCode::Busy, "too many connections"),
@@ -1989,7 +2027,7 @@ pub(crate) fn connection<S: Source, T: Socket>(
     if device.permission == Permission::Operate {
         allow_uploads(&mut ch);
     }
-    serve_device(shared, ch, device, peer);
+    serve_device(shared, ch, device, peer, started);
 }
 
 /// The client's hello and key against the paired devices and pairing
@@ -2144,9 +2182,27 @@ fn serve_device<S: Source, T: Socket>(
     mut ch: Conn<T>,
     device: Device,
     peer: Peer,
+    started: Option<u64>,
 ) {
     let cfg = &shared.config;
     let now = SystemTime::now();
+    // an object the app left behind (a reload) once a newer one is in
+    if shared
+        .hub
+        .lock()
+        .unwrap()
+        .superseded(&ch.remote_static(), started)
+    {
+        refuse(
+            ch,
+            ServerMsg::error(
+                ErrorCode::Busy,
+                "a newer connection from this device is open",
+            ),
+        );
+        shared.record(Some((&device.id, &device.name)), &peer, now, "replaced");
+        return;
+    }
     let _ = registry::touch(&cfg.dir, &device.id, now);
     let theme = shared.source.theme();
     if !send_msg(
@@ -2192,6 +2248,13 @@ fn serve_device<S: Source, T: Socket>(
         let mut hub = shared.hub.lock().unwrap();
         // connected after the announcement: it owes one too
         closing.store(shared.closing.lock().unwrap().is_some(), Ordering::Release);
+        // the device's sessions made no later end (one that came in since the check above)
+        hub.replace(&ch.remote_static(), started);
+        // and a newer one that came in since then ends this one: the check
+        // above and this insert are two locks apart
+        if hub.superseded(&ch.remote_static(), started) {
+            end.store(DISPLACED, Ordering::Release);
+        }
         hub.clients.insert(
             id,
             Slot {
@@ -2211,6 +2274,7 @@ fn serve_device<S: Source, T: Socket>(
                 permission: device.permission,
                 since: now,
                 via: peer.via,
+                started,
             },
         );
         hub.topology = Some(topology.clone());

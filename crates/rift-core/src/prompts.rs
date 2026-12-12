@@ -109,6 +109,47 @@ fn asks(row: &str) -> bool {
         })
 }
 
+/// A hint row under a menu ("Enter to confirm · Esc to cancel").
+fn is_hint(row: &str) -> bool {
+    let t = row.to_lowercase();
+    [
+        "enter to",
+        "esc to",
+        "to cancel",
+        "to confirm",
+        "to select",
+        "tab to",
+    ]
+    .iter()
+    .any(|h| t.contains(h))
+}
+
+/// The terminal cells `s` takes: two for a wide character (CJK, fullwidth
+/// forms, most emoji), none for a combining mark. A screen row drops a wide
+/// character's spacer cell, so its characters undercount how far it reaches.
+fn cells(s: &str) -> usize {
+    s.chars()
+        .map(|c| match c as u32 {
+            0x0300..=0x036F | 0x200B..=0x200F | 0x20D0..=0x20FF | 0xFE00..=0xFE0F => 0,
+            0x1100..=0x115F
+            | 0x2E80..=0x303E
+            | 0x3041..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA000..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1F64F
+            | 0x1F900..=0x1F9FF
+            | 0x20000..=0x3FFFD => 2,
+            _ => 1,
+        })
+        .sum()
+}
+
 /// A menu entry row: `(selected, text column, text)`; the selector, when
 /// there, must be followed by a space and text.
 fn entry(row: &str) -> Option<(bool, usize, &str)> {
@@ -136,6 +177,9 @@ fn entry(row: &str) -> Option<(bool, usize, &str)> {
 /// under the selector, either numbered 1 … n (the digit picks) or, without
 /// numbers, followed by a hint row such as "Enter to confirm".
 pub fn parse_choices(rows: &[String]) -> Option<Choices> {
+    // the pane's width: a row the terminal wrapped reaches it (its trailing
+    // blanks kept), measured before `unframed` trims them
+    let width = rows.iter().map(|r| cells(r)).max().unwrap_or(0);
     let rows: Vec<&str> = rows.iter().map(|r| unframed(r)).collect();
     // the blank rows under the last text are not part of the screen's
     // content (a tall window); then the last 40 rows are enough for any
@@ -150,7 +194,7 @@ pub fn parse_choices(rows: &[String]) -> Option<Choices> {
         let Some((true, col, _)) = entry(row) else {
             continue;
         };
-        if let Some(c) = menu_at(rows, sel, col) {
+        if let Some(c) = menu_at(rows, sel, col, width) {
             return Some(c);
         }
     }
@@ -158,35 +202,60 @@ pub fn parse_choices(rows: &[String]) -> Option<Choices> {
 }
 
 /// The menu whose selected entry is row `sel` with its text at `col`.
-fn menu_at(rows: &[&str], sel: usize, col: usize) -> Option<Choices> {
-    // entries: rows above and below whose text starts at the same column
-    // (a longer entry wraps onto rows indented deeper)
-    let same = |r: &str| entry(r).is_some_and(|(_, c, _)| c == col);
-    // a wrapped row of an entry: deeper, not under the selector
-    let wrapped =
-        |r: &str| !r.trim().is_empty() && indent(r) > col && entry(r).is_some_and(|(s, _, _)| !s);
+fn menu_at(rows: &[&str], sel: usize, col: usize, width: usize) -> Option<Choices> {
+    // entries: rows above and below whose text starts at the same column,
+    // numbered when the selected one is
+    let numbers = entry(rows[sel]).is_some_and(|(_, _, t)| numbered(t).is_some());
+    let starts =
+        |r: &str| entry(r).is_some_and(|(_, c, t)| c == col && (!numbers || numbered(t).is_some()));
+    // the widest row: a row that was wrapped reaches about this far (the
+    // pane's `width` when the terminal kept a wrapped row's trailing blanks)
+    let widest = width.max(rows.iter().map(|r| cells(r)).max().unwrap_or(0));
+    // a row of the entry above that wrapped (a pane sized to a phone):
+    // indented deeper (the agent wrapped it under the entry's text), or,
+    // when the row above ran out of room for this row's first word, any
+    // other text row: at the entry's own column (wrapped under its number)
+    // or back at the first column (the terminal wrapped it); never a hint
+    let continues = |above: &str, r: &str| {
+        let Some((false, c, text)) = entry(r) else {
+            return false;
+        };
+        if c > col {
+            return true;
+        }
+        let word = text.split_whitespace().next().map_or(0, cells);
+        !starts(r) && !is_hint(r) && cells(above) + 1 + word > widest.max(39)
+    };
     // upward, wrapped rows count only below an entry row
     let mut first = sel;
     let mut up = sel;
-    while up > 0 && (same(rows[up - 1]) || wrapped(rows[up - 1])) {
+    while up > 0 && (starts(rows[up - 1]) || (up > 1 && continues(rows[up - 2], rows[up - 1]))) {
         up -= 1;
-        if same(rows[up]) {
+        if starts(rows[up]) {
             first = up;
         }
     }
     let mut last = sel;
-    while last + 1 < rows.len() && (same(rows[last + 1]) || wrapped(rows[last + 1])) {
+    while last + 1 < rows.len() && (starts(rows[last + 1]) || continues(rows[last], rows[last + 1]))
+    {
         last += 1;
     }
     // join wrapped rows onto their entry
     let mut items: Vec<(bool, String)> = Vec::new();
-    for row in &rows[first..=last] {
+    for (i, row) in rows[first..=last].iter().enumerate() {
         let (selected, c, text) = entry(row)?;
-        if c == col {
+        if starts(row) {
             items.push((selected, text.trim_end().to_string()));
         } else if let Some(prev) = items.last_mut() {
-            prev.1.push(' ');
-            prev.1.push_str(text.trim());
+            // the terminal wraps inside a word: a row that ran to the edge
+            // goes on without a space when the next starts at the first column
+            let above = rows[first + i - 1];
+            if c < col && indent(row) == 0 && cells(above) == widest {
+                prev.1.push_str(text.trim_end());
+            } else {
+                prev.1.push(' ');
+                prev.1.push_str(text.trim());
+            }
         }
     }
     if !(2..=MAX_CHOICES).contains(&items.len()) {
@@ -204,19 +273,7 @@ fn menu_at(rows: &[&str], sel: usize, col: usize) -> Option<Choices> {
         .copied()
         .filter(|r| !is_rule(r))
         .collect();
-    let hinted = below.iter().take(2).any(|r| {
-        let t = r.to_lowercase();
-        [
-            "enter to",
-            "esc to",
-            "to cancel",
-            "to confirm",
-            "to select",
-            "tab to",
-        ]
-        .iter()
-        .any(|h| t.contains(h))
-    });
+    let hinted = below.iter().take(2).any(|r| is_hint(r));
     if below.len() > 4 || (!is_numbered && !hinted) {
         return None;
     }
@@ -260,11 +317,8 @@ fn menu_at(rows: &[&str], sel: usize, col: usize) -> Option<Choices> {
     // a row was wrapped when the next one's first word would not fit after it:
     // no pane is under 40 columns
     let runs_on = |r: &str, next: &str| {
-        let word = next
-            .split_whitespace()
-            .next()
-            .map_or(0, |w| w.chars().count());
-        indent(r) + r.trim().chars().count() + 1 + word >= 40
+        let word = next.split_whitespace().next().map_or(0, cells);
+        indent(r) + cells(r.trim()) + 1 + word >= 40
             && !r.trim_end().ends_with(['.', '?', '!', ':'])
     };
     let same_text = |r: &str| !is_rule(r) && !has_link(r) && indent(r) == indent(question);
@@ -325,6 +379,29 @@ mod tests {
 
     fn rows(text: &str) -> Vec<String> {
         text.lines().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn an_entry_the_terminal_wrapped_at_a_space_keeps_the_space() {
+        // a 56-column pane where no row reaches the edge but the wrapped one, whose last
+        // cell is the space before "~/code/api" (kept: screen_rows keeps a wrapped row's blanks)
+        let screen = rows(
+            " Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for git push commands in \n~/code/api\n   3. No\n Esc to cancel",
+        );
+        assert_eq!(screen[2].chars().count(), 56);
+        let c = parse_choices(&screen).expect("a menu");
+        assert_eq!(
+            c.choices[1],
+            "Yes, and don't ask again for git push commands in ~/code/api"
+        );
+        // a wrap inside a word still joins without one
+        let screen = rows(
+            " Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for git push commands in ~/co\nde/api\n   3. No\n Esc to cancel",
+        );
+        assert_eq!(
+            parse_choices(&screen).unwrap().choices[1],
+            "Yes, and don't ask again for git push commands in ~/code/api"
+        );
     }
 
     #[test]
@@ -559,6 +636,161 @@ mod tests {
         assert_eq!(c.prompt, "Proceed?");
         // a deeper row above the first entry is not part of the menu
         let screen = rows(" Proceed?\n      stray\n ❯ 1. Yes\n   2. No\n Esc to cancel");
+        let c = parse_choices(&screen).expect("a menu");
+        assert_eq!(c.choices, ["Yes", "No"]);
+    }
+
+    /// `text` broken at spaces into rows of at most `width` characters.
+    fn word_wrap(text: &str, width: usize) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for w in text.split(' ') {
+            match out.last_mut() {
+                Some(l) if l.chars().count() + 1 + w.chars().count() <= width => {
+                    l.push(' ');
+                    l.push_str(w);
+                }
+                _ => out.push(w.to_string()),
+            }
+        }
+        out
+    }
+
+    /// How a long entry wraps on a narrow pane.
+    #[derive(Clone, Copy, Debug)]
+    enum Wrap {
+        /// the agent wraps it under the entry's text (after `2. `)
+        UnderText,
+        /// the agent wraps it under the entry's number
+        UnderNumber,
+        /// the agent prints it whole and the terminal wraps it at the edge
+        Terminal,
+    }
+
+    /// Claude Code's Bash approval as a `cols`-wide pane shows it.
+    fn claude_bash_approval(cols: usize, wrap: Wrap) -> Vec<String> {
+        let options = [
+            "Yes",
+            "Yes, and don't ask again for git push commands in ~/code/api",
+            "No, and tell Claude what to do differently (esc)",
+        ];
+        let mut screen = vec![
+            " Claude Code".to_string(),
+            String::new(),
+            "⏺ I'll push the branch.".to_string(),
+            String::new(),
+            "─".repeat(cols),
+            " Bash command".to_string(),
+            String::new(),
+            "   git push origin main".to_string(),
+            "   Push the branch to origin".to_string(),
+            String::new(),
+            " Do you want to proceed?".to_string(),
+        ];
+        for (i, o) in options.iter().enumerate() {
+            let head = format!(" {} {}. ", if i == 0 { '❯' } else { ' ' }, i + 1);
+            let lead = head.chars().count();
+            match wrap {
+                Wrap::Terminal => {
+                    let line: Vec<char> = format!("{head}{o}").chars().collect();
+                    screen.extend(line.chunks(cols).map(|c| c.iter().collect::<String>()));
+                }
+                Wrap::UnderText | Wrap::UnderNumber => {
+                    let under = if matches!(wrap, Wrap::UnderText) {
+                        lead
+                    } else {
+                        lead - 3
+                    };
+                    let mut rows = word_wrap(o, cols - lead).into_iter();
+                    screen.push(format!("{head}{}", rows.next().unwrap()));
+                    let rest: Vec<String> = rows.collect();
+                    for r in word_wrap(&rest.join(" "), cols - under)
+                        .into_iter()
+                        .filter(|r| !r.is_empty())
+                    {
+                        screen.push(format!("{}{r}", " ".repeat(under)));
+                    }
+                }
+            }
+        }
+        screen.push(String::new());
+        screen.push(" Esc to cancel".to_string());
+        // the screen's rows as a pane reports them: no trailing blanks
+        screen.iter().map(|r| r.trim_end().to_string()).collect()
+    }
+
+    #[test]
+    fn a_long_entry_wrapped_at_a_phones_width_keeps_every_entry() {
+        for cols in [40, 57, 120] {
+            for wrap in [Wrap::UnderText, Wrap::UnderNumber, Wrap::Terminal] {
+                let screen = claude_bash_approval(cols, wrap);
+                assert!(
+                    screen.iter().all(|r| r.chars().count() <= cols),
+                    "{screen:#?}"
+                );
+                let c = parse_choices(&screen)
+                    .unwrap_or_else(|| panic!("a menu at {cols} columns, {wrap:?}: {screen:#?}"));
+                assert_eq!(
+                    c.choices,
+                    [
+                        "Yes",
+                        "Yes, and don't ask again for git push commands in ~/code/api",
+                        "No, and tell Claude what to do differently (esc)",
+                    ],
+                    "{cols} columns, {wrap:?}: {screen:#?}"
+                );
+                assert_eq!((c.selected, c.numbered), (0, true));
+                assert_eq!(c.prompt, "Do you want to proceed?");
+            }
+        }
+        // the 57-column screen does wrap the second entry, and the terminal's
+        // wrap breaks inside a word
+        let screen = claude_bash_approval(57, Wrap::Terminal);
+        assert!(
+            screen
+                .iter()
+                .any(|r| !r.starts_with(' ') && r.contains("api"))
+        );
+    }
+
+    #[test]
+    fn an_entry_with_wide_characters_wrapped_by_the_terminal_is_whole() {
+        // 40 cells: the second entry runs past the edge and the terminal
+        // wraps it inside a word; its CJK characters take two cells each
+        let long = "Yes, and don't ask again in ~/コード/設定ファイル/プロジェクト";
+        let mut screen = vec![
+            " Do you want to proceed?".to_string(),
+            " ❯ 1. Yes".to_string(),
+        ];
+        let mut row = String::from("   2. ");
+        for ch in long.chars() {
+            if cells(&row) + cells(&ch.to_string()) > 40 {
+                screen.push(std::mem::take(&mut row));
+            }
+            row.push(ch);
+        }
+        screen.push(row);
+        screen.push("   3. No".to_string());
+        screen.push(" Esc to cancel".to_string());
+        assert!(screen.len() > 5, "it wraps: {screen:#?}");
+        let c = parse_choices(&screen).unwrap_or_else(|| panic!("a menu: {screen:#?}"));
+        assert_eq!(c.choices, ["Yes", long, "No"], "{screen:#?}");
+        assert_eq!(cells("a漢\u{301}"), 3);
+    }
+
+    #[test]
+    fn rows_under_the_last_entry_are_not_part_of_it() {
+        // a hint right under a long last entry is not its wrapped end
+        let screen = rows(
+            " Proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n Esc to cancel",
+        );
+        let c = parse_choices(&screen).expect("a menu");
+        assert_eq!(
+            c.choices[1],
+            "No, and tell Claude what to do differently (esc)"
+        );
+        // a short row at the entries' column after a short entry is no
+        // continuation: the menu is not numbered through it
+        let screen = rows(" Proceed?\n ❯ 1. Yes\n   2. No\n   later\n Esc to cancel");
         let c = parse_choices(&screen).expect("a menu");
         assert_eq!(c.choices, ["Yes", "No"]);
     }

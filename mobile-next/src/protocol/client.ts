@@ -92,7 +92,9 @@ export type Failure =
   /** [MAX_RETRIES] reconnect rounds in a row found no answer, or the user cancelled the retrying. */
   | "gave_up"
   /** Rift quit on the computer (its gateway said `closing` with `quit`, then went away). */
-  | "host_quit";
+  | "host_quit"
+  /** Rift runs on the computer, but its remote access was turned off (`closing` with `remote_off`). */
+  | "remote_off";
 
 /** `trying`: connecting now; `failed`: this path ended the last round without a welcome. */
 export type PathState = "idle" | "trying" | "ok" | "failed";
@@ -135,7 +137,7 @@ export interface ConnState {
   /** Epoch ms of the next attempt while `closed` and retrying, else null. */
   retryAt: number | null;
   /** The gateway said it is about to stop (`closing`): why, about when it is back, and when it said so. */
-  closing: { reason: "quit" | "update"; backInS: number | null; at: number } | null;
+  closing: { reason: "quit" | "update" | "remote_off"; backInS: number | null; at: number } | null;
 }
 
 /** The core's connection (modules/rift-term/connection.ts `Connection`), or a test's fake. */
@@ -496,11 +498,6 @@ export class RiftClient {
   private sendSubscribe(): void {
     if (this.pane === null || !this.authed) return;
     this.core.send({ t: "subscribe", pane: this.pane, after: this.lastSeq });
-  }
-
-  /** Asks for up to 30 blocks older than block id `before` in the subscribed pane. */
-  requestOlder(before: number): void {
-    if (this.pane !== null && this.authed) this.core.send({ t: "older", pane: this.pane, before });
   }
 
   // --- input -----------------------------------------------------------------------------------

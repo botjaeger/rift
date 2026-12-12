@@ -1867,6 +1867,12 @@ impl Session {
         // the next key makes it.
         if let Ok(mut blocks) = self.blocks.try_lock() {
             blocks.note_input();
+            // a line typed straight to the waiting shell (not through the
+            // app's editor, which stamps its submission): its echo's line
+            // break is the shell accepting it, not a background job's output
+            if bytes.iter().any(|&b| matches!(b, b'\r' | b'\n' | 0x03)) {
+                blocks.note_line_input();
+            }
         }
         self.write_scroll(bytes);
     }
@@ -1949,7 +1955,8 @@ impl Session {
     }
 
     /// The visible screen's rows as text, top to bottom, without trailing
-    /// blanks (what an agent's menu is read from).
+    /// blanks, except on a row the terminal wrapped (what an agent's menu is
+    /// read from: a wrap at a space keeps the space as the row's last cell).
     pub fn screen_rows(&self) -> Vec<String> {
         use alacritty_terminal::grid::Dimensions;
         use alacritty_terminal::index::{Column, Line};
@@ -1971,7 +1978,12 @@ impl Session {
                     s.push(cell.c);
                     s.extend(cell.zerowidth().unwrap_or_default());
                 }
-                s.truncate(s.trim_end().len());
+                // a row the terminal wrapped keeps its trailing blanks: the menu parser
+                // tells a wrap inside a word from one at a space by the row's full width
+                let cols = grid.columns();
+                if !(cols > 0 && row[Column(cols - 1)].flags.contains(Flags::WRAPLINE)) {
+                    s.truncate(s.trim_end().len());
+                }
                 s
             })
             .collect()
@@ -2071,7 +2083,16 @@ impl Session {
     /// `stream`): a repaint, then every byte its `Term` is fed and every
     /// resize, in order.
     pub fn stream_follow(&self) -> crate::stream::Follower<EventProxy> {
-        self.feed_ctx.stream.follow(self.term.clone())
+        let (blocks, scrolled) = (self.feed_ctx.blocks.clone(), self.feed_ctx.scrolled.clone());
+        self.feed_ctx
+            .stream
+            .follow(self.term.clone())
+            .with_marks(Arc::new(move |history| {
+                // the store is read under the term lock (the follower
+                // holds it), so `scrolled` is the repaint's
+                let list = marked_blocks(&blocks.lock().unwrap(), scrolled.load(Ordering::Acquire));
+                crate::stream::block_marks(&list, history)
+            }))
     }
 
     /// The history rows this pane keeps at most (its `scrollback`).
@@ -2872,6 +2893,37 @@ impl RowLayout {
             (offset - sub * cols).min(cols),
         )
     }
+}
+
+/// The store's blocks for a phone's repaint ([`crate::stream::block_marks`]):
+/// rows relative to the screen's first row (`scrolled`). Background blocks
+/// (a job's output at the prompt) have no header of their own and are left
+/// out.
+fn marked_blocks(store: &BlockStore, scrolled: u64) -> Vec<crate::stream::MarkedBlock> {
+    use rift_core::block::BlockState;
+    let rel = |abs: u64| abs as i64 - scrolled as i64;
+    store
+        .iter()
+        .filter(|b| !b.background)
+        .map(|b| {
+            let (state, exit, ms) = match &b.state {
+                BlockState::Prompt => ('p', None, 0),
+                BlockState::Running { started } => {
+                    ('r', None, started.elapsed().as_millis() as u64)
+                }
+                BlockState::Done { exit, duration } => ('d', *exit, duration.as_millis() as u64),
+            };
+            crate::stream::MarkedBlock {
+                prompt: rel(b.prompt_start),
+                output: b.output_start.filter(|_| state != 'p').map(rel),
+                end: b.end.filter(|_| state == 'd').map(rel),
+                exit,
+                ms,
+                state,
+                command: b.command.clone(),
+            }
+        })
+        .collect()
 }
 
 /// Parse one chunk of terminal output: split it at shell markers, feed each
@@ -5028,6 +5080,117 @@ mod tests {
         );
     }
 
+    /// A phone's fresh stream ends its repaint with the pane's blocks at the
+    /// rows the repaint drew them (the shell's OSC 133 marks are not in the
+    /// repaint): ok, failed, interrupted and the open prompt.
+    #[test]
+    fn a_fresh_stream_names_the_blocks_after_its_repaint() {
+        let script = concat!(
+            "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007echo ok\\r\\n\\033]133;C;cmdline_url=echo%20ok\\007ok\\r\\n\\033]133;D;0\\007';",
+            "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007false\\r\\n\\033]133;C;cmdline_url=false\\007\\033]133;D;1\\007';",
+            "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007sleep 40\\r\\n\\033]133;C;cmdline_url=sleep%2040\\007^C\\r\\n\\033]133;D;130\\007';",
+            "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007';",
+            "exec sleep 5"
+        );
+        let session = Session::spawn(SpawnOptions {
+            id: 920_000 + u64::from(std::process::id()) % 1000,
+            size: GridSize { cols: 40, rows: 10 },
+            cell_size: (8, 16),
+            shell: Some("/bin/sh".into()),
+            args: vec!["-c".into(), script.into()],
+            working_directory: None,
+            env: Default::default(),
+            scrollback: 1000,
+            observer: Arc::new(|_, _| {}),
+            replay: None,
+            service: None,
+            kept: None,
+            clipboard: ClipboardAccess::Off,
+            ambiguous_wide: false,
+        })
+        .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let marks = loop {
+            let mut f = session.stream_follow();
+            let Some(crate::stream::Start::Fresh { repaint, .. }) = f.start(None) else {
+                panic!("a fresh start")
+            };
+            let text = String::from_utf8_lossy(&repaint).into_owned();
+            if let Some(at) = text.find("\x1b]6974;1;")
+                && text.matches(",d,").count() == 3
+            {
+                break text[at..].to_string();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no block list: {text:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        // rows from the screen's top: the four prompts on rows 0, 2, 3, 5
+        assert!(marks.starts_with("\x1b]6974;1;0,1,2,0,"), "{marks:?}");
+        assert!(marks.contains(",d,echo%20ok;2,3,3,1,"), "{marks:?}");
+        assert!(marks.contains(",d,false;3,4,5,130,"), "{marks:?}");
+        assert!(marks.contains(",d,sleep%2040;5,,,,0,p,\x1b\\"), "{marks:?}");
+        assert!(marks.ends_with("\x1b\\"));
+    }
+
+    /// A line typed straight to the waiting shell (a phone's keys, `ctl
+    /// send-text`), past the app's editor: the tty's echo moves the cursor
+    /// to the next row before the shell's 133;C. That is the command's own
+    /// row, not a background job's output.
+    #[test]
+    fn a_line_typed_past_the_editor_starts_its_own_block() {
+        let script = concat!(
+            "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007'; read l; sleep 0.3;",
+            "printf '%b' '\\033]133;C\\007out\\r\\n\\033]133;D;0\\007\\033]133;A\\007$ \\033]133;B\\007';",
+            "exec sleep 5"
+        );
+        let session = Session::spawn(SpawnOptions {
+            id: 921_000 + u64::from(std::process::id()) % 1000,
+            size: GridSize { cols: 40, rows: 10 },
+            cell_size: (8, 16),
+            shell: Some("/bin/sh".into()),
+            args: vec!["-c".into(), script.into()],
+            working_directory: None,
+            env: Default::default(),
+            scrollback: 1000,
+            observer: Arc::new(|_, _| {}),
+            replay: None,
+            service: None,
+            kept: None,
+            clipboard: ClipboardAccess::Off,
+            ambiguous_wide: false,
+        })
+        .unwrap();
+        let wait = |what: &str, done: &dyn Fn(&[rift_core::Block]) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let b = session.blocks.lock().unwrap().snapshot();
+                if done(&b) {
+                    return b;
+                }
+                assert!(std::time::Instant::now() < deadline, "{what}: {b:?}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        wait("prompt", &|b| {
+            b.last().is_some_and(|b| b.command_start.is_some())
+        });
+        session.write(b"ls\r");
+        let b = wait("done", &|b| {
+            b.iter().filter(|b| b.command_start.is_some()).count() >= 2
+                && b.iter().any(|b| b.end.is_some() && !b.background)
+        });
+        assert!(b.iter().all(|b| !b.background), "{b:?}");
+        let ls = b.iter().find(|b| b.end.is_some()).unwrap();
+        assert_eq!(
+            (ls.prompt_start, ls.output_start, ls.end),
+            (0, Some(1), Some(2)),
+            "{ls:?}"
+        );
+    }
+
     /// A truncated resume replaces the parser: a phone's stream starting
     /// right after is cut where the new parser is (in the ground state),
     /// not inside the sequence the old one was in.
@@ -5957,6 +6120,25 @@ mod tests {
         }
 
         const ALT: &str = "printf '\\033[?1049h';";
+
+        /// A row the terminal wrapped at a space keeps the space as its last
+        /// cell (the menu parser reads the pane's width off it); any other
+        /// row loses its trailing blanks.
+        #[test]
+        fn screen_rows_keep_a_wrapped_rows_trailing_blanks() {
+            // 135 zeros, the space in the 136th (last) column, "next" wrapped
+            let (s, _dir) = spawn(
+                "wrapped",
+                "printf '%0135d next\\nshort   \\n' 0; while :; do sleep 1; done",
+            );
+            until("drawn", 10, || real_text(&s).contains("short"));
+            let rows = s.screen_rows();
+            let at = rows.iter().position(|r| r.starts_with("000")).unwrap();
+            assert_eq!(rows[at].chars().count(), 136, "{:?}", rows[at]);
+            assert!(rows[at].ends_with("0 "));
+            assert_eq!(rows[at + 1], "next");
+            assert_eq!(rows[at + 2], "short");
+        }
 
         /// The frame is the phone's size and its redraw; the Term never left
         /// its own, was repainted, and the program ends at its own size.

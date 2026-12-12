@@ -10,9 +10,9 @@ import type { ColorName } from "./palette";
  * key or protocol).
  */
 export function hostDot(host: HostView): ColorName {
-  // an update restart is not a fault, and a quit is the user's own doing
+  // an update restart is not a fault, and a quit or remote access turned off is the user's own doing
   if (updating(host.conn)) return "accent";
-  if (host.conn.failure === "host_quit") return host.conn.retryAt !== null || host.conn.retryInMs !== null ? "accent" : "textDim";
+  if (host.conn.failure === "host_quit" || host.conn.failure === "remote_off") return host.conn.retryAt !== null || host.conn.retryInMs !== null ? "accent" : "textDim";
   switch (host.conn.status) {
     case "open":
       return "success";

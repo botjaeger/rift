@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { questionKey } from "../src/answer";
 import { toBase64Url } from "../src/noise/bytes";
-import { ACK_TIMEOUT_MS, ANSWER_SETTLE_MS, ASKED_TTL_MS, Fleet, describeCode, MAX_ACTIVITY, STREAM_RETRY_MS, canClose, canMove, canOperate, hasFeature, isAsked, ntfyUnsupported, wrapsLines, type Notifier } from "../src/fleet";
+import { ACK_TIMEOUT_MS, ANSWER_SETTLE_MS, ASKED_TTL_MS, Fleet, describeCode, MAX_ACTIVITY, STREAM_RETRY_MS, canClose, canMove, canOperate, hasFeature, ntfyUnsupported, type Notifier } from "../src/fleet";
 import { routingId } from "../src/protocol/relay";
 import { ASK_QUIET_MS, LONG_COMMAND_MS, askCategory } from "../src/notify";
 import { parsePairLink, type PairLink } from "../src/pairing";
@@ -54,7 +54,11 @@ const record = (extra: Partial<HostRecord> = {}): HostRecord => ({
 });
 
 function setup() {
-  const kv = new MemoryStore();
+  return setupWith(new MemoryStore());
+}
+
+/** `setup` over `kv` (a later start of the app). */
+function setupWith(kv: MemoryStore) {
   let now = 1_000_000;
   const cores = fakeCores(() => now);
   const sockets: FakeSession[] = cores.sessions;
@@ -170,6 +174,34 @@ describe("Fleet pairing", () => {
     t.last().connect();
     expect(t.last().url).toBe("ws://10.0.0.5:7878");
     expect(t.last().clientHello).toEqual({ v: 2, name: "Sam's iPhone", platform: "ios" });
+  });
+
+  it("asks the OS to allow alerts once a computer is paired (its Needs you alerts are on)", async () => {
+    const t = setup();
+    await t.fleet.init();
+    expect(t.permissionAsks).toBe(0);
+    const { result } = t.fleet.pair(link({ addresses: ["10.0.0.5:7878"] }));
+    t.last().connect();
+    t.last().recv(welcome("operate"));
+    expect(await result).toMatchObject({ ok: true });
+    expect(t.permissionAsks).toBe(1);
+    // a later start with that computer asks again (the notifier returns at once once answered)
+    const again = setupWith(t.kv);
+    await again.fleet.init();
+    expect(again.permissionAsks).toBe(1);
+    // its alerts turned off: nothing to ask for at the next start; on again: asked
+    await again.fleet.setHostNotifications(GW_KEY, false);
+    const off = setupWith(t.kv);
+    await off.fleet.init();
+    expect(off.permissionAsks).toBe(0);
+    await off.fleet.setHostNotifications(GW_KEY, true);
+    expect(off.permissionAsks).toBe(1);
+  });
+
+  it("asks nothing at start with no computer paired", async () => {
+    const t = setup();
+    await t.fleet.init();
+    expect(t.permissionAsks).toBe(0);
   });
 
   it("reports a spent or expired secret (auth) and stores nothing", async () => {
@@ -571,8 +603,10 @@ describe("Fleet done → activity and notifications", () => {
     await Promise.resolve();
     expect(t.notified).toHaveLength(0); // notifications are off by default
 
-    await t.fleet.updateSettings({ notifyPolicy: "all" });
+    // asked at start (the paired computer's Needs you alerts), then on turning these on
     expect(t.permissionAsks).toBe(1);
+    await t.fleet.updateSettings({ notifyPolicy: "all" });
+    expect(t.permissionAsks).toBe(2);
     t.fleet.setViewing({ host: GW_KEY, pane: 12 });
     t.last().recv(done());
     await Promise.resolve();
@@ -1410,55 +1444,6 @@ describe("Fleet Phase 3", () => {
     }
   });
 
-  it("loads earlier output 500 lines at a time, before the tail", async () => {
-    const t = await phase3();
-    const p = t.fleet.loadEarlier(86);
-    t.fleet.store.flush();
-    expect(t.fleet.state.pane?.earlier[86]).toMatchObject({ loading: true });
-    expect(t.last().sent.at(-1)).toEqual({ t: "output", id: "o1", pane: 12, block: 86, from: 734, limit: 500 });
-    const text = Array.from({ length: 500 }, (_, i) => `line ${734 + i}\n`).join("");
-    t.last().recv({ t: "output", id: "o1", pane: 12, block: 86, from: 734, text, total: 1235 });
-    await p;
-    expect(t.fleet.state.pane?.earlier[86]).toMatchObject({ from: 734, end: 1234, gone: false, loading: false, text });
-    void t.fleet.loadEarlier(86);
-    expect(t.last().sent.at(-1)).toMatchObject({ t: "output", from: 234, limit: 500 });
-  });
-
-  it("says when the earlier lines are gone, and when the block is", async () => {
-    const t = await phase3();
-    const p = t.fleet.loadEarlier(86);
-    t.last().recv({ t: "output", id: "o1", pane: 12, block: 86, from: 1000, text: "a\n".repeat(234), total: 1235 });
-    await p;
-    expect(t.fleet.state.pane?.earlier[86]).toMatchObject({ from: 1000, end: 1234, gone: true });
-    const t2 = await phase3();
-    const p2 = t2.fleet.loadEarlier(86);
-    t2.last().recv({ t: "ack", id: "o1", ok: false, error: "no_block", message: "block 86 is not in pane 12" });
-    await p2;
-    expect(t2.fleet.state.pane?.earlier[86]?.error).toBe("This block is gone from the computer.");
-  });
-
-  it("drops the loaded lines with their block, and an answer for a block that went", async () => {
-    const t = await phase3(ALL, [block(86, { dropped: 600 }), block(87, { dropped: 10 })]);
-    const p = t.fleet.loadEarlier(86);
-    t.last().recv({ t: "output", id: "o1", pane: 12, block: 86, from: 100, text: "x\n".repeat(500), total: 700 });
-    await p;
-    expect(Object.keys(t.fleet.state.pane!.earlier)).toEqual(["86"]);
-    t.last().recv({ t: "update", pane: 12, seq: 42, blocks: [], removed: [86] });
-    t.fleet.store.flush();
-    expect(t.fleet.state.pane?.earlier).toEqual({});
-    const p2 = t.fleet.loadEarlier(87);
-    t.last().recv({ t: "update", pane: 12, seq: 43, blocks: [], removed: [87] });
-    t.last().recv({ t: "output", id: "o2", pane: 12, block: 87, from: 0, text: "y\n".repeat(10), total: 20 });
-    await p2;
-    expect(t.fleet.state.pane?.earlier).toEqual({});
-  });
-
-  it("an older gateway: no earlier output requests", async () => {
-    const t = await phase3([]);
-    await t.fleet.loadEarlier(86);
-    expect(sent(t, "output")).toEqual([]);
-  });
-
   it("push follows the policy, Notify after and the computer's switch", async () => {
     const TOKEN = "ExponentPushToken[abc-123]";
     const t = await phase3();
@@ -1797,7 +1782,7 @@ describe("Fleet: push coverage, pending Notify me, stale screens, input pacing",
   });
 });
 
-describe("Fleet: the redesign's run, bell, wrap and last view", () => {
+describe("Fleet: the redesign's run and last view", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
@@ -1815,13 +1800,13 @@ describe("Fleet: the redesign's run, bell, wrap and last view", () => {
     const t = await withHost();
     expect(t.fleet.state.settings).toMatchObject({ notifyMyCommands: true, notifyPolicy: "off" });
     const p = t.fleet.run(GW_KEY, 12, "make");
-    expect(isAsked(t.fleet.state, GW_KEY, 12, "make")).toBe(true);
+    expect(t.fleet.state.asked.some((a) => a.host === GW_KEY && a.pane === 12 && a.command === "make")).toBe(true);
     t.last().recv({ t: "ack", id: "r1", ok: true });
     await p;
     t.last().recv(doneMsg("make"));
     await Promise.resolve();
     expect(t.notified.map((n) => n.title)).toEqual(["✓ 0 · A command"]);
-    expect(isAsked(t.fleet.state, GW_KEY, 12, "make")).toBe(false);
+    expect(t.fleet.state.asked.some((a) => a.host === GW_KEY && a.pane === 12 && a.command === "make")).toBe(false);
   });
 
   it("with Notify me when my commands finish off, a run asks nothing", async () => {
@@ -1834,54 +1819,6 @@ describe("Fleet: the redesign's run, bell, wrap and last view", () => {
     t.last().recv(doneMsg("make"));
     await Promise.resolve();
     expect(t.notified).toEqual([]);
-  });
-
-  it("the bell turns one command off and on again", async () => {
-    const t = await withHost();
-    void t.fleet.run(GW_KEY, 12, "make");
-    t.fleet.setNotify(GW_KEY, 12, "make", false);
-    expect(isAsked(t.fleet.state, GW_KEY, 12, "make")).toBe(false);
-    t.last().recv(doneMsg("make"));
-    await Promise.resolve();
-    expect(t.notified).toEqual([]);
-    // on again for the next one (a block not run from here, too)
-    t.fleet.setNotify(GW_KEY, 12, "sleep 9", true);
-    t.fleet.setNotify(GW_KEY, 12, "sleep 9", true);
-    expect(t.fleet.state.asked).toEqual([{ host: GW_KEY, pane: 12, command: "sleep 9", at: 1_000_000 }]);
-    t.last().recv(doneMsg("sleep 9"));
-    await Promise.resolve();
-    expect(t.notified).toHaveLength(1);
-  });
-
-  it("switched off, a computer with notify_off forgets the wait; an older one is not told", async () => {
-    for (const features of [["push_ntfy", "notify_off"], ["push_ntfy"]]) {
-      const t = setup();
-      await new HostsStore(t.kv).save(record());
-      await t.fleet.init();
-      await t.fleet.setNtfy(true);
-      t.last().connect();
-      t.last().recv(welcome("operate", features));
-      t.last().recv(topology());
-      t.fleet.notifyWhenDone(GW_KEY, 12, "make");
-      expect(t.last().sent.filter((m) => m.t === "notify")).toEqual([{ t: "notify", pane: 12 }]);
-      t.fleet.setNotify(GW_KEY, 12, "make", false);
-      expect(t.last().sent.filter((m) => m.t === "notify")).toEqual(
-        features.includes("notify_off") ? [{ t: "notify", pane: 12 }, { t: "notify", pane: 12, off: true }] : [{ t: "notify", pane: 12 }],
-      );
-      t.fleet.shutdown();
-    }
-  });
-
-  it("a pane's wrap switch overrides Settings › Wrap long lines for that pane only", async () => {
-    const t = await withHost();
-    expect(wrapsLines(t.fleet.state, GW_KEY, 12)).toBe(true);
-    t.fleet.setPaneWrap(GW_KEY, 12, false);
-    expect(wrapsLines(t.fleet.state, GW_KEY, 12)).toBe(false);
-    expect(wrapsLines(t.fleet.state, GW_KEY, 13)).toBe(true);
-    await t.fleet.updateSettings({ wrapLines: false });
-    expect(wrapsLines(t.fleet.state, GW_KEY, 13)).toBe(false);
-    t.fleet.setPaneWrap(GW_KEY, 13, true);
-    expect(wrapsLines(t.fleet.state, GW_KEY, 13)).toBe(true);
   });
 
   it("keeps the last host and pane for the next cold start, and drops it with the host", async () => {

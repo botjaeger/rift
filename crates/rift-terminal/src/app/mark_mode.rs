@@ -26,6 +26,23 @@ impl MarkState {
     pub(super) fn cursor(&self) -> (PaneId, u64, usize) {
         (self.pane, self.cursor.0, self.cursor.1)
     }
+
+    /// Mark mode's bar text: the cursor's line and column, or what is
+    /// selected (1-based, the pane's absolute lines).
+    pub(super) fn status(&self) -> String {
+        let (line, col) = self.cursor;
+        match self.anchor {
+            Some((a_line, a_col)) if a_line == line => {
+                let (lo, hi) = (a_col.min(col), a_col.max(col));
+                format!("Line {}, Col {}–{} selected", line + 1, lo + 1, hi + 1)
+            }
+            Some((a_line, _)) => {
+                let (lo, hi) = (a_line.min(line), a_line.max(line));
+                format!("Lines {}–{} selected", lo + 1, hi + 1)
+            }
+            None => format!("Line {}, Col {}", line + 1, col + 1),
+        }
+    }
 }
 
 /// A key's motion in mark mode.
@@ -382,20 +399,8 @@ impl App {
         let Some(idx) = display.iter().position(|d| *d == DisplayLine::Grid(line)) else {
             return;
         };
-        let rows = pane.last_grid.map_or(24, |g| g.rows);
-        let len = display.len();
-        let max_off = len.saturating_sub(rows);
-        // visible display rows: [len - rows - off, len - 1 - off]
-        let below = len - 1 - idx;
-        let off = pane.view_offset.min(max_off);
-        pane.view_offset = if below < off {
-            below
-        } else if below >= off + rows {
-            below + 1 - rows
-        } else {
-            off
-        }
-        .min(max_off);
+        // the least scroll that shows the line (rows differ in height)
+        pane.view_offset = Self::row_geom(pane, &display).offset_showing(idx, pane.view_offset);
     }
 
     /// Mark mode's state for `dump`.

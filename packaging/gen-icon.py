@@ -246,8 +246,7 @@ def main() -> int:
 
     # the phone companion: iOS draws the whole square under its own mask; Android keeps
     # adaptive-icon foregrounds inside the central 2/3 (the safe zone)
-    # (the Expo app and its native rewrite carry the same two files)
-    for app, app_colors in (("mobile", colors), ("mobile-next", PHONE_COLORS)):
+    for app, app_colors in (("mobile-next", PHONE_COLORS),):
         mobile = ROOT / app / "assets"
         mobile.mkdir(parents=True, exist_ok=True)
         render_mobile(app_colors, 1.0, opaque=True).save(mobile / "icon.png")

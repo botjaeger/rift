@@ -396,8 +396,8 @@ impl ToolbarItem {
 
     pub fn label(self) -> &'static str {
         match self {
-            ToolbarItem::Explorer => "File explorer",
-            ToolbarItem::Review => "Code review",
+            ToolbarItem::Explorer => "Files",
+            ToolbarItem::Review => "Changes",
             ToolbarItem::Notifications => "Notifications",
             ToolbarItem::Palette => "Command palette",
             ToolbarItem::Settings => "Settings",
@@ -535,6 +535,10 @@ pub const DEFAULT_PADDING_TOP: f32 = 14.0;
 /// The padding under a full-screen program's last row while
 /// `window_padding_bottom` is unset.
 pub const DEFAULT_PADDING_BOTTOM: f32 = 8.0;
+
+/// The default line-height multiplier: the design spec's terminal text
+/// (`term-md`) is 13 px JetBrains Mono on 19 px lines.
+pub const DEFAULT_LINE_HEIGHT: f32 = 19.0 / 13.0;
 
 /// An f32 written as its shortest decimal (`1.6`, not the f64 widening
 /// `1.600000023841858`).
@@ -696,7 +700,8 @@ pub struct Config {
     pub font_family: String,
     #[serde(serialize_with = "short_f32")]
     pub font_size: f32,
-    /// Multiplier (1.2, as in Warp; the design spec drew 1.65).
+    /// Multiplier ([`DEFAULT_LINE_HEIGHT`]: the spec's `term-md`, 19 px
+    /// lines for 13 px JetBrains Mono).
     #[serde(serialize_with = "short_f32")]
     pub line_height: f32,
     #[serde(deserialize_with = "lenient::cursor_style")]
@@ -1094,7 +1099,7 @@ impl Default for Config {
         Config {
             font_family: "Hack".into(),
             font_size: 13.0,
-            line_height: 1.2,
+            line_height: DEFAULT_LINE_HEIGHT,
             cursor_style: CursorStyle::Block,
             cursor_hollow_unfocused: false,
             cursor_blink: true,
@@ -1179,7 +1184,7 @@ impl Default for Config {
             jump_to_bottom_button: true,
             scrollbar: ScrollbarMode::Auto,
             mask_secrets: false,
-            dim_inactive_panes: true,
+            dim_inactive_panes: false,
             inactive_pane_dim: 10,
             focus_follows_mouse: false,
             close_on_exit: CloseOnExit::Always,
@@ -1783,7 +1788,7 @@ impl Config {
         if self.line_height.is_finite() {
             self.line_height.clamp(1.0, 2.2)
         } else {
-            1.2
+            DEFAULT_LINE_HEIGHT
         }
     }
 
@@ -2473,9 +2478,12 @@ mod tests {
         assert!(c.jump_to_bottom_button);
         assert_eq!(c.tab_close_side, TabCloseSide::Right);
         assert_eq!(c.tab_bar, TabBarVisibility::Always);
-        assert!(c.dim_inactive_panes);
+        // no wash by default (the design draws none); on, 10 %
+        assert!(!c.dim_inactive_panes);
         assert_eq!(c.inactive_pane_dim, 10);
-        assert_eq!(c.inactive_pane_dim(), 0.10);
+        assert_eq!(c.inactive_pane_dim(), 0.0);
+        let on: Config = toml::from_str("dim_inactive_panes = true").unwrap();
+        assert_eq!(on.inactive_pane_dim(), 0.10);
         assert!(!c.focus_follows_mouse);
         assert_eq!(c.close_on_exit, CloseOnExit::Always);
     }
@@ -2499,6 +2507,7 @@ mod tests {
              new_tab_placement = \"after_current\"\n\
              tab_bar_with_one_tab = false\n\
              sticky_command_header = false\n\
+             dim_inactive_panes = true\n\
              inactive_pane_dim = 25\n\
              focus_follows_mouse = true",
         )
@@ -2543,9 +2552,11 @@ mod tests {
         let off: Config =
             toml::from_str("dim_inactive_panes = false\ninactive_pane_dim = 30").unwrap();
         assert_eq!(off.inactive_pane_dim(), 0.0);
-        let huge: Config = toml::from_str("inactive_pane_dim = 9000").unwrap();
+        let huge: Config =
+            toml::from_str("dim_inactive_panes = true\ninactive_pane_dim = 9000").unwrap();
         assert_eq!(huge.inactive_pane_dim(), 0.40);
-        let zero: Config = toml::from_str("inactive_pane_dim = -3").unwrap();
+        let zero: Config =
+            toml::from_str("dim_inactive_panes = true\ninactive_pane_dim = -3").unwrap();
         assert_eq!(zero.inactive_pane_dim(), 0.01);
         // and they round-trip through the writer
         let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
@@ -3254,7 +3265,7 @@ name = "clean"
     fn font_metrics_reject_non_finite() {
         let c: Config = toml::from_str("font_size = nan\nline_height = inf").unwrap();
         assert_eq!(c.font_size(), 13.0);
-        assert_eq!(c.line_height(), 1.2);
+        assert_eq!(c.line_height(), DEFAULT_LINE_HEIGHT);
         let c = Config {
             font_size: 99.0,
             line_height: 0.1,

@@ -49,14 +49,14 @@ rebound. Full list: [keyboard shortcuts](docs/keyboard-shortcuts.md).
 
 | Feature | How to use it |
 |---|---|
-| **Command blocks** — header with command, directory, git branch, exit badge, duration | Automatic in zsh, bash and fish. Select with ⌘↑ / ⌘↓ or a click |
+| **Command blocks** — header with a ❯ / ✕ mark, command, directory, git branch, exit status and duration (`exit 1 · 26ms`) | Automatic in zsh, bash and fish. Select with ⌘↑ / ⌘↓ or a click |
 | Copy a block's command / output | ⇧⌘C / ⌥⇧⌘C, or the copy button that appears when you hover the header |
 | Exact run time of a block | Hover its duration: how long it took and when it finished |
 | Block menu — copy, re-run, bookmark, collapse, filter, send output, copy as HTML or Markdown, save output | Right-click a block, or ⌃M |
 | Bookmarks | ⌘B marks a block; ⇧⌘↑ / ⇧⌘↓ jump between marks |
 | Filter a block's output — text or regex, match case, invert, context lines | ⌥⇧F, then type: only matching lines stay visible |
 | Several blocks at once — copy, insert, bookmark, collapse | ⌘-click blocks (⇧-click a range), then the block menu |
-| Compare two outputs as a line diff | Two selected blocks → *Compare outputs*, or block menu → *Compare with previous run* |
+| Compare two outputs side by side | Two selected blocks → *Compare outputs*, or block menu → *Compare with previous run* |
 | Save output or the whole buffer to a file | Block menu → *Save output…*; right-click the terminal → *Export buffer…* |
 | Send block output to a command | Block menu → *Send output to command…*: runs `cmd < output` without pasting it |
 | Clear | `clear` hides old output but keeps it; ⌘K wipes blocks and scrollback |
@@ -103,7 +103,7 @@ rebound. Full list: [keyboard shortcuts](docs/keyboard-shortcuts.md).
 | Progress reports (OSC 9;4) | Automatic: a bar under the tab, and the Dock icon badge on macOS |
 | SSH profiles with remote blocks | Palette → *SSH: host*; *Install Rift shell integration on host* once |
 | Automation socket | `rift-terminal ctl list`, `focus`, `blocks`, `split`, `open`, `send-text` |
-| Phone companion | Settings → *Remote access*: pair an iPhone or Android phone by QR code, follow panes live, switch tabs by swiping, answer an agent's question, run commands and send keys from it; end-to-end encrypted, directly on your network, or from anywhere through Rift's relay (or your own) that only sees ciphertext (app in `mobile/`) |
+| Phone companion | Settings → *Remote access*: pair an iPhone or Android phone by QR code, follow panes live, switch tabs by swiping, answer an agent's question, run commands and send keys from it; end-to-end encrypted, directly on your network, or from anywhere through Rift's relay (or your own) that only sees ciphertext (app in `mobile-next/`) |
 | Themes — 13 built in, your TOML or Warp YAML (gradients too), OS light/dark sync | Settings → Themes, palette → *Theme picker (live preview)*, or `~/.config/rift/themes/` |
 | Text and cursor — font weight, OpenType features, minimum contrast, bold is bright; block, bar, underline, hollow or double underline cursor | Cursor: Settings → Appearance; text: `font_weight`, `font_features`, `minimum_contrast`, `bold_is_bright` in config.toml |
 | Window — padding per side, default size, maximized or fullscreen launch, always on top, named windows, snap to cells | Settings → Appearance; palette → *Toggle always on top*, *Rename window* |

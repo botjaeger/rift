@@ -34,9 +34,3 @@ export function pathLabel(path: Endpoint): string {
   return path.kind === "lan" ? `LAN ${addressHost(path.address)}` : `Relay ${relayHost(path.url)}`;
 }
 
-/** Every path in trying order: the LAN addresses, then the relay. */
-export function endpointsFor(addresses: string[], relay: string | null): Endpoint[] {
-  const out: Endpoint[] = addresses.map((address) => ({ kind: "lan", address }));
-  if (relay) out.push({ kind: "relay", url: relay });
-  return out;
-}

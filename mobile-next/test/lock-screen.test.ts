@@ -113,10 +113,10 @@ describe("a question's alert", () => {
     const c = askCategory(claude)!;
     expect(c.actions).toEqual([
       { identifier: "choice-0", buttonTitle: "Yes", options: { opensAppToForeground: true, isAuthenticationRequired: true } },
-      { identifier: "choice-1", buttonTitle: "Yes, this session", options: { opensAppToForeground: true, isAuthenticationRequired: true } },
+      { identifier: "choice-1", buttonTitle: "Yes, allow all edi…ring this session", options: { opensAppToForeground: true, isAuthenticationRequired: true } },
       {
         identifier: "choice-2",
-        buttonTitle: "No, say why",
+        buttonTitle: "No, and tell Claud…to do differently",
         textInput: { submitButtonTitle: "Send", placeholder: "What should it do instead?" },
         options: { opensAppToForeground: true, isAuthenticationRequired: true },
       },

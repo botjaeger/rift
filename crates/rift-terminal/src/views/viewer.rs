@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::state::EditorState;
+use crate::views::components::{self as ui, ButtonKind};
 use crate::views::icons::{self, Icon};
 use rift_core::code_highlight::{self, Kind, Lang, State};
 use rift_core::config_lint::{Diagnostic, Severity};
@@ -26,10 +27,35 @@ use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family, text_color};
 
 /// Files past this are not loaded.
 pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Extra delay before the background read (`fault slow_load MS` in a
+/// headless script run; zero otherwise), so the loading state can be shot.
+static SLOW_LOAD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Set by the script driver's `fault slow_load MS` (headless runs only).
+pub fn set_slow_load(ms: u64) {
+    SLOW_LOAD_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
 /// Same height as a split pane's title bar (the viewer is a pane).
-pub const HEADER_H: f32 = 28.0;
+/// The pane head: file icon, name, Rendered | Raw, ⋮, × (spec: 32 px).
+pub const HEADER_H: f32 = 32.0;
+/// The toolbar under it: the path, what the file is, Copy and Open in
+/// editor (config.toml: its problems, Revert and Save & Reload).
+pub const TOOL_H: f32 = 40.0;
 const FONT: f32 = 13.0;
-const LINE: f32 = 20.0;
+/// A source line (spec: 24 px rows).
+const LINE: f32 = 24.0;
+/// Space above the first line and below the last.
+const TOP_PAD: f32 = 12.0;
+/// The line-number column (spec: 48 px, the numbers right-aligned 8 px
+/// short of it) and the gap to the text.
+const NUM_W: f32 = 48.0;
+const NUM_GAP: f32 = 8.0;
+/// config.toml: the band under a line with a problem, holding its message
+/// (a 30 px box, 5 px above it and 3 below).
+const BAND_H: f32 = 38.0;
+/// The head's file name (`title-pane`).
+const TITLE: f32 = 12.0;
 /// Height of the find strip under the header while find is open.
 const FIND_H: f32 = 40.0;
 /// Height of the conflict strip under the header and of the lint status
@@ -39,9 +65,10 @@ const BAR_H: f32 = HEADER_H;
 pub const LINT_DELAY: Duration = Duration::from_millis(150);
 /// How long "Saved" shows in the header after a save.
 pub const SAVED_SHOWN: Duration = Duration::from_millis(1500);
-/// Extra gutter width while editing: the lint dots' column, left of the
+/// Extra gutter width while editing (unused since the numbers carry the
+/// severity; kept 0 so the text sits where the viewer's does), left of the
 /// line numbers.
-const LINT_GUTTER: f32 = 10.0;
+const LINT_GUTTER: f32 = 0.0;
 /// Spaces Tab inserts.
 const TAB: &str = "  ";
 /// The table view's padding above and below its header row and records.
@@ -446,6 +473,11 @@ pub struct ViewerState {
     /// config.toml that cannot be edited here (not UTF-8 text, too large,
     /// binary): why, shown in the status bar.
     pub read_only: Option<String>,
+    /// The file is being read (`open` until its text arrives).
+    pub loading: bool,
+    /// The file's size on disk, when it could be read (the error state
+    /// names it).
+    pub bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -455,6 +487,8 @@ pub enum ViewerHit {
     Menu,
     /// The copy button: the whole file's text.
     Copy,
+    /// Open in editor: the file in the system's default app.
+    OpenExternal,
     /// Rendered | Raw segments (Markdown files).
     Mode(bool),
     /// A rendered shell code block's Run button (index into `markdown`).
@@ -489,11 +523,16 @@ impl ViewerState {
         *self = ViewerState {
             path: Some(path.to_path_buf()),
             error: Some("Loading…".into()),
+            loading: true,
             generation,
             ..ViewerState::default()
         };
         let path = path.to_path_buf();
+        let slow = SLOW_LOAD_MS.load(Ordering::Relaxed);
         std::thread::spawn(move || {
+            if slow > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(slow));
+            }
             let mut loaded = ViewerState {
                 path: Some(path.clone()),
                 generation,
@@ -526,6 +565,42 @@ impl ViewerState {
 
     /// Scroll a pending [`ViewerState::reveal_line`] into view (centred),
     /// once the file has lines and the viewport its height.
+    /// config.toml: the line whose problem shows in a band under it (the
+    /// first error, else the first warning), its severity and message.
+    pub fn band(&self) -> Option<(usize, Severity, &str)> {
+        let edit = self.edit.as_ref()?;
+        let last = self.lines.len().checked_sub(1)?;
+        let d = edit
+            .diagnostics
+            .iter()
+            .find(|d| d.severity == Severity::Error)
+            .or_else(|| edit.diagnostics.first())?;
+        Some((d.line.min(last), d.severity, d.message.as_str()))
+    }
+
+    /// Top of source line `i` in the content (before scrolling).
+    fn line_top(&self, i: usize) -> f32 {
+        let below_band = self.band().is_some_and(|(b, ..)| i > b);
+        TOP_PAD + i as f32 * LINE + if below_band { BAND_H } else { 0.0 }
+    }
+
+    /// The (fractional) source line at content offset `at` (scroll
+    /// included); a point in the band reads as the line above it.
+    fn line_from(&self, at: f32) -> f32 {
+        let o = at - TOP_PAD;
+        match self.band() {
+            Some((b, ..)) if o >= (b + 1) as f32 * LINE => {
+                let end = (b + 1) as f32 * LINE;
+                if o < end + BAND_H {
+                    b as f32 + 0.999
+                } else {
+                    (o - BAND_H) / LINE
+                }
+            }
+            _ => o / LINE,
+        }
+    }
+
     fn apply_reveal(&mut self) {
         if self.lines.is_empty() || self.view_h <= 0.0 {
             return;
@@ -534,12 +609,13 @@ impl ViewerState {
             return;
         };
         let line = line.min(self.lines.len() - 1);
-        let top = 12.0 + line as f32 * LINE;
+        let top = self.line_top(line);
         self.scroll = top - ((self.view_h - LINE) / 2.0).max(0.0);
         self.scroll_by(0.0);
     }
 
     fn load(&mut self, path: &Path) {
+        self.bytes = std::fs::metadata(path).ok().map(|m| m.len());
         match std::fs::metadata(path) {
             Err(e) => self.error = Some(e.to_string()),
             Ok(m) if !m.is_file() => {
@@ -604,7 +680,8 @@ impl ViewerState {
         if self.showing_markdown() && self.md_layout.height > 0.0 {
             return self.md_layout.height;
         }
-        self.lines.len() as f32 * LINE + 24.0
+        let band = if self.band().is_some() { BAND_H } else { 0.0 };
+        self.lines.len() as f32 * LINE + 2.0 * TOP_PAD + band
     }
 
     /// Scroll sideways by `px` with the pointer at window `y`: the source
@@ -673,13 +750,13 @@ impl ViewerState {
         if self.showing_rendered() || self.error.is_some() || y < self.body_top {
             return None;
         }
-        let i = ((y - self.body_top + self.scroll - 12.0) / LINE).floor();
+        let i = self.line_from(y - self.body_top + self.scroll).floor();
         (i >= 0.0 && (i as usize) < self.lines.len()).then_some(i as usize)
     }
 
     /// The first line fully on screen.
     pub fn top_line(&self) -> usize {
-        (((self.scroll - 12.0) / LINE).ceil().max(0.0) as usize)
+        (self.line_from(self.scroll).ceil().max(0.0) as usize)
             .min(self.lines.len().saturating_sub(1))
     }
 
@@ -703,7 +780,7 @@ impl ViewerState {
         let Some((anchor, cursor)) = self.sel else {
             return false;
         };
-        let raw = ((y - self.body_top + self.scroll - 12.0) / LINE).floor();
+        let raw = self.line_from(y - self.body_top + self.scroll).floor();
         let to = raw.clamp(0.0, (self.lines.len() - 1) as f32) as usize;
         let before = self.scroll;
         if y < self.body_top {
@@ -724,7 +801,7 @@ impl ViewerState {
         let (anchor, cursor) = self.sel.unwrap_or((self.top_line(), self.top_line()));
         let to = (cursor as isize + delta).clamp(0, self.lines.len() as isize - 1) as usize;
         self.sel = Some((anchor, to));
-        let top = 12.0 + to as f32 * LINE;
+        let top = self.line_top(to);
         if top < self.scroll {
             self.scroll = top - 12.0;
         } else if top + LINE > self.scroll + self.view_h {
@@ -854,7 +931,7 @@ impl ViewerState {
     /// Recompute matches for the query and select the first match at or
     /// after the top of the viewport (wrapping to the first).
     fn refresh_find(&mut self) {
-        let top = ((self.scroll - 12.0) / LINE).floor().max(0.0) as usize;
+        let top = self.line_from(self.scroll).floor().max(0.0) as usize;
         let Some(find) = self.find.as_mut() else {
             return;
         };
@@ -894,7 +971,7 @@ impl ViewerState {
         else {
             return;
         };
-        let top = 12.0 + line as f32 * LINE;
+        let top = self.line_top(line);
         if top < self.scroll || top + LINE > self.scroll + self.view_h {
             self.scroll = top - ((self.view_h - LINE) / 2.0).max(0.0);
         }
@@ -1051,7 +1128,7 @@ impl ViewerState {
         let start = line_start(text, line).unwrap_or(0);
         let prefix: String = text[start..].chars().take(col).collect();
         let cols = display_cols(&prefix);
-        let top = 12.0 + line as f32 * LINE;
+        let top = self.line_top(line);
         if top < self.scroll {
             self.scroll = (top - 12.0).max(0.0);
         } else if top + LINE > self.scroll + self.view_h {
@@ -1075,7 +1152,8 @@ impl ViewerState {
         if y < self.body_top || self.char_w <= 0.0 {
             return None;
         }
-        let line = ((y - self.body_top + self.scroll - 12.0) / LINE)
+        let line = self
+            .line_from(y - self.body_top + self.scroll)
             .floor()
             .max(0.0) as usize;
         let text = &edit.buffer.buffer;
@@ -1326,132 +1404,224 @@ pub fn render(
     // opaque even with `window_opacity` below 100 %: the viewer covers the
     // pane's own output, which must not show through it
     layer.rect([x, y], [w, h], theme.bg, 0.0);
+    let mono = mono_family();
 
-    // ── header (the pane's title bar, Warp's file pane): the path centred,
-    // then Rendered | Raw (Markdown), ⋮ and × at the right ──
+    // ── head (a pane card head): file icon, the file's name, then
+    // Rendered | Raw (Markdown, CSV), ⋮ and × at the right ──
     let cy = y + HEADER_H / 2.0;
-    // the shell panes' title bar shade, a file icon (accent while focused)
-    layer.rect([x, y], [w, HEADER_H], Color::BLACK.with_alpha(0.08), 0.0);
     icons::draw(
         layer,
         Icon::File,
-        [x + 8.0 + 7.0, cy],
-        14.0,
+        [x + 12.0 + 6.0, cy],
+        12.0,
         if focused {
             theme.accent
         } else {
             theme.text_dim
         },
     );
-    // the path and the controls stay clear of the icon (x + 8 … x + 22)
-    let title_left = x + 30.0;
-    let close = [x + w - 28.0, cy - 12.0, 24.0, 24.0];
-    let menu = [close[0] - 2.0 - 24.0, close[1], 24.0, 24.0];
-    icons::draw(
+    let title_left = x + 32.0;
+    let close = ui::icon_button(
         layer,
+        theme,
+        [x + w - 12.0 - 12.0, cy],
         Icon::Close,
-        [close[0] + 12.0, cy],
         11.0,
-        theme.text_dim,
+        ui::State::default(),
     );
-    icons::draw(
+    let menu = ui::icon_button(
         layer,
+        theme,
+        [close[0] - 4.0 - 12.0, cy],
         Icon::More,
-        [menu[0] + 12.0, cy],
-        14.0,
-        theme.text_dim,
+        13.0,
+        ui::State::default(),
     );
     hits.push((close, ViewerHit::Close));
     hits.push((menu, ViewerHit::Menu));
-    let mut controls_left = menu[0] - 6.0;
-    // copy (the whole file), beside ⋮ as on a block
-    if state.has_text() {
-        let copy = [menu[0] - 2.0 - 24.0, close[1], 24.0, 24.0];
-        icons::draw(
-            layer,
-            Icon::Copy,
-            [copy[0] + 12.0, cy],
-            13.0,
-            theme.text_dim,
-        );
-        hits.push((copy, ViewerHit::Copy));
-        controls_left = copy[0] - 6.0;
-    }
-    if let Some(edit) = &state.edit {
-        controls_left = edit_controls(
-            layer,
-            engine,
-            theme,
-            edit,
-            [title_left, controls_left, cy],
-            &mut hits,
-        );
-    }
+    let mut controls_left = menu[0] - 8.0;
     if state.has_rendered() {
-        // segmented control: the selected segment raised, the other dim
+        // the shared segmented control
         let labels = [(state.rendered_label(), true), ("Raw", false)];
-        let seg_w: Vec<f32> = labels
-            .iter()
-            .map(|(l, _)| engine.measure(l, 11.5, FONT_SANS, Weight::MEDIUM) + 22.0)
-            .collect();
-        let total = seg_w.iter().sum::<f32>() + 4.0;
+        let opts: Vec<&str> = labels.iter().map(|(l, _)| *l).collect();
+        let total = ui::segmented_width(engine, &opts);
         let bx = controls_left - total;
         if bx > title_left {
-            layer.bordered(
-                [bx, cy - 11.0],
-                [total, 22.0],
-                theme.fg.with_alpha(0.03),
-                theme.fg.with_alpha(0.10),
-                4.0,
-                1.0,
-            );
-            let mut sx = bx + 2.0;
-            for ((label, mode), sw) in labels.iter().zip(&seg_w) {
-                let on = state.rendered == *mode;
-                if on {
-                    layer.rect([sx, cy - 9.0], [*sw, 18.0], theme.fg.with_alpha(0.11), 4.5);
-                }
-                let tw = engine.measure(label, 11.5, FONT_SANS, Weight::MEDIUM);
-                layer.text(
-                    sans(engine, label, 11.5, Weight::MEDIUM),
-                    (sx + (sw - tw) / 2.0).round(),
-                    (cy - 7.75).round(),
-                    if on {
-                        theme.text_bright
-                    } else {
-                        theme.text_dim
-                    },
-                );
-                hits.push(([sx, cy - 11.0, *sw, 22.0], ViewerHit::Mode(*mode)));
-                sx += sw;
+            let active = labels
+                .iter()
+                .position(|(_, mode)| state.rendered == *mode)
+                .unwrap_or(0);
+            let at = [bx, cy - (ui::SEGMENT_H + 2.0 * ui::SEGMENT_PAD) / 2.0];
+            let pills = ui::segmented(layer, engine, theme, at, &opts, active, None);
+            for ((_, mode), r) in labels.iter().zip(pills) {
+                hits.push((r, ViewerHit::Mode(*mode)));
             }
             controls_left = bx - 8.0;
         }
     }
-    // the path centres on the pane; when that would cut it, it starts at
-    // the left edge instead, elided (tail kept) clear of the controls
-    let mid = x + w / 2.0;
-    let centred = (2.0 * (mid - title_left).min(controls_left - mid)).max(0.0);
-    let full = engine.measure(rel, 12.0, FONT_SANS, Weight::NORMAL);
-    let left_room = (controls_left - title_left).max(0.0);
-    let room = if full <= centred { centred } else { left_room };
-    let rel = super::editor::elide_head(rel, room, |t| {
-        engine.measure(t, 12.0, FONT_SANS, Weight::NORMAL)
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    let room = (controls_left - title_left).max(0.0);
+    let name = super::editor::elide_head(name, room, |t| {
+        engine.measure(t, TITLE, FONT_SANS, Weight::MEDIUM)
     });
     if room > 0.0 {
-        let tw = engine.measure(&rel, 12.0, FONT_SANS, Weight::NORMAL);
         layer.text(
-            sans(engine, &rel, 12.0, Weight::NORMAL),
-            if full <= centred {
-                (mid - tw / 2.0).round()
+            ui::sans(engine, &name, TITLE, Weight::MEDIUM),
+            title_left,
+            ui::text_top(y, HEADER_H, TITLE),
+            if focused {
+                theme.text_bright
             } else {
-                title_left
+                theme.text_ui
             },
-            (cy - 8.0).round(),
-            if focused { theme.fg } else { theme.text_dim },
         );
     }
-    let mut body_top = y + HEADER_H;
+    layer.hline(x, y + HEADER_H, w, 1.0, theme.hairline());
+
+    // ── toolbar: the path, then what the file is and its actions ──
+    let ty = y + HEADER_H + 1.0;
+    let tcy = ty + TOOL_H / 2.0;
+    icons::draw(
+        layer,
+        Icon::Folder,
+        [x + 12.0 + 6.0, tcy],
+        12.0,
+        theme.text_dim,
+    );
+    let path_left = x + 32.0;
+    let mut right = x + w - 12.0;
+    let button_y = tcy - ui::BUTTON_H / 2.0;
+    let mut badge: Option<(String, Color)> = None;
+    if let Some(edit) = &state.edit {
+        right = edit_controls(
+            layer,
+            engine,
+            theme,
+            edit,
+            [path_left, right, tcy],
+            &mut hits,
+        );
+        let (errors, warnings) = (edit.errors(), edit.warnings());
+        let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+        if errors > 0 {
+            badge = Some((plural(errors, "error"), theme.error));
+        } else if warnings > 0 {
+            badge = Some((plural(warnings, "warning"), theme.warning));
+        }
+    } else if state.loading {
+        let tw = engine.measure("Reading file…", ui::UI_SM, FONT_SANS, Weight::MEDIUM);
+        layer.text(
+            ui::sans(engine, "Reading file…", ui::UI_SM, Weight::MEDIUM),
+            (right - tw).round(),
+            ui::text_top(ty, TOOL_H, ui::UI_SM),
+            theme.accent,
+        );
+        super::glyphs::draw_spinner(layer, [right - tw - 6.0 - 7.0, tcy], 14.0, theme.accent);
+        right -= tw + 26.0;
+    } else {
+        // Open in editor (the system's app), Copy while there is text
+        let has_text = state.has_text();
+        let open = ui::Button::new(
+            "Open in editor",
+            if has_text {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Secondary
+            },
+        )
+        .icon(Icon::Open);
+        let ow = ui::button_width(engine, &open);
+        if right - ow > path_left + 40.0 {
+            let r = ui::button(
+                layer,
+                engine,
+                theme,
+                [right - ow, button_y],
+                &open,
+                ui::State::default(),
+            );
+            hits.push((r, ViewerHit::OpenExternal));
+            right = r[0] - 8.0;
+        }
+        if has_text {
+            let copy = ui::Button::new("Copy", ButtonKind::Secondary).icon(Icon::Copy);
+            let cw = ui::button_width(engine, &copy);
+            if right - cw > path_left + 40.0 {
+                let r = ui::button(
+                    layer,
+                    engine,
+                    theme,
+                    [right - cw, button_y],
+                    &copy,
+                    ui::State::default(),
+                );
+                hits.push((r, ViewerHit::Copy));
+                right = r[0] - 14.0;
+            }
+            // what the file is: its kind, its length, its encoding
+            let mut meta = vec![
+                kind_label(rel),
+                format!(
+                    "{} line{}",
+                    state.lines.len(),
+                    if state.lines.len() == 1 { "" } else { "s" }
+                ),
+            ];
+            if state.raw.is_some() {
+                meta.push("UTF-8".into());
+            }
+            let meta = meta.join(" · ");
+            let mw = engine.measure(&meta, ui::UI_SM, mono, Weight::NORMAL);
+            let path_w = engine.measure(rel, ui::UI_SM, mono, Weight::NORMAL);
+            if right - mw > path_left + path_w.min(160.0) + 16.0 {
+                layer.text(
+                    ui::mono(engine, &meta, ui::UI_SM, Weight::NORMAL),
+                    (right - mw).round(),
+                    ui::text_top(ty, TOOL_H, ui::UI_SM),
+                    theme.text_dim,
+                );
+                right -= mw + 16.0;
+            }
+        }
+    }
+    let badge_w = badge.as_ref().map_or(0.0, |(t, _)| {
+        engine.measure(t, ui::UI_XS, mono, Weight::NORMAL) + 16.0 + 8.0
+    });
+    let room = (right - path_left - badge_w).max(0.0);
+    let shown = super::editor::elide_head(rel, room, |t| {
+        engine.measure(t, ui::UI_SM, mono, Weight::NORMAL)
+    });
+    let shown_w = engine.measure(&shown, ui::UI_SM, mono, Weight::NORMAL);
+    if room > 0.0 {
+        layer.text(
+            ui::mono(engine, &shown, ui::UI_SM, Weight::NORMAL),
+            path_left,
+            ui::text_top(ty, TOOL_H, ui::UI_SM),
+            theme.text_bright,
+        );
+    }
+    if let Some((text, ink)) = &badge {
+        // the problems' count: a pill on their wash; a click goes to the
+        // next one
+        let bw = engine.measure(text, ui::UI_XS, mono, Weight::NORMAL) + 16.0;
+        let r = [
+            (path_left + shown_w + 8.0).round(),
+            (tcy - 9.0).round(),
+            bw.round(),
+            18.0,
+        ];
+        layer.rect([r[0], r[1]], [r[2], r[3]], ink.with_alpha(0.15), 9.0);
+        layer.text(
+            ui::mono(engine, text, ui::UI_XS, Weight::NORMAL),
+            r[0] + 8.0,
+            ui::text_top(r[1], r[3], ui::UI_XS),
+            *ink,
+        );
+        hits.push((r, ViewerHit::Status));
+    }
+    layer.hline(x, ty + TOOL_H, w, 1.0, theme.hairline());
+
+    let mut body_top = ty + TOOL_H + 1.0;
     if let Some(find) = &state.find {
         render_find_bar(layer, engine, theme, find, [x, body_top, w]);
         body_top += FIND_H + 1.0;
@@ -1460,25 +1630,11 @@ pub fn render(
         conflict_bar(layer, engine, theme, [x, body_top, w], &mut hits);
         body_top += BAR_H + 1.0;
     }
-    // the lint summary under the text
+    // a config.toml that cannot be edited here says why under the text
     let mut bottom = y + h;
-    let summary = state
-        .edit
-        .as_ref()
-        .and_then(ConfigEdit::summary)
-        .or_else(|| state.read_only.clone());
-    if let Some(summary) = summary {
-        let errors = state.edit.as_ref().is_some_and(|e| e.errors() > 0);
+    if let Some(why) = state.read_only.clone().filter(|_| state.edit.is_none()) {
         bottom -= BAR_H;
-        status_bar(
-            layer,
-            engine,
-            theme,
-            &summary,
-            errors,
-            [x, bottom, w],
-            &mut hits,
-        );
+        status_bar(layer, engine, theme, &why, false, [x, bottom, w], &mut hits);
     }
     let h = bottom - y;
     state.view_h = (y + h - body_top).max(0.0);
@@ -1486,12 +1642,40 @@ pub fn render(
     state.body_top = body_top;
     state.scroll_by(0.0);
     state.apply_reveal();
-    if let Some(e) = &state.error {
-        layer.text(
-            sans(engine, e, 13.0, Weight::NORMAL),
-            x + 16.0,
-            body_top + 16.0,
-            theme.text_muted,
+    if state.loading {
+        // skeleton lines: a number and a line of text each
+        for (k, lw) in [
+            192.0, 256.0, 128.0, 320.0, 288.0, 384.0, 224.0, 320.0, 256.0, 160.0,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let ly = body_top + 20.0 + k as f32 * 26.0;
+            if ly + 14.0 > y + h {
+                break;
+            }
+            let pulse = 0.7 + 0.3 * (super::glyphs::anim_secs() * std::f32::consts::PI).sin();
+            let fill = theme.band().with_alpha(theme.band().a * pulse);
+            layer.rect([x + 20.0, ly], [32.0, 14.0], fill, ui::RADIUS);
+            layer.rect(
+                [x + 68.0, ly],
+                [f32::min(lw, w - 88.0).max(0.0), 14.0],
+                fill,
+                ui::RADIUS,
+            );
+        }
+        return hits;
+    }
+    if let Some(e) = state.error.clone() {
+        error_state(
+            layer,
+            engine,
+            theme,
+            state,
+            rel,
+            &e,
+            [x, body_top, w, y + h - body_top],
+            &mut hits,
         );
         return hits;
     }
@@ -1522,11 +1706,12 @@ pub fn render(
         return hits;
     }
 
-    let mono = mono_family();
     let digits = state.lines.len().max(1).to_string().len();
-    let gutter = engine.measure(&"0".repeat(digits), 12.0, mono, Weight::NORMAL)
-        + 28.0
+    // the numbers' column: 48 px, wider for a long file's numbers
+    let num_w = (engine.measure(&"0".repeat(digits), 12.0, mono, Weight::NORMAL) + 16.0).max(NUM_W)
         + state.edit.as_ref().map_or(0.0, |_| LINT_GUTTER);
+    let gutter = num_w + NUM_GAP;
+    let band = state.band().map(|(b, sev, m)| (b, sev, m.to_string()));
     let bounds = TextBounds {
         left: x as i32,
         top: body_top as i32,
@@ -1553,7 +1738,7 @@ pub fn render(
         ..bounds
     };
     let lang = state.lang.unwrap_or(Lang::Plain);
-    let first = ((state.scroll - 12.0) / LINE).floor().max(0.0) as usize;
+    let first = state.line_from(state.scroll).floor().max(0.0) as usize;
     let count = (state.view_h / LINE).ceil() as usize + 2;
     let color_of = |k: Kind| match k {
         Kind::Keyword => theme.syntax.command,
@@ -1575,7 +1760,8 @@ pub fn render(
     let caret = edit.filter(|_| focused).map(|e| e.buffer.cursor);
     let text_left = x + gutter - 2.0;
     for i in first..(first + count).min(state.lines.len()) {
-        let ly = body_top + 12.0 + i as f32 * LINE - state.scroll;
+        let ly = body_top + state.line_top(i) - state.scroll;
+        let mut worst: Option<Severity> = None;
         if let Some(e) = edit {
             let buf = &e.buffer.buffer;
             let ls = starts.get(i).copied().unwrap_or(buf.len());
@@ -1603,8 +1789,8 @@ pub fn render(
                     layer.rect([l, top], [rr - l, bot - top], theme.selection, 0.0);
                 }
             }
-            // lint: a dot in the gutter, the span underlined
-            let mut worst: Option<Severity> = None;
+            // lint: the span under a wavy line, the line's number in its
+            // colour
             for d in e
                 .diagnostics
                 .iter()
@@ -1620,9 +1806,9 @@ pub fn render(
                 }
                 .max(left + state.char_w);
                 let (l, rr) = (left.max(text_left), right.min(x + w));
-                let uy = ly + LINE - 3.0;
-                if rr > l && uy > body_top && uy < y + h {
-                    layer.hline(l, uy, rr - l, 1.5, color);
+                let uy = ly + LINE - 4.0;
+                if rr > l && uy > body_top && uy + 2.0 < y + h {
+                    wavy(layer, l, rr, uy, color);
                 }
                 if worst != Some(Severity::Error) {
                     worst = Some(d.severity);
@@ -1631,10 +1817,13 @@ pub fn render(
             if let Some(s) = worst
                 && bot > top
             {
-                if ly >= body_top - 1.0 && ly + LINE <= y + h + 1.0 {
-                    layer.circle([x + 9.0, ly + LINE / 2.0], 6.0, severity_color(theme, s));
-                }
-                hits.push(([x, top, 16.0, bot - top], ViewerHit::Lint(i)));
+                // the line on its severity's wash (an error's: the theme's)
+                let wash = match s {
+                    Severity::Error => theme.error_wash(),
+                    Severity::Warning => theme.warning.with_alpha(0.12),
+                };
+                layer.rect([x + 8.0, top], [w - 16.0, bot - top], wash, 0.0);
+                hits.push(([x, top, num_w, bot - top], ViewerHit::Lint(i)));
             }
             // the caret
             if let Some(c) = caret
@@ -1652,13 +1841,9 @@ pub fn render(
             let top = ly.max(body_top);
             let bottom = (ly + LINE).min(y + h);
             if bottom > top {
-                layer.rect(
-                    [x, top],
-                    [w, bottom - top],
-                    theme.accent.with_alpha(0.14),
-                    0.0,
-                );
-                layer.rect([x, top], [2.0, bottom - top], theme.accent, 0.0);
+                // the one selected-row fill, square so a range reads as one
+                // block (no side stripe)
+                layer.rect([x, top], [w, bottom - top], theme.selected(), 0.0);
             }
         }
         // match highlights (terminal search tokens); quads draw under text
@@ -1696,11 +1881,51 @@ pub fn render(
         );
         layer.text_clipped(
             nb,
-            x + gutter - 14.0 - nw,
+            x + num_w - 8.0 - nw,
             ly + 1.0,
-            theme.text_muted,
+            worst.map_or(theme.text_muted, |s| severity_color(theme, s)),
             bounds,
         );
+        // the problem's message in a box under its line
+        if let Some((_, sev, message)) = band.as_ref().filter(|(b, ..)| *b == i) {
+            let by = ly + LINE + 5.0;
+            if by >= body_top && by + 30.0 <= y + h {
+                let ink = severity_color(theme, *sev);
+                let bx = x + gutter;
+                let bw = (w - gutter - 16.0).max(0.0);
+                let fill = match sev {
+                    Severity::Error => theme.error_wash(),
+                    Severity::Warning => theme.warning.with_alpha(0.12),
+                };
+                layer.bordered(
+                    [bx, by],
+                    [bw, 30.0],
+                    fill,
+                    ink.with_alpha(0.5),
+                    ui::RADIUS,
+                    1.0,
+                );
+                ui::alert_circle(layer, [bx + 12.0 + 6.0, by + 15.0], 11.0, ink);
+                let label = if *sev == Severity::Error {
+                    "parse error"
+                } else {
+                    "warning"
+                };
+                let text = super::palette::elide_to(
+                    engine,
+                    &format!("{label}: {message}"),
+                    ui::UI_SM,
+                    mono,
+                    (bw - 44.0).max(0.0),
+                );
+                layer.text(
+                    ui::mono(engine, &text, ui::UI_SM, Weight::NORMAL),
+                    bx + 32.0,
+                    ui::text_top(by, 30.0, ui::UI_SM),
+                    ink,
+                );
+            }
+        }
 
         let line = &state.lines[i];
         let mut hl = state.states.get(i).copied().unwrap_or_default();
@@ -1914,64 +2139,73 @@ fn header_button(
     primary: bool,
     enabled: bool,
 ) -> [f32; 4] {
-    let tw = engine.measure(label, 11.5, FONT_SANS, Weight::MEDIUM);
-    let bw = tw + 22.0;
-    let r = [right - bw, cy - 11.0, bw, 22.0];
-    let ink = if primary && enabled {
-        layer.rect([r[0], r[1]], [r[2], r[3]], theme.accent, 4.0);
-        theme.bg
+    // the shared button: Primary (Save, Reload) or Secondary
+    let kind = if primary {
+        ButtonKind::Primary
     } else {
-        layer.bordered(
-            [r[0], r[1]],
-            [r[2], r[3]],
-            theme.fg.with_alpha(0.03),
-            theme.fg.with_alpha(0.10),
-            4.0,
-            1.0,
-        );
-        if enabled {
-            theme.text_bright
-        } else {
-            theme.text_muted
-        }
+        ButtonKind::Secondary
     };
-    layer.text(
-        sans(engine, label, 11.5, Weight::MEDIUM),
-        (r[0] + (bw - tw) / 2.0).round(),
-        (cy - 7.75).round(),
-        ink,
-    );
-    r
+    let b = ui::Button::new(label, kind);
+    let bw = ui::button_width(engine, &b);
+    ui::button(
+        layer,
+        engine,
+        theme,
+        [right - bw, cy - ui::BUTTON_H / 2.0],
+        &b,
+        ui::State::default().disabled(!enabled),
+    )
 }
 
-/// config.toml's header controls left of ⋮: Save and Dismiss while the
-/// text differs from the file, "Saved" briefly after a save. Returns the
-/// new right edge for the path. `at` = [title_left, right, cy].
+/// config.toml's toolbar controls: Save & Reload and Revert (live while
+/// the text differs from the file), "Saved" briefly after a save. Returns
+/// the new right edge for the path. `at` = [path_left, right, cy].
 fn edit_controls(
     layer: &mut Layer,
     engine: &mut TextEngine,
     theme: &Theme,
     edit: &ConfigEdit,
-    [title_left, right, cy]: [f32; 3],
+    [left, right, cy]: [f32; 3],
     hits: &mut Vec<([f32; 4], ViewerHit)>,
 ) -> f32 {
     let mut right = right;
-    if edit.dirty() {
-        let enabled = edit.can_save();
-        let need =
-            engine.measure("SaveDismiss", 11.5, FONT_SANS, Weight::MEDIUM) + 22.0 * 2.0 + 6.0;
-        if right - need < title_left {
-            return right;
-        }
-        let save = header_button(layer, engine, theme, "Save", right, cy, true, enabled);
-        hits.push((save, ViewerHit::Save));
-        right = save[0] - 6.0;
-        let dismiss = header_button(layer, engine, theme, "Dismiss", right, cy, false, true);
-        hits.push((dismiss, ViewerHit::Dismiss));
-        right = dismiss[0] - 8.0;
-    } else if edit.saved_at.is_some() {
+    let save = ui::Button::new("Save & Reload", ButtonKind::Primary);
+    let revert = ui::Button::new("Revert", ButtonKind::Secondary);
+    let need = ui::button_width(engine, &save) + ui::button_width(engine, &revert) + 8.0;
+    if right - need < left + 40.0 {
+        return right;
+    }
+    let dirty = edit.dirty();
+    let top = cy - ui::BUTTON_H / 2.0;
+    let sw = ui::button_width(engine, &save);
+    let r = ui::button(
+        layer,
+        engine,
+        theme,
+        [right - sw, top],
+        &save,
+        ui::State::default().disabled(!edit.can_save()),
+    );
+    if dirty {
+        hits.push((r, ViewerHit::Save));
+    }
+    right = r[0] - 8.0;
+    let rw = ui::button_width(engine, &revert);
+    let r = ui::button(
+        layer,
+        engine,
+        theme,
+        [right - rw, top],
+        &revert,
+        ui::State::default().disabled(!dirty),
+    );
+    if dirty {
+        hits.push((r, ViewerHit::Dismiss));
+    }
+    right = r[0] - 12.0;
+    if !dirty && edit.saved_at.is_some() {
         let tw = engine.measure("Saved", 11.5, FONT_SANS, Weight::MEDIUM);
-        if right - tw - 20.0 >= title_left {
+        if right - tw - 20.0 >= left {
             let tx = right - tw - 2.0;
             layer.text(
                 sans(engine, "Saved", 11.5, Weight::MEDIUM),
@@ -1984,6 +2218,154 @@ fn edit_controls(
         }
     }
     right
+}
+
+/// A wavy underline from `l` to `r` with its top at `y` (spec: a parse
+/// error's span): 1.5 px strokes, 4 px a wave, 2 px tall.
+fn wavy(layer: &mut Layer, l: f32, r: f32, y: f32, color: Color) {
+    let mut x0 = l;
+    let mut up = false;
+    while x0 < r {
+        let x1 = (x0 + 2.0).min(r);
+        let (y0, y1) = if up { (y + 2.0, y) } else { (y, y + 2.0) };
+        layer.line([x0, y0], [x1, y1], 1.2, color);
+        x0 = x1;
+        up = !up;
+    }
+}
+
+/// What a file is, by its extension (the toolbar's "Rust · 13 lines").
+fn kind_label(rel: &str) -> String {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "rs" => "Rust",
+        "toml" => "TOML",
+        "md" | "markdown" => "Markdown",
+        "py" => "Python",
+        "js" | "mjs" | "cjs" => "JavaScript",
+        "ts" | "tsx" => "TypeScript",
+        "jsx" => "JavaScript",
+        "json" => "JSON",
+        "yml" | "yaml" => "YAML",
+        "sh" | "bash" | "zsh" | "fish" => "Shell",
+        "go" => "Go",
+        "c" | "h" => "C",
+        "cc" | "cpp" | "hpp" | "cxx" => "C++",
+        "swift" => "Swift",
+        "java" => "Java",
+        "kt" => "Kotlin",
+        "rb" => "Ruby",
+        "css" => "CSS",
+        "html" | "htm" => "HTML",
+        "csv" => "CSV",
+        "tsv" => "TSV",
+        "lock" => "Lockfile",
+        "" | "txt" => "Text",
+        other => return other.to_ascii_uppercase(),
+    }
+    .to_string()
+}
+
+/// A size for people: "812 B", "4.2 KB", "18.4 MB".
+fn human_size(bytes: u64) -> String {
+    match bytes {
+        b if b < 1024 => format!("{b} B"),
+        b if b < 1024 * 1024 => format!("{:.1} KB", b as f64 / 1024.0),
+        b => format!("{:.1} MB", b as f64 / 1_048_576.0),
+    }
+}
+
+/// The body when the file cannot be shown (binary, too large, unreadable):
+/// an alert tile, what happened, Open in external editor and Close tab.
+#[allow(clippy::too_many_arguments)]
+fn error_state(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    state: &ViewerState,
+    rel: &str,
+    error: &str,
+    [x, y, w, h]: [f32; 4],
+    hits: &mut Vec<([f32; 4], ViewerHit)>,
+) {
+    let size = state
+        .bytes
+        .map(|b| format!(" ({})", human_size(b)))
+        .unwrap_or_default();
+    let (title, message) = if error == "Binary file" {
+        (
+            "Cannot preview binary file".to_string(),
+            format!("{rel}{size} holds binary data, which the inline viewer does not show."),
+        )
+    } else if error.starts_with("Too large") {
+        (
+            "File too large to preview".to_string(),
+            format!(
+                "{rel}{size} exceeds the {} MB inline viewer limit.",
+                MAX_BYTES / 1_048_576
+            ),
+        )
+    } else {
+        (
+            "Cannot open this file".to_string(),
+            format!("{rel}: {error}."),
+        )
+    };
+    let lines = ui::wrap_words(engine, &message, ui::UI_SM, (w - 48.0).clamp(0.0, 430.0));
+    let total = 40.0 + 12.0 + 18.0 + 4.0 + lines.len() as f32 * 16.0 + 16.0 + ui::BUTTON_H;
+    let mid = x + w / 2.0;
+    let mut cy = (y + ((h - total) / 2.0).max(16.0)).round();
+    layer.bordered(
+        [(mid - 20.0).round(), cy],
+        [40.0, 40.0],
+        theme.error_wash(),
+        theme.border,
+        6.0,
+        1.0,
+    );
+    ui::alert_circle(layer, [mid.round(), cy + 20.0], 16.0, theme.error);
+    cy += 40.0 + 12.0;
+    let tw = engine.measure(&title, ui::UI_MD, FONT_SANS, Weight::MEDIUM);
+    layer.text(
+        ui::sans(engine, &title, ui::UI_MD, Weight::MEDIUM),
+        (mid - tw / 2.0).round(),
+        cy,
+        theme.text_bright,
+    );
+    cy += 18.0 + 4.0;
+    for l in &lines {
+        let lw = engine.measure(l, ui::UI_SM, FONT_SANS, Weight::NORMAL);
+        layer.text(
+            ui::sans(engine, l, ui::UI_SM, Weight::NORMAL),
+            (mid - lw / 2.0).round(),
+            cy,
+            theme.text_dim,
+        );
+        cy += 16.0;
+    }
+    cy += 16.0;
+    let open = ui::Button::new("Open in external editor", ButtonKind::Secondary);
+    let close = ui::Button::new("Close tab", ButtonKind::Ghost);
+    let (ow, clw) = (
+        ui::button_width(engine, &open),
+        ui::button_width(engine, &close),
+    );
+    let bx = (mid - (ow + 12.0 + clw) / 2.0).round();
+    let r = ui::button(layer, engine, theme, [bx, cy], &open, ui::State::default());
+    hits.push((r, ViewerHit::OpenExternal));
+    let r = ui::button(
+        layer,
+        engine,
+        theme,
+        [bx + ow + 12.0, cy],
+        &close,
+        ui::State::default(),
+    );
+    hits.push((r, ViewerHit::Close));
 }
 
 /// The strip under the header while the file changed on disk under
@@ -2359,15 +2741,17 @@ mod tests {
         v.text_x = 50.0;
         v.char_w = 10.0;
         let y0 = 100.0 + 12.0 + 5.0;
+        // `a\tb` does not parse: its error band sits under line 1, so
+        // line 2 starts below it
+        let y1 = 100.0 + v.line_top(1) + 5.0;
+        assert!(y1 > y0 + LINE, "line 2 sits under the band");
+        // a click in the band reads as the line above it
+        assert_eq!(v.edit_offset_at(50.0 + 500.0, y0 + LINE + 4.0), Some(3));
         // a tab spans four cells: its far half lands after it
         assert_eq!(v.edit_offset_at(50.0 + 14.0, y0), Some(1));
         assert_eq!(v.edit_offset_at(50.0 + 34.0, y0), Some(2));
         assert_eq!(v.edit_offset_at(50.0 + 500.0, y0), Some(3), "past the end");
-        assert_eq!(
-            v.edit_offset_at(0.0, y0 + LINE),
-            Some(4),
-            "left of the text"
-        );
+        assert_eq!(v.edit_offset_at(0.0, y1), Some(4), "left of the text");
         assert_eq!(
             v.edit_offset_at(60.0, y0 + 9.0 * LINE),
             Some(8),
@@ -2375,8 +2759,8 @@ mod tests {
         );
         assert_eq!(v.edit_offset_at(60.0, 90.0), None, "above the text");
         // a press and a drag select
-        assert!(v.edit_press(50.0 + 11.0, y0 + LINE, false));
-        assert!(v.edit_drag(50.0 + 30.0, y0 + LINE));
+        assert!(v.edit_press(50.0 + 11.0, y1, false));
+        assert!(v.edit_drag(50.0 + 30.0, y1));
         assert_eq!(v.edit.as_ref().unwrap().buffer.selected_text(), Some("yz"));
         v.edit.as_mut().unwrap().dragging = false;
         assert!(!v.edit_drag(50.0, y0), "no drag after the release");

@@ -1,7 +1,7 @@
 //! The byte stream (feature `stream`, docs/remote-protocol.md): a followed
 //! pane's repaint and live bytes into the attached terminal, resizes in
 //! byte order, the end, resuming with `after`; and the app's
-//! `mobile/test/adverse.test.ts` ported to it (Noise rejects frames out of
+//! old `adverse.test.ts` ported to it (Noise rejects frames out of
 //! sequence: nothing is applied twice or out of order, and the stream
 //! resumes from what the terminal holds).
 
@@ -241,6 +241,53 @@ fn a_lag_restart_replaces_the_terminal_with_the_fresh_repaint() {
     assert!(has_row(&sink, "live again"));
     assert_eq!(sink.lock().unwrap().cols(), 50);
     assert_eq!(t.client.following(), Some((12, Some(2_000_012))));
+}
+
+#[test]
+fn a_fresh_repaint_keeps_the_blocks_the_person_selected() {
+    let list = b"$ ls\r\na  b\r\n$ git status\r\nclean\r\n$ \x1b]6974;1;0,1,2,0,3,d,ls;2,3,4,0,5,d,git%20status;4,,,,0,p,\x1b\\";
+    let (mut t, sink) = streaming(4096);
+    t.recv(0, start(10_000, 50, 6, false));
+    t.stream(0, Repaint, 12, 0, list);
+    t.stream(0, Live, 12, 10_000, b"");
+    let selected = |sink: &Arc<Mutex<Pane>>| {
+        let p = sink.lock().unwrap();
+        p.marks
+            .list
+            .iter()
+            .filter(|b| b.selected)
+            .map(|b| b.command.clone())
+            .collect::<Vec<_>>()
+    };
+    {
+        let mut p = sink.lock().unwrap();
+        let id = p.marks.list[1].id;
+        p.marks.toggle(id);
+    }
+    assert_eq!(selected(&sink), ["git status"]);
+    // the phone fell behind: the gateway starts over with a fresh repaint
+    t.recv(0, start(20_000, 50, 6, false));
+    t.stream(0, Repaint, 12, 0, list);
+    t.stream(0, Live, 12, 20_000, b"");
+    assert_eq!(t.client.following(), Some((12, Some(20_000))));
+    assert_eq!(selected(&sink), ["git status"]);
+    // the app shows another pane and comes back: a new view, a fresh repaint
+    t.call(|c, _, _| c.detach(12));
+    t.call(|c, now, net| c.follow(now, net, Some(7)));
+    let back = Arc::new(Mutex::new(Pane::new(80, 24)));
+    t.call(|c, now, net| c.attach(now, net, 12, Arc::clone(&back)));
+    t.call(|c, now, net| c.follow(now, net, Some(12)));
+    t.recv(0, start(30_000, 50, 6, false));
+    t.stream(0, Repaint, 12, 0, list);
+    t.stream(0, Live, 12, 30_000, b"");
+    assert_eq!(t.client.following(), Some((12, Some(30_000))));
+    assert_eq!(selected(&back), ["git status"]);
+    // once: a later repaint into a view with nothing selected keeps it so
+    back.lock().unwrap().marks.unselect_all();
+    t.recv(0, start(40_000, 50, 6, false));
+    t.stream(0, Repaint, 12, 0, list);
+    t.stream(0, Live, 12, 40_000, b"");
+    assert!(selected(&back).is_empty());
 }
 
 #[test]

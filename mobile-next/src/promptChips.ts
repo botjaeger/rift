@@ -130,15 +130,6 @@ const TONES: Record<string, ColorName> = {
 };
 
 
-/**
- * A timer's words after the chips: Time on tab as "2m on tab" (the New Blocks board's "last 2m"
- * read as "the last command, 2 minutes ago", which it is not), the clock and the date as they are.
- */
-export function timerText(c: Pick<ChipItem, "id" | "short">): string {
-  const value = c.short.map((p) => p.text).join(" ");
-  return c.id === "elapsed" ? `${value} on tab` : value;
-}
-
 /** A tone's colour; a tone this app does not know (a newer desktop) is drawn as ordinary text. */
 export const toneColor = (tone: string): ColorName => TONES[tone] ?? "text";
 
@@ -333,6 +324,11 @@ export function elapsedBody(line: string): string {
 const ROW_CHIPS: readonly string[] = ["cwd", "git_branch", "git_diff"];
 export function rowChips(items: readonly ChipItem[]): ChipItem[] {
   return items.filter((c) => ROW_CHIPS.includes(c.id));
+}
+
+/** This pane's chip rows: the top bar's own (folder, branch, changes) first, then the extras in the pane's order. */
+export function sheetChips(items: readonly ChipItem[]): ChipItem[] {
+  return [...rowChips(items), ...items.filter((c) => !ROW_CHIPS.includes(c.id))];
 }
 
 /** A chip's parts as This pane reads them: its folder, branch (with ↑/↓, no dirty mark) and changed lines, each null when the pane has none. */

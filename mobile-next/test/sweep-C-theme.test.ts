@@ -26,9 +26,9 @@ describe("Same as the computer follows the computer the phone has", () => {
   });
 });
 
-describe("All tabs: a computer that refused this device (AllTabsHostStates)", () => {
-  const src = readFileSync(new URL("../src/ui/AllTabs.tsx", import.meta.url), "utf8");
-  it("its header says it no longer accepts this device, its sentence in red under it", () => {
+describe("Home: a computer that refused this device (AllTabsHostStates)", () => {
+  const src = readFileSync(new URL("../src/ui/Home.tsx", import.meta.url), "utf8");
+  it("its card says it no longer accepts this device, its sentence in red under it", () => {
     expect(src).toContain('text: "This computer no longer accepts this device"');
     expect(src).toMatch(/refused \? <ErrorText style=\{styles\.notice\}>\{refused\}<\/ErrorText>/);
   });

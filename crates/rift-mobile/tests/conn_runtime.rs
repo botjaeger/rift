@@ -85,6 +85,7 @@ fn streams_a_pane_over_a_real_socket_and_resumes_after_a_drop() {
             name: "test phone".into(),
             platform: "test".into(),
             pair: None,
+            started: None,
         },
         random: Box::new(|| 0.0),
         retry: true,
@@ -130,4 +131,57 @@ fn streams_a_pane_over_a_real_socket_and_resumes_after_a_drop() {
     let ask = gateway.join().unwrap();
     assert_eq!(ask, json!({"t":"stream","pane":12,"after":1007}));
     drop(conn);
+}
+
+/// The hello says when its connection object was made, the same on every
+/// reconnect of that object: the gateway keeps the newest object's session
+/// and ends those a reloaded app left behind.
+#[test]
+fn the_hello_names_when_its_connection_object_was_made() {
+    let gw_private = transport::generate_private_key().unwrap();
+    let gw_public = transport::public_key(&gw_private);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let before = rift_mobile::conn::runtime::now_ms();
+    let conn = Conn::new(Options {
+        addresses: vec![format!("127.0.0.1:{port}")],
+        relay: None,
+        prefer_relay: false,
+        identity: transport::generate_private_key().unwrap(),
+        gateway_key: gw_public,
+        hello: HelloInfo {
+            name: "test phone".into(),
+            platform: "test".into(),
+            pair: None,
+            started: None,
+        },
+        random: Box::new(|| 0.0),
+        retry: true,
+    })
+    .unwrap();
+    let after = rift_mobile::conn::runtime::now_ms();
+    conn.start();
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let (s, _) = listener.accept().unwrap();
+        let mut ws = tungstenite::accept(s).unwrap();
+        ws.get_ref()
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let hello = br#"{"v":2,"host":"test-mac","os":"macos","version":"0.0.0"}"#;
+        let (_, payload) = transport::respond(
+            &mut ws,
+            &gw_private,
+            hello,
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap();
+        let v: Value = serde_json::from_slice(&payload).unwrap();
+        seen.push(v["started"].as_u64().expect("started"));
+        // dropped before the welcome: the object dials again
+        drop(ws);
+    }
+    assert!((before..=after).contains(&seen[0]), "{seen:?}");
+    assert_eq!(seen[0], seen[1], "the same object on its reconnect");
+    conn.stop();
 }

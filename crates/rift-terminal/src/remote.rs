@@ -1460,6 +1460,27 @@ pub struct Tray {
     pub done: AtomicBool,
 }
 
+/// Why a managed gateway stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// `remote_access` turned off: Rift may well go on running.
+    RemoteOff,
+    /// An update restarts Rift.
+    Update,
+    /// Rift quit (asked to stop, the icon's full quit, no window left).
+    Quit,
+}
+
+/// What the phones are told as the gateway goes (`closing`): why, and
+/// about when it is back.
+fn closing_of(stop: Stop) -> (ClosingReason, Option<u32>) {
+    match stop {
+        Stop::RemoteOff => (ClosingReason::RemoteOff, None),
+        Stop::Update => (ClosingReason::Update, Some(UPDATE_BACK_IN_S)),
+        Stop::Quit => (ClosingReason::Quit, None),
+    }
+}
+
 /// A managed gateway's life: follow the config and the windows until
 /// `remote_access` turns off, no window has been open for
 /// [`NO_WINDOWS_EXIT`] (unless phones may start shells meanwhile), a
@@ -1474,10 +1495,7 @@ fn follow_managed(
     // gateway started with no window also ends)
     let mut windowless: Option<Instant> = Some(Instant::now());
     let mut checked_windows: Option<Instant> = None;
-    // what the phones are told as the gateway goes (`closing`)
-    let mut closing = ClosingReason::Quit;
-    let mut back_in_s = None;
-    loop {
+    let stop = loop {
         std::thread::sleep(MANAGED_CHECK);
         let now = remote_config();
         if !now.access {
@@ -1487,17 +1505,15 @@ fn follow_managed(
             if tray.is_some() && !any_window() {
                 end_background_shells();
             }
-            break;
+            break Stop::RemoteOff;
         }
         if std::fs::remove_file(dir.join(UPDATE_FILE)).is_ok() {
             log::info!("remote: Rift is updating; stopping");
-            closing = ClosingReason::Update;
-            back_in_s = Some(UPDATE_BACK_IN_S);
-            break;
+            break Stop::Update;
         }
         if std::fs::remove_file(dir.join(STOP_FILE)).is_ok() {
             log::info!("remote: asked to stop");
-            break;
+            break Stop::Quit;
         }
         gateway.set_relay(relay_for(&mut tunnel, &now));
         if let Some(tray) = tray {
@@ -1507,7 +1523,7 @@ fn follow_managed(
                 if !window {
                     end_background_shells();
                 }
-                break;
+                break Stop::Quit;
             }
             // the app shows its own while it runs
             tray.want
@@ -1521,11 +1537,12 @@ fn follow_managed(
                 windowless = None;
             } else if windowless.get_or_insert_with(Instant::now).elapsed() >= NO_WINDOWS_EXIT {
                 log::info!("remote: no Rift window for {NO_WINDOWS_EXIT:?}; stopping");
-                break;
+                break Stop::Quit;
             }
         }
-    }
+    };
     // the phones hear why before the connections close
+    let (closing, back_in_s) = closing_of(stop);
     gateway.announce_closing(closing, back_in_s);
     gateway.flush(Duration::from_millis(500));
     drop(gateway);
@@ -2024,6 +2041,23 @@ pub fn spawn_managed(dir: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Turning `remote_access` off while Rift runs tells the phones so
+    /// (`remote_off`), never that Rift quit; an update says when it is back.
+    #[test]
+    fn the_phones_hear_why_the_gateway_stops() {
+        use super::{Stop, UPDATE_BACK_IN_S, closing_of};
+        use rift_remote::protocol::ClosingReason;
+        assert_eq!(
+            closing_of(Stop::RemoteOff),
+            (ClosingReason::RemoteOff, None)
+        );
+        assert_eq!(
+            closing_of(Stop::Update),
+            (ClosingReason::Update, Some(UPDATE_BACK_IN_S))
+        );
+        assert_eq!(closing_of(Stop::Quit), (ClosingReason::Quit, None));
+    }
+
     /// The folder a phone's `open` names wins over the desktop's
     /// `working_directory` (the phone said "starts in <folder>"); without
     /// one the desktop's choice stays; a folder gone since is refused, never
@@ -2108,7 +2142,7 @@ mod tests {
         assert!(tabs(&after).is_empty());
     }
 
-    /// The phone's copy of the builtin themes (`mobile/src/themes.data.ts`),
+    /// The phone's copy of the builtin themes (`mobile-next/src/themes.data.ts`),
     /// as [`wire_theme`] sends them.
     fn themes_data() -> String {
         let all: Vec<_> = rift_core::theme::builtin::all()
@@ -2127,20 +2161,17 @@ mod tests {
 
     #[test]
     fn themes_data_is_the_phones_copy_of_the_builtin_themes() {
-        // both phone apps carry the copy (the released one and its rewrite)
         let want = themes_data();
-        for app in ["mobile", "mobile-next"] {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(format!("../../{app}/src/themes.data.ts"));
-            if std::env::var_os("RIFT_WRITE_THEMES").is_some() {
-                std::fs::write(&path, &want).unwrap();
-            }
-            let have = std::fs::read_to_string(&path).unwrap_or_default();
-            assert!(
-                have == want,
-                "{app}/src/themes.data.ts is out of date: RIFT_WRITE_THEMES=1 cargo test -p rift-terminal themes_data"
-            );
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mobile-next/src/themes.data.ts");
+        if std::env::var_os("RIFT_WRITE_THEMES").is_some() {
+            std::fs::write(&path, &want).unwrap();
         }
+        let have = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            have == want,
+            "mobile-next/src/themes.data.ts is out of date: RIFT_WRITE_THEMES=1 cargo test -p rift-terminal themes_data"
+        );
     }
 
     #[test]
@@ -2156,7 +2187,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&t).unwrap(), v["theme"]);
         let light = wire_theme(&rift_core::theme::builtin::light_default());
         assert!(!light.dark);
-        assert_eq!((light.bg.as_str(), light.ansi.len()), ("ffffff", 16));
+        assert_eq!((light.bg.as_str(), light.ansi.len()), ("f8f8fa", 16));
     }
 
     #[test]

@@ -15,12 +15,18 @@ describe("the header says when the desktop in use keeps the pane wide", () => {
     expect(showsDeskWidth(48, 0)).toBe(false);
   });
 
-  it("the stream screen reports it and the pane's tab line says it", () => {
+  it("the stream screen reports it and the top bar says it for as long as it lasts, never only as a toast", () => {
     expect(src("ui/StreamTerminal.tsx")).toMatch(/showsDeskWidth\(cols, paneCols\)/);
     expect(src("ui/StreamTerminal.tsx")).toMatch(/setTimeout\(\(\) => onWide\(true\), WIDE_AFTER_MS\)/);
     const pane = src("app/host/[key]/pane/[id].tsx");
-    expect(pane).toMatch(/onWide=\{setDeskWide\}/);
-    expect(pane).toMatch(/note=\{deskWide \? DESK_WIDE_NOTE : null\}/);
-    expect(src("ui/TabBar.tsx")).toMatch(/\{note \? <Text style=\{styles\.note\} maxFontSizeMultiplier=\{CONTROL_FONT_SCALE\}>/);
+    expect(pane).toMatch(/onWide=\{onWide\}/);
+    expect(pane).toContain("const onWide = setDeskWide;");
+    expect(pane).toContain("note={deskWide && !closed ? DESK_WIDE_NOTE : null}");
+    expect(pane).toContain('const DESK_WIDE_NOTE = "Desktop is active";');
+    expect(pane).not.toMatch(/say\(DESK_WIDE_NOTE\)/);
+    // row 1 after the computer, and the compact line on its side
+    const bar = src("ui/TabBar.tsx");
+    expect(bar).toMatch(/\{conn\.live && note \? \(/);
+    expect(bar).toMatch(/\{note \? \(\s*<Text style=\{styles\.compactNote\}/);
   });
 });

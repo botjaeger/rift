@@ -6,6 +6,7 @@ use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family, text_color};
 
 use crate::input::AppAction;
 use crate::state::{ClickTarget, Hit};
+use crate::views::components as ui;
 use crate::views::icons::{self, Icon};
 
 /// What running a palette row does.
@@ -234,6 +235,51 @@ pub struct PaletteState {
     /// The whole query is selected (a prefill such as the worktree
     /// branch's `wt-<n>`): typing replaces it, Backspace clears it.
     pub query_selected: bool,
+    /// Opened by ⇧⌘O: Sessions drawn as the session switcher's own modal
+    /// (no mode chips, no footer).
+    pub switcher: bool,
+    /// The switcher's key, as its search row shows it (`⇧⌘O`).
+    pub switcher_key: String,
+    /// Other windows or kept shells are still being listed (set each
+    /// frame): the loading state.
+    pub loading: bool,
+    /// The save prompt's title and one-line description ("Save block
+    /// output", "Write stdout and stderr from git status to a file.").
+    pub dialog: Option<(String, String)>,
+    /// The folder a relative save path is in (the active pane's).
+    pub save_dir: Option<std::path::PathBuf>,
+    /// The save prompt names a new empty file (the explorer's New file…).
+    pub new_file: bool,
+}
+
+/// [`render`]'s target for a dialog's body: a click there keeps it open.
+pub const HIT_BODY: usize = usize::MAX;
+/// [`render`]'s target for a dialog's Cancel: closes it.
+pub const HIT_CANCEL: usize = usize::MAX - 1;
+/// [`render`]'s target for the theme picker's Apply: keeps the selected
+/// theme (a click on a theme only previews it).
+pub const HIT_APPLY: usize = usize::MAX - 2;
+
+/// The save prompt's path `typed` resolved: `~` is home, a relative path is
+/// in `dir`.
+pub fn resolve_save_path(typed: &str, dir: Option<&std::path::Path>) -> std::path::PathBuf {
+    let path = expand_home(typed.trim());
+    match dir {
+        Some(d) if path.is_relative() => d.join(path),
+        _ => path,
+    }
+}
+
+/// The save prompt's validation: `Folder does not exist: ~/code/missing`
+/// when `path`'s folder is not there (spec: Save output · error).
+pub fn missing_folder(path: &std::path::Path) -> Option<String> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty())?;
+    (!parent.is_dir()).then(|| {
+        format!(
+            "Folder does not exist: {}",
+            crate::views::editor::shorten_home(&parent.to_string_lossy())
+        )
+    })
 }
 
 impl PaletteState {
@@ -1096,13 +1142,17 @@ pub fn rank(items: &[Item], history: &[String], query: &str) -> Vec<MatchedItem>
 }
 
 const MODAL_W: f32 = 640.0;
-const ROW_H: f32 = 36.0;
+/// The session switcher's width (spec: `max-w-xl`).
+const SWITCHER_W: f32 = 576.0;
+const ROW_H: f32 = ui::ROW_H_TALL;
 const SECTION_H: f32 = 28.0;
-/// Height of the "No matches" band shown for an empty result list.
-const EMPTY_H: f32 = 56.0;
 const SEARCH_H: f32 = 48.0;
+/// The session switcher's search row (spec: `h-11`).
+const SWITCHER_SEARCH_H: f32 = 44.0;
 const MODES_H: f32 = 40.0;
 const FOOTER_H: f32 = 34.0;
+/// Placeholder rows under the results while more are being listed.
+const SKELETON_ROWS: usize = 2;
 
 /// The palette's switchable modes, their chip labels and typed prefixes.
 pub const MODES: [(PaletteMode, &str, char); 3] = [
@@ -1123,43 +1173,38 @@ pub fn next_mode(mode: PaletteMode) -> PaletteMode {
     MODES[(i + 1) % MODES.len()].0
 }
 
-pub(crate) fn sans(engine: &mut TextEngine, text: &str, size: f32, weight: Weight) -> Buffer {
-    let mut buf = Buffer::new(&mut engine.font_system, Metrics::new(size, size * 1.35));
-    buf.set_text(
-        &mut engine.font_system,
-        text,
-        &Attrs::new().family(Family::Name(FONT_SANS)).weight(weight),
-        Shaping::Advanced,
-        None,
-    );
-    buf
-}
+pub(crate) use super::components::{mono, sans};
 
-pub(crate) fn mono(engine: &mut TextEngine, text: &str, size: f32, weight: Weight) -> Buffer {
-    let mut buf = Buffer::new(&mut engine.font_system, Metrics::new(size, size * 1.35));
-    buf.set_text(
-        &mut engine.font_system,
-        text,
-        &Attrs::new()
-            .family(Family::Name(mono_family()))
-            .weight(weight),
-        Shaping::Advanced,
-        None,
-    );
-    buf
-}
-
-pub(crate) fn lift(theme: &Theme, alpha: f32) -> Color {
-    if theme.is_light() {
-        Color::BLACK.with_alpha(alpha)
-    } else {
-        Color::WHITE.with_alpha(alpha)
+/// The empty state's title and hint in `state`'s mode (spec: Command
+/// palette · empty, Session switcher · empty).
+fn empty_copy(state: &PaletteState) -> (&'static str, &'static str) {
+    match state.mode {
+        PaletteMode::Sessions if state.switcher => (
+            "No matching tabs, panes, or blocks",
+            "Try a folder name, branch, or command from an open session.",
+        ),
+        PaletteMode::Sessions => (
+            "No matches",
+            "Try a folder name or command, or type > for actions or # for history.",
+        ),
+        PaletteMode::History => (
+            "No matches",
+            "Try fewer letters, or type > for actions or @ for sessions.",
+        ),
+        PaletteMode::Commands => (
+            "No matches",
+            "Try a shorter action name, or type # for history or @ for sessions.",
+        ),
+        _ => ("No matches", "Try fewer letters."),
     }
 }
 
 /// Render the palette modal over a dimmed backdrop: the query, the mode
-/// chips, grouped rows with icons and shortcut caps, and a key-hint footer.
-/// Row targets go to `row_hits` as (row_rect, index); mode chips to `hits`.
+/// chips, grouped rows with icons and shortcut caps, and a key-hint footer;
+/// its empty (no matches) and loading (still listing) states. ⇧⌘O draws
+/// Sessions as the session switcher; the save prompt and the theme picker
+/// are dialogs of their own. Row targets go to `row_hits` as (row_rect,
+/// index); mode chips to `hits`.
 #[allow(clippy::too_many_arguments)]
 pub fn render(
     layer: &mut Layer,
@@ -1173,23 +1218,49 @@ pub fn render(
     hits: &mut Vec<Hit>,
     row_hits: &mut Vec<([f32; 4], usize)>,
 ) {
+    match state.mode {
+        PaletteMode::SavePath => {
+            return render_save(
+                layer, engine, theme, state, results, w, h, blink_on, row_hits,
+            );
+        }
+        PaletteMode::Themes => {
+            return render_themes(layer, engine, theme, state, results, w, h, row_hits);
+        }
+        _ => {}
+    }
     layer.rect([0.0, 0.0], [w, h], Color::BLACK.with_alpha(0.4), 0.0);
+    let switcher = state.switcher && state.mode == PaletteMode::Sessions;
+    let radius = super::confirm::card_radius();
+    // still listing (other windows, kept shells): Sessions and Actions wait
+    let loading = state.loading
+        && matches!(state.mode, PaletteMode::Sessions | PaletteMode::Commands)
+        && !switcher;
 
     // the modal narrows with the window (16px margin each side)
-    let modal_w = MODAL_W.min((w - 32.0).max(160.0));
-    let mx = (w - modal_w) / 2.0;
+    let modal_w = if switcher { SWITCHER_W } else { MODAL_W }.min((w - 32.0).max(160.0));
+    let mx = ((w - modal_w) / 2.0).round();
     let my = crate::views::tabbar::bar_h() + 54.0;
-    let modes_h = if state.mode.takes_text() {
+    let search_h = if switcher {
+        SWITCHER_SEARCH_H
+    } else {
+        SEARCH_H
+    };
+    let modes_h = if state.mode.takes_text() || switcher {
         0.0
     } else {
         MODES_H
     };
+    let footer_h = if switcher { 0.0 } else { FOOTER_H };
+    let skeleton = if loading { SKELETON_ROWS } else { 0 };
 
     // Keep the keyboard-selected row visible when the result list is longer
     // than the modal. Row hit indices remain absolute into `results`.
     // (fewer rows when the window is short: the modal must fit under the tab bar)
-    let room = h - my - SEARCH_H - modes_h - FOOTER_H - 14.0 - 8.0 - SECTION_H;
-    let max_rows = ((room / ROW_H).max(0.0) as usize).clamp(1, 9);
+    let room = h - my - search_h - modes_h - footer_h - 14.0 - 8.0 - SECTION_H;
+    let max_rows = ((room / ROW_H).max(0.0) as usize)
+        .saturating_sub(skeleton)
+        .clamp(1, 9);
     let shown = results.len().min(max_rows);
     let start = state
         .selected
@@ -1197,65 +1268,80 @@ pub fn render(
         .saturating_sub(max_rows)
         .min(results.len().saturating_sub(shown));
     let visible = &results[start..start + shown];
+    let section_of = |s: Section| match s {
+        // the switcher lists tabs and panes under one heading
+        Section::Panes if switcher => Section::Tabs,
+        s => s,
+    };
     let mut list_h = 6.0 * 2.0;
     let mut last_section = None;
     for m in visible {
-        if last_section != Some(m.item.section) {
+        let s = section_of(m.item.section);
+        if last_section != Some(s) {
             list_h += SECTION_H;
         }
-        last_section = Some(m.item.section);
+        last_section = Some(s);
         list_h += ROW_H;
     }
-    // no results: a short "No matches" band instead of a blank gap
-    if visible.is_empty() {
-        list_h += EMPTY_H;
+    list_h += skeleton as f32 * ROW_H;
+    let (empty_title, empty_hint) = empty_copy(state);
+    // no results: the empty state (icon, title, what to try)
+    let empty = visible.is_empty() && !loading;
+    if empty {
+        list_h = ui::overlay_empty_height(engine, modal_w, empty_hint);
     }
-    let modal_h = SEARCH_H + modes_h + list_h + FOOTER_H;
+    let modal_h = search_h + modes_h + list_h + footer_h;
 
     layer.shadow(
         [mx, my + 12.0],
         [modal_w, modal_h],
         Color::BLACK.with_alpha(0.55),
-        8.0,
+        radius,
         24.0,
     );
     layer.bordered(
         [mx, my],
         [modal_w, modal_h],
         theme.surface,
-        lift(theme, 0.1),
-        8.0,
+        theme.border,
+        radius,
         1.0,
     );
     layer.set_clip(Some((
         [mx + 1.0, my + 1.0, modal_w - 2.0, modal_h - 2.0],
-        7.0,
+        radius - 1.0,
     )));
 
-    // ── search row: magnifier, query, esc ──
-    let cy = my + SEARCH_H / 2.0;
-    icons::draw(
-        layer,
-        Icon::Search,
-        [mx + 16.0 + 8.0, cy],
-        16.0,
-        theme.text_dim,
-    );
+    // ── search row: magnifier (a spinner while loading), query, esc ──
+    let cy = my + search_h / 2.0;
+    let qsize = if switcher { ui::UI_MD } else { 15.0 };
+    let icon_c = [mx + 16.0 + 8.0, cy];
+    if loading {
+        crate::views::glyphs::draw_spinner(layer, icon_c, 14.0, theme.accent);
+    } else {
+        let ink = if switcher {
+            theme.accent
+        } else {
+            theme.text_dim
+        };
+        icons::draw(layer, Icon::Search, icon_c, 16.0, ink);
+    }
     let qx = mx + 16.0 + 16.0 + 10.0;
+    let qtop = ui::text_top(my, search_h, qsize);
     if !state.query.is_empty() {
         if state.query_selected {
-            let qw = engine.measure(&state.query, 15.0, FONT_SANS, Weight::NORMAL);
+            let qw = engine.measure(&state.query, qsize, FONT_SANS, Weight::NORMAL);
             layer.rect(
-                [qx - 1.0, cy - 10.0],
-                [qw + 2.0, 20.0],
+                [qx - 1.0, cy - qsize * 0.67],
+                [qw + 2.0, qsize * 1.34],
                 theme.selection,
                 2.0,
             );
         }
         layer.text(
-            sans(engine, &state.query, 15.0, Weight::NORMAL),
+            sans(engine, &state.query, qsize, Weight::NORMAL),
             qx,
-            cy - 10.0,
+            qtop,
             theme.text_bright,
         );
     } else {
@@ -1265,69 +1351,77 @@ pub fn render(
             rift_core::keybindings::Platform::current(),
         );
         layer.text(
-            sans(engine, &placeholder, 15.0, Weight::NORMAL),
+            sans(engine, &placeholder, qsize, Weight::NORMAL),
             qx + 4.0,
-            cy - 10.0,
-            theme.text_muted,
+            qtop,
+            theme.text_dim,
         );
     }
     if blink_on {
-        let qw = engine.measure(&state.query, 15.0, FONT_SANS, Weight::NORMAL);
-        layer.rect([qx + qw + 1.0, cy - 9.0], [2.0, 18.0], theme.accent, 0.0);
-    }
-    // result count, then the esc cap
-    let esc = rift_core::keybindings::cap_for("esc", rift_core::keybindings::Platform::current());
-    let esc_w = (engine.measure(esc, 10.5, FONT_SANS, Weight::MEDIUM) + 10.0).max(18.0);
-    let esc_x = mx + modal_w - 16.0 - esc_w;
-    super::completion::key_cap(layer, engine, theme, "esc", esc_x, cy);
-    let count = counted(results.len(), "result");
-    let cw = engine.measure(&count, 11.5, FONT_SANS, Weight::NORMAL);
-    let qw_now = engine.measure(&state.query, 15.0, FONT_SANS, Weight::NORMAL);
-    // only a filtered list is counted: the whole catalogue's size says nothing
-    if !state.query.trim().is_empty() && qx + qw_now + 24.0 < esc_x - 12.0 - cw {
-        layer.text(
-            sans(engine, &count, 11.5, Weight::NORMAL),
-            esc_x - 12.0 - cw,
-            cy - 7.8,
-            theme.text_muted,
+        let qw = engine.measure(&state.query, qsize, FONT_SANS, Weight::NORMAL);
+        layer.rect(
+            [qx + qw + 1.0, cy - qsize * 0.6],
+            [2.0, qsize * 1.2],
+            theme.accent,
+            0.0,
         );
     }
-    layer.hline(mx + 1.0, my + SEARCH_H, modal_w - 2.0, 1.0, theme.border);
+    // the switcher's own key (else esc), then the count or "Searching…"
+    let key = if switcher && !state.switcher_key.is_empty() {
+        state.switcher_key.as_str()
+    } else {
+        "esc"
+    };
+    let esc_w = ui::key_cap_width(engine, key);
+    let esc_x = mx + modal_w - 16.0 - esc_w;
+    ui::key_cap(layer, engine, theme, key, esc_x, cy);
+    let qw_now = engine.measure(&state.query, qsize, FONT_SANS, Weight::NORMAL);
+    let (note, note_ink) = if loading {
+        ("Searching…".to_string(), theme.accent)
+    } else {
+        (counted(results.len(), "result"), theme.text_dim)
+    };
+    let cw = engine.measure(&note, ui::UI_XS, FONT_SANS, Weight::NORMAL);
+    // only a filtered list is counted: the whole catalogue's size says
+    // nothing, and the empty state says it already
+    let counted_list = !state.query.trim().is_empty() && !empty && !switcher;
+    if (loading || counted_list) && qx + qw_now + 24.0 < esc_x - 12.0 - cw {
+        layer.text(
+            sans(engine, &note, ui::UI_XS, Weight::NORMAL),
+            esc_x - 12.0 - cw,
+            ui::text_top(my, search_h, ui::UI_XS),
+            note_ink,
+        );
+    }
+    layer.hline(
+        mx + 1.0,
+        my + search_h,
+        modal_w - 2.0,
+        1.0,
+        theme.hairline(),
+    );
 
     // ── mode chips ──
     if modes_h > 0.0 {
-        let ccy = my + SEARCH_H + MODES_H / 2.0;
+        let ccy = my + search_h + MODES_H / 2.0;
         let mut cx = mx + 12.0;
         for (i, (mode, label, prefix)) in MODES.iter().enumerate() {
             let on = state.mode == *mode;
             let lw = engine.measure(label, 12.0, FONT_SANS, Weight::MEDIUM);
             let pw = engine.measure(&prefix.to_string(), 11.0, mono_family(), Weight::NORMAL);
             let r = [cx, ccy - 12.0, 10.0 + lw + 6.0 + pw + 10.0, 24.0];
-            if on {
-                layer.bordered(
-                    [r[0], r[1]],
-                    [r[2], r[3]],
-                    lift(theme, 0.08),
-                    lift(theme, 0.1),
-                    4.0,
-                    1.0,
-                );
-            }
+            let ink = ui::choice(layer, theme, r, on, false);
             layer.text(
                 sans(engine, label, 12.0, Weight::MEDIUM),
                 r[0] + 10.0,
                 ccy - 8.1,
-                if on {
-                    theme.text_bright
-                } else {
-                    theme.text_dim
-                },
+                ink,
             );
             layer.text(
                 mono(engine, &prefix.to_string(), 11.0, Weight::NORMAL),
                 r[0] + 10.0 + lw + 6.0,
                 ccy - 7.4,
-                theme.text_muted,
+                theme.text_dim,
             );
             hits.push(Hit {
                 rect: r,
@@ -1337,36 +1431,39 @@ pub fn render(
         }
         layer.hline(
             mx + 1.0,
-            my + SEARCH_H + MODES_H,
+            my + search_h + MODES_H,
             modal_w - 2.0,
             1.0,
-            theme.border,
+            theme.hairline(),
         );
     }
 
     // ── results ──
-    let mut y = my + SEARCH_H + modes_h + 6.0;
-    if visible.is_empty() {
-        let msg = "No matches";
-        let mw = engine.measure(msg, 13.0, FONT_SANS, Weight::NORMAL);
-        layer.text(
-            sans(engine, msg, 13.0, Weight::NORMAL),
-            mx + (modal_w - mw) / 2.0,
-            y + (EMPTY_H - 17.5) / 2.0,
-            theme.text_muted,
+    let mut y = my + search_h + modes_h + 6.0;
+    if empty {
+        ui::overlay_empty(
+            layer,
+            engine,
+            theme,
+            [mx, my + search_h + modes_h, modal_w, list_h],
+            Icon::Search,
+            empty_title,
+            empty_hint,
         );
     }
     let mut last_section = None;
     for (visible_i, m) in visible.iter().enumerate() {
         let i = start + visible_i;
-        if last_section != Some(m.item.section) {
-            let label = match m.item.section {
+        let section = section_of(m.item.section);
+        if last_section != Some(section) {
+            let label = match section {
                 Section::Actions => match state.mode {
                     PaletteMode::History => "HISTORY",
                     _ => "ACTIONS",
                 },
                 Section::Settings => "SETTINGS",
                 Section::Recent => "RECENT COMMANDS",
+                Section::Tabs if switcher => "TABS & PANES",
                 Section::Tabs => "TABS",
                 Section::Panes if state.mode == PaletteMode::SendTarget => "OTHER PANES",
                 Section::Panes => "PANES",
@@ -1377,40 +1474,39 @@ pub fn render(
                 Section::Agents => "AGENTS",
                 Section::Themes => "THEMES",
             };
-            let mut lb = Buffer::new(&mut engine.font_system, Metrics::new(11.0, 14.0));
-            lb.set_text(
-                &mut engine.font_system,
-                label,
-                &Attrs::new()
-                    .family(Family::Name(FONT_SANS))
-                    .weight(Weight::SEMIBOLD)
-                    .letter_spacing(0.06),
-                Shaping::Advanced,
-                None,
+            layer.text(
+                section_label(engine, label),
+                mx + 16.0,
+                y + 10.0,
+                theme.text_dim,
             );
-            layer.text(lb, mx + 16.0, y + 10.0, theme.text_muted);
+            // the first heading counts what is listed so far while loading
+            if loading && last_section.is_none() {
+                let so_far = format!("{} so far", counted(results.len(), "match"));
+                let sw = engine.measure(&so_far, ui::UI_XS, FONT_SANS, Weight::NORMAL);
+                layer.text(
+                    sans(engine, &so_far, ui::UI_XS, Weight::NORMAL),
+                    mx + modal_w - 16.0 - sw,
+                    y + 9.0,
+                    theme.text_dim,
+                );
+            }
             y += SECTION_H;
         }
-        last_section = Some(m.item.section);
+        last_section = Some(section);
 
         let row_rect = [mx + 6.0, y, modal_w - 12.0, ROW_H];
         let selected = i == state.selected;
-        if selected {
-            layer.rect(
-                [row_rect[0], row_rect[1]],
-                [row_rect[2], row_rect[3]],
-                theme.accent.with_alpha(0.16),
-                4.0,
-            );
-        }
+        ui::row(layer, theme, row_rect, selected, false);
         row_hits.push((row_rect, i));
-
         let rcy = y + ROW_H / 2.0;
-        let icon_color = if selected {
-            theme.text_ui
-        } else {
-            theme.text_dim
-        };
+        if switcher {
+            switcher_row(layer, engine, theme, m, row_rect, selected);
+            y += ROW_H;
+            continue;
+        }
+
+        let icon_color = ui::row_icon_ink(theme, selected);
         icons::draw(
             layer,
             item_icon(&m.item),
@@ -1421,11 +1517,7 @@ pub fn render(
 
         // title with match highlighting
         let tx = row_rect[0] + 10.0 + 16.0 + 12.0;
-        let title_color = if selected {
-            theme.text_bright
-        } else {
-            theme.text_ui
-        };
+        let title_color = ui::row_ink(theme, selected);
         let (size, family) = if m.item.mono_title {
             (12.5, mono_family())
         } else {
@@ -1436,7 +1528,7 @@ pub fn render(
             .item
             .shortcut
             .iter()
-            .map(|k| (engine.measure(k, 10.5, FONT_SANS, Weight::MEDIUM) + 10.0).max(18.0) + 4.0)
+            .map(|k| ui::key_cap_width(engine, k) + 4.0)
             .sum();
         let max_right = mx + modal_w - 16.0 - caps_w - 8.0;
         // a long title keeps at least 55% of the row; the detail gets the rest
@@ -1453,39 +1545,7 @@ pub fn render(
             (avail - id_w).max(avail * 0.55)
         };
         let title = elide_to(engine, &m.item.title, size, family, budget);
-        let mut tbuf = Buffer::new(&mut engine.font_system, Metrics::new(size, size * 1.35));
-        let chars: Vec<char> = title.chars().collect();
-        let mut spans: Vec<(String, bool)> = Vec::new();
-        for (ci, ch) in chars.iter().enumerate() {
-            let matched = m.indices.contains(&(ci as u32));
-            match spans.last_mut() {
-                Some((s, was)) if *was == matched => s.push(*ch),
-                _ => spans.push((ch.to_string(), matched)),
-            }
-        }
-        let rich: Vec<(&str, Attrs)> = spans
-            .iter()
-            .map(|(s, matched)| {
-                let attrs = Attrs::new().family(Family::Name(family));
-                if *matched {
-                    (
-                        s.as_str(),
-                        attrs
-                            .weight(Weight::SEMIBOLD)
-                            .color(text_color(theme.accent)),
-                    )
-                } else {
-                    (s.as_str(), attrs.color(text_color(title_color)))
-                }
-            })
-            .collect();
-        tbuf.set_rich_text(
-            &mut engine.font_system,
-            rich,
-            &Attrs::new().family(Family::Name(family)),
-            Shaping::Advanced,
-            None,
-        );
+        let tbuf = highlighted(engine, theme, &title, &m.indices, size, family, title_color);
         let title_w = engine.measure(&title, size, family, Weight::NORMAL);
         layer.text(tbuf, tx, y + (ROW_H - size * 1.35) / 2.0, title_color);
 
@@ -1497,59 +1557,739 @@ pub fn render(
                 mono(engine, &id, 11.0, Weight::NORMAL),
                 id_x,
                 y + (ROW_H - 14.85) / 2.0,
-                theme.text_muted,
+                theme.text_dim,
             );
         }
 
         // shortcut caps (right-aligned)
         let mut kx = mx + modal_w - 16.0 - caps_w + 4.0;
         for key in &m.item.shortcut {
-            kx += super::completion::key_cap(layer, engine, theme, key, kx, rcy) + 4.0;
+            kx += ui::key_cap(layer, engine, theme, key, kx, rcy) + 4.0;
         }
 
         y += ROW_H;
     }
+    // rows still being found: placeholder bars (spec: Command palette ·
+    // loading)
+    for _ in 0..skeleton {
+        let rcy = y + ROW_H / 2.0;
+        let bar = theme.band();
+        layer.circle([mx + 6.0 + 10.0 + 4.0, rcy], 8.0, bar);
+        layer.rect([mx + 6.0 + 38.0, rcy - 5.0], [180.0, 10.0], bar, 3.0);
+        layer.rect(
+            [mx + modal_w - 16.0 - 90.0, rcy - 5.0],
+            [90.0, 10.0],
+            bar,
+            3.0,
+        );
+        y += ROW_H;
+    }
 
     // ── footer ──
-    let fy = my + modal_h - FOOTER_H;
-    layer.rect(
-        [mx, fy],
-        [modal_w, FOOTER_H],
-        Color::BLACK.with_alpha(0.14),
-        0.0,
+    if footer_h > 0.0 {
+        let fy = my + modal_h - FOOTER_H;
+        layer.rect([mx, fy], [modal_w, FOOTER_H], theme.band(), 0.0);
+        layer.hline(mx + 1.0, fy, modal_w - 2.0, 1.0, theme.hairline());
+        let enter = match state.mode {
+            PaletteMode::Sessions => "go to",
+            PaletteMode::PipeOutput => "run with output on stdin",
+            PaletteMode::NewWorktree => "create worktree and open a tab",
+            PaletteMode::ReviewBase => "compare",
+            PaletteMode::SendTarget => "paste (no Enter)",
+            PaletteMode::SavePath => "write the file",
+            PaletteMode::RenameWindow => "name the window",
+            PaletteMode::Themes => "keep this theme",
+            PaletteMode::TabColor => "set the color",
+            _ => "run",
+        };
+        let hints: Vec<(&[&str], &str)> = match (empty, modes_h > 0.0) {
+            // nothing to move to or run: how to look elsewhere
+            (true, true) => vec![(&["⇥"], "switch mode"), (&["esc"], "close")],
+            (true, false) => vec![(&["esc"], "close")],
+            (false, true) => vec![
+                (&["↑", "↓"], "navigate"),
+                (&["⏎"], enter),
+                (&["⇥"], "next mode"),
+            ],
+            (false, false) => vec![(&["↑", "↓"], "navigate"), (&["⏎"], enter)],
+        };
+        let mut right = mx + modal_w - 16.0;
+        if loading {
+            let more = "Indexing older sessions…";
+            let mw = engine.measure(more, ui::UI_XS, FONT_SANS, Weight::NORMAL);
+            layer.text(
+                sans(engine, more, ui::UI_XS, Weight::NORMAL),
+                right - mw,
+                ui::text_top(fy, FOOTER_H, ui::UI_XS),
+                theme.text_dim,
+            );
+            right -= mw + 12.0;
+        }
+        super::completion::key_hints(
+            layer,
+            engine,
+            theme,
+            &hints,
+            mx + 16.0,
+            fy + FOOTER_H / 2.0,
+            right,
+        );
+    }
+    layer.set_clip(None);
+}
+
+/// An 11 px upper-case section heading (spaced 6 %).
+fn section_label(engine: &mut TextEngine, label: &str) -> Buffer {
+    let mut lb = Buffer::new(&mut engine.font_system, Metrics::new(11.0, 14.0));
+    lb.set_text(
+        &mut engine.font_system,
+        label,
+        &Attrs::new()
+            .family(Family::Name(FONT_SANS))
+            .weight(Weight::SEMIBOLD)
+            .letter_spacing(0.06),
+        Shaping::Advanced,
+        None,
     );
-    layer.hline(mx + 1.0, fy, modal_w - 2.0, 1.0, theme.border);
-    let enter = match state.mode {
-        PaletteMode::Sessions => "go to",
-        PaletteMode::PipeOutput => "run with output on stdin",
-        PaletteMode::NewWorktree => "create worktree and open a tab",
-        PaletteMode::ReviewBase => "compare",
-        PaletteMode::SendTarget => "paste (no Enter)",
-        PaletteMode::SavePath => "write the file",
-        PaletteMode::RenameWindow => "name the window",
-        PaletteMode::Themes => "keep this theme",
-        PaletteMode::TabColor => "set the color",
-        _ => "run",
-    };
-    let hints: Vec<(&[&str], &str)> = if modes_h > 0.0 {
-        vec![
-            (&["↑", "↓"], "navigate"),
-            (&["⏎"], enter),
-            (&["⇥"], "next mode"),
-        ]
+    lb
+}
+
+/// `title` with the matched characters (`indices`) in the accent, semibold.
+fn highlighted(
+    engine: &mut TextEngine,
+    theme: &Theme,
+    title: &str,
+    indices: &[u32],
+    size: f32,
+    family: &'static str,
+    ink: Color,
+) -> Buffer {
+    let mut tbuf = Buffer::new(&mut engine.font_system, Metrics::new(size, size * 1.35));
+    let mut spans: Vec<(String, bool)> = Vec::new();
+    for (ci, ch) in title.chars().enumerate() {
+        let matched = indices.contains(&(ci as u32));
+        match spans.last_mut() {
+            Some((s, was)) if *was == matched => s.push(ch),
+            _ => spans.push((ch.to_string(), matched)),
+        }
+    }
+    let rich: Vec<(&str, Attrs)> = spans
+        .iter()
+        .map(|(s, matched)| {
+            let attrs = Attrs::new().family(Family::Name(family));
+            if *matched {
+                (
+                    s.as_str(),
+                    attrs
+                        .weight(Weight::SEMIBOLD)
+                        .color(text_color(theme.accent)),
+                )
+            } else {
+                (s.as_str(), attrs.color(text_color(ink)))
+            }
+        })
+        .collect();
+    tbuf.set_rich_text(
+        &mut engine.font_system,
+        rich,
+        &Attrs::new().family(Family::Name(family)),
+        Shaping::Advanced,
+        None,
+    );
+    tbuf
+}
+
+/// A session switcher row (spec: Session switcher · idle): a tab or pane
+/// as a status dot, its name and its detail; a block as its command in
+/// mono with its exit status at the right (`✓` success, `✕ 1` failed).
+fn switcher_row(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    m: &MatchedItem,
+    r: [f32; 4],
+    selected: bool,
+) {
+    let cy = r[1] + r[3] / 2.0;
+    let ink = ui::row_ink(theme, selected);
+    let right = r[0] + r[2] - 10.0;
+    if m.item.section == Section::Blocks {
+        // the detail reads "exit 1 · ~/code/project1 · tab 1" when it failed
+        let failed = m
+            .item
+            .id
+            .strip_prefix("exit ")
+            .and_then(|s| s.split(' ').next());
+        let (status, tone) = match failed {
+            Some(code) => (format!("✕ {code}"), theme.error),
+            None => ("✓".to_string(), theme.success),
+        };
+        let sw = ui::tnum_width(engine, &status, ui::UI_SM, Weight::NORMAL);
+        layer.text(
+            ui::tnum(engine, &status, ui::UI_SM, Weight::NORMAL),
+            right - sw,
+            ui::text_top(r[1], r[3], ui::UI_SM),
+            tone,
+        );
+        let tx = r[0] + 10.0;
+        let title = elide_to(
+            engine,
+            &m.item.title,
+            12.0,
+            mono_family(),
+            (right - sw - 16.0 - tx) * 0.6,
+        );
+        let tbuf = highlighted(engine, theme, &title, &m.indices, 12.0, mono_family(), ink);
+        let tw = engine.measure(&title, 12.0, mono_family(), Weight::NORMAL);
+        layer.text(tbuf, tx, ui::text_top(r[1], r[3], 12.0), ink);
+        let detail = m
+            .item
+            .id
+            .split(" · ")
+            .filter(|p| !p.starts_with("exit "))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let dx = tx + tw + 10.0;
+        if right - sw - 16.0 - dx > 30.0 {
+            let d = elide_to(engine, &detail, 11.0, mono_family(), right - sw - 16.0 - dx);
+            layer.text(
+                mono(engine, &d, 11.0, Weight::NORMAL),
+                dx,
+                ui::text_top(r[1], r[3], 11.0),
+                theme.text_dim,
+            );
+        }
+        return;
+    }
+    // a tab or pane: the current one's dot in success, the rest muted
+    let dot = if m.item.id == "current" {
+        theme.success
+    } else if m.item.section == Section::Panes {
+        theme.accent
     } else {
-        vec![(&["↑", "↓"], "navigate"), (&["⏎"], enter)]
+        theme.text_muted
     };
-    super::completion::key_hints(
+    layer.circle([r[0] + 10.0 + 4.0, cy], 8.0, dot);
+    let tx = r[0] + 10.0 + 8.0 + 8.0;
+    let detail_w = if m.item.id.is_empty() {
+        0.0
+    } else {
+        engine.measure(&m.item.id, ui::UI_XS, FONT_SANS, Weight::NORMAL) + 12.0
+    };
+    let title = elide_to(
+        engine,
+        &m.item.title,
+        ui::UI_SM,
+        FONT_SANS,
+        right - detail_w - tx,
+    );
+    let tbuf = highlighted(engine, theme, &title, &m.indices, ui::UI_SM, FONT_SANS, ink);
+    layer.text(tbuf, tx, ui::text_top(r[1], r[3], ui::UI_SM), ink);
+    if !m.item.id.is_empty() {
+        let tone = if m.item.id == "current" {
+            theme.accent
+        } else {
+            theme.text_dim
+        };
+        layer.text(
+            sans(engine, &m.item.id, ui::UI_XS, Weight::NORMAL),
+            right - detail_w + 12.0,
+            ui::text_top(r[1], r[3], ui::UI_XS),
+            tone,
+        );
+    }
+}
+
+/// Headless `fault slow_palette MS`: extra time the palette's listing of
+/// other windows takes, so a script can shoot its loading state (0: none).
+static SLOW_LISTING_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_slow_listing(ms: u64) {
+    SLOW_LISTING_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// On the listing thread: wait out an injected slow listing.
+pub fn slow_listing() {
+    let ms = SLOW_LISTING_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if ms > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
+/// The save dialog's line under its field: the path's problem (an error,
+/// `true`), else what Enter does (a note). Drawn and read to screen readers.
+pub(crate) fn save_message(
+    state: &PaletteState,
+    results: &[MatchedItem],
+) -> (Option<String>, bool) {
+    let typed = state.query.trim();
+    if state.new_file {
+        match results.first().map(|m| m.item.title.as_str()) {
+            Some(t) if t.starts_with("Create ") || typed.is_empty() => (None, false),
+            Some(t) => (Some(t.to_string()), true),
+            None => (None, false),
+        }
+    } else if typed.is_empty() {
+        (Some("Type a path to save to.".to_string()), false)
+    } else {
+        let path = resolve_save_path(typed, state.save_dir.as_deref());
+        if let Some(e) = missing_folder(&path) {
+            (Some(e), true)
+        } else if path.is_dir() {
+            (Some("That is a folder: add a file name.".to_string()), true)
+        } else if path.exists() {
+            (
+                Some("A file is there: saving asks before replacing it.".to_string()),
+                false,
+            )
+        } else {
+            (None, false)
+        }
+    }
+}
+
+/// The save prompt as its dialog (spec: Save output · idle / error): a
+/// 448 px card with the title and what is written, the destination path in
+/// a 32 px input (an error border and `Folder does not exist: …` under it
+/// when its folder is missing), then Cancel and Save.
+#[allow(clippy::too_many_arguments)]
+fn render_save(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    state: &PaletteState,
+    results: &[MatchedItem],
+    w: f32,
+    h: f32,
+    blink_on: bool,
+    row_hits: &mut Vec<([f32; 4], usize)>,
+) {
+    const PAD: f32 = 20.0;
+    layer.rect([0.0, 0.0], [w, h], Color::BLACK.with_alpha(0.45), 0.0);
+    let radius = super::confirm::card_radius();
+    let modal_w = 448.0_f32.min((w - 32.0).max(200.0));
+    let inner = modal_w - 2.0 * PAD;
+    let (title, detail) = state.dialog.clone().unwrap_or_else(|| {
+        (
+            "Save to a file".to_string(),
+            "Write the text to a file.".to_string(),
+        )
+    });
+    let detail_lines = ui::wrap_words(engine, &detail, ui::UI_SM, inner);
+    let typed = state.query.trim();
+    let (message, error) = save_message(state, results);
+    let message_h = if message.is_some() { 6.0 + 16.0 } else { 0.0 };
+    let head_h = 18.0 + 2.0 + detail_lines.len() as f32 * 16.0;
+    let field_h = 14.0 + 6.0 + ui::INPUT_H + message_h;
+    let modal_h = PAD + head_h + 16.0 + field_h + 16.0 + ui::BUTTON_H + PAD;
+    let mx = ((w - modal_w) / 2.0).round();
+    let my = ((h - modal_h) / 2.0).round();
+    layer.shadow(
+        [mx, my + 12.0],
+        [modal_w, modal_h],
+        Color::BLACK.with_alpha(0.55),
+        radius,
+        24.0,
+    );
+    layer.bordered(
+        [mx, my],
+        [modal_w, modal_h],
+        theme.surface,
+        theme.border,
+        radius,
+        1.0,
+    );
+    let x = mx + PAD;
+    let mut y = my + PAD;
+    layer.text(
+        sans(engine, &title, ui::UI_MD, Weight::MEDIUM),
+        x,
+        y,
+        theme.text_bright,
+    );
+    y += 18.0 + 2.0;
+    for l in &detail_lines {
+        layer.text(
+            sans(engine, l, ui::UI_SM, Weight::NORMAL),
+            x,
+            y,
+            theme.text_dim,
+        );
+        y += 16.0;
+    }
+    y += 16.0;
+    let label = if state.new_file {
+        "File name"
+    } else {
+        "Destination path"
+    };
+    layer.text(
+        sans(engine, label, ui::UI_XS, Weight::NORMAL),
+        x,
+        y,
+        theme.text_dim,
+    );
+    y += 14.0 + 6.0;
+    let field = [x, y, inner, ui::INPUT_H];
+    ui::input(
         layer,
         engine,
         theme,
-        &hints,
-        mx + 16.0,
-        fy + FOOTER_H / 2.0,
-        mx + modal_w - 16.0,
+        field,
+        ui::State::default().focused(true),
+        None,
     );
+    if error {
+        // the invalid border (the message goes under it with its icon)
+        layer.bordered(
+            [field[0], field[1]],
+            [field[2], field[3]],
+            Color::TRANSPARENT,
+            theme.error,
+            ui::RADIUS,
+            1.0,
+        );
+    }
+    let tx = x + 12.0;
+    let ty = ui::text_top(y, ui::INPUT_H, 12.0);
+    let shown = elide_to(engine, &state.query, 12.0, mono_family(), inner - 28.0);
+    let qw = engine.measure(&shown, 12.0, mono_family(), Weight::NORMAL);
+    if state.query_selected && !state.query.is_empty() {
+        layer.rect(
+            [tx - 1.0, y + 7.0],
+            [qw + 2.0, ui::INPUT_H - 14.0],
+            theme.selection,
+            2.0,
+        );
+    }
+    layer.text(
+        mono(engine, &shown, 12.0, Weight::NORMAL),
+        tx,
+        ty,
+        theme.text_bright,
+    );
+    if blink_on {
+        layer.rect(
+            [tx + qw + 1.0, y + 8.0],
+            [2.0, ui::INPUT_H - 16.0],
+            theme.accent,
+            0.0,
+        );
+    }
+    y += ui::INPUT_H;
+    if let Some(msg) = &message {
+        y += 6.0;
+        let tone = if error { theme.error } else { theme.text_dim };
+        let mut mx2 = x;
+        if error {
+            icons::draw(layer, Icon::Alert, [x + 6.0, y + 8.0], 12.0, tone);
+            mx2 += 12.0 + 6.0;
+        }
+        let m = elide_to(engine, msg, ui::UI_XS, FONT_SANS, inner - (mx2 - x));
+        layer.text(
+            sans(engine, &m, ui::UI_XS, Weight::NORMAL),
+            mx2,
+            y + 1.0,
+            tone,
+        );
+        y += 16.0;
+    }
+    y += 16.0;
+    // Cancel (esc) and Save (⏎), right-aligned
+    let save_label = if state.new_file { "Create" } else { "Save" };
+    let save = ui::Button::new(save_label, ui::ButtonKind::Primary);
+    let cancel = ui::Button::new("Cancel", ui::ButtonKind::Secondary);
+    let sw = ui::button_width(engine, &save);
+    let cw = ui::button_width(engine, &cancel);
+    let right = mx + modal_w - PAD;
+    let save_r = ui::button(
+        layer,
+        engine,
+        theme,
+        [right - sw, y],
+        &save,
+        ui::State::default().disabled(error || typed.is_empty()),
+    );
+    let cancel_r = ui::button(
+        layer,
+        engine,
+        theme,
+        [right - sw - 8.0 - cw, y],
+        &cancel,
+        ui::State::default(),
+    );
+    if !error && !typed.is_empty() && !results.is_empty() {
+        row_hits.push((save_r, 0));
+    }
+    row_hits.push((cancel_r, HIT_CANCEL));
+    row_hits.push(([mx, my, modal_w, modal_h], HIT_BODY));
+}
+
+/// The theme picker as its dialog (spec: Theme picker): a 672 px card with
+/// "Select theme" and Esc, the themes on the left (the one in use checked,
+/// the previewed one the selected row) and a live preview on the right
+/// (the window already wears the previewed theme), then Cancel and Apply.
+#[allow(clippy::too_many_arguments)]
+fn render_themes(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    state: &PaletteState,
+    results: &[MatchedItem],
+    w: f32,
+    h: f32,
+    row_hits: &mut Vec<([f32; 4], usize)>,
+) {
+    const HEAD_H: f32 = 40.0;
+    const BODY_H: f32 = 320.0;
+    const ROW: f32 = 32.0;
+    layer.rect([0.0, 0.0], [w, h], Color::BLACK.with_alpha(0.45), 0.0);
+    let radius = super::confirm::card_radius();
+    let modal_w = 672.0_f32.min((w - 32.0).max(320.0));
+    let body_h = BODY_H.min((h - 80.0 - HEAD_H).max(ROW * 3.0));
+    let modal_h = HEAD_H + body_h;
+    let mx = ((w - modal_w) / 2.0).round();
+    let my = ((h - modal_h) / 2.0).round();
+    layer.shadow(
+        [mx, my + 12.0],
+        [modal_w, modal_h],
+        Color::BLACK.with_alpha(0.55),
+        radius,
+        24.0,
+    );
+    layer.bordered(
+        [mx, my],
+        [modal_w, modal_h],
+        theme.surface,
+        theme.border,
+        radius,
+        1.0,
+    );
+    layer.set_clip(Some((
+        [mx + 1.0, my + 1.0, modal_w - 2.0, modal_h - 2.0],
+        radius - 1.0,
+    )));
+    // ── head: the title (and what is typed), Esc ──
+    let title = if state.query.is_empty() {
+        "Select theme".to_string()
+    } else {
+        format!("Select theme · {}", state.query)
+    };
+    layer.text(
+        sans(engine, &title, ui::UI_MD, Weight::NORMAL),
+        mx + 16.0,
+        ui::text_top(my, HEAD_H, ui::UI_MD),
+        theme.text_bright,
+    );
+    let esc_w = ui::kbd_width(engine, "Esc");
+    ui::kbd(
+        layer,
+        engine,
+        theme,
+        [mx + modal_w - 16.0 - esc_w, my + (HEAD_H - ui::KBD_H) / 2.0],
+        "Esc",
+    );
+    layer.hline(mx + 1.0, my + HEAD_H, modal_w - 2.0, 1.0, theme.hairline());
+
+    // ── the list (5 / 12 of the width) ──
+    let list_w = (modal_w * 5.0 / 12.0).round();
+    let by = my + HEAD_H;
+    layer.rect([mx + list_w, by], [1.0, body_h], theme.hairline(), 0.0);
+    let max_rows = ((body_h - 16.0 + 4.0) / (ROW + 4.0)).floor().max(1.0) as usize;
+    let start = state
+        .selected
+        .saturating_add(1)
+        .saturating_sub(max_rows)
+        .min(results.len().saturating_sub(max_rows.min(results.len())));
+    let mut y = by + 8.0;
+    if results.is_empty() {
+        layer.text(
+            sans(engine, "No matching themes", ui::UI_SM, Weight::NORMAL),
+            mx + 20.0,
+            y + 8.0,
+            theme.text_dim,
+        );
+    }
+    for (i, m) in results.iter().enumerate().skip(start).take(max_rows) {
+        let r = [mx + 8.0, y, list_w - 16.0, ROW];
+        let selected = i == state.selected;
+        ui::row(layer, theme, r, selected, false);
+        row_hits.push((r, i));
+        let ink = if selected {
+            theme.text_bright
+        } else {
+            theme.text_dim
+        };
+        let in_use = m.item.id == "in use";
+        let label = elide_to(engine, &m.item.title, ui::UI_SM, FONT_SANS, r[2] - 44.0);
+        layer.text(
+            sans(engine, &label, ui::UI_SM, Weight::NORMAL),
+            r[0] + 12.0,
+            ui::text_top(y, ROW, ui::UI_SM),
+            ink,
+        );
+        if in_use {
+            icons::draw(
+                layer,
+                Icon::Check,
+                [r[0] + r[2] - 12.0 - 6.0, y + ROW / 2.0],
+                12.0,
+                theme.accent,
+            );
+        }
+        y += ROW + 4.0;
+    }
+
+    // ── live preview: the window wears the previewed theme already ──
+    let px = mx + list_w + 1.0;
+    let pw = modal_w - list_w - 1.0;
+    layer.rect([px, by], [pw, body_h], theme.card(), 0.0);
+    let cx = px + 16.0;
+    let cw = pw - 32.0;
+    let picked = results
+        .get(state.selected)
+        .map(|m| m.item.title.clone())
+        .unwrap_or_default();
+    // the sample card: a heading, a passing block, a failing one
+    let mono_h = 16.0;
+    let card_h = 28.0 + 10.0 + mono_h * 2.0 + 10.0 + 1.0 + 10.0 + mono_h + 10.0;
+    let cy0 = by + 16.0;
+    layer.bordered(
+        [cx, cy0],
+        [cw, card_h],
+        theme.bg,
+        theme.hairline(),
+        ui::RADIUS,
+        1.0,
+    );
+    let heading = format!("LIVE PREVIEW · {}", picked.to_uppercase());
+    let heading = elide_to(engine, &heading, ui::UI_XS, FONT_SANS, cw - 20.0);
+    layer.text(
+        section_label(engine, &heading),
+        cx + 10.0,
+        cy0 + 8.0,
+        theme.text_dim,
+    );
+    let mut ly = cy0 + 28.0;
+    layer.hline(cx + 1.0, ly, cw - 2.0, 1.0, theme.hairline());
+    ly += 10.0;
+    // ❯ cargo test ……… 42ms / its output
+    preview_line(
+        layer,
+        engine,
+        theme,
+        [cx + 10.0, ly],
+        cw - 20.0,
+        ("❯", theme.success),
+        ("cargo", " test"),
+        ("42ms", theme.text_dim),
+    );
+    layer.text(
+        mono(
+            engine,
+            "test result: ok. 14 passed; 0 failed",
+            12.0,
+            Weight::NORMAL,
+        ),
+        cx + 10.0 + 16.0,
+        ly + mono_h,
+        theme.text_ui,
+    );
+    ly += mono_h * 2.0 + 10.0;
+    layer.hline(cx + 1.0, ly, cw - 2.0, 1.0, theme.hairline());
+    // the failing block on the error wash
+    layer.rect(
+        [cx + 1.0, ly + 1.0],
+        [cw - 2.0, 10.0 + mono_h + 10.0 - 2.0],
+        theme.error_wash(),
+        0.0,
+    );
+    ly += 10.0;
+    preview_line(
+        layer,
+        engine,
+        theme,
+        [cx + 10.0, ly],
+        cw - 20.0,
+        ("✕", theme.error),
+        ("git", " push"),
+        ("exit 1", theme.error),
+    );
+
+    // Cancel and Apply theme, under a hairline at the bottom
+    let apply = ui::Button::new("Apply theme", ui::ButtonKind::Primary);
+    let cancel = ui::Button::new("Cancel", ui::ButtonKind::Secondary);
+    let aw = ui::button_width(engine, &apply);
+    let cwid = ui::button_width(engine, &cancel);
+    let bottom = by + body_h - 16.0;
+    let fy = bottom - ui::BUTTON_H;
+    layer.hline(cx, fy - 12.0, cw, 1.0, theme.hairline());
+    let right = px + pw - 16.0;
+    let apply_r = ui::button(
+        layer,
+        engine,
+        theme,
+        [right - aw, fy],
+        &apply,
+        ui::State::default().disabled(results.is_empty()),
+    );
+    let cancel_r = ui::button(
+        layer,
+        engine,
+        theme,
+        [right - aw - 8.0 - cwid, fy],
+        &cancel,
+        ui::State::default(),
+    );
+    if !results.is_empty() {
+        row_hits.push((apply_r, HIT_APPLY));
+    }
+    row_hits.push((cancel_r, HIT_CANCEL));
+    row_hits.push(([mx, my, modal_w, modal_h], HIT_BODY));
     layer.set_clip(None);
+}
+
+/// One sample block header in the theme preview: its gutter mark, the
+/// program in the command colour and its arguments, the status at the
+/// right.
+#[allow(clippy::too_many_arguments)]
+fn preview_line(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    at: [f32; 2],
+    width: f32,
+    mark: (&str, Color),
+    command: (&str, &str),
+    status: (&str, Color),
+) {
+    layer.text(
+        mono(engine, mark.0, 12.0, Weight::BOLD),
+        at[0],
+        at[1],
+        mark.1,
+    );
+    let px = at[0] + 16.0;
+    layer.text(
+        mono(engine, command.0, 12.0, Weight::NORMAL),
+        px,
+        at[1],
+        theme.accent,
+    );
+    let pw = engine.measure(command.0, 12.0, mono_family(), Weight::NORMAL);
+    layer.text(
+        mono(engine, command.1, 12.0, Weight::NORMAL),
+        px + pw,
+        at[1],
+        theme.text_ui,
+    );
+    let sw = ui::tnum_width(engine, status.0, 12.0, Weight::NORMAL);
+    layer.text(
+        ui::tnum(engine, status.0, 12.0, Weight::NORMAL),
+        at[0] + width - sw,
+        at[1],
+        status.1,
+    );
 }
 
 /// The query field's hint in `mode` (also its accessible name, without `…`).
@@ -1574,7 +2314,8 @@ pub(crate) fn counted(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
-/// Longest prefix of `text` (plus `…`) that fits `max_w`.
+/// Longest prefix of `text` (plus `…`) that fits `max_w`, a tab title's
+/// ` · N` kept whole (`tabbar::number_suffix`).
 pub(crate) fn elide_to(
     engine: &mut TextEngine,
     text: &str,
@@ -1585,19 +2326,20 @@ pub(crate) fn elide_to(
     if engine.measure(text, size, family, Weight::NORMAL) <= max_w {
         return text.to_string();
     }
-    let chars: Vec<char> = text.chars().collect();
+    let suffix = super::tabbar::number_suffix(text);
+    let chars: Vec<char> = text[..text.len() - suffix.len()].chars().collect();
     // binary search on the prefix length
     let (mut lo, mut hi) = (0usize, chars.len());
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
-        let candidate: String = chars[..mid].iter().collect::<String>() + "…";
+        let candidate: String = chars[..mid].iter().collect::<String>() + "…" + suffix;
         if engine.measure(&candidate, size, family, Weight::NORMAL) <= max_w {
             lo = mid;
         } else {
             hi = mid - 1;
         }
     }
-    chars[..lo].iter().collect::<String>() + "…"
+    chars[..lo].iter().collect::<String>() + "…" + suffix
 }
 
 /// The row icon of an item, from the shared icon set.

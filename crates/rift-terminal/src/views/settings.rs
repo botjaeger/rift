@@ -7,6 +7,7 @@ use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, TextBounds
 use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family};
 
 use crate::state::{ClickTarget, Hit};
+use crate::views::components::{self as ui, ButtonKind};
 use crate::views::icons::{self, Icon};
 pub mod collections;
 
@@ -467,6 +468,9 @@ pub struct SettingsState {
     pub profile_drag: Option<ProfileDrag>,
     /// Settings › Themes: which themes the grid shows.
     pub theme_filter: ThemeFilter,
+    /// Why config.toml did not load (its cause, one line): a banner over
+    /// every page while set.
+    pub config_error: Option<String>,
 }
 
 /// Settings › Themes' All / Dark / Light filter.
@@ -563,7 +567,7 @@ pub fn grid_step(
 
 /// Narrowest theme card, and the gap between cards.
 pub const THEME_CARD_MIN_W: f32 = 190.0;
-pub const THEME_GAP: f32 = 14.0;
+pub const THEME_GAP: f32 = 16.0;
 
 /// What Settings › Remote access › Pair a phone shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -720,6 +724,8 @@ fn focusable(target: &ClickTarget) -> bool {
             | ClickTarget::SettingsTheme(_)
             | ClickTarget::SettingsKeybind(_)
             | ClickTarget::SettingsKeybindReset(_)
+            | ClickTarget::SettingsKeybindResetAll
+            | ClickTarget::SettingsReloadConfig
             | ClickTarget::SettingsReset(_)
             | ClickTarget::SettingsEditPrompt
             | ClickTarget::SettingsEditToolbar
@@ -1009,18 +1015,35 @@ pub fn reset_setting(config: &Config, id: &str) -> Option<Config> {
     toml::Value::Table(table).try_into().ok()
 }
 
-const SIDEBAR_W: f32 = 232.0;
+/// The sidebar (spec: w-56).
+const SIDEBAR_W: f32 = 224.0;
+/// The sidebar's and the page's head rows (spec: h-8).
+const HEAD_H: f32 = 32.0;
+/// A page row in the sidebar: the shared list row (32 px, PLAN batch 4).
+const NAV_ROW_H: f32 = 32.0;
+/// The sidebar's foot (Open config.toml; spec: h-7).
+const FOOT_H: f32 = 28.0;
+/// How far a group's card reaches beyond its rows' text (spec: px-4).
+const CARD_PAD: f32 = 16.0;
 /// Icon-only sidebar used when the window is too narrow for labels.
 const SIDEBAR_COMPACT_W: f32 = 56.0;
 /// Below this width the sidebar collapses to icons.
 const COMPACT_BELOW_W: f32 = 700.0;
 const ROW_H: f32 = 52.0;
-/// Widest the page body grows.
-const BODY_MAX_W: f32 = 720.0;
+/// Widest the page's column grows, its 32 px padding included (spec:
+/// max-w-5xl).
+const BODY_MAX_W: f32 = 1024.0;
 /// Default width reserved for a row's control (toggle, stepper) when its label is elided.
 const DEFAULT_RESERVE: f32 = 130.0;
 const CONTROL_H: f32 = 28.0;
-const MENU_ROW_H: f32 = 28.0;
+
+/// A control-height row rect `r` grown to the shared input's height
+/// (32), centred on the same line: the box text inputs and selects draw.
+fn input_box(r: [f32; 4]) -> [f32; 4] {
+    let h = ui::INPUT_H.max(r[3]);
+    [r[0], r[1] - (h - r[3]) / 2.0, r[2], h]
+}
+const MENU_ROW_H: f32 = ui::ROW_H;
 const MENU_MAX_ROWS: usize = 12;
 
 fn sans(engine: &mut TextEngine, text: &str, size: f32, weight: Weight) -> Buffer {
@@ -1070,7 +1093,7 @@ fn lift(theme: &Theme, alpha: f32) -> Color {
 
 /// The Settings tab's content in `area` (below the tab strip): a sidebar
 /// with search and the pages, the page (or the search results) in a body
-/// at most 720 px wide, and an open select's list on top. Returns the
+/// at most 1024 px wide, and an open select's list on top. Returns the
 /// body's content height (scroll clamping).
 #[allow(clippy::too_many_arguments)]
 pub fn render(
@@ -1093,7 +1116,7 @@ pub fn render(
     names.clear();
     stops.clear();
     let [x0, top, aw, ah] = area;
-    let (right, bottom) = (x0 + aw, top + ah);
+    let right = x0 + aw;
     let compact = aw < COMPACT_BELOW_W;
     let sidebar_w = if compact {
         SIDEBAR_COMPACT_W
@@ -1106,55 +1129,109 @@ pub fn render(
         })
     };
 
-    // ── sidebar ──
+    // ── frame ──
+    // Cards: the sidebar and the page are two cards on the chrome ground,
+    // CARD_GAP apart and from the window's sides and foot (as the panes).
+    // Classic: a flat sidebar (card fill, a border on its right) beside the
+    // page on the ground.
+    let cards = config.layout == rift_core::Layout::Cards;
+    let g = if cards { crate::pane::CARD_GAP } else { 0.0 };
+    let side = [x0 + g, top, sidebar_w, (ah - g).max(0.0)];
+    let main_x = side[0] + sidebar_w + g;
+    let main = [
+        main_x,
+        top,
+        (right - g - main_x).max(0.0),
+        (ah - g).max(0.0),
+    ];
     layer.rect(
         [x0, top],
-        [sidebar_w, ah],
-        theme.ground(theme.bg_chrome),
+        [aw, ah],
+        theme.ground(theme.layout_ground(cards)),
         0.0,
     );
-    layer.rect([x0 + sidebar_w - 1.0, top], [1.0, ah], theme.border, 0.0);
-    layer.rect(
-        [x0 + sidebar_w, top],
-        [aw - sidebar_w, ah],
-        theme.ground(theme.bg),
-        0.0,
-    );
+    if cards {
+        for r in [side, main] {
+            layer.bordered(
+                [r[0], r[1]],
+                [r[2], r[3]],
+                theme.card_fill(),
+                theme.border,
+                crate::pane::CARD_RADIUS,
+                1.0,
+            );
+        }
+    } else {
+        layer.rect(
+            [side[0], side[1]],
+            [side[2], side[3]],
+            theme.card_fill(),
+            0.0,
+        );
+        layer.rect(
+            [side[0] + sidebar_w - 1.0, top],
+            [1.0, ah],
+            theme.border,
+            0.0,
+        );
+    }
+    // the inner width between the card's borders (classic: up to its right
+    // border)
+    let (sx, sw) = if cards {
+        (side[0] + 1.0, sidebar_w - 2.0)
+    } else {
+        (side[0], sidebar_w - 1.0)
+    };
+    let side_bottom = side[1] + side[3];
 
-    let mut ny = top + 12.0;
+    // ── sidebar ──
+    // head: "Settings" in the pane-title style over a hairline (icons only:
+    // no room for it). A short window gives it up first, so every page row
+    // (22 px at least) and the foot still fit
+    let foot_room = 6.0 + 40.0;
+    let rows_room = side_bottom - top - (6.0 + ui::INPUT_H + 6.0) - foot_room;
+    let head = !compact && rows_room - HEAD_H >= 22.0 * Page::ALL.len() as f32;
+    let mut ny = top;
+    if head {
+        layer.text(
+            sans(engine, "Settings", ui::UI_SM, Weight::MEDIUM),
+            sx + 11.0,
+            ui::text_top(top, HEAD_H, ui::UI_SM),
+            theme.text_bright,
+        );
+        layer.hline(sx, top + HEAD_H - 1.0, sw, 1.0, theme.hairline());
+        ny += HEAD_H;
+    }
+    ny += 6.0;
     if !compact {
         // search field: type anywhere (outside Keybindings) to search
-        let r = [x0 + 8.0, ny, sidebar_w - 16.0, 30.0];
+        let r = [sx + 6.0, ny, sw - 12.0, ui::INPUT_H];
         let searching = !state.query.is_empty();
-        layer.bordered(
-            [r[0], r[1]],
-            [r[2], r[3]],
-            theme.ground(theme.bg),
-            if searching {
-                theme.accent
-            } else {
-                lift(theme, 0.1)
-            },
-            4.0,
-            1.0,
+        ui::input(
+            layer,
+            engine,
+            theme,
+            r,
+            ui::State::at(r, mouse).focused(searching),
+            None,
         );
         icons::draw(
             layer,
             Icon::Search,
-            [r[0] + 16.0, r[1] + 15.0],
+            [r[0] + 16.0, r[1] + 16.0],
             14.0,
-            theme.text_muted,
+            theme.text_dim,
         );
         let (text, color) = if searching {
             (state.query.as_str(), theme.text_bright)
         } else {
-            ("Search settings", theme.text_muted)
+            ("Search settings", theme.text_dim)
         };
-        let shown = super::palette::elide_to(engine, text, 12.5, FONT_SANS, r[2] - 40.0);
+        let shown = super::palette::elide_to(engine, text, ui::UI_SM, FONT_SANS, r[2] - 40.0);
         layer.text(
-            sans(engine, &shown, 12.5, Weight::NORMAL),
+            sans(engine, &shown, ui::UI_SM, Weight::NORMAL),
             r[0] + 30.0,
-            r[1] + 6.5,
+            ui::text_top(r[1], r[3], ui::UI_SM),
             color,
         );
         // typing searches from every page but Keybindings (its own filter
@@ -1163,57 +1240,61 @@ pub fn render(
         let typing_elsewhere = state.text_edit.is_some() || state.remote.relay_edit.is_some();
         if blink_on && !typing_elsewhere && (searching || state.page != Page::Keybindings) {
             let tw = if searching {
-                engine.measure(&shown, 12.5, FONT_SANS, Weight::NORMAL)
+                engine.measure(&shown, ui::UI_SM, FONT_SANS, Weight::NORMAL)
             } else {
                 0.0
             };
             layer.rect(
-                [r[0] + 31.0 + tw, r[1] + 7.0],
+                [r[0] + 31.0 + tw, r[1] + 8.0],
                 [1.5, 16.0],
                 theme.accent,
                 0.0,
             );
         }
         names.push((r, format!("Search settings: {}", state.query)));
-        ny += 30.0 + 10.0;
+        ny += ui::INPUT_H + 6.0;
     }
 
-    // a short window closes the 2 px gaps between the page rows, then
-    // shortens the rows (down to 22 px), before the foot (Open config.toml)
-    // runs out of room
-    let foot_room = 8.0 + 40.0;
-    let fit = (bottom - foot_room - ny) / Page::ALL.len() as f32;
-    let pitch = if fit >= 34.0 {
-        34.0
+    // the page rows: 32 px, 2 px apart (spec: space-y-0.5). A short
+    // window closes the gaps, then shortens the rows (down to 22 px),
+    // before the foot (Open config.toml) runs out of room
+    let fit = (side_bottom - foot_room - ny) / Page::ALL.len() as f32;
+    let pitch = if fit >= NAV_ROW_H + 2.0 {
+        NAV_ROW_H + 2.0
     } else {
-        fit.clamp(22.0, 32.0)
+        fit.clamp(22.0, NAV_ROW_H)
     };
-    let row_h = pitch.min(32.0);
+    let row_h = pitch.min(NAV_ROW_H);
     let mid = row_h / 2.0;
     for (i, page) in Page::ALL.iter().enumerate() {
         let selected = state.page == *page && state.query.is_empty();
-        let row = [x0 + 8.0, ny, sidebar_w - 16.0, row_h];
-        if selected {
-            layer.rect([row[0], row[1]], [row[2], row[3]], lift(theme, 0.07), 4.0);
-        } else if hot(row) {
-            layer.rect([row[0], row[1]], [row[2], row[3]], lift(theme, 0.04), 4.0);
-        }
-        let color = if selected {
-            theme.text_bright
+        let row = [sx + 6.0, ny, sw - 12.0, row_h];
+        ui::row(layer, theme, row, selected, hot(row));
+        let color = ui::row_ink(theme, selected);
+        if compact {
+            icons::draw(
+                layer,
+                page.icon(),
+                [row[0] + row[2] / 2.0, ny + mid],
+                16.0,
+                color,
+            );
         } else {
-            theme.text_dim
-        };
-        let icon_x = if compact {
-            row[0] + row[2] / 2.0
-        } else {
-            row[0] + 10.0 + 8.0
-        };
-        icons::draw(layer, page.icon(), [icon_x, ny + mid], 16.0, color);
-        if !compact {
+            // labels only (the spec's nav): the icons stay for the narrow
+            // icon-only sidebar
             layer.text(
-                sans(engine, page.label(), 13.0, Weight::NORMAL),
-                row[0] + 36.0,
-                ny + mid - 8.5,
+                sans(
+                    engine,
+                    page.label(),
+                    ui::UI_SM,
+                    if selected {
+                        Weight::MEDIUM
+                    } else {
+                        Weight::NORMAL
+                    },
+                ),
+                row[0] + 10.0,
+                ui::text_top(ny, row_h, ui::UI_SM),
                 color,
             );
         }
@@ -1233,33 +1314,26 @@ pub fn render(
     }
 
     // sidebar foot: open config.toml in the reading pane
-    let foot = [x0 + 8.0, bottom - 40.0, sidebar_w - 16.0, 32.0];
-    if foot[1] + 0.5 >= ny + 8.0 {
-        if hot(foot) {
-            layer.rect(
-                [foot[0], foot[1]],
-                [foot[2], foot[3]],
-                lift(theme, 0.04),
-                4.0,
-            );
-        }
+    let foot = [sx + 6.0, side_bottom - 6.0 - FOOT_H, sw - 12.0, FOOT_H];
+    if foot[1] + 0.5 >= ny + 6.0 {
+        ui::row(layer, theme, foot, false, hot(foot));
         let icon_x = if compact {
             foot[0] + foot[2] / 2.0
         } else {
-            foot[0] + 18.0
+            foot[0] + 17.0
         };
         icons::draw(
             layer,
             Icon::File,
-            [icon_x, foot[1] + 16.0],
-            16.0,
+            [icon_x, foot[1] + FOOT_H / 2.0],
+            14.0,
             theme.text_muted,
         );
         if !compact {
             layer.text(
-                sans(engine, "Open config.toml", 12.5, Weight::NORMAL),
-                foot[0] + 36.0,
-                foot[1] + 8.0,
+                sans(engine, "Open config.toml", ui::UI_SM, Weight::NORMAL),
+                foot[0] + 32.0,
+                ui::text_top(foot[1], FOOT_H, ui::UI_SM),
                 theme.text_muted,
             );
         }
@@ -1267,12 +1341,12 @@ pub fn render(
         // dot on the file icon when the sidebar is icons only)
         let updated = state.saved_until().is_some();
         if updated && compact {
-            layer.circle([icon_x + 6.0, foot[1] + 10.0], 6.0, theme.success);
+            layer.circle([icon_x + 6.0, foot[1] + 8.0], 6.0, theme.success);
         } else if updated {
             icons::draw(
                 layer,
                 Icon::Check,
-                [foot[0] + foot[2] - 14.0, foot[1] + 16.0],
+                [foot[0] + foot[2] - 14.0, foot[1] + FOOT_H / 2.0],
                 14.0,
                 theme.success,
             );
@@ -1289,13 +1363,9 @@ pub fn render(
         names.push((foot, name.into()));
     }
 
-    // ── body ──
-    // the column centres in the room right of the sidebar (Warp), keeping at
-    // least `pad` on each side
-    let pad = if compact { 20.0 } else { 48.0 };
-    let room = right - (x0 + sidebar_w);
-    let card_w = (room - 2.0 * pad).clamp(120.0, BODY_MAX_W);
-    let cx = (x0 + sidebar_w + ((room - card_w) / 2.0).max(pad)).round();
+    // ── page head ──
+    // the page's name in the pane-title style, config.toml's path at its
+    // end (General), over a hairline; it does not scroll
     let searching = !state.query.trim().is_empty();
     let (title, subtitle) = if searching {
         (
@@ -1305,48 +1375,141 @@ pub fn render(
     } else {
         (state.page.label().to_string(), state.page.subtitle())
     };
+    let (mx, mw) = if cards {
+        (main[0] + 1.0, main[2] - 2.0)
+    } else {
+        (main[0], main[2])
+    };
+    let mut title_room = mw - 24.0;
+    if !searching && state.page == Page::General {
+        static CONFIG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let path =
+            CONFIG.get_or_init(|| shown_path(rift_core::config::config_path(), "config.toml"));
+        let pw = engine.measure(path, ui::UI_SM, mono_family(), Weight::NORMAL);
+        if pw + 120.0 < mw {
+            layer.text(
+                ui::mono(engine, path, ui::UI_SM, Weight::NORMAL),
+                mx + mw - 12.0 - pw,
+                ui::text_top(top, HEAD_H, ui::UI_SM),
+                theme.text_dim,
+            );
+            title_room -= pw + 16.0;
+        }
+    }
+    let shown =
+        super::palette::elide_to(engine, &title, ui::UI_SM, FONT_SANS, title_room.max(40.0));
+    layer.text(
+        sans(engine, &shown, ui::UI_SM, Weight::MEDIUM),
+        mx + 12.0,
+        ui::text_top(top, HEAD_H, ui::UI_SM),
+        theme.text_bright,
+    );
+    layer.hline(mx, top + HEAD_H - 1.0, mw, 1.0, theme.hairline());
+
+    // ── body ──
+    // a column at most 1024 px wide (32 px padding inside it: rows 960
+    // wide), centred in the page; a group's card reaches CARD_PAD beyond
+    // the rows' text on each side
+    let body_view = [
+        mx,
+        top + HEAD_H,
+        mw,
+        (main[1] + main[3] - top - HEAD_H).max(0.0),
+    ];
+    let pad = if compact { 16.0 } else { 32.0 } + CARD_PAD;
+    let col_w = (mw - 2.0 * pad).clamp(120.0, BODY_MAX_W - 2.0 * pad);
+    let card_w = col_w;
+    let cx = (mx + ((mw - col_w) / 2.0).max(pad)).round();
     // "⌥↑ ⌥↓" reads "Alt+↑ Alt+↓" off macOS
     let subtitle = words(subtitle);
     let subtitle = subtitle.as_ref();
-    let body_top = top + 28.0;
-    // everything from the title down scrolls and clips to the body
+    let body_top = body_view[1] + 32.0;
+    // everything from here down scrolls and clips to the body
     let text_start = layer.texts.len();
-    // quads too: a row scrolled half under the tab strip must not paint its
-    // dot, ↺ or control over it
-    layer.set_clip(Some((
-        [x0 + sidebar_w, top, aw - sidebar_w, (bottom - top).max(0.0)],
-        0.0,
-    )));
-    // About is the logo alone, centred (Warp): no page title
-    let about = !searching && state.page == Page::About;
-    // the subtitle wraps (never cut) and pushes the body down
-    let sub_lh = 13.0 * 1.35;
-    let sub_lines = if about {
+    // quads too: a row scrolled half under the head must not paint its dot,
+    // ↺ or control over it
+    layer.set_clip(Some((body_view, 0.0)));
+    let hit_start = hits.len();
+    // the page's lead line (what it holds, how to use it), where the spec
+    // draws one (search results, Profiles, the pages it has no screen for);
+    // it wraps, never cut, and pushes the body down
+    let lead = searching
+        || !matches!(
+            state.page,
+            Page::General
+                | Page::Appearance
+                | Page::Terminal
+                | Page::Keybindings
+                | Page::Themes
+                | Page::Remote
+                | Page::About
+        );
+    // Profiles: New profile at the lead line's end
+    let new_profile = (!searching && state.page == Page::Profiles)
+        .then(|| ui::Button::new("New profile", ButtonKind::Primary).icon(Icon::Plus));
+    let new_w = new_profile
+        .as_ref()
+        .map_or(0.0, |b| ui::button_width(engine, b) + 16.0);
+    let sub_lh = ui::UI_SM * 1.35;
+    let sub_lines = if !lead || subtitle.is_empty() {
         Vec::new()
     } else {
-        wrap_lines(engine, subtitle, 13.0, FONT_SANS, card_w)
+        wrap_lines(
+            engine,
+            subtitle,
+            ui::UI_SM,
+            FONT_SANS,
+            card_w + 2.0 * CARD_PAD - new_w,
+        )
     };
-    let sub_extra = sub_lines.len().saturating_sub(1) as f32 * sub_lh;
-    if !about {
-        let title = super::palette::elide_to(engine, &title, 22.0, FONT_SANS, card_w);
+    for (i, line) in sub_lines.iter().enumerate() {
         layer.text(
-            sans(engine, &title, 22.0, Weight::SEMIBOLD),
-            cx,
-            body_top - state.scroll,
-            theme.text_bright,
+            sans(engine, line, ui::UI_SM, Weight::NORMAL),
+            cx - CARD_PAD,
+            body_top + i as f32 * sub_lh - state.scroll,
+            theme.text_dim,
         );
-        for (i, line) in sub_lines.iter().enumerate() {
-            layer.text(
-                sans(engine, line, 13.0, Weight::NORMAL),
-                cx,
-                body_top + 34.0 + i as f32 * sub_lh - state.scroll,
-                theme.text_dim,
-            );
-        }
     }
-
-    let body_y = body_top + 70.0 + sub_extra;
-    let hit_start = hits.len();
+    if let Some(b) = &new_profile {
+        let at = [
+            cx + card_w + CARD_PAD - (new_w - 16.0),
+            body_top + sub_lh / 2.0 - ui::BUTTON_H / 2.0 - state.scroll,
+        ];
+        let r = [at[0], at[1], new_w - 16.0, ui::BUTTON_H];
+        ui::button(layer, engine, theme, at, b, ui::State::at(r, mouse));
+        hits.push(Hit {
+            rect: r,
+            target: ClickTarget::ProfileAdd,
+        });
+        names.push((r, "Add a profile".into()));
+        stops.push((
+            ClickTarget::ProfileAdd,
+            [r[0], r[1] + state.scroll, r[2], r[3]],
+        ));
+    }
+    let mut body_y = body_top + sub_lines.len() as f32 * sub_lh;
+    if !sub_lines.is_empty() {
+        body_y += 24.0;
+    }
+    // config.toml did not load: a banner says why (the page shows the last
+    // good settings) with Reload
+    if let Some(error) = &state.config_error {
+        body_y = config_banner(
+            layer,
+            engine,
+            theme,
+            [
+                cx - CARD_PAD,
+                body_y - state.scroll,
+                card_w + 2.0 * CARD_PAD,
+            ],
+            error,
+            mouse,
+            hits,
+            names,
+        ) + 24.0
+            + state.scroll;
+    }
     let current = config_table(config);
     let defaults = config_table(&Config::default());
     let mut form = Form {
@@ -1356,8 +1519,8 @@ pub fn render(
         x: cx,
         y: body_y - state.scroll,
         card_w,
-        clip_top: top,
-        clip_bottom: bottom,
+        clip_top: body_view[1],
+        clip_bottom: body_view[1] + body_view[3],
         hits,
         names,
         row_label: String::new(),
@@ -1380,6 +1543,10 @@ pub fn render(
         edit: state.text_edit.as_ref().map(|(id, t)| (*id, t.as_str())),
         edit_all: state.text_all_selected,
         blink_on,
+        card: None,
+        row_error: None,
+        row_invalid: None,
+        last_rule: None,
     };
     if searching {
         for page in [
@@ -1452,12 +1619,19 @@ pub fn render(
                 blink_on,
             ),
             Page::Permissions => permissions_page(&mut form, &state.permissions),
-            Page::About => about_page(&mut form, top, bottom, &state.update),
+            Page::About => about_page(
+                &mut form,
+                body_view[1],
+                body_view[1] + body_view[3],
+                &state.update,
+            ),
         }
     }
-    // from the body's top edge (the title starts 28 px below it), so
-    // content_h - view_h is the furthest scroll
-    let content_h = form.y - (top - state.scroll) + 24.0;
+    form.close_card();
+    // content_h - view_h (the area's height) is the furthest scroll: the
+    // body's 32 px foot padding, plus the head and the card's foot gap,
+    // which do not scroll
+    let content_h = form.y - (top - state.scroll) + (ah - body_view[3]);
 
     // the select whose list is open, over the page
     let mut menu_hits = Vec::new();
@@ -1484,15 +1658,17 @@ pub fn render(
     layer.set_clip(None);
     for t in &mut layer.texts[text_start..] {
         t.bounds = Some(rift_renderer::glyphon::TextBounds {
-            left: (x0 + sidebar_w) as i32,
-            top: top as i32,
-            right: right as i32,
-            bottom: bottom as i32,
+            left: body_view[0] as i32,
+            top: body_view[1] as i32,
+            right: (body_view[0] + body_view[2]) as i32,
+            bottom: (body_view[1] + body_view[3]) as i32,
         });
     }
     let kept: Vec<Hit> = hits
         .drain(hit_start..)
-        .filter(|hh| hh.rect[1] + hh.rect[3] > top && hh.rect[1] < bottom)
+        .filter(|hh| {
+            hh.rect[1] + hh.rect[3] > body_view[1] && hh.rect[1] < body_view[1] + body_view[3]
+        })
         .collect();
     hits.extend(kept);
     // the open list wins over everything under it
@@ -1506,6 +1682,90 @@ pub fn render(
         target: ClickTarget::SettingsNoop,
     });
     content_h
+}
+
+/// The banner over a page while config.toml does not load (spec: alert,
+/// p-3.5, error wash, hairline border): "Failed to parse `<path>`", the cause in
+/// the terminal font (wrapped), and Reload. `at` = left, top, width;
+/// returns the banner's bottom.
+#[allow(clippy::too_many_arguments)]
+fn config_banner(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    at: [f32; 3],
+    error: &str,
+    mouse: Option<(f32, f32)>,
+    hits: &mut Vec<Hit>,
+    names: &mut Vec<([f32; 4], String)>,
+) -> f32 {
+    const PAD: f32 = 14.0;
+    let [x, y, w] = at;
+    static CONFIG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let path = CONFIG.get_or_init(|| shown_path(rift_core::config::config_path(), "config.toml"));
+    let title = format!("Failed to parse {path}");
+    let reload = ui::Button::new("Reload", ButtonKind::Secondary);
+    let bw = ui::button_width(engine, &reload);
+    let text_x = x + PAD + 16.0 + 10.0;
+    let text_w = (x + w - PAD - bw - 12.0 - text_x).max(60.0);
+    let title = super::palette::elide_to(engine, &title, ui::UI_MD, FONT_SANS, text_w);
+    let lines = wrap_lines(engine, error, ui::UI_SM, mono_family(), text_w);
+    let line_h = 16.0;
+    let h = (PAD * 2.0 + 18.0 + 2.0 + lines.len() as f32 * line_h).max(PAD * 2.0 + ui::BUTTON_H);
+    layer.rect([x, y], [w, h], theme.card(), crate::pane::CARD_RADIUS);
+    layer.bordered(
+        [x, y],
+        [w, h],
+        theme.error_wash(),
+        // no coloured outline marks a state (DESIGN.md, Principles): the
+        // wash, the icon and the title carry the error
+        theme.border,
+        crate::pane::CARD_RADIUS,
+        1.0,
+    );
+    icons::draw(
+        layer,
+        Icon::Alert,
+        [x + PAD + 8.0, y + PAD + 10.0],
+        14.0,
+        theme.error,
+    );
+    layer.text(
+        sans(engine, &title, ui::UI_MD, Weight::MEDIUM),
+        text_x,
+        y + PAD,
+        theme.error,
+    );
+    for (i, line) in lines.iter().enumerate() {
+        layer.text(
+            ui::mono(engine, line, ui::UI_SM, Weight::NORMAL),
+            text_x,
+            y + PAD + 20.0 + i as f32 * line_h,
+            theme.text_ui,
+        );
+    }
+    // a screen reader reads the banner as one label, then its button
+    let text = [x, y, (w - PAD - bw - 12.0).max(1.0), h];
+    hits.push(Hit {
+        rect: text,
+        target: ClickTarget::SettingsNoop,
+    });
+    names.push((text, format!("Failed to parse {path}: {error}")));
+    let b = [x + w - PAD - bw, y + PAD, bw, ui::BUTTON_H];
+    ui::button(
+        layer,
+        engine,
+        theme,
+        [b[0], b[1]],
+        &reload,
+        ui::State::at(b, mouse),
+    );
+    hits.push(Hit {
+        rect: b,
+        target: ClickTarget::SettingsReloadConfig,
+    });
+    names.push((b, "Reload config.toml".into()));
+    y + h
 }
 
 /// The open select's list under (or above) its field: options with a check
@@ -1575,28 +1835,14 @@ fn dropdown(
         4.0,
         14.0,
     );
-    layer.bordered(
-        [mx, my],
-        [mw, mh],
-        theme.surface,
-        lift(theme, 0.1),
-        4.0,
-        1.0,
-    );
+    layer.bordered([mx, my], [mw, mh], theme.surface, theme.border, 4.0, 1.0);
     let mut out = Vec::with_capacity(shown + 1);
     for (row, (value, label)) in dd.options.iter().enumerate().skip(start).take(shown) {
         let ry = my + 4.0 + (row - start) as f32 * MENU_ROW_H;
         let r = [mx + 4.0, ry, mw - 8.0, MENU_ROW_H];
         let over = mouse
             .is_some_and(|(x, y)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]);
-        if row == dd.highlight || over {
-            layer.rect(
-                [r[0], r[1]],
-                [r[2], r[3]],
-                theme.accent.with_alpha(0.18),
-                3.0,
-            );
-        }
+        ui::row(layer, theme, r, row == dd.highlight, over);
         let cy = ry + MENU_ROW_H / 2.0;
         if Some(row) == dd.current {
             icons::draw(layer, Icon::Check, [r[0] + 14.0, cy], 14.0, theme.accent);
@@ -1720,6 +1966,26 @@ struct Form<'a> {
     /// The edited draft is wholly selected (⌘A).
     edit_all: bool,
     blink_on: bool,
+    /// The group card being filled (`Form::group`): drawn under its rows
+    /// once the next group starts or the page ends.
+    card: Option<OpenCard>,
+    /// Why the next row's value is invalid: shown in place of its
+    /// description, in the error colour (taken by `label_desc`).
+    row_error: Option<String>,
+    /// The `row_error` of the row being drawn: its field takes the error
+    /// border and ink, and its accessible name says why.
+    row_invalid: Option<String>,
+    /// The last row hairline: its quad and the row's foot (`close_card`
+    /// drops the one at the card's foot).
+    last_rule: Option<(usize, f32)>,
+}
+
+/// A group's card while its rows are drawn: its top, where its fill goes
+/// in the layer's quads (under the rows), and the rows drawn before it.
+struct OpenCard {
+    y: f32,
+    quad: usize,
+    rows: usize,
 }
 
 /// A text setting's row (`Form::text_row`).
@@ -1752,46 +2018,164 @@ impl Form<'_> {
         })
     }
 
+    /// A group: its name in small capitals, then its rows on a card (spec:
+    /// rounded-card, surface fill, border, hairlines between the rows).
     fn group(&mut self, label: &str) {
+        self.group_as(label, true);
+    }
+
+    /// A group whose content draws its own tiles or cards (theme grid,
+    /// layout tiles, pairing): its name only, no card around it.
+    fn group_plain(&mut self, label: &str) {
+        self.group_as(label, false);
+    }
+
+    fn group_as(&mut self, label: &str, card: bool) {
         // a group named like its page (Input › Input) says it once
         self.crumb = if label.eq_ignore_ascii_case(self.page) {
             self.page.to_string()
         } else {
             format!("{} › {label}", self.page)
         };
+        let drawn = self.close_card();
         if !self.filter.is_empty() {
+            // search results: the matching rows of each group on a card,
+            // 12 px apart, no names (each row says its page › group); a
+            // plain group's matches too
+            if drawn {
+                self.y += 12.0;
+            }
+            self.open_card();
             return;
         }
         if self.groups > 0 {
-            self.y += 28.0;
+            self.y += 24.0;
         }
         self.groups += 1;
-        if self.visible_band(self.y, 20.0) {
-            let mut b = Buffer::new(&mut self.engine.font_system, Metrics::new(11.0, 14.0));
+        if self.visible_band(self.y, 14.0) {
+            let mut b = Buffer::new(&mut self.engine.font_system, Metrics::new(ui::UI_XS, 14.0));
             b.set_text(
                 &mut self.engine.font_system,
                 &label.to_uppercase(),
                 &Attrs::new()
                     .family(Family::Name(FONT_SANS))
-                    .weight(Weight::SEMIBOLD)
-                    .letter_spacing(0.06),
+                    .weight(Weight::MEDIUM)
+                    .letter_spacing(0.05),
                 Shaping::Advanced,
                 None,
             );
-            self.layer.text(b, self.x, self.y, self.theme.text_muted);
+            self.layer
+                .text(b, self.x - CARD_PAD, self.y, self.theme.text_dim);
         }
-        self.y += 22.0;
-        self.layer.hline(
-            self.x,
-            self.y - 1.0,
-            self.card_w,
+        self.y += 14.0 + 12.0;
+        if card {
+            self.open_card();
+        }
+    }
+
+    fn open_card(&mut self) {
+        self.card = Some(OpenCard {
+            y: self.y,
+            quad: self.layer.quads.len(),
+            rows: self.rows,
+        });
+    }
+
+    /// Draw the open group's card under its rows (its border over them, so
+    /// the last row's hairline does not show). A search group no row of
+    /// which matched draws nothing. True when a card was drawn.
+    fn close_card(&mut self) -> bool {
+        let Some(c) = self.card.take() else {
+            return false;
+        };
+        let h = self.y - c.y;
+        if h <= 0.0 || (!self.filter.is_empty() && self.rows == c.rows) {
+            return false;
+        }
+        // the last row's hairline would cut across the card's rounded foot
+        // (spec: divide-y, between rows only)
+        if let Some((i, y)) = self.last_rule.take()
+            && y == self.y
+            && i >= c.quad
+            && i < self.layer.quads.len()
+        {
+            self.layer.quads.remove(i);
+        }
+        let pos = [self.x - CARD_PAD, c.y];
+        let size = [self.card_w + 2.0 * CARD_PAD, h];
+        self.layer
+            .rect(pos, size, self.theme.surface, crate::pane::CARD_RADIUS);
+        if let Some(q) = self.layer.quads.pop() {
+            self.layer
+                .quads
+                .insert(c.quad.min(self.layer.quads.len()), q);
+        }
+        self.layer.bordered(
+            pos,
+            size,
+            Color::TRANSPARENT,
+            self.theme.border,
+            crate::pane::CARD_RADIUS,
             1.0,
-            lift(self.theme, 0.06),
         );
+        true
+    }
+
+    /// The hairline under a row ending at `y`: across the card (spec:
+    /// divide-y) inside one, the rows' width outside.
+    fn rule(&mut self, y: f32) {
+        let (x, w) = if self.card.is_some() {
+            (self.x - CARD_PAD, self.card_w + 2.0 * CARD_PAD)
+        } else {
+            (self.x, self.card_w)
+        };
+        self.last_rule = Some((self.layer.quads.len(), y));
+        self.layer.hline(x, y - 1.0, w, 1.0, self.theme.hairline());
     }
 
     fn label(&mut self, text: &str, y: f32) {
         self.label_desc(text, "", y);
+    }
+
+    /// An empty list's state on its card (spec: remote access, empty): a
+    /// title and a line, centred, 128 px tall; a search lists it as a row.
+    fn label_desc_empty(&mut self, y: f32, icon: Icon, title: &str, line: &str) {
+        if !self.filter.is_empty() {
+            self.label_desc(title, line, y);
+            return;
+        }
+        const H: f32 = 128.0;
+        self.row_label = title.to_string();
+        self.hidden = false;
+        self.rows += 1;
+        self.y = y + H;
+        // read-only, named for assistive tech
+        self.push_hit([self.x, y, self.card_w, H], ClickTarget::SettingsNoop);
+        self.name_last(format!("{title}. {line}"));
+        if !self.visible(y, H) {
+            return;
+        }
+        let mid = self.x + self.card_w / 2.0;
+        icons::draw(self.layer, icon, [mid, y + 40.0], 16.0, self.theme.text_dim);
+        let tw = self
+            .engine
+            .measure(title, ui::UI_MD, FONT_SANS, Weight::MEDIUM);
+        self.layer.text(
+            sans(self.engine, title, ui::UI_MD, Weight::MEDIUM),
+            mid - tw / 2.0,
+            y + 56.0,
+            self.theme.text_bright,
+        );
+        let line = super::palette::elide_to(self.engine, line, ui::UI_SM, FONT_SANS, self.card_w);
+        let lw = self
+            .engine
+            .measure(&line, ui::UI_SM, FONT_SANS, Weight::NORMAL);
+        self.layer.text(
+            sans(self.engine, &line, ui::UI_SM, Weight::NORMAL),
+            mid - lw / 2.0,
+            y + 78.0,
+            self.theme.text_dim,
+        );
     }
 
     /// Row label, with an optional muted description line under it (the
@@ -1801,6 +2185,8 @@ impl Form<'_> {
         self.row_label = text.to_string();
         let reserve = std::mem::replace(&mut self.reserve, DEFAULT_RESERVE);
         let extra = std::mem::take(&mut self.extra_h);
+        let error = self.row_error.take();
+        self.row_invalid = error.clone();
         let f = &self.filter;
         self.hidden =
             !(f.is_empty() || text.to_lowercase().contains(f) || desc.to_lowercase().contains(f));
@@ -1808,7 +2194,10 @@ impl Form<'_> {
             return;
         }
         self.rows += 1;
-        let desc = if self.filter.is_empty() {
+        let invalid = error.is_some();
+        let desc = if let Some(e) = error {
+            e
+        } else if self.filter.is_empty() {
             desc.to_string()
         } else {
             self.crumb.clone()
@@ -1837,32 +2226,34 @@ impl Form<'_> {
         self.y = y + ROW_H + extra;
         if self.visible(y, ROW_H + extra) {
             let ly = if desc.is_empty() { y + 17.0 } else { y + 9.0 };
+            // spec: the name in ui-md (13, medium, bright), the line under
+            // it in ui-sm (12, dim); a value that does not validate says
+            // why there, in the error colour
             let shown = super::palette::elide_to(self.engine, text, 13.0, FONT_SANS, max_w);
-            self.label_end = self.x + self.engine.measure(&shown, 13.0, FONT_SANS, Weight::NORMAL);
+            self.label_end = self.x + self.engine.measure(&shown, 13.0, FONT_SANS, Weight::MEDIUM);
             self.label_mid = ly + 8.8;
             self.layer.text(
-                sans(self.engine, &shown, 13.0, Weight::NORMAL),
+                sans(self.engine, &shown, 13.0, Weight::MEDIUM),
                 self.x,
                 ly,
-                self.theme.text_ui,
+                self.theme.text_bright,
             );
             if !desc.is_empty() {
+                let ink = if invalid {
+                    self.theme.error
+                } else {
+                    self.theme.text_dim
+                };
                 for (k, line) in desc_lines.iter().enumerate() {
                     self.layer.text(
                         sans(self.engine, line, 12.0, Weight::NORMAL),
                         self.x,
                         y + 28.0 + k as f32 * NOTE_LH,
-                        self.theme.text_muted,
+                        ink,
                     );
                 }
             }
-            self.layer.hline(
-                self.x,
-                y + ROW_H + extra - 1.0,
-                self.card_w,
-                1.0,
-                lift(self.theme, 0.06),
-            );
+            self.rule(y + ROW_H + extra);
         }
     }
 
@@ -1961,33 +2352,28 @@ impl Form<'_> {
         target: ClickTarget,
         id: Option<&'static str>,
     ) {
-        self.reserve = 34.0 + 40.0;
+        self.reserve = ui::TOGGLE_W + 40.0;
         self.label_desc(label, desc, y);
-        let ty = y + (ROW_H - 20.0) / 2.0;
-        let x = self.right() - 34.0;
-        if self.visible(ty, 20.0) {
-            let bg = if on {
-                self.theme.accent
-            } else {
-                lift(self.theme, 0.14)
-            };
-            self.layer.rect([x, ty], [34.0, 20.0], bg, 10.0);
-            let knob_x = if on { x + 17.0 } else { x + 3.0 };
-            // white on the accent and on light themes; a light grey off on dark
-            let knob = if on || self.theme.is_light() {
-                Color::WHITE
-            } else {
-                self.theme.text_ui
-            };
-            self.layer.circle([knob_x + 7.0, ty + 10.0], 14.0, knob);
+        let ty = y + (ROW_H - ui::TOGGLE_H) / 2.0;
+        let x = self.right() - ui::TOGGLE_W;
+        let hit = [x - 4.0, ty - 4.0, ui::TOGGLE_W + 8.0, ui::TOGGLE_H + 8.0];
+        if self.visible(ty, ui::TOGGLE_H) {
+            let st = ui::State::at(hit, self.mouse);
+            ui::toggle(self.layer, self.theme, [x, ty], on, st);
         }
         if let Some(id) = id {
             self.changed(id, y, x);
         }
-        self.push_hit([x - 4.0, ty - 4.0, 42.0, 28.0], target);
+        self.push_hit(hit, target);
     }
 
-    /// A 28 px button (DESIGN.md › Buttons) at `[x, y]`: its width.
+    /// Width of a [`Form::button`] labelled `label`.
+    fn button_w(&mut self, label: &str) -> f32 {
+        ui::button_width(self.engine, &ui::Button::new(label, ButtonKind::Secondary))
+    }
+
+    /// A 28 px button (the shared one, `components::button`) at `[x, y]`:
+    /// its width.
     fn button(
         &mut self,
         x: f32,
@@ -1997,46 +2383,48 @@ impl Form<'_> {
         target: ClickTarget,
         name: String,
     ) -> f32 {
-        let w = (self.engine.measure(label, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0).round();
+        self.button_state(x, y, label, kind, false, target, name)
+    }
+
+    /// A [`Form::button`] that is shown but presses nothing (50 %).
+    fn button_off(&mut self, x: f32, y: f32, label: &str, name: String) -> f32 {
+        self.button_state(
+            x,
+            y,
+            label,
+            ButtonKind::Secondary,
+            true,
+            ClickTarget::SettingsNoop,
+            name,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn button_state(
+        &mut self,
+        x: f32,
+        y: f32,
+        label: &str,
+        kind: ButtonKind,
+        disabled: bool,
+        target: ClickTarget,
+        name: String,
+    ) -> f32 {
+        let w = self.button_w(label);
         let r = [x, y, w, CONTROL_H];
         if self.visible(y, CONTROL_H) {
-            let hot = self.hot(r) && kind != ButtonKind::Disabled;
-            let theme = self.theme;
-            let (fill, edge, ink) = match kind {
-                ButtonKind::Primary => (theme.accent, Color::TRANSPARENT, theme.bg),
-                ButtonKind::Secondary => (
-                    lift(theme, if hot { 0.10 } else { 0.06 }),
-                    lift(theme, 0.12),
-                    theme.text_ui,
-                ),
-                ButtonKind::Destructive => (
-                    theme.error.mix(Color::BLACK, 0.18),
-                    Color::TRANSPARENT,
-                    Color::WHITE,
-                ),
-                ButtonKind::Outline => (
-                    if hot {
-                        theme.error.with_alpha(0.10)
-                    } else {
-                        Color::TRANSPARENT
-                    },
-                    theme.error.with_alpha(0.55),
-                    theme.error,
-                ),
-                ButtonKind::Disabled => (lift(theme, 0.03), lift(theme, 0.08), theme.text_muted),
-                ButtonKind::Selected => (lift(theme, 0.11), theme.accent, theme.text_bright),
-            };
-            self.layer
-                .bordered([r[0], r[1]], [r[2], r[3]], fill, edge, 4.0, 1.0);
-            self.layer.text(
-                sans(self.engine, label, 12.5, Weight::MEDIUM),
-                r[0] + 12.0,
-                r[1] + (CONTROL_H - 12.5 * 1.35) / 2.0,
-                ink,
+            let st = ui::State::at(r, self.mouse).disabled(disabled);
+            ui::button(
+                self.layer,
+                self.engine,
+                self.theme,
+                [x, y],
+                &ui::Button::new(label, kind),
+                st,
             );
         }
         // a disabled button is named but presses nothing
-        let target = if kind == ButtonKind::Disabled {
+        let target = if disabled {
             ClickTarget::SettingsNoop
         } else {
             target
@@ -2070,19 +2458,20 @@ impl Form<'_> {
         let ry = y + (ROW_H - CONTROL_H) / 2.0;
         let sx = self.right() - step_w;
         if self.visible(ry, CONTROL_H) {
-            self.layer.bordered(
-                [sx, ry],
-                [step_w, CONTROL_H],
-                Color::TRANSPARENT,
-                lift(self.theme, 0.12),
-                4.0,
-                1.0,
+            let whole = [sx, ry, step_w, CONTROL_H];
+            ui::input(
+                self.layer,
+                self.engine,
+                self.theme,
+                whole,
+                ui::State::default(),
+                None,
             );
             for bx in [sx + 28.0, sx + step_w - 28.0] {
                 self.layer.rect(
                     [bx, ry + 1.0],
                     [1.0, CONTROL_H - 2.0],
-                    lift(self.theme, 0.08),
+                    self.theme.border,
                     0.0,
                 );
             }
@@ -2092,8 +2481,8 @@ impl Form<'_> {
                     self.layer.rect(
                         [r[0] + 1.0, r[1] + 1.0],
                         [26.0, CONTROL_H - 2.0],
-                        lift(self.theme, 0.06),
-                        3.0,
+                        ui::hover_fill(self.theme),
+                        ui::RADIUS_XS,
                     );
                 }
                 icons::draw(
@@ -2173,9 +2562,9 @@ impl Form<'_> {
     }
 
     /// The frame of a preview that opens its editor (prompt chips,
-    /// toolbar): a hairline box that lifts with an accent border on hover,
-    /// and "✎ Edit" at its right end, brighter on hover. Returns the width
-    /// the hint takes (the preview keeps clear of it).
+    /// toolbar): a hairline box that lifts on hover (no accent ring: only
+    /// keyboard focus has one), and "✎ Edit" at its right end, brighter on
+    /// hover. Returns the width the hint takes (the preview keeps clear of it).
     fn preview_box(&mut self, r: [f32; 4]) -> f32 {
         let hot = self.hot(r);
         self.layer.bordered(
@@ -2183,7 +2572,7 @@ impl Form<'_> {
             [r[2], r[3]],
             lift(self.theme, if hot { 0.06 } else { 0.03 }),
             if hot {
-                self.theme.accent
+                self.theme.border
             } else {
                 lift(self.theme, 0.1)
             },
@@ -2309,9 +2698,8 @@ impl Form<'_> {
         ));
     }
 
-    /// `tab_style`: one picture card per style (two small tabs drawn in it,
-    /// a radio and its name, Dot tagged Default); a card picks its style
-    /// (`SettingsSegment("tab_style", i)`).
+    /// `tab_style`: one picture card per style (two small tabs drawn in
+    /// it); a card picks its style (`SettingsSegment("tab_style", i)`).
     fn tab_style_cards(&mut self, y: f32, active: usize) {
         self.picture_cards(
             y,
@@ -2323,13 +2711,16 @@ impl Form<'_> {
                 "The title underlined",
                 "The state in words",
             ],
+            &["Default", "", ""],
             active,
             Self::mini_tabs,
+            false,
         );
     }
 
-    /// `layout`: Cards (tagged Default) and Classic, each card a small
-    /// picture of the window (`SettingsSegment("layout", i)`).
+    /// `layout`: Cards and Classic, each tile a small picture of the window
+    /// (`SettingsSegment("layout", i)`); the group's only content, so it
+    /// has no row of its own (its name is the group's).
     fn layout_cards(&mut self, y: f32, active: usize) {
         self.picture_cards(
             y,
@@ -2337,15 +2728,19 @@ impl Form<'_> {
             ("Layout", "How panes and tabs sit in the window"),
             &["Cards", "Classic"],
             &["Rounded panes with a gap", "Tab strip, flush panes"],
+            &["Rounded", "Flat"],
             active,
             Self::mini_layout,
+            true,
         );
     }
 
-    /// A row of picture cards for setting `id`: one per name, `draw`
-    /// painting its picture, a radio, the name (the first tagged
-    /// Default) and its `about` line; a card picks its value
-    /// (`SettingsSegment(id, i)`).
+    /// A row of picture tiles for setting `id`, one per name, side by side
+    /// (spec: Appearance › Layout): `draw` paints the picture, the name
+    /// under it with, at the tile's end, an accent check on the current one
+    /// (on the selected fill: no ring) or its `tag`; a tile picks its value
+    /// (`SettingsSegment(id, i)`). `bare`: no label row above the tiles
+    /// (outside search results).
     #[allow(clippy::too_many_arguments)]
     fn picture_cards(
         &mut self,
@@ -2354,95 +2749,88 @@ impl Form<'_> {
         (label, desc): (&str, &str),
         names: &[&str],
         about: &[&str],
+        tags: &[&str],
         active: usize,
         draw: fn(&mut Self, [f32; 4], usize),
+        bare: bool,
     ) {
-        const ILLUS_H: f32 = 58.0;
-        const CARD_H: f32 = ILLUS_H + 46.0;
+        const PAD: f32 = 14.0;
+        const ILLUS_H: f32 = 78.0;
+        const CARD_H: f32 = PAD + ILLUS_H + 12.0 + 18.0 + PAD;
         const GAP: f32 = 12.0;
-        self.label_desc(label, desc, y);
-        self.changed(id, y, self.right());
-        if self.hidden {
-            return;
-        }
-        let top = self.y + 4.0;
-        self.y = top + CARD_H + 10.0;
-        // three to a row, so a pair keeps the same card size
-        let w = ((self.card_w - 2.0 * GAP) / 3.0).floor();
+        let top = if bare && self.filter.is_empty() {
+            // named by the group: no row, the tiles from its top
+            self.row_label = label.to_string();
+            self.reserve = DEFAULT_RESERVE;
+            self.extra_h = 0.0;
+            self.hidden = false;
+            self.rows += 1;
+            y
+        } else {
+            self.label_desc(label, desc, y);
+            self.changed(id, y, self.right());
+            if self.hidden {
+                return;
+            }
+            self.y + 4.0
+        };
+        self.y = top + CARD_H + if bare { 0.0 } else { 12.0 };
+        // a tile per value, the row's width shared
+        let n = names.len().max(1) as f32;
+        let w =
+            ((self.card_w + if bare { 2.0 * CARD_PAD } else { 0.0 } - (n - 1.0) * GAP) / n).floor();
+        let x0 = if bare { self.x - CARD_PAD } else { self.x };
         for (i, name) in names.iter().enumerate() {
-            let r = [self.x + i as f32 * (w + GAP), top, w, CARD_H];
+            let r = [x0 + i as f32 * (w + GAP), top, w, CARD_H];
             let on = i == active;
             if self.visible(r[1], r[3]) {
                 let hot = self.hot(r);
-                let border = if on {
-                    self.theme.accent
+                let fill = if on {
+                    self.theme.selected()
                 } else if hot {
-                    lift(self.theme, 0.28)
+                    ui::hover_fill(self.theme)
                 } else {
-                    lift(self.theme, 0.12)
+                    self.theme.surface
                 };
                 self.layer.bordered(
                     [r[0], r[1]],
                     [r[2], r[3]],
-                    lift(self.theme, 0.02),
-                    border,
-                    8.0,
-                    if on { 1.5 } else { 1.0 },
+                    fill,
+                    self.theme.border,
+                    crate::pane::CARD_RADIUS,
+                    1.0,
                 );
-                let illus = [r[0] + 6.0, r[1] + 6.0, r[2] - 12.0, ILLUS_H - 6.0];
+                let illus = [r[0] + PAD, r[1] + PAD, r[2] - 2.0 * PAD, ILLUS_H];
                 draw(self, illus, i);
-                // radio, name, Default
-                let cy = r[1] + ILLUS_H + 16.0;
-                let rx = r[0] + 12.0;
-                self.layer.bordered(
-                    [rx, cy - 7.0],
-                    [14.0, 14.0],
-                    Color::TRANSPARENT,
-                    if on {
-                        self.theme.accent
-                    } else {
-                        self.theme.text_muted
-                    },
-                    7.0,
-                    1.5,
-                );
-                if on {
-                    self.layer.circle([rx + 7.0, cy], 6.0, self.theme.accent);
-                }
+                let cy = illus[1] + ILLUS_H + 12.0 + 9.0;
+                let nx = r[0] + PAD;
                 self.layer.text(
-                    sans(self.engine, name, 13.0, Weight::SEMIBOLD),
-                    rx + 22.0,
-                    cy - 8.5,
+                    sans(self.engine, name, ui::UI_MD, Weight::MEDIUM),
+                    nx,
+                    cy - 9.0,
                     self.theme.text_bright,
                 );
-                if i == 0 {
-                    let nw = self.engine.measure(name, 13.0, FONT_SANS, Weight::SEMIBOLD);
-                    let tag = "Default";
-                    let tw = self.engine.measure(tag, 10.5, FONT_SANS, Weight::MEDIUM) + 12.0;
-                    let tx = rx + 22.0 + nw + 8.0;
-                    self.layer
-                        .rect([tx, cy - 8.0], [tw, 16.0], lift(self.theme, 0.08), 3.0);
+                let end = r[0] + r[2] - PAD;
+                if on {
+                    active_mark(self.layer, self.engine, self.theme, end, cy);
+                } else if let Some(tag) = tags.get(i).filter(|t| !t.is_empty()) {
+                    let tw = self
+                        .engine
+                        .measure(tag, ui::UI_XS, FONT_SANS, Weight::NORMAL);
                     self.layer.text(
-                        sans(self.engine, tag, 10.5, Weight::MEDIUM),
-                        tx + 6.0,
-                        cy - 7.0,
+                        sans(self.engine, tag, ui::UI_XS, Weight::NORMAL),
+                        end - tw,
+                        ui::text_top(cy - 9.0, 18.0, ui::UI_XS),
                         self.theme.text_dim,
                     );
                 }
-                let about =
-                    super::palette::elide_to(self.engine, about[i], 12.0, FONT_SANS, w - 24.0);
-                self.layer.text(
-                    sans(self.engine, &about, 12.0, Weight::NORMAL),
-                    rx,
-                    cy + 11.0,
-                    self.theme.text_muted,
-                );
             }
             self.push_hit(r, ClickTarget::SettingsSegment(id, i as u8));
             self.name_last(format!(
                 "{label}: {name}, {}{}",
                 about[i].to_lowercase(),
-                if on { ", selected" } else { "" }
+                // as the card marks it (✓ Active), and as the theme rows say
+                if on { ", active" } else { "" }
             ));
         }
     }
@@ -2615,13 +3003,11 @@ impl Form<'_> {
 
     /// Width of a segmented control of `options`.
     fn segmented_width(&mut self, options: &[&str]) -> f32 {
-        options
-            .iter()
-            .map(|o| self.engine.measure(o, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0)
-            .sum()
+        ui::segmented_width(self.engine, options)
     }
 
-    /// A segmented control at `[sx, sy]`: option `i` presses `targets[i]`.
+    /// A segmented control (the shared one) at `[sx, sy]`: option `i`
+    /// presses `targets[i]`.
     fn segmented(
         &mut self,
         sx: f32,
@@ -2631,67 +3017,27 @@ impl Form<'_> {
         active: usize,
         targets: &[ClickTarget],
     ) {
-        let widths: Vec<f32> = options
-            .iter()
-            .map(|o| self.engine.measure(o, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0)
-            .collect();
-        let total: f32 = widths.iter().sum();
+        let pills = ui::segment_rects(self.engine, [sx, sy], options);
+        // each option's target is the control's full height
+        let rects: Vec<[f32; 4]> = pills.iter().map(|r| [r[0], sy, r[2], CONTROL_H]).collect();
         if self.visible(sy, CONTROL_H) {
-            self.layer.bordered(
+            let hover = rects.iter().position(|r| self.hot(*r));
+            ui::segmented(
+                self.layer,
+                self.engine,
+                self.theme,
                 [sx, sy],
-                [total, CONTROL_H],
-                Color::TRANSPARENT,
-                lift(self.theme, 0.12),
-                4.0,
-                1.0,
+                options,
+                active,
+                hover,
             );
         }
-        let mut bx = sx;
         for (i, opt) in options.iter().enumerate() {
-            let bw = widths[i];
-            if self.visible(sy, CONTROL_H) {
-                let r = [bx, sy, bw, CONTROL_H];
-                if i == active {
-                    self.layer.rect(
-                        [bx + 1.0, sy + 1.0],
-                        [bw - 2.0, CONTROL_H - 2.0],
-                        lift(self.theme, 0.11),
-                        3.0,
-                    );
-                } else if self.hot(r) {
-                    self.layer.rect(
-                        [bx + 1.0, sy + 1.0],
-                        [bw - 2.0, CONTROL_H - 2.0],
-                        lift(self.theme, 0.05),
-                        3.0,
-                    );
-                }
-                if i > 0 {
-                    self.layer.rect(
-                        [bx, sy + 1.0],
-                        [1.0, CONTROL_H - 2.0],
-                        lift(self.theme, 0.08),
-                        0.0,
-                    );
-                }
-                let color = if i == active {
-                    self.theme.text_bright
-                } else {
-                    self.theme.text_dim
-                };
-                self.layer.text(
-                    sans(self.engine, opt, 12.5, Weight::MEDIUM),
-                    bx + 12.0,
-                    sy + 6.0,
-                    color,
-                );
-            }
-            self.push_hit([bx, sy, bw, CONTROL_H], targets[i].clone());
+            self.push_hit(rects[i], targets[i].clone());
             self.name_last(format!(
                 "{label}: {opt}{}",
                 if i == active { ", selected" } else { "" }
             ));
-            bx += bw;
         }
     }
 
@@ -2711,20 +3057,28 @@ impl Form<'_> {
     ) {
         if self.visible(r[1], r[3]) {
             let theme = self.theme;
-            let hot = self.hot(r) || editing.is_some();
-            self.layer.bordered(
-                [r[0], r[1]],
-                [r[2], r[3]],
-                lift(theme, if hot { 0.07 } else { 0.04 }),
-                if editing.is_some() {
-                    theme.accent
-                } else {
-                    lift(theme, 0.12)
-                },
-                4.0,
-                1.0,
+            let st = ui::State::at(r, self.mouse).focused(editing.is_some());
+            // a value that does not validate (the row says why): the error
+            // border, its text in the error colour and ⚠ at the end
+            let invalid = self.row_invalid.is_some() && editing.is_none();
+            ui::input(
+                self.layer,
+                self.engine,
+                theme,
+                input_box(r),
+                st,
+                invalid.then_some(""),
             );
-            let room = r[2] - 20.0;
+            if invalid {
+                icons::draw(
+                    self.layer,
+                    Icon::Alert,
+                    [r[0] + r[2] - 14.0, r[1] + r[3] / 2.0],
+                    12.0,
+                    theme.error,
+                );
+            }
+            let room = r[2] - if invalid { 36.0 } else { 20.0 };
             let tx = r[0] + 10.0;
             let ty = r[1] + 5.2;
             match editing {
@@ -2763,7 +3117,9 @@ impl Form<'_> {
                 }
                 None => {
                     let (text, color) = if value.is_empty() {
-                        (placeholder, theme.text_muted)
+                        (placeholder, theme.text_dim)
+                    } else if invalid {
+                        (value, theme.error)
                     } else {
                         (value, theme.text_bright)
                     };
@@ -2777,7 +3133,11 @@ impl Form<'_> {
                 }
             }
         }
-        self.push_hit(r, target);
+        let name = match &self.row_invalid {
+            Some(why) => format!("{name}. Invalid: {why}"),
+            None => name,
+        };
+        self.push_hit(input_box(r), target);
         self.name_last(name);
     }
 
@@ -2830,13 +3190,13 @@ impl Form<'_> {
         let sx = self.right() - sel_w;
         let r = [sx, ry, sel_w, CONTROL_H];
         if self.visible(ry, CONTROL_H) {
-            self.layer.bordered(
-                [sx, ry],
-                [sel_w, CONTROL_H],
-                lift(self.theme, if self.hot(r) { 0.07 } else { 0.04 }),
-                lift(self.theme, 0.12),
-                4.0,
-                1.0,
+            ui::input(
+                self.layer,
+                self.engine,
+                self.theme,
+                input_box(r),
+                ui::State::at(r, self.mouse),
+                None,
             );
             let mut tx = sx + 10.0;
             if let Some((bg, accent)) = swatch {
@@ -2870,16 +3230,13 @@ impl Form<'_> {
         if play {
             let pr = [sx - 32.0, y + (ROW_H - 24.0) / 2.0, 24.0, 24.0];
             if self.visible(pr[1], pr[3]) {
-                if self.hot(pr) {
-                    self.layer
-                        .rect([pr[0], pr[1]], [24.0, 24.0], lift(self.theme, 0.08), 4.0);
-                }
-                icons::draw(
+                ui::icon_button(
                     self.layer,
-                    Icon::Play,
+                    self.theme,
                     [pr[0] + 12.0, pr[1] + 12.0],
+                    Icon::Play,
                     14.0,
-                    self.theme.text_dim,
+                    ui::State::at(pr, self.mouse),
                 );
             }
             self.push_hit(pr, ClickTarget::SettingsPlaySound(id));
@@ -2887,7 +3244,7 @@ impl Form<'_> {
             control_x = pr[0];
         }
         self.changed(id, y, control_x);
-        self.push_hit(r, ClickTarget::SettingsCycle(id));
+        self.push_hit(input_box(r), ClickTarget::SettingsCycle(id));
         self.name_last(format!("{label}: {value}"));
     }
 
@@ -2966,7 +3323,7 @@ impl Form<'_> {
     /// A check box row: the box, then the label and a muted line under it;
     /// the whole row presses `target`.
     fn checkbox(&mut self, y: f32, label: &str, desc: &str, on: bool, target: ClickTarget) {
-        const BOX: f32 = 16.0;
+        const BOX: f32 = ui::CHECKBOX;
         let f = &self.filter;
         self.row_label = label.to_string();
         self.hidden =
@@ -2988,46 +3345,23 @@ impl Form<'_> {
         if self.visible(y, ROW_H) {
             let theme = self.theme;
             let by = y + 9.0 + 8.8 - BOX / 2.0;
-            if on {
-                self.layer.rect([self.x, by], [BOX, BOX], theme.accent, 3.0);
-                icons::draw(
-                    self.layer,
-                    Icon::Check,
-                    [self.x + BOX / 2.0, by + BOX / 2.0],
-                    12.0,
-                    theme.bg,
-                );
-            } else {
-                let hot = self.hot(hit);
-                self.layer.bordered(
-                    [self.x, by],
-                    [BOX, BOX],
-                    if hot {
-                        lift(theme, 0.06)
-                    } else {
-                        Color::TRANSPARENT
-                    },
-                    theme.text_muted,
-                    3.0,
-                    1.5,
-                );
-            }
+            let hot = self.hot(hit);
+            ui::checkbox(self.layer, theme, [self.x, by], on, hot);
             self.layer.text(
-                sans(self.engine, label, 13.0, Weight::NORMAL),
+                sans(self.engine, label, 13.0, Weight::MEDIUM),
                 tx,
                 y + 9.0,
-                theme.text_ui,
+                theme.text_bright,
             );
             if !desc.is_empty() {
                 self.layer.text(
                     sans(self.engine, desc, 12.0, Weight::NORMAL),
                     tx,
                     y + 28.0,
-                    theme.text_muted,
+                    theme.text_dim,
                 );
             }
-            self.layer
-                .hline(self.x, y + ROW_H - 1.0, self.card_w, 1.0, lift(theme, 0.06));
+            self.rule(y + ROW_H);
         }
         self.push_hit(hit, target);
     }
@@ -3055,10 +3389,10 @@ impl Form<'_> {
             let theme = self.theme;
             if !label.is_empty() {
                 self.layer.text(
-                    sans(self.engine, label, 13.0, Weight::NORMAL),
+                    sans(self.engine, label, 13.0, Weight::MEDIUM),
                     self.x,
                     y + 12.0,
-                    theme.text_ui,
+                    theme.text_bright,
                 );
             }
             for (i, l) in lines.iter().enumerate() {
@@ -3066,11 +3400,10 @@ impl Form<'_> {
                     sans(self.engine, l, 12.0, Weight::NORMAL),
                     self.x,
                     y + 12.0 + label_h + i as f32 * NOTE_LH,
-                    theme.text_muted,
+                    theme.text_dim,
                 );
             }
-            self.layer
-                .hline(self.x, y + h - 1.0, self.card_w, 1.0, lift(theme, 0.06));
+            self.rule(y + h);
         }
         self.push_hit([self.x, y, self.card_w, h], ClickTarget::SettingsNoop);
         self.name_last(if label.is_empty() {
@@ -3092,10 +3425,7 @@ impl Form<'_> {
         if self.visible(y, 40.0) {
             let theme = self.theme;
             let hot = self.hot(r);
-            if hot {
-                self.layer
-                    .rect([r[0], r[1]], [r[2], r[3]], lift(theme, 0.03), 4.0);
-            }
+            ui::row(self.layer, theme, r, false, hot);
             let ink = if hot { theme.text_ui } else { theme.text_dim };
             icons::draw(
                 self.layer,
@@ -3116,19 +3446,16 @@ impl Form<'_> {
             );
             if let Some(count) = &count {
                 let tw = self.engine.measure(title, 13.0, FONT_SANS, Weight::MEDIUM);
-                let cw = self.engine.measure(count, 11.0, FONT_SANS, Weight::MEDIUM);
                 let cx = self.x + 20.0 + tw + 8.0;
-                self.layer
-                    .rect([cx, y + 11.5], [cw + 12.0, 17.0], lift(theme, 0.08), 3.0);
-                self.layer.text(
-                    sans(self.engine, count, 11.0, Weight::MEDIUM),
-                    cx + 6.0,
-                    y + 13.0,
+                ui::badge(
+                    self.layer,
+                    self.engine,
+                    [cx, y + 12.0],
+                    count,
                     theme.text_dim,
                 );
             }
-            self.layer
-                .hline(self.x, y + 40.0 - 1.0, self.card_w, 1.0, lift(theme, 0.06));
+            self.rule(y + 40.0);
         }
         self.push_hit(r, target);
         self.name_last(format!(
@@ -3148,6 +3475,7 @@ impl Form<'_> {
         // row grows by its extra lines
         let beside = (self.card_w - self.reserve - 8.0).max(60.0);
         let lines = if self.filter.is_empty()
+            && self.row_error.is_none()
             && self.engine.measure(t.desc, 12.0, FONT_SANS, Weight::NORMAL) > beside
         {
             balanced_lines(self.engine, t.desc, 12.0, FONT_SANS, beside)
@@ -3176,14 +3504,14 @@ impl Form<'_> {
         self.changed(t.id, y, fx);
         if t.read_only {
             if self.visible(r[1], r[3]) {
-                // a disabled control (DESIGN.md › Buttons): 3 % fill, 8 % hairline
-                self.layer.bordered(
-                    [r[0], r[1]],
-                    [r[2], r[3]],
-                    lift(self.theme, 0.03),
-                    lift(self.theme, 0.08),
-                    4.0,
-                    1.0,
+                // a disabled input (shared component, 50 %)
+                ui::input(
+                    self.layer,
+                    self.engine,
+                    self.theme,
+                    input_box(r),
+                    ui::State::default().disabled(true),
+                    None,
                 );
                 let shown =
                     super::palette::elide_to(self.engine, t.value, 13.0, FONT_SANS, r[2] - 20.0);
@@ -3194,7 +3522,7 @@ impl Form<'_> {
                     self.theme.text_muted,
                 );
             }
-            self.push_hit(r, ClickTarget::SettingsNoop);
+            self.push_hit(input_box(r), ClickTarget::SettingsNoop);
             self.name_last(format!("{}: {}, read-only", t.label, t.value));
             return;
         }
@@ -3219,42 +3547,19 @@ impl Form<'_> {
 
     /// Width of a [`Form::badge`] reading `text`.
     fn badge_width(&mut self, text: &str) -> f32 {
-        (self.engine.measure(text, 11.5, FONT_SANS, Weight::MEDIUM) + 18.0).round()
+        ui::status_chip_width(self.engine, text, false)
     }
 
     /// A tag (the Themes page's "active" chip) at `x` on the row at `y`:
-    /// `ink` text on `ink` at 16 % (`None`: muted on a lift).
+    /// the shared status chip in `ink` (`None`: dim).
     fn badge(&mut self, x: f32, y: f32, text: &str, ink: Option<Color>) {
         if !self.visible(y, ROW_H) {
             return;
         }
-        let w = self.badge_width(text);
-        let (fill, ink) = match ink {
-            Some(c) => (c.with_alpha(0.16), c),
-            None => (lift(self.theme, 0.08), self.theme.text_dim),
-        };
-        self.layer.rect([x, y + 15.0], [w, 22.0], fill, 4.0);
-        self.layer.text(
-            sans(self.engine, text, 11.5, Weight::MEDIUM),
-            x + 9.0,
-            y + 18.5,
-            ink,
-        );
+        let tone = ink.unwrap_or(self.theme.text_dim);
+        let at = [x, y + (ROW_H - ui::CHIP_H) / 2.0];
+        ui::status_chip(self.layer, self.engine, at, text, None, tone);
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ButtonKind {
-    Primary,
-    Secondary,
-    Destructive,
-    /// Destructive but quiet: an `error` outline and label, no fill (Revoke
-    /// beside each paired phone).
-    Outline,
-    Disabled,
-    /// The picked one of a row of choices: a segmented control's active
-    /// fill, an accent edge.
-    Selected,
 }
 
 /// Settings › Remote access's switch (also what the search finds).
@@ -3304,7 +3609,7 @@ fn remote_page(
         }
         PairStage::Expired => {
             let label = "Show a new code";
-            let bw = form.engine.measure(label, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0;
+            let bw = form.button_w(label);
             form.reserve = bw + 40.0;
             let y = form.y;
             form.label_desc("The code expired", "Each code works once, for 2 minutes", y);
@@ -3322,7 +3627,7 @@ fn remote_page(
         }
         PairStage::Idle | PairStage::Waiting | PairStage::Hidden => {
             let label = "Pair a phone";
-            let bw = form.engine.measure(label, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0;
+            let bw = form.button_w(label);
             form.reserve = bw + 40.0;
             let y = form.y;
             form.label_desc(
@@ -3417,23 +3722,24 @@ fn remote_page(
 /// is doing (title and a line), the switch, and while on how phones reach
 /// this computer (On this Wi-Fi, Away from home) with the encryption line.
 fn remote_card(form: &mut Form, config: &Config, view: &RemoteView) {
-    const PAD: f32 = 18.0;
+    const PAD: f32 = 20.0;
     const ICON: f32 = 40.0;
-    const DESC_LH: f32 = 12.5 * 1.4;
+    const DESC_LH: f32 = ui::UI_SM * 1.4;
     let on = config.remote_access;
     let theme = form.theme;
     form.hidden = false;
     form.rows += 1;
     form.groups += 1;
-    let (x, w) = (form.x, form.card_w);
-    let top = form.y + 4.0;
-    let switch_x = x + w - PAD - 34.0;
+    // a card across the column (as a group's)
+    let (x, w) = (form.x - CARD_PAD, form.card_w + 2.0 * CARD_PAD);
+    let top = form.y;
+    let switch_x = x + w - PAD - ui::TOGGLE_W;
     let changed = is_changed(form.current, form.defaults, "remote_access");
     let text_x = x + PAD + ICON + 16.0;
     let text_w = (switch_x - 16.0 - if changed { 32.0 } else { 0.0 } - text_x).max(120.0);
     let (title, line) = remote_heading(on, &view.gateway);
-    let desc = wrap_lines(form.engine, line, 12.5, FONT_SANS, text_w);
-    let head_h = (24.0 + desc.len() as f32 * DESC_LH).max(ICON);
+    let desc = wrap_lines(form.engine, line, ui::UI_SM, FONT_SANS, text_w);
+    let head_h = (22.0 + desc.len() as f32 * DESC_LH).max(ICON);
     let inner = [x + PAD, top + PAD + head_h + 16.0, w - 2.0 * PAD];
     let tiles = on.then(|| remote_tiles(config, view));
     let layout = tiles
@@ -3444,8 +3750,14 @@ fn remote_card(form: &mut Form, config: &Config, view: &RemoteView) {
     let lock_h = if on { 12.0 + 18.0 } else { 0.0 };
     let h = (PAD + head_h + if on { 16.0 + tiles_h + lock_h } else { 0.0 } + PAD).round();
     if form.visible_band(top, h) {
-        form.layer
-            .bordered([x, top], [w, h], lift(theme, 0.025), theme.border, 8.0, 1.0);
+        form.layer.bordered(
+            [x, top],
+            [w, h],
+            theme.surface,
+            theme.border,
+            crate::pane::CARD_RADIUS,
+            1.0,
+        );
         let (fill, ink) = if on {
             (theme.accent.with_alpha(0.14), theme.accent)
         } else {
@@ -3461,16 +3773,16 @@ fn remote_card(form: &mut Form, config: &Config, view: &RemoteView) {
             ink,
         );
         form.layer.text(
-            sans(form.engine, &title, 15.0, Weight::SEMIBOLD),
+            sans(form.engine, &title, ui::UI_MD, Weight::MEDIUM),
             text_x,
             top + PAD,
             theme.text_bright,
         );
         for (i, l) in desc.iter().enumerate() {
             form.layer.text(
-                sans(form.engine, l, 12.5, Weight::NORMAL),
+                sans(form.engine, l, ui::UI_SM, Weight::NORMAL),
                 text_x,
-                top + PAD + 24.0 + i as f32 * DESC_LH,
+                top + PAD + 22.0 + i as f32 * DESC_LH,
                 theme.text_dim,
             );
         }
@@ -3484,23 +3796,22 @@ fn remote_card(form: &mut Form, config: &Config, view: &RemoteView) {
     form.name_last(format!("{title}. {line}"));
     // the switch, level with the title
     let ty = top + PAD;
-    if form.visible(ty, 20.0) {
-        let bg = if on { theme.accent } else { lift(theme, 0.14) };
-        form.layer.rect([switch_x, ty], [34.0, 20.0], bg, 10.0);
-        let knob_x = if on { switch_x + 17.0 } else { switch_x + 3.0 };
-        let knob = if on || theme.is_light() {
-            Color::WHITE
-        } else {
-            theme.text_ui
-        };
-        form.layer.circle([knob_x + 7.0, ty + 10.0], 14.0, knob);
+    if form.visible(ty, ui::TOGGLE_H) {
+        let r = [switch_x, ty, ui::TOGGLE_W, ui::TOGGLE_H];
+        ui::toggle(
+            form.layer,
+            theme,
+            [switch_x, ty],
+            on,
+            ui::State::at(r, form.mouse),
+        );
     }
     form.row_label = "Allow remote access".into();
     form.label_end = text_x
         + form
             .engine
-            .measure(&title, 15.0, FONT_SANS, Weight::SEMIBOLD);
-    form.label_mid = top + PAD + 10.0;
+            .measure(&title, ui::UI_MD, FONT_SANS, Weight::MEDIUM);
+    form.label_mid = top + PAD + 9.0;
     // ↺ and the changed dot use a row's geometry: centre them on the switch
     form.changed("remote_access", ty + 10.0 - ROW_H / 2.0, switch_x);
     form.row_label = "Allow remote access".into();
@@ -3531,7 +3842,7 @@ fn remote_card(form: &mut Form, config: &Config, view: &RemoteView) {
         form.push_hit([inner[0], y, inner[2], 18.0], ClickTarget::SettingsNoop);
         form.name_last(text.into());
     }
-    form.y = top + h + 4.0;
+    form.y = top + h;
 }
 
 /// One tile of the Remote access card: how phones reach this computer one
@@ -3855,11 +4166,7 @@ fn paired_phones(form: &mut Form, view: &RemoteView, on: bool) {
     if !on && n == 0 && view.devices_error.is_none() {
         return;
     }
-    form.group(&if n > 0 {
-        format!("Paired phones ({n})")
-    } else {
-        "Paired phones".to_string()
-    });
+    form.group(&format!("Paired phones ({n})"));
     if !on && n > 0 {
         form.note_row(
             "",
@@ -3870,11 +4177,13 @@ fn paired_phones(form: &mut Form, view: &RemoteView, on: bool) {
         let y = form.y;
         form.display(y, "Paired phones", e);
     } else if n == 0 && view.devices_loaded {
+        // the empty state: centred on the card (spec: remote access, empty)
         let y = form.y;
-        form.label_desc(
-            "No phones yet",
-            "Pair one above; it shows here until you revoke it",
+        form.label_desc_empty(
             y,
+            Icon::Phone,
+            "No paired phones yet",
+            "Pair one above with the Rift app; it shows here until you revoke it.",
         );
     }
     const ACCESS: [&str; 2] = ["Can run commands", "View only"];
@@ -3913,25 +4222,36 @@ fn paired_phones(form: &mut Form, view: &RemoteView, on: bool) {
         } else {
             below.len() as f32 * NOTE_LH + 2.0
         };
+        // the phone's mark before its name: green while it is connected
+        // (spec: remote access, paired devices)
+        const MARK_W: f32 = 26.0;
+        form.x += MARK_W;
+        form.card_w -= MARK_W;
         form.label_desc(&d.name, if fits { &detail } else { "" }, y);
+        form.x -= MARK_W;
+        form.card_w += MARK_W;
         if !form.hidden && form.visible(y, ROW_H) {
             for (i, l) in below.iter().enumerate() {
                 form.layer.text(
                     sans(form.engine, l, 12.0, Weight::NORMAL),
-                    form.x,
+                    form.x + MARK_W,
                     y + ROW_H - 4.0 + i as f32 * NOTE_LH,
-                    form.theme.text_muted,
+                    form.theme.text_dim,
                 );
             }
         }
         if form.visible(y, ROW_H) {
-            // how it is connected: green when it is, grey when not
             let color = match d.path {
                 DevicePath::Lan | DevicePath::Relay if on => form.theme.success,
-                _ => form.theme.text_muted,
+                _ => form.theme.text_dim,
             };
-            form.layer
-                .circle([form.label_end + 12.0, form.label_mid], 8.0, color);
+            icons::draw(
+                form.layer,
+                Icon::Phone,
+                [form.x + 7.0, form.label_mid],
+                14.0,
+                color,
+            );
         }
         if !form.hidden {
             let by = y + (ROW_H - CONTROL_H) / 2.0;
@@ -3955,7 +4275,7 @@ fn paired_phones(form: &mut Form, view: &RemoteView, on: bool) {
                 bx,
                 by,
                 "Revoke",
-                ButtonKind::Outline,
+                ButtonKind::QuietDestructive,
                 ClickTarget::RemoteRevoke(d.id.clone()),
                 format!("Revoke {}", d.name),
             );
@@ -4051,7 +4371,7 @@ fn tunnel_rows(form: &mut Form, config: &Config, view: &RemoteView) {
         }
         None => {
             let label = if view.brew { "Install" } else { "Download" };
-            let bw = form.engine.measure(label, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0;
+            let bw = form.button_w(label);
             form.reserve = bw + 40.0;
             form.label_desc(
                 "cloudflared",
@@ -4260,6 +4580,7 @@ fn relay_row(form: &mut Form, config: &Config, view: &RemoteView, blink_on: bool
 /// scan it, what the phone may do, the countdown, Copy link and Cancel, and
 /// the link itself.
 fn pairing_panel(form: &mut Form, p: &PairingView, view_only: bool) {
+    // inside the group's card: no box of its own, 16 above and below
     const PAD: f32 = 16.0;
     let left = p
         .expires_at
@@ -4269,25 +4590,25 @@ fn pairing_panel(form: &mut Form, p: &PairingView, view_only: bool) {
     form.hidden = false;
     form.rows += 1;
     form.row_label = "Pairing".into();
-    let top = form.y + 12.0;
+    let top = form.y;
     let n = p.qr.len();
     let plate = ((n + 2 * QR_QUIET) as f32 * QR_MODULE).round();
     let (x, w) = (form.x, form.card_w);
-    let (px, py) = ((x + PAD).round(), (top + PAD).round());
+    let (px, py) = (x.round(), (top + PAD).round());
     // the words beside the code when there is room, else under it
-    let side = w - 2.0 * PAD - plate - 20.0 >= 240.0;
+    let side = w - plate - 20.0 >= 240.0;
     let (tx, ty0, tw) = if side {
-        (px + plate + 20.0, py, w - 2.0 * PAD - plate - 20.0)
+        (px + plate + 20.0, py, w - plate - 20.0)
     } else {
-        (px, py + plate + 16.0, w - 2.0 * PAD)
+        (px, py + plate + 16.0, w)
     };
     let how = if view_only {
         "Open Rift on your phone, add a computer, and point the camera here. It will only be able to watch."
     } else {
         "Open Rift on your phone, add a computer, and point the camera here. It will be able to run commands."
     };
-    let how_lines = wrap_lines(form.engine, how, 12.5, FONT_SANS, tw);
-    let how_lh = 12.5 * 1.4;
+    let how_lines = wrap_lines(form.engine, how, ui::UI_SM, FONT_SANS, tw);
+    let how_lh = ui::UI_SM * 1.4;
     // the link, wrapped by characters (it has no spaces)
     let cw = form
         .engine
@@ -4311,16 +4632,6 @@ fn pairing_panel(form: &mut Form, p: &PairingView, view_only: bool) {
         plate + 16.0 + words_h
     };
     let h = (PAD + body_h + PAD).round();
-    if form.visible_band(top, h) {
-        form.layer.bordered(
-            [x, top],
-            [w, h],
-            theme.accent.with_alpha(0.05),
-            theme.accent.with_alpha(0.35),
-            8.0,
-            1.0,
-        );
-    }
     if form.visible_band(py, plate) && n > 0 {
         form.layer.rect([px, py], [plate, plate], Color::WHITE, 4.0);
         let o = QR_QUIET as f32 * QR_MODULE;
@@ -4358,8 +4669,8 @@ fn pairing_panel(form: &mut Form, p: &PairingView, view_only: bool) {
             sans(
                 form.engine,
                 "Scan with the Rift app",
-                15.0,
-                Weight::SEMIBOLD,
+                ui::UI_MD,
+                Weight::MEDIUM,
             ),
             tx,
             ty,
@@ -4367,9 +4678,9 @@ fn pairing_panel(form: &mut Form, p: &PairingView, view_only: bool) {
         );
         for (i, l) in how_lines.iter().enumerate() {
             form.layer.text(
-                sans(form.engine, l, 12.5, Weight::NORMAL),
+                sans(form.engine, l, ui::UI_SM, Weight::NORMAL),
                 tx,
-                ty + 26.0 + i as f32 * how_lh,
+                ty + 24.0 + i as f32 * how_lh,
                 theme.text_dim,
             );
         }
@@ -4422,7 +4733,8 @@ fn pairing_panel(form: &mut Form, p: &PairingView, view_only: bool) {
     let link_h = link.len() as f32 * link_lh;
     form.push_hit([tx, ty, tw, link_h], ClickTarget::SettingsNoop);
     form.name_last(format!("Pairing link: {}", p.url));
-    form.y = top + h + 6.0;
+    form.y = top + h;
+    form.rule(form.y);
 }
 
 /// `10000` → `10,000` (design 05 scrollback field).
@@ -4502,11 +4814,7 @@ fn about_page(form: &mut Form, top: f32, bottom: f32, update: &UpdateLine) {
     // no button while something is under way
     let button = !update.busy();
     let label = if available { "Update…" } else { "Check now" };
-    let bw = if button {
-        form.engine.measure(label, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0
-    } else {
-        0.0
-    };
+    let bw = if button { form.button_w(label) } else { 0.0 };
     let gap = if sw > 0.0 && button { 10.0 } else { 0.0 };
     let sx = (mid - (sw + gap + bw) / 2.0).round();
     if !status.is_empty() {
@@ -4625,6 +4933,30 @@ pub fn profile_color_label(color: Option<&str>) -> String {
     }
 }
 
+/// Why `shell` (Settings › General › Shell path) runs nothing: it is not an
+/// executable on PATH or at that path, and what new panes run instead.
+/// Resolved once per value (it reads the disk).
+fn shell_error(shell: Option<&str>) -> Option<String> {
+    let shell = shell.map(str::trim).filter(|s| !s.is_empty())?;
+    static LAST: std::sync::Mutex<Option<(String, Option<String>)>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((s, e)) = last.as_ref()
+        && s == shell
+    {
+        return e.clone();
+    }
+    let path = std::env::var_os("PATH");
+    let home = rift_core::sys::home_os().map(std::path::PathBuf::from);
+    let error = rift_core::profiles::find_program(shell, path.as_deref(), home.as_deref())
+        .is_none()
+        .then(|| {
+            let runs = rift_core::shell_integration::resolve_shell(Some(shell));
+            format!("Not an executable; new panes run {runs}")
+        });
+    *last = Some((shell.to_string(), error.clone()));
+    error
+}
+
 /// The Default profile select's value for no default profile.
 pub const NO_DEFAULT_PROFILE: &str = "Shell path";
 
@@ -4708,33 +5040,14 @@ fn profiles_page(form: &mut Form, config: &Config, state: &SettingsState) {
             0.0,
         );
     }
+    // (New profile is at the page's lead line)
     if config.profiles.is_empty() {
         let y = form.y;
-        form.label_desc(
-            "No profiles",
-            "New tabs run the Shell path; add a profile for another shell or program",
+        form.label_desc_empty(
             y,
-        );
-    }
-    let y = form.y;
-    let label = "Add";
-    let bw = form.engine.measure(label, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0;
-    form.reserve = bw + 40.0;
-    form.label_desc(
-        "New profile",
-        "Runs your login shell until you change it",
-        y,
-    );
-    if !form.hidden {
-        let by = y + (ROW_H - CONTROL_H) / 2.0;
-        let bx = form.right() - bw.round();
-        form.button(
-            bx,
-            by,
-            label,
-            ButtonKind::Secondary,
-            ClickTarget::ProfileAdd,
-            "Add a profile".into(),
+            Icon::Launch,
+            "No profiles",
+            "New tabs run the Shell path; add a profile for another shell or program.",
         );
     }
 }
@@ -4770,7 +5083,7 @@ fn profile_row(
         badges.push(("Not found", Some(theme.error)));
     }
     let edit = if open { "Done" } else { "Edit" };
-    let bw = (form.engine.measure(edit, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0).round();
+    let bw = form.button_w(edit);
     let widths: Vec<f32> = badges.iter().map(|(t, _)| form.badge_width(t)).collect();
     let tags_w: f32 = widths.iter().map(|w| w + 8.0).sum();
     form.reserve = bw + tags_w + 40.0;
@@ -4786,18 +5099,25 @@ fn profile_row(
     }
     let row = [form.x, y, form.card_w, ROW_H];
     if form.visible(y, ROW_H) {
+        // across the card: the dragged row lifted, the hovered one tinted
+        let band = [
+            form.x - CARD_PAD,
+            y,
+            form.card_w + 2.0 * CARD_PAD,
+            ROW_H - 1.0,
+        ];
         if dragged {
             form.layer.rect(
-                [row[0], row[1]],
-                [row[2], row[3] - 1.0],
-                lift(theme, 0.07),
+                [band[0], band[1]],
+                [band[2], band[3]],
+                theme.selected(),
                 0.0,
             );
         } else if form.hot(row) {
             form.layer.rect(
-                [row[0], row[1]],
-                [row[2], row[3] - 1.0],
-                lift(theme, 0.03),
+                [band[0], band[1]],
+                [band[2], band[3]],
+                ui::hover_fill(theme),
                 0.0,
             );
         }
@@ -4808,8 +5128,6 @@ fn profile_row(
             14.0,
             theme.text_muted,
         );
-        form.layer
-            .hline(form.x, y + ROW_H - 1.0, GRIP_W, 1.0, lift(theme, 0.06));
     }
     let bx = form.right() - bw;
     let mut tx = bx - tags_w;
@@ -4958,27 +5276,27 @@ fn profile_form(
         if is_default {
             (
                 "Set as default",
-                ButtonKind::Disabled,
+                None,
                 ProfileOp::SetDefault,
                 format!("Set as default, unavailable: {name} is the default profile"),
             )
         } else {
             (
                 "Set as default",
-                ButtonKind::Secondary,
+                Some(ButtonKind::Secondary),
                 ProfileOp::SetDefault,
                 format!("Make {name} the default profile"),
             )
         },
         (
             "Duplicate",
-            ButtonKind::Secondary,
+            Some(ButtonKind::Secondary),
             ProfileOp::Duplicate,
             format!("Duplicate {name}"),
         ),
         (
             if p.hidden { "Show" } else { "Hide" },
-            ButtonKind::Secondary,
+            Some(ButtonKind::Secondary),
             ProfileOp::ToggleHidden,
             if p.hidden {
                 format!("Show {name} in the + menu and the palette")
@@ -4988,7 +5306,7 @@ fn profile_form(
         ),
         (
             "Delete",
-            ButtonKind::Destructive,
+            Some(ButtonKind::Destructive),
             ProfileOp::Delete,
             format!("Delete {name}"),
         ),
@@ -4996,14 +5314,18 @@ fn profile_form(
     let mut bx = form.x;
     let mut by = form.y + 12.0;
     for (label, kind, op, a11y) in buttons {
-        let w = (form.engine.measure(label, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0).round();
+        let w = form.button_w(label);
         if bx > form.x && bx + w > form.right() {
             bx = form.x;
             by += CONTROL_H + 8.0;
         }
         form.hidden = false;
         form.row_label = label.into();
-        form.button(bx, by, label, kind, ClickTarget::Profile(i, op), a11y);
+        // `None`: shown, presses nothing (Set as default on the default)
+        match kind {
+            Some(kind) => form.button(bx, by, label, kind, ClickTarget::Profile(i, op), a11y),
+            None => form.button_off(bx, by, label, a11y),
+        };
         bx += w + 8.0;
     }
     form.y = by + CONTROL_H + 16.0;
@@ -5035,7 +5357,8 @@ fn appearance_page(form: &mut Form, config: &Config) {
 
 /// Appearance's first group: Layout (Cards or Classic) and Tab position.
 fn appearance_layout(form: &mut Form, config: &Config) {
-    form.group("Layout");
+    // the layout tiles stand on the page; Tab position on a card under them
+    form.group_plain("Layout");
     let y = form.y;
     form.layout_cards(
         y,
@@ -5044,6 +5367,10 @@ fn appearance_layout(form: &mut Form, config: &Config) {
             Layout::Classic => 1,
         },
     );
+    if form.filter.is_empty() {
+        form.y += 12.0;
+        form.open_card();
+    }
     let y = form.y;
     form.segment(
         y,
@@ -5442,6 +5769,7 @@ fn general_page(form: &mut Form, config: &Config, update: &UpdateLine) {
     // back); profiles are on their own page
     let resolved = rift_core::shell_integration::resolve_shell(None);
     let y = form.y;
+    form.row_error = shell_error(config.shell.as_deref());
     form.text_row(
         y,
         &TextRow {
@@ -5606,7 +5934,7 @@ fn general_page(form: &mut Form, config: &Config, update: &UpdateLine) {
     );
     let y = form.y;
     let label = "Check now";
-    let bw = form.engine.measure(label, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0;
+    let bw = form.button_w(label);
     form.reserve = bw + 40.0;
     let current = format!("Rift {}", env!("CARGO_PKG_VERSION"));
     let state = update.text().unwrap_or_else(|| "Not checked yet".into());
@@ -5614,22 +5942,22 @@ fn general_page(form: &mut Form, config: &Config, update: &UpdateLine) {
     if !form.hidden {
         let by = y + (ROW_H - CONTROL_H) / 2.0;
         let bx = form.right() - bw.round();
-        form.button(
-            bx,
-            by,
-            label,
-            if update.busy() {
-                ButtonKind::Disabled
-            } else {
-                ButtonKind::Secondary
-            },
-            ClickTarget::SettingsCheckUpdates,
-            "Check for updates now".into(),
-        );
+        if update.busy() {
+            form.button_off(bx, by, label, "Check for updates now".into());
+        } else {
+            form.button(
+                bx,
+                by,
+                label,
+                ButtonKind::Secondary,
+                ClickTarget::SettingsCheckUpdates,
+                "Check for updates now".into(),
+            );
+        }
     }
     let y = form.y;
     let label = "Open";
-    let bw = form.engine.measure(label, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0;
+    let bw = form.button_w(label);
     form.reserve = bw + 40.0;
     form.label_desc("What's New", "The changes in each version of Rift", y);
     if !form.hidden {
@@ -6154,9 +6482,7 @@ fn desktop_notifications(form: &mut Form) {
         Permission::Allowed | Permission::Denied => Some("Open System Settings"),
         _ => None,
     };
-    let bw = button.map_or(0.0, |b| {
-        (form.engine.measure(b, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0).round()
-    });
+    let bw = button.map_or(0.0, |b| form.button_w(b));
     let pill_w = if status.is_empty() {
         0.0
     } else {
@@ -6181,8 +6507,6 @@ fn desktop_notifications(form: &mut Form) {
     }
     if form.visible(y, ROW_H) {
         super::welcome::logo(form.layer, [form.x, y + (ROW_H - ICON) / 2.0], ICON);
-        form.layer
-            .hline(form.x, y + ROW_H - 1.0, INDENT, 1.0, lift(form.theme, 0.06));
     }
     let mut x = form.right() - bw;
     if let Some(b) = button {
@@ -6228,7 +6552,7 @@ fn desktop_notifications(form: &mut Form) {
 
 /// Width of a status pill with `text`.
 fn pill_width(form: &mut Form, text: &str) -> f32 {
-    (form.engine.measure(text, 12.0, FONT_SANS, Weight::SEMIBOLD) + 18.0).round()
+    ui::status_chip_width(form.engine, text, false)
 }
 
 /// A status pill (green: on, red: off, neutral: no tone) ending at `right`,
@@ -6237,19 +6561,13 @@ fn status_pill(form: &mut Form, y: f32, right: f32, text: &str, tone: Option<boo
     let w = pill_width(form, text);
     let px = right - w;
     if form.visible(y, ROW_H) {
-        let py = y + (ROW_H - 22.0) / 2.0;
-        let (fill, ink) = match tone {
-            Some(true) => (form.theme.success.with_alpha(0.16), form.theme.success),
-            Some(false) => (form.theme.error.with_alpha(0.16), form.theme.error),
-            None => (lift(form.theme, 0.08), form.theme.text_dim),
+        let py = y + (ROW_H - ui::CHIP_H) / 2.0;
+        let ink = match tone {
+            Some(true) => form.theme.success,
+            Some(false) => form.theme.error,
+            None => form.theme.text_dim,
         };
-        form.layer.rect([px, py], [w, 22.0], fill, 11.0);
-        form.layer.text(
-            sans(form.engine, text, 12.0, Weight::SEMIBOLD),
-            px + 9.0,
-            py + (22.0 - 12.0 * 1.35) / 2.0,
-            ink,
-        );
+        ui::status_chip(form.layer, form.engine, [px, py], text, None, ink);
     }
     px
 }
@@ -6265,7 +6583,7 @@ fn permissions_page(form: &mut Form, view: &crate::permissions::View) {
     form.group("Recommended");
     let y = form.y;
     let open = "Open Settings";
-    let bw = (form.engine.measure(open, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0).round();
+    let bw = form.button_w(open);
     form.reserve = bw + 40.0;
     form.label_desc(
         "Full Disk Access",
@@ -6291,9 +6609,7 @@ fn permissions_page(form: &mut Form, view: &crate::permissions::View) {
         let pw = pill_width(form, text);
         // the helper is not in the list until added: Finder shows it to drag in
         let reveal = row.reveal.then_some("Show in Finder");
-        let bw = reveal.map_or(0.0, |b| {
-            (form.engine.measure(b, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0).round() + 10.0
-        });
+        let bw = reveal.map_or(0.0, |b| form.button_w(b) + 10.0);
         form.reserve = pw + bw + 40.0;
         form.label_desc(row.app, &row.role, y);
         if !form.hidden {
@@ -6330,7 +6646,7 @@ fn permissions_page(form: &mut Form, view: &crate::permissions::View) {
     } else {
         ("Open Settings", "Open Settings, Notifications")
     };
-    let bw = (form.engine.measure(button, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0).round();
+    let bw = form.button_w(button);
     let pw = pill_width(form, text);
     form.reserve = bw + pw + 10.0 + 40.0;
     form.label_desc(
@@ -6499,10 +6815,7 @@ fn notifications_page(form: &mut Form, config: &Config) {
         ),
     ] {
         let y = form.y;
-        let widths: Vec<f32> = kinds
-            .iter()
-            .map(|(_, k)| (form.engine.measure(k, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0).round())
-            .collect();
+        let widths: Vec<f32> = kinds.iter().map(|(_, k)| form.button_w(k)).collect();
         let total = widths.iter().sum::<f32>() + 8.0 * (kinds.len() - 1) as f32;
         form.reserve = total + 40.0;
         form.label_desc(label, desc, y);
@@ -6542,7 +6855,7 @@ fn notifications_page(form: &mut Form, config: &Config) {
     );
     let y = form.y;
     let label = "Ring";
-    let bw = form.engine.measure(label, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0;
+    let bw = form.button_w(label);
     form.reserve = bw + 40.0;
     form.label_desc(
         "Try the bell",
@@ -6582,7 +6895,8 @@ pub fn filtered_bindings(keymap: &Keymap, filter: &str) -> Vec<(String, String, 
                 || title.to_lowercase().contains(&q)
                 || action.replace('_', " ").contains(&q)
                 || action.contains(&q)
-                || chips.concat().to_lowercase().contains(&q)
+                // both spellings match a query ("⌘k", "ctrl+k")
+                || chips.join("").to_lowercase().contains(&q)
                 || chips.join("+").to_lowercase().contains(&q)
         })
         .collect()
@@ -6595,37 +6909,42 @@ fn keybindings_page(
     state: &SettingsState,
     blink_on: bool,
 ) {
-    // filter field
+    // the filter field, Reset all at its end (spec: Keybindings)
     let fy = form.y;
-    if form.visible_band(fy, 32.0) {
-        form.layer.bordered(
-            [form.x, fy],
-            [form.card_w, 32.0],
-            form.theme.ground(form.theme.bg),
-            if state.kb_filter.is_empty() {
-                lift(form.theme, 0.12)
-            } else {
-                form.theme.accent
-            },
-            4.0,
-            1.0,
+    let reset = ui::Button::new("Reset all", ButtonKind::Secondary);
+    let bw = ui::button_width(form.engine, &reset);
+    let fx = form.x - CARD_PAD;
+    let field = [
+        fx,
+        fy,
+        form.card_w + 2.0 * CARD_PAD - bw - 16.0,
+        ui::INPUT_H,
+    ];
+    if form.visible_band(fy, ui::INPUT_H) {
+        ui::input(
+            form.layer,
+            form.engine,
+            form.theme,
+            field,
+            ui::State::at(field, form.mouse).focused(!state.kb_filter.is_empty()),
+            None,
         );
         icons::draw(
             form.layer,
-            Icon::Filter,
-            [form.x + 16.0, fy + 16.0],
+            Icon::Search,
+            [field[0] + 16.0, fy + ui::INPUT_H / 2.0],
             14.0,
-            form.theme.text_muted,
+            form.theme.text_dim,
         );
         let (text, color) = if state.kb_filter.is_empty() {
-            ("Type to filter actions or shortcuts", form.theme.text_muted)
+            ("Filter keybindings…", form.theme.text_dim)
         } else {
             (state.kb_filter.as_str(), form.theme.text_bright)
         };
         form.layer.text(
-            sans(form.engine, text, 13.0, Weight::NORMAL),
-            form.x + 32.0,
-            fy + 7.0,
+            sans(form.engine, text, ui::UI_SM, Weight::NORMAL),
+            field[0] + 32.0,
+            ui::text_top(fy, ui::INPUT_H, ui::UI_SM),
             color,
         );
         // typing lands here (unless a row is recording): show the caret,
@@ -6635,19 +6954,114 @@ fn keybindings_page(
                 0.0
             } else {
                 form.engine
-                    .measure(&state.kb_filter, 13.0, FONT_SANS, Weight::NORMAL)
+                    .measure(&state.kb_filter, ui::UI_SM, FONT_SANS, Weight::NORMAL)
             };
             form.layer.rect(
-                [form.x + 32.0 + tw, fy + 8.0],
+                [field[0] + 32.0 + tw, fy + 8.0],
                 [1.5, 16.0],
                 form.theme.accent,
                 0.0,
             );
         }
     }
-    form.y += 32.0 + 8.0;
+    // every shortcut back to its default (nothing to reset: shown off)
+    form.row_label = "Reset all shortcuts".into();
+    let bx = form.right() + CARD_PAD - bw;
+    let by = fy + (ui::INPUT_H - ui::BUTTON_H) / 2.0;
+    if config.keybindings.is_empty() {
+        form.button_off(bx, by, "Reset all", "Reset all shortcuts".into());
+    } else {
+        form.button(
+            bx,
+            by,
+            "Reset all",
+            ButtonKind::Secondary,
+            ClickTarget::SettingsKeybindResetAll,
+            "Reset all shortcuts".into(),
+        );
+    }
+    form.y = fy + ui::INPUT_H + 24.0;
 
-    form.group("Shortcuts");
+    // shortcuts config.toml binds to two actions: an alert names the first
+    // pair, and both rows say so
+    let conflicts = keybinding_conflicts(keymap, config);
+    let titles = super::palette::action_titles(keymap);
+    if let Some((a, b, chips)) = conflicts.first() {
+        let y = form.y;
+        let r = [fx, y, form.card_w + 2.0 * CARD_PAD, 40.0];
+        let rest = format!(
+            "is bound to both \"{}\" and \"{}\".",
+            super::palette::action_title(&titles, a),
+            super::palette::action_title(&titles, b)
+        );
+        if form.visible_band(y, r[3]) {
+            let theme = form.theme;
+            form.layer.rect(
+                [r[0], r[1]],
+                [r[2], r[3]],
+                theme.card(),
+                crate::pane::CARD_RADIUS,
+            );
+            form.layer.bordered(
+                [r[0], r[1]],
+                [r[2], r[3]],
+                theme.error_wash(),
+                theme.border,
+                crate::pane::CARD_RADIUS,
+                1.0,
+            );
+            let mid = y + r[3] / 2.0;
+            icons::draw(
+                form.layer,
+                Icon::Alert,
+                [r[0] + 20.0, mid],
+                14.0,
+                theme.error,
+            );
+            let mut x = r[0] + 36.0;
+            let lead = "Shortcut conflict:";
+            form.layer.text(
+                sans(form.engine, lead, ui::UI_SM, Weight::NORMAL),
+                x,
+                ui::text_top(y, r[3], ui::UI_SM),
+                theme.error,
+            );
+            x += form
+                .engine
+                .measure(lead, ui::UI_SM, FONT_SANS, Weight::NORMAL)
+                + 4.0;
+            x += ui::kbd_alert(
+                form.layer,
+                form.engine,
+                theme,
+                [x, mid - ui::KBD_H / 2.0],
+                &rift_core::keybindings::caps_label(chips),
+            ) + 4.0;
+            let rest = super::palette::elide_to(
+                form.engine,
+                &rest,
+                ui::UI_SM,
+                FONT_SANS,
+                (r[0] + r[2] - 14.0 - x).max(40.0),
+            );
+            form.layer.text(
+                sans(form.engine, &rest, ui::UI_SM, Weight::NORMAL),
+                x,
+                ui::text_top(y, r[3], ui::UI_SM),
+                theme.error,
+            );
+        }
+        // a screen reader reads the alert as one label
+        form.push_hit(r, ClickTarget::SettingsNoop);
+        form.name_last(format!(
+            "Shortcut conflict: {} {rest}",
+            rift_core::keybindings::caps_label(chips)
+        ));
+        form.y = y + r[3] + 24.0;
+    }
+
+    // the shortcuts on one card
+    form.open_card();
     let rows = filtered_bindings(keymap, &state.kb_filter);
     let row_h = 40.0;
     let fy = form.y;
@@ -6655,8 +7069,8 @@ fn keybindings_page(
         form.layer.text(
             sans(form.engine, "No matching actions", 13.0, Weight::NORMAL),
             form.x,
-            fy + 12.0,
-            form.theme.text_muted,
+            ui::text_top(fy, row_h, 13.0),
+            form.theme.text_dim,
         );
     }
     for (i, (action, title, chips)) in rows.iter().enumerate() {
@@ -6674,29 +7088,37 @@ fn keybindings_page(
                 chips.join(" ")
             }
         );
-        let r = [form.x, ry, form.card_w, row_h];
-        if recording {
+        // across the card: the row being recorded is selected; a shortcut
+        // another action also has, on the error wash
+        let r = [form.x - CARD_PAD, ry, form.card_w + 2.0 * CARD_PAD, row_h];
+        let clash = conflicts.iter().any(|(a, b, _)| a == action || b == action);
+        let hot = form.hot(r);
+        if clash && !recording {
             form.layer.rect(
                 [r[0], r[1]],
                 [r[2], r[3] - 1.0],
-                form.theme.accent.with_alpha(0.12),
+                form.theme.error_wash(),
                 0.0,
             );
-        } else if form.hot(r) {
-            form.layer.rect(
-                [r[0], r[1]],
-                [r[2], r[3] - 1.0],
-                lift(form.theme, 0.03),
-                0.0,
+        } else {
+            ui::row(
+                form.layer,
+                form.theme,
+                [r[0], r[1], r[2], r[3] - 1.0],
+                recording,
+                hot,
             );
         }
+        let title = &if clash {
+            format!("{title} (conflict)")
+        } else {
+            title.clone()
+        };
         // the action name stops before the shortcut caps / recording hint
         let hint = &*words("Press a shortcut · Esc cancels · ⌫ unbinds");
         let caps_w: f32 = chips
             .iter()
-            .map(|k| {
-                (form.engine.measure(k, 10.5, FONT_SANS, Weight::MEDIUM) + 10.0).max(18.0) + 4.0
-            })
+            .map(|k| ui::key_cap_width(form.engine, k) + 4.0)
             .sum();
         let reserve = if recording {
             form.engine.measure(hint, 12.0, FONT_SANS, Weight::NORMAL)
@@ -6707,16 +7129,20 @@ fn keybindings_page(
         };
         // the title as the palette names it, then the action name (muted,
         // what config.toml's [keybindings] takes) where it fits
-        let name_w = (form.card_w - reserve - 24.0).max(40.0);
+        let name_w = (form.card_w - reserve - 16.0).max(40.0);
         let title_shown = super::palette::elide_to(form.engine, title, 13.0, FONT_SANS, name_w);
         let title_w = form
             .engine
             .measure(&title_shown, 13.0, FONT_SANS, Weight::NORMAL);
         form.layer.text(
             sans(form.engine, &title_shown, 13.0, Weight::NORMAL),
-            form.x + 8.0,
-            ry + 11.0,
-            form.theme.text_ui,
+            form.x,
+            ui::text_top(ry, row_h, 13.0),
+            if clash {
+                form.theme.error
+            } else {
+                form.theme.text_bright
+            },
         );
         let id_room = name_w - title_w - 10.0;
         if title_shown == *title
@@ -6727,25 +7153,23 @@ fn keybindings_page(
         {
             form.layer.text(
                 mono(form.engine, action, 11.0, Weight::NORMAL),
-                form.x + 8.0 + title_w + 10.0,
-                ry + 13.0,
+                form.x + title_w + 10.0,
+                ui::text_top(ry, row_h, 11.0),
                 form.theme.text_muted,
             );
         }
-        let mut cx = form.right() - 8.0;
+        let mut cx = form.right();
         // reset to default (custom rows only)
         if custom && !recording {
             let rr = [cx - 24.0, ry + 8.0, 24.0, 24.0];
-            if form.hot(rr) {
-                form.layer
-                    .rect([rr[0], rr[1]], [24.0, 24.0], lift(form.theme, 0.08), 4.0);
-            }
-            icons::draw(
+            let st = ui::State::at(rr, form.mouse);
+            ui::icon_button(
                 form.layer,
-                Icon::Revert,
+                form.theme,
                 [rr[0] + 12.0, rr[1] + 12.0],
+                Icon::Revert,
                 14.0,
-                form.theme.text_dim,
+                st,
             );
             form.push_hit(rr, ClickTarget::SettingsKeybindReset(action.clone()));
             form.name_last(format!("Reset {action} to default"));
@@ -6772,39 +7196,66 @@ fn keybindings_page(
         } else {
             let mut kx = cx - caps_w + 4.0;
             for key in chips {
-                let w = super::completion::key_cap(
-                    form.layer,
-                    form.engine,
-                    form.theme,
-                    key,
-                    kx,
-                    ry + row_h / 2.0,
-                );
-                if custom {
-                    // overridden: the caps carry an accent edge
-                    form.layer.bordered(
-                        [kx, ry + row_h / 2.0 - 9.0],
-                        [w, 18.0],
-                        Color::TRANSPARENT,
-                        form.theme.accent.with_alpha(0.6),
-                        3.0,
-                        1.0,
-                    );
-                }
+                // overridden: brighter caps (the ↺ beside them says so)
+                let ink = if custom {
+                    form.theme.text_bright
+                } else {
+                    form.theme.text_dim
+                };
+                let w = if clash {
+                    ui::kbd_alert(
+                        form.layer,
+                        form.engine,
+                        form.theme,
+                        [kx, ry + (row_h - ui::KBD_H) / 2.0],
+                        key,
+                    )
+                } else {
+                    ui::key_cap_ink(
+                        form.layer,
+                        form.engine,
+                        form.theme,
+                        key,
+                        kx,
+                        ry + row_h / 2.0,
+                        ink,
+                    )
+                };
                 kx += w + 4.0;
             }
         }
         // the rest of the row starts recording (reset button wins: pushed first)
         form.push_hit(r, ClickTarget::SettingsKeybind(action.clone()));
-        form.layer.hline(
-            form.x,
-            ry + row_h - 1.0,
-            form.card_w,
-            1.0,
-            lift(form.theme, 0.06),
-        );
+        form.rule(ry + row_h);
     }
-    form.y = fy + rows.len().max(1) as f32 * row_h + 16.0;
+    form.y = fy + rows.len().max(1) as f32 * row_h;
+}
+
+/// Shortcuts config.toml gives an action that another action also has
+/// (Settings' recorder moves a taken shortcut, so only a hand edit makes
+/// one): `(action, other, the shortcut's chips)`, each pair once. An
+/// `[[actions]]` key a shortcut overrides is not one (it wins on purpose).
+pub fn keybinding_conflicts(
+    keymap: &Keymap,
+    config: &Config,
+) -> Vec<(String, String, Vec<String>)> {
+    let mut out: Vec<(String, String, Vec<String>)> = Vec::new();
+    for action in config.keybindings.keys() {
+        for b in keymap.bindings_for(action) {
+            let Some(other) = keymap.conflict(b, action) else {
+                continue;
+            };
+            if rift_core::actions::keymap_index(other).is_some()
+                || out
+                    .iter()
+                    .any(|(a, o, _)| (a == other && o == action) || (a == action && o == other))
+            {
+                continue;
+            }
+            out.push((action.clone(), other.to_string(), b.chips()));
+        }
+    }
+    out
 }
 
 /// Settings › Themes: an All / Dark / Light filter, then a grid of cards,
@@ -6841,7 +7292,7 @@ fn themes_page(form: &mut Form, config: &Config, filter: ThemeFilter) {
         .iter()
         .position(|f| *f == filter)
         .unwrap_or(0);
-    form.segmented(form.x, y + 4.0, "Show", &opts, current, &targets);
+    form.segmented(form.x - CARD_PAD, y + 4.0, "Show", &opts, current, &targets);
     let active = labels
         .iter()
         .zip(&names)
@@ -6852,15 +7303,17 @@ fn themes_page(form: &mut Form, config: &Config, filter: ThemeFilter) {
     if form.visible(y, ROW_H) {
         form.layer.text(
             sans(form.engine, &text, 12.5, Weight::NORMAL),
-            form.right() - tw,
+            form.right() + CARD_PAD - tw,
             y + 4.0 + (CONTROL_H - 12.5 * 1.35) / 2.0,
             theme.text_dim,
         );
     }
     form.y = y + CONTROL_H + 18.0;
 
-    let cols = theme_columns(form.card_w);
-    let cw = ((form.card_w - (cols - 1) as f32 * THEME_GAP) / cols as f32).floor();
+    // the grid spans the column (as a group's card does)
+    let grid_w = form.card_w + 2.0 * CARD_PAD;
+    let cols = theme_columns(grid_w);
+    let cw = ((grid_w - (cols - 1) as f32 * THEME_GAP) / cols as f32).floor();
     let ch = THEME_CARD_H;
     let shown: Vec<usize> = (0..names.len())
         .filter(|i| filter.shows(lights[*i]))
@@ -6870,7 +7323,7 @@ fn themes_page(form: &mut Form, config: &Config, filter: ThemeFilter) {
     for cell in 0..cells {
         let (row, col) = (cell / cols, cell % cols);
         let r = [
-            form.x + col as f32 * (cw + THEME_GAP),
+            form.x - CARD_PAD + col as f32 * (cw + THEME_GAP),
             top + row as f32 * (ch + THEME_GAP),
             cw,
             ch,
@@ -6932,19 +7385,9 @@ fn themes_search(form: &mut Form, config: &Config) {
         }
         if active && form.visible(y, ROW_H) {
             let tag = "active";
-            let aw = form.engine.measure(tag, 11.5, FONT_SANS, Weight::MEDIUM);
-            form.layer.rect(
-                [form.right() - aw - 18.0, y + 15.0],
-                [aw + 18.0, 22.0],
-                form.theme.accent.with_alpha(0.16),
-                4.0,
-            );
-            form.layer.text(
-                sans(form.engine, tag, 11.5, Weight::MEDIUM),
-                form.right() - aw - 9.0,
-                y + 18.5,
-                form.theme.accent,
-            );
+            let aw = form.badge_width(tag);
+            let accent = form.theme.accent;
+            form.badge(form.right() - aw, y, tag, Some(accent));
         }
         form.row_label = if active {
             format!("{label} theme, active")
@@ -6959,13 +7402,16 @@ fn themes_search(form: &mut Form, config: &Config) {
 }
 
 /// Height of a theme card: the small window and the name under it.
-pub const THEME_CARD_H: f32 = 8.0 + THEME_MINI_H + 10.0 + 18.0 + 10.0;
+pub const THEME_CARD_H: f32 = THEME_PAD + THEME_MINI_H + 12.0 + 18.0 + THEME_PAD;
+/// A theme tile's padding (spec: p-3.5).
+const THEME_PAD: f32 = 14.0;
 /// Height of the small window in a theme card.
 const THEME_MINI_H: f32 = 104.0;
 
-/// One theme's card at `r`: the small window drawn in `t`'s tokens (an
-/// invalid file draws an empty ground with the error colour), its name, a
-/// Dark / Light tag, and the active ring and check.
+/// One theme's tile at `r` (spec: Themes): the small window drawn in `t`'s
+/// tokens (an invalid file draws an empty ground with the error colour),
+/// its name and, at the end, Dark / Light / Invalid, or on the active one
+/// the accent check (its fill the selected one: no ring).
 fn theme_card(
     form: &mut Form,
     r: [f32; 4],
@@ -6977,22 +7423,27 @@ fn theme_card(
 ) {
     let ui = form.theme;
     let hot = form.hot(r);
-    let edge = if active {
-        ui.accent
+    let fill = if active {
+        ui.selected()
     } else if hot {
-        lift(ui, 0.28)
+        ui::hover_fill(ui)
     } else {
-        lift(ui, 0.1)
+        ui.surface
     };
     form.layer.bordered(
         [r[0], r[1]],
         [r[2], r[3]],
-        lift(ui, 0.02),
-        edge,
-        8.0,
-        if active { 2.0 } else { 1.0 },
+        fill,
+        ui.border,
+        crate::pane::CARD_RADIUS,
+        1.0,
     );
-    let m = [r[0] + 8.0, r[1] + 8.0, r[2] - 16.0, THEME_MINI_H];
+    let m = [
+        r[0] + THEME_PAD,
+        r[1] + THEME_PAD,
+        r[2] - 2.0 * THEME_PAD,
+        THEME_MINI_H,
+    ];
     match t {
         Some(t) => mini_window(form, m, t),
         None => {
@@ -7000,7 +7451,7 @@ fn theme_card(
                 [m[0], m[1]],
                 [m[2], m[3]],
                 ui.ground(ui.bg),
-                ui.error.with_alpha(0.6),
+                ui.border,
                 5.0,
                 1.0,
             );
@@ -7014,66 +7465,85 @@ fn theme_card(
             );
         }
     }
-    // the name, its kind and (active) a check
-    let ny = m[1] + m[3] + 10.0;
-    let kind = if t.is_none() {
-        "Invalid"
-    } else if light {
-        "Light"
+    // the name, then at the end its kind (or the active mark) and, the
+    // theme light mode switches to, "light mode"
+    let ny = m[1] + m[3] + 12.0;
+    let mid = ny + 9.0;
+    let end = r[0] + r[2] - THEME_PAD;
+    let mut x = if active {
+        end - active_mark(form.layer, form.engine, ui, end, mid)
     } else {
-        "Dark"
-    };
-    let kw = form.engine.measure(kind, 10.5, FONT_SANS, Weight::MEDIUM) + 12.0;
-    let check_w = if active { 22.0 } else { 0.0 };
-    let tag_w = if light_tag {
-        form.engine
-            .measure("light mode", 10.5, FONT_SANS, Weight::MEDIUM)
-            + 12.0
-            + 6.0
-    } else {
-        0.0
-    };
-    let name_w = (r[2] - 20.0 - kw - 8.0 - check_w - tag_w).max(30.0);
-    let shown = super::palette::elide_to(form.engine, label, 13.0, FONT_SANS, name_w);
-    form.layer.text(
-        sans(form.engine, &shown, 13.0, Weight::MEDIUM),
-        r[0] + 10.0,
-        ny,
-        ui.text_ui,
-    );
-    let mut x = r[0] + r[2] - 10.0 - check_w;
-    if active {
-        form.layer
-            .circle([x + 8.0 + 4.0, ny + 9.0], 16.0, ui.accent);
-        icons::draw(form.layer, Icon::Check, [x + 12.0, ny + 9.0], 11.0, ui.bg);
-    }
-    x -= kw;
-    form.layer
-        .rect([x, ny + 1.0], [kw, 17.0], lift(ui, 0.07), 3.0);
-    form.layer.text(
-        sans(form.engine, kind, 10.5, Weight::MEDIUM),
-        x + 6.0,
-        ny + 2.5,
-        ui.text_dim,
-    );
-    if light_tag {
-        let w = tag_w - 6.0;
-        x -= tag_w;
-        form.layer
-            .rect([x, ny + 1.0], [w, 17.0], ui.accent.with_alpha(0.16), 3.0);
+        let kind = if t.is_none() {
+            "Invalid"
+        } else if light {
+            "Light"
+        } else {
+            "Dark"
+        };
+        let kw = form
+            .engine
+            .measure(kind, ui::UI_XS, FONT_SANS, Weight::NORMAL);
         form.layer.text(
-            sans(form.engine, "light mode", 10.5, Weight::MEDIUM),
-            x + 6.0,
-            ny + 2.5,
+            sans(form.engine, kind, ui::UI_XS, Weight::NORMAL),
+            end - kw,
+            ui::text_top(ny, 18.0, ui::UI_XS),
+            if t.is_none() { ui.error } else { ui.text_dim },
+        );
+        end - kw
+    };
+    if light_tag {
+        let w = form
+            .engine
+            .measure("light mode", ui::UI_XS, FONT_SANS, Weight::MEDIUM);
+        x -= w + 10.0;
+        form.layer.text(
+            sans(form.engine, "light mode", ui::UI_XS, Weight::MEDIUM),
+            x,
+            ui::text_top(ny, 18.0, ui::UI_XS),
             ui.accent,
         );
     }
+    let name_w = (x - 10.0 - (r[0] + THEME_PAD)).max(30.0);
+    let shown = super::palette::elide_to(form.engine, label, ui::UI_MD, FONT_SANS, name_w);
+    form.layer.text(
+        sans(form.engine, &shown, ui::UI_MD, Weight::MEDIUM),
+        r[0] + THEME_PAD,
+        ny,
+        ui.text_bright,
+    );
+}
+
+/// The current choice's mark at a tile's end (themes, layout, tab style):
+/// an accent check and "Active", ending at `end` and centred on `mid`
+/// (no ring: the tile takes the selected fill). Its width.
+fn active_mark(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    end: f32,
+    mid: f32,
+) -> f32 {
+    let tw = engine.measure("Active", ui::UI_XS, FONT_SANS, Weight::MEDIUM);
+    layer.text(
+        sans(engine, "Active", ui::UI_XS, Weight::MEDIUM),
+        end - tw,
+        ui::text_top(mid - 9.0, 18.0, ui::UI_XS),
+        theme.accent,
+    );
+    icons::draw(
+        layer,
+        Icon::Check,
+        [end - tw - 10.0, mid],
+        13.0,
+        theme.accent,
+    );
+    tw + 17.0
 }
 
 /// A small Rift window in `t`'s colours at `m`: the chrome strip with its
 /// three dots, an active tab (accent edge) and an inactive one; a passing
-/// block (success edge, accent command), a failing one, and the prompt with
-/// its chevron and cursor.
+/// block (❯ gutter, accent command), a failing one (✕), a hairline between
+/// them, and the prompt with its chevron and cursor.
 fn mini_window(form: &mut Form, m: [f32; 4], t: &Theme) {
     let ground = t.bg.with_alpha(1.0);
     let chrome = t.bg_chrome.with_alpha(1.0);
@@ -7118,16 +7588,21 @@ fn mini_window(form: &mut Form, m: [f32; 4], t: &Theme) {
         form.layer
             .text(mono(form.engine, text, 8.0, Weight::NORMAL), x, y, color);
     };
-    form.layer
-        .rect([x, y], [2.0, 3.0 * lh - 2.0], t.success, 0.0);
-    line(form, "cargo test", x + 7.0, y, t.accent);
-    line(form, "running 42 tests", x + 7.0, y + lh, t.fg);
-    line(form, "test result: ok", x + 7.0, y + 2.0 * lh, t.success);
-    y += 3.0 * lh + 5.0;
-    form.layer.rect([x, y], [2.0, 2.0 * lh - 2.0], t.error, 0.0);
-    line(form, "git push", x + 7.0, y, t.accent);
-    line(form, "rejected: fetch first", x + 7.0, y + lh, t.error);
-    y += 2.0 * lh + 5.0;
+    // blocks as the terminal draws them: a gutter glyph (❯ passed, ✕
+    // failed) and a hairline between blocks, never a side stripe
+    line(form, "❯", x, y, t.text_dim);
+    line(form, "cargo test", x + 10.0, y, t.accent);
+    line(form, "running 42 tests", x + 10.0, y + lh, t.fg);
+    line(form, "test result: ok", x + 10.0, y + 2.0 * lh, t.success);
+    y += 3.0 * lh + 2.0;
+    form.layer.hline(x, y, m[2] - 18.0, 1.0, t.hairline());
+    y += 3.0;
+    line(form, "✕", x, y, t.error);
+    line(form, "git push", x + 10.0, y, t.accent);
+    line(form, "rejected: fetch first", x + 10.0, y + lh, t.error);
+    y += 2.0 * lh + 2.0;
+    form.layer.hline(x, y, m[2] - 18.0, 1.0, t.hairline());
+    y += 3.0;
     line(form, "❯", x, y, t.accent);
     line(form, "npm run", x + 10.0, y, t.text_dim);
     let cw = form
@@ -7142,7 +7617,7 @@ fn mini_window(form: &mut Form, m: [f32; 4], t: &Theme) {
 fn add_theme_card(form: &mut Form, r: [f32; 4]) {
     let ui = form.theme;
     let label = "Open themes folder";
-    let bw = (form.engine.measure(label, 12.5, FONT_SANS, Weight::MEDIUM) + 24.0).round();
+    let bw = form.button_w(label);
     let lines = wrap_lines(
         form.engine,
         "Drop a .toml or a Warp .yaml theme into the folder; it shows here at once.",

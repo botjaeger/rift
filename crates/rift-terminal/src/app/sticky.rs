@@ -41,11 +41,17 @@ pub(super) fn render_minimized(
         && mouse.0 < rect[0] + rect[2]
         && mouse.1 >= rect[1]
         && mouse.1 < rect[1] + rect[3];
+    // hover lifts the fill (the shared hover band); never an accent ring
+    layer.rect([rect[0], rect[1]], [rect[2], rect[3]], theme.surface, 4.0);
     layer.bordered(
         [rect[0], rect[1]],
         [rect[2], rect[3]],
-        theme.surface,
-        if hover { theme.accent } else { theme.border },
+        if hover {
+            crate::views::components::hover_fill(theme)
+        } else {
+            rift_core::Color::TRANSPARENT
+        },
+        theme.border,
         4.0,
         1.0,
     );

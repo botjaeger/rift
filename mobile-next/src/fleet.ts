@@ -9,7 +9,6 @@ import { programName } from "./now";
 import { folderName } from "./launch";
 import { fromBase64Url, toBase64Url } from "./noise/bytes";
 import type { KeyPair, RandomBytes } from "./noise/noise";
-import { emptyEarlier, fetchRange, mergeRange, nextRequest, type EarlierOutput } from "./earlier";
 import {
   ASK_QUIET_MS,
   askCategory,
@@ -22,13 +21,13 @@ import {
   type AskCategory,
   type PushRegistration,
 } from "./notify";
-import type { PairLink } from "./pairing";
+import { MAX_HOST_NAME, type PairLink } from "./pairing";
 import { BatchedStore, FRAME_MS } from "./protocol/batch";
-import { MAX_OUTPUT_LINES, MAX_TEXT_BYTES, MAX_UPLOAD_BYTES, textProblem } from "./protocol/types";
+import { MAX_TEXT_BYTES, MAX_UPLOAD_BYTES, textProblem } from "./protocol/types";
 import { UPLOAD_TIMEOUT_MS, uploadChunks, uploadRefusal } from "./upload";
 import { RiftClient, type ConnState, type CoreFactory, type Failure, type SocketFactory, type TunnelTarget } from "./protocol/client";
 import type { SpeedSnapshot } from "./protocol/speed";
-import { canLoadOlder, reducePane, type PaneState } from "./protocol/store";
+import { reducePane, type PaneState } from "./protocol/store";
 import { findPane, tabTitle } from "./topology";
 import {
   isPushToken,
@@ -53,6 +52,7 @@ import {
   DEFAULT_SETTINGS,
   HostsStore,
   MAX_DEVICE_NAME,
+  cutUnits,
   loadHostTheme,
   loadLastTheme,
   loadLastView,
@@ -190,7 +190,6 @@ export interface PaneView {
   paneId: number;
   /** Blocks once the snapshot arrives. */
   state: PaneState | null;
-  loadingOlder: boolean;
   /**
    * What the pane's terminal shows (its byte stream, feature `stream`), as the terminal view
    * last reported it; null until it has.
@@ -198,8 +197,6 @@ export interface PaneView {
   screen: PaneScreen | null;
   /** The pane's byte stream ended (`gone`: the pane closed; `denied`: the computer does not stream). */
   streamEnd: "gone" | "denied" | null;
-  /** Earlier output lines loaded per block id (`output` feature); dropped with the block. */
-  earlier: Record<number, EarlierOutput>;
 }
 
 /** What the followed pane's terminal shows (the terminal view's `onScreen`). */
@@ -245,8 +242,6 @@ export interface AppState {
   push: PushStatus;
   /** "Notify me" requests waiting for their command to finish. */
   asked: readonly AskedView[];
-  /** "Wrap long lines" switched for one pane from its header, per `host:pane` (else the setting). */
-  wrap: Record<string, boolean>;
   /** The host (and pane) open when the app last showed one (stored; a cold start reopens it). */
   lastView: LastView | null;
   /** The tab title last seen for each pane (`host:pane`), shown in a pane's header before the topology arrives. */
@@ -269,16 +264,6 @@ function pushChanged(a: Settings, b: Settings): boolean {
     a.ntfyEnabled !== b.ntfyEnabled ||
     a.ntfyTopic !== b.ntfyTopic
   );
-}
-
-/** Whether a "Notify me" waits for `command` in the pane (the bell is on). */
-export function isAsked(s: Pick<AppState, "asked">, host: string, pane: number, command: string): boolean {
-  return s.asked.some((a) => a.host === host && a.pane === pane && a.command === command);
-}
-
-/** Whether block output in the pane wraps: the pane's own switch, else Settings › Wrap long lines. */
-export function wrapsLines(s: Pick<AppState, "wrap" | "settings">, host: string, pane: number): boolean {
-  return s.wrap[draftKey(host, pane)] ?? s.settings.wrapLines;
 }
 
 /**
@@ -395,17 +380,10 @@ export function hasFeature(host: HostView | undefined, feature: Feature): boolea
 /** Whether `open` on `host` takes the folder to start in (`open_cwd`); else a cd is typed after it opens. */
 export const opensIn = (host: HostView | undefined): boolean => hasFeature(host, "open_cwd");
 
-/** The earlier lines held for each block still in `state`; the others are dropped. */
-function keepEarlier(
-  earlier: Record<number, EarlierOutput>,
-  state: PaneState | null,
-): Record<number, EarlierOutput> {
-  const ids = Object.keys(earlier);
-  if (ids.length === 0) return earlier;
-  const live = new Set(state?.blocks.map((b) => b.id));
-  return ids.every((id) => live.has(Number(id)))
-    ? earlier
-    : Object.fromEntries(Object.entries(earlier).filter(([id]) => live.has(Number(id))));
+/** A computer's name as typed on this phone: one line, trimmed, at most MAX_HOST_NAME characters ("" resets it). */
+export function hostNameInput(input: string): string {
+  // eslint-disable-next-line no-control-regex
+  return [...input.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()].slice(0, MAX_HOST_NAME).join("").trim();
 }
 
 export function describePairFailure(failure: PairFailure, name: string, viaRelay = false): string {
@@ -424,6 +402,8 @@ export function describePairFailure(failure: PairFailure, name: string, viaRelay
       return `Could not reach ${name}.`;
     case "host_quit":
       return `Rift quit on ${name}. Open Rift there and try again.`;
+    case "remote_off":
+      return `Remote access is off on ${name}. Turn it on in Rift there and try again.`;
     case "invalid":
       return "This is not a Rift pairing link.";
     case "storage":
@@ -450,6 +430,8 @@ export class Fleet {
   private asked: Asked[] = [];
   /** When each host's last welcome came, until the topology that follows it. */
   private readonly welcomedAt = new Map<string, number>();
+  /** The OS's alert permission being asked: every caller meanwhile waits for that one answer. */
+  private asking: Promise<boolean> | null = null;
   private appActive = true;
   /** The app is not in the background (`setVisible`); the computers know it (`visible`). */
   private visible = true;
@@ -507,7 +489,6 @@ export class Fleet {
       drafts: {},
       push: { state: "off" },
       asked: [],
-      wrap: {},
       lastView: null,
       paneTitles: {},
       recentFolders: {},
@@ -559,6 +540,8 @@ export class Fleet {
       // an old pairing of a computer paired again waits for the user (replacedPairing)
       for (const r of records) if (!replacedPairing(r, records)) this.connect(r);
       this.store.update((s) => ({ ...s, ready: true }));
+      // a computer paired before the app asked: its "Needs you" alerts are on
+      if (records.some((r) => r.notifications !== false)) this.askAlertPermission();
     } catch (e) {
       this.store.update((s) => ({
         ...s,
@@ -663,8 +646,6 @@ export class Fleet {
                 pane: {
                   ...s.pane,
                   state,
-                  loadingOlder: msg.t === "older" ? false : s.pane.loadingOlder,
-                  earlier: keepEarlier(s.pane.earlier, state),
                 },
               };
             },
@@ -703,7 +684,6 @@ export class Fleet {
           if (msg.code === "forbidden") this.failPending(key, "forbidden");
           // a pane that closed: its page says so in words ("This pane has closed.")
           if (msg.code !== "no_pane") this.patchHost(key, { notice: msg.message });
-          this.store.update((s) => (s.pane?.host === key ? { ...s, pane: { ...s.pane, loadingOlder: false } } : s));
         },
       },
       });
@@ -738,11 +718,6 @@ export class Fleet {
   }
 
   /**
-   * Keeps the stored record in step with what the gateway says: name, permission (a desktop
-   * that changes it closes the connection, and the next welcome carries the new one), and the
-   * path that worked (address order, LAN or relay).
-   */
-  /**
    * Another paired computer answered in this one's place, proving it holds its key (`answeredBy`):
    * this is an old pairing of a computer paired again. It stops trying at once (each try is a
    * failed handshake that computer counts against this phone's address, which it then refuses
@@ -769,6 +744,11 @@ export class Fleet {
     }
   }
 
+  /**
+   * Keeps the stored record in step with what the gateway says: name, permission (a desktop
+   * that changes it closes the connection, and the next welcome carries the new one), and the
+   * path that worked (address order, LAN or relay).
+   */
   private async refreshRecord(key: string, welcome: WelcomeMsg, client: RiftClient): Promise<void> {
     const view = this.host(key);
     if (!view) return;
@@ -779,13 +759,15 @@ export class Fleet {
     const lan = client.lanAddresses;
     const addresses = address ? [address, ...lan.filter((a) => a !== address)] : lan;
     const via = client.preferredPath.kind;
-    const os = welcome.os.slice(0, 64);
-    const version = welcome.version.slice(0, 64);
+    const os = cutUnits(welcome.os, 64);
+    const version = cutUnits(welcome.version, 64);
     // "last seen" while offline: saved at most once an hour, not on every reconnect
     const seenAt = this.now();
     const seenStale = r.seenAt === undefined || seenAt - r.seenAt >= 60 * 60_000;
+    // a name set on this phone stays; otherwise the computer's own
+    const name = r.renamed ? r.name : welcome.host || r.name;
     if (
-      r.name === welcome.host &&
+      r.name === name &&
       r.permission === welcome.permission &&
       addresses.join(",") === r.addresses.join(",") &&
       (r.via ?? "lan") === via &&
@@ -798,7 +780,7 @@ export class Fleet {
     }
     const record: HostRecord = {
       ...r,
-      name: welcome.host || r.name,
+      name,
       permission: welcome.permission,
       addresses,
       via,
@@ -871,9 +853,9 @@ export class Fleet {
     this.paused = null;
     for (const c of this.clients.values()) {
       const st = c.connState.status;
-      // a host that gave up, or where Rift quit, tries again whenever the phone is back online or the app opens
+      // a host that gave up, where Rift quit or remote access was turned off, tries again whenever the phone is back online or the app opens
       const f = c.connState.failure;
-      const again = f === "gave_up" || f === "host_quit" || (opts.force && f === "key_mismatch");
+      const again = f === "gave_up" || f === "host_quit" || f === "remote_off" || (opts.force && f === "key_mismatch");
       if (st === "failed" && !again) continue;
       if (!opts.force && (st === "open" || st === "connecting")) continue;
       if (!opts.force && st === "closed" && c.connState.retryInMs !== null) c.reconnectNow();
@@ -988,6 +970,12 @@ export class Fleet {
   }
 
   /** What the connection to `key` measured so far (the Connection speed page); null without one. */
+  /** Speed test's Run again: the connection's counts and samples start over (as on a new connection). */
+  resetSpeed(key: string): void {
+    const c = this.clients.get(key);
+    if (c && c.connState.status === "open") c.meter.reset(this.now());
+  }
+
   speed(key: string, now: number = Date.now()): SpeedSnapshot | null {
     const c = this.clients.get(key);
     return c && c.connState.status === "open" ? c.meter.snapshot(now) : null;
@@ -1086,6 +1074,8 @@ export class Fleet {
             // Paired on the computer; it counts here only once the keychain holds it.
             this.adopt(record).then(
               () => {
+                // its "Needs you" alerts start on (`alertAsks`): the OS must allow them
+                this.askAlertPermission();
                 this.spentSecrets.delete(link.secret);
                 this.spentSecrets.add(link.secret);
                 void saveSpentPairings(this.deps.kv, [...this.spentSecrets].reverse()).catch(() => undefined);
@@ -1224,13 +1214,6 @@ export class Fleet {
     void this.saveNavigation(() => saveRecentFolders(this.deps.kv, next)).catch(() => undefined);
   }
 
-  /** The pane header's "Wrap long lines" switch: for this pane only, until the app closes. */
-  setPaneWrap(host: string, pane: number, on: boolean): void {
-    const k = draftKey(host, pane);
-    this.store.update((s) => ({ ...s, wrap: { ...s.wrap, [k]: on } }));
-    this.store.flush();
-  }
-
   // --- panes -----------------------------------------------------------------------------------
 
   /** The screens holding the followed pane open ([openPane]). */
@@ -1258,10 +1241,8 @@ export class Fleet {
         host,
         paneId,
         state: s.pane?.host === host && s.pane.paneId === paneId ? s.pane.state : null,
-        loadingOlder: false,
         screen: s.pane?.host === host && s.pane.paneId === paneId ? s.pane.screen : null,
         streamEnd: null,
-        earlier: s.pane?.host === host && s.pane.paneId === paneId ? s.pane.earlier : {},
       },
     }));
     this.patchHost(host, { notice: null });
@@ -1344,65 +1325,6 @@ export class Fleet {
     if (this.viewing?.host === host && this.viewing.pane === pane) this.viewing = null;
   }
 
-  loadOlder(): void {
-    const p = this.store.peek().pane;
-    const first = p?.state?.blocks[0];
-    const client = p ? this.clients.get(p.host) : undefined;
-    if (!p || !first || !client || p.loadingOlder || !canLoadOlder(p.state)) return;
-    this.store.update((s) => (s.pane ? { ...s, pane: { ...s.pane, loadingOlder: true } } : s));
-    client.requestOlder(first.id);
-  }
-
-  /**
-   * "Load earlier output" for block `blockId` of the followed pane (only a gateway with
-   * `output`): fetches the next up to 500 lines before the held ones (earlier.ts) and keeps
-   * them with the block. The answer is dropped when the pane or the block went meanwhile.
-   */
-  async loadEarlier(blockId: number): Promise<void> {
-    const p = this.store.peek().pane;
-    const block = p?.state?.blocks.find((b) => b.id === blockId);
-    const client = p ? this.clients.get(p.host) : undefined;
-    if (!p || !block || !client || !hasFeature(this.host(p.host), "output")) return;
-    const cur = p.earlier[blockId];
-    const req = cur?.loading ? null : nextRequest(block, cur);
-    if (!req) return;
-    const { host, paneId } = p;
-    const patch = (f: (e: EarlierOutput) => EarlierOutput) =>
-      this.store.update((s) => {
-        const b = s.pane?.state?.blocks.find((x) => x.id === blockId);
-        if (s.pane?.host !== host || s.pane.paneId !== paneId || !b) return s;
-        return {
-          ...s,
-          pane: { ...s.pane, earlier: { ...s.pane.earlier, [blockId]: f(s.pane.earlier[blockId] ?? emptyEarlier(b)) } },
-        };
-      });
-    patch((e) => ({ ...e, loading: true, error: null }));
-    const name = this.host(host)?.record.name ?? "the computer";
-    const r = await fetchRange(
-      async (from, limit) => {
-        const a = await client.output(paneId, blockId, from, Math.min(limit, MAX_OUTPUT_LINES));
-        return a.ok ? { ok: true, from: a.msg.from, text: a.msg.text } : a;
-      },
-      req.from,
-      req.from + req.limit,
-    );
-    patch((e) =>
-      r.ok
-        ? mergeRange(block, e, req, r)
-        : {
-            ...e,
-            loading: false,
-            error:
-              r.code === "no_block"
-                ? "This block is gone from the computer."
-                : r.code === "incomplete"
-                  ? "The computer sent fewer lines than asked. Try again."
-                  : describeCode(r.code, name, r.message),
-          },
-    );
-    this.store.flush();
-  }
-
   setDraft(host: string, pane: number, text: string): void {
     const k = draftKey(host, pane);
     this.store.update((s) => (s.drafts[k] === text ? s : { ...s, drafts: { ...s.drafts, [k]: text } }));
@@ -1424,8 +1346,8 @@ export class Fleet {
   /**
    * Runs `command` at the pane's prompt; resolves with the gateway's `ack` after any notification
    * permission dialog closes, so the caller can safely dismiss its native sheet. On success the
-   * pane's draft is cleared if it still holds `command`, unless `fromDraft` is false (Run again
-   * of a block's command).
+   * pane's draft is cleared if it still holds `command`, unless `fromDraft` is false (a chip's
+   * command, a launch config's).
    */
   run(
     host: string,
@@ -1449,26 +1371,6 @@ export class Fleet {
   }
 
   /**
-   * The bell on a running block: on asks to be told when `command` finishes ("Notify me"), off
-   * drops that request, here and on a computer that already has it (`notify` `off`, feature
-   * `notify_off`; an older one keeps its wait and still alerts through push).
-   */
-  setNotify(host: string, pane: number, command: string, on: boolean): void {
-    const same = (a: Asked) => a.host === host && a.pane === pane && a.command === command;
-    if (on) {
-      if (!this.asked.some((a) => same(a) && this.askLive(a))) this.notifyWhenDone(host, pane, command);
-      return;
-    }
-    const gone = this.asked.filter(same);
-    if (gone.length === 0) return;
-    this.setAsked(this.asked.filter((a) => !same(a)));
-    // the computer waits per pane: release it only when no other ask on the pane is left
-    const otherOnPane = this.asked.some((a) => a.host === host && a.pane === pane);
-    if (gone.some((a) => a.sent) && !otherOnPane && hasFeature(this.host(host), "notify_off"))
-      this.clients.get(host)?.notify(pane, true);
-  }
-
-  /**
    * "Notify me when it finishes": one notification when `command` in `pane` finishes, whatever
    * the settings say (also from the computer through push when the app is closed by then).
    */
@@ -1480,7 +1382,7 @@ export class Fleet {
     // no later topology need arrive (a quiet `sleep` sends none) for it to end as finished-while-away
     const seen = loc?.pane.running ? { seen: true } : {};
     this.setAsked([...this.asked, { host, pane, command, pid, at: this.now(), sent, ...seen }].slice(-MAX_ASKED));
-    return this.deps.notifier.requestPermission().then(() => undefined, () => undefined);
+    return this.alertPermission().then(() => undefined);
   }
 
   /** Sends the "Notify me" requests a push host has not received yet (asked while disconnected). */
@@ -1940,7 +1842,7 @@ export class Fleet {
     for (const k of keys) this.settingsIntents.set(k, intent);
     if (patch.notifyPolicy && patch.notifyPolicy !== "off" && this.store.peek().settings.notifyPolicy === "off") {
       // Asked lazily, on first enable; the setting stays off when the OS refuses.
-      const granted = await this.deps.notifier.requestPermission();
+      const granted = await this.alertPermission();
       if (!granted) patch = { ...patch, notifyPolicy: "off" };
     }
     // Read after the await, and apply only choices that have not since been replaced.
@@ -1948,7 +1850,7 @@ export class Fleet {
     const cur = this.store.peek().settings;
     const next: Settings = { ...cur, ...currentPatch };
     if (next.deviceName !== null) {
-      const name = next.deviceName.trim().slice(0, MAX_DEVICE_NAME);
+      const name = cutUnits(next.deviceName.trim(), MAX_DEVICE_NAME);
       next.deviceName = name === "" ? null : name;
     }
     this.store.update((s) => ({
@@ -2016,23 +1918,78 @@ export class Fleet {
    * A paired computer's Notifications switch: off, it alerts only for "Notify me" (here and
    * through push). Saved with the host.
    */
+  /**
+   * Names a computer on this phone (Computers › a computer › Name): kept over the name its
+   * `welcome` says. An empty name goes back to the computer's own (now, while connected; else at
+   * its next welcome). False when the name could not be saved (the old one stays).
+   */
+  async renameHost(key: string, input: string): Promise<boolean> {
+    const view = this.host(key);
+    if (!view) return false;
+    const name = hostNameInput(input);
+    const own = view.welcome?.host || view.record.name;
+    const named = ({ renamed: _, ...rest }: HostRecord): HostRecord =>
+      name === "" ? { ...rest, name: own } : { ...rest, name, renamed: true };
+    const record = named(view.record);
+    if (record.name === view.record.name && !!record.renamed === !!view.record.renamed) return true;
+    try {
+      // the name alone, on the record as saved then (a notification switch in flight stays)
+      if (!(await this.hostsStore.edit(key, named))) return false;
+    } catch {
+      return false;
+    }
+    if (this.unpaired.has(key)) {
+      await this.hostsStore.remove(key);
+      return false;
+    }
+    const current = this.host(key);
+    if (!current) return false;
+    this.patchHost(key, { record: named(current.record) });
+    this.store.flush();
+    return true;
+  }
+
   async setHostNotifications(key: string, on: boolean): Promise<void> {
     const view = this.host(key);
     if (!view || (view.record.notifications !== false) === on) return;
-    const { notifications: _, ...rest } = view.record;
-    const record: HostRecord = on ? rest : { ...rest, notifications: false };
-    await this.hostsStore.save(record);
+    const switched = ({ notifications: _, ...rest }: HostRecord): HostRecord =>
+      on ? rest : { ...rest, notifications: false };
+    // the switch alone, on the record as saved then (a rename in flight stays)
+    if (!(await this.hostsStore.edit(key, switched))) return;
     if (this.unpaired.has(key)) {
       await this.hostsStore.remove(key);
       return;
     }
     const current = this.host(key);
     if (!current) return;
-    const { notifications: _current, ...latest } = current.record;
-    this.patchHost(key, { record: on ? latest : { ...latest, notifications: false } });
+    this.patchHost(key, { record: switched(current.record) });
     this.store.flush();
     const c = this.clients.get(key);
     if (c) this.sendPush(key, c);
+    if (on) this.askAlertPermission();
+  }
+
+  /**
+   * Asks the OS to allow alerts (once: the notifier returns at once when it was answered). A
+   * computer's "Needs you" alerts are on from pairing, whatever `notifyPolicy` says; without the
+   * OS's yes every one of them is dropped unseen.
+   */
+  private askAlertPermission(): void {
+    void this.alertPermission();
+  }
+
+  /**
+   * Whether the OS allows alerts, asking when it has not been asked. Asked once at a time (pairing,
+   * launch and a switch can ask together); a notifier that fails counts as a no.
+   */
+  private alertPermission(): Promise<boolean> {
+    this.asking ??= this.deps.notifier
+      .requestPermission()
+      .catch(() => false)
+      .finally(() => {
+        this.asking = null;
+      });
+    return this.asking;
   }
 
   // --- push --------------------------------------------------------------------------------------

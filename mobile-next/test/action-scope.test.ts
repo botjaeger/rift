@@ -17,6 +17,7 @@ function deferred<T>() {
 function harness() {
   const focuses: (() => void | (() => void))[] = [];
   let cleanups: (() => void)[] = [];
+  const keyboard: { event: string; fn: () => void }[] = [];
   const router = { back: vi.fn(), replace: vi.fn(), push: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), canGoBack: () => true };
   const auth = deferred<{ ok: true }>();
   const ack = deferred<{ ok: true; pane: number; host?: { key: string } }>();
@@ -32,14 +33,18 @@ function harness() {
   };
   const dependencies: Record<string, unknown> = {
     "expo-router": { Stack: { Screen: "StackScreen" }, useRouter: () => router, useLocalSearchParams: () => ({ key: "host", pane: "12", link: "fixture" }), useFocusEffect: (effect: () => void | (() => void)) => { focuses.push(effect); const cleanup = effect(); if (cleanup) cleanups.push(cleanup); } },
-    "react-native": { Platform: { OS: "web" }, AccessibilityInfo: { announceForAccessibility() {} }, Keyboard: { dismiss() {} }, StyleSheet: { create: (s: unknown) => s }, Text: "Text", View: "View", Pressable: "Pressable", ScrollView: "ScrollView", TextInput: "TextInput", KeyboardAvoidingView: "KeyboardAvoidingView" },
+    "react-native": { Platform: { OS: "web" }, AccessibilityInfo: { announceForAccessibility() {} }, Keyboard: { dismiss() {}, addListener: (event: string, fn: () => void) => { keyboard.push({ event, fn }); return { remove() {} }; } }, StyleSheet: { create: (s: unknown) => s }, Text: "Text", View: "View", Pressable: "Pressable", ScrollView: "ScrollView", TextInput: "TextInput", KeyboardAvoidingView: "KeyboardAvoidingView" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 0 }) },
     "../../modules/rift-keys": { dismissKeyboard() {} },
     "@/runtime": { fleet, authenticate: () => auth.promise, biometricSupport: () => Promise.resolve({ label: "Face ID" }), useApp: () => ({ settings: { biometricLock: true }, hosts: [host], ready: true, loadError: null }) },
-    "@/answer": { keepAsked: (x: unknown) => x, sameQuestion: () => true, primaryChoice: () => 0, replyChoice: () => null, askingTitle: () => "Continue?" },
+    "@/answer": { keepAsked: (x: unknown) => x, sameQuestion: () => true, askingTitle: () => "Continue?" },
     "@/now": { programName: () => "Fixture" },
-    "@/paneView": { askContext: () => ({ rows: [] }), answerLabel: (w: { choices: string[] }, i: number) => w.choices[i], askerName: (p: string) => p },
+    "@/paneView": { askContext: () => ({ rows: [] }), askTitle: () => "Claude Code asks", shortAsker: (p: string) => p },
     "@/ui/AskCard": { AskKeys: "AskKeys" },
+    "@/ui/AskOptions": { AskChoices: "AskChoices" },
+    "@/computers": { keyGroups: (k: string) => k },
+    "@/ui/pairFailure": { needsNewCode: () => false },
+    "@/ui/format": { spokenLabel: (...p: unknown[]) => p.filter(Boolean).join(", ") },
     "@/lock": { needsAuthBeforeRun: () => true, answerReason: () => "Answer" },
     "@/fleet": { canOperate: () => true, hasFeature: () => true },
     "@/topology": { findPane: () => ({ pane: { waiting }, tab: { panes: [{ id: 12 }] }, paneIndex: 0 }), tabTitle: () => "Fixture" },
@@ -78,7 +83,7 @@ function harness() {
   }
   const blur = () => { cleanups.forEach((cleanup) => cleanup()); cleanups = []; };
   const refocus = () => focuses.forEach((effect) => { const cleanup = effect(); if (cleanup) cleanups.push(cleanup); });
-  return { load, find, router, auth, ack, fleet, blur, refocus };
+  return { load, find, router, auth, ack, fleet, blur, refocus, keyboard };
 }
 
 describe("mobile action visit lifecycle", () => {
@@ -90,12 +95,12 @@ describe("mobile action visit lifecycle", () => {
   });
   it("current answer, open and close acknowledgements retain their normal navigation", async () => {
     const answer = harness(); const tree = (answer.load("app/answer.tsx").default as () => Element)();
-    (answer.find(tree, "Yes").props.onPress as () => void)(); answer.auth.resolve({ ok: true }); await flush();
+    void (answer.find(tree, "AskChoices").props.onPick as (p: object) => Promise<boolean>)({ choice: 0 }); answer.auth.resolve({ ok: true }); await flush();
     answer.ack.resolve({ ok: true, pane: 13 }); await flush(); expect(answer.router.back).toHaveBeenCalledTimes(1);
     const opened = harness(); (opened.load("ui/useOpenShell.ts").useOpenShell as (...args: unknown[]) => (kind: string) => void)("host", 12, vi.fn())("tab");
     opened.ack.resolve({ ok: true, pane: 13 }); await flush(); expect(opened.router.replace).toHaveBeenCalledTimes(1);
-    const closed = harness(); (closed.load("ui/useClose.ts").useClose as (...args: unknown[]) => (pane: number, kind: string) => void)("host", 12, vi.fn(), undefined, true)(12, "pane");
-    closed.ack.resolve({ ok: true, pane: 13 }); await flush(); expect(closed.router.dismiss).toHaveBeenCalledTimes(1); expect(closed.router.replace).toHaveBeenCalledTimes(1);
+    const closed = harness(); (closed.load("ui/useClose.ts").useClose as (...args: unknown[]) => (pane: number, kind: string) => void)("host", 12, vi.fn())(12, "pane");
+    closed.ack.resolve({ ok: true, pane: 13 }); await flush(); expect(closed.router.dismiss).not.toHaveBeenCalled(); expect(closed.router.replace).toHaveBeenCalledTimes(1);
   });
   it("an old capture stays cancelled after refocus", () => {
     const h = harness();
@@ -105,13 +110,27 @@ describe("mobile action visit lifecycle", () => {
   });
   it("Answer does not send after leaving and returning during authentication", async () => {
     const h = harness(); const tree = (h.load("app/answer.tsx").default as () => Element)();
-    (h.find(tree, "Yes").props.onPress as () => void)();
+    void (h.find(tree, "AskChoices").props.onPick as (p: object) => Promise<boolean>)({ choice: 0 });
     h.blur(); h.refocus(); h.auth.resolve({ ok: true }); await flush();
     expect(h.fleet.answer).not.toHaveBeenCalled(); expect(h.router.back).not.toHaveBeenCalled();
   });
+  // sweep D 2026-12-11: the reply field's keyboard squeezed the page's scroll to nothing; the
+  // answers docked under it covered "The last lines…" and Open pane, still read out where hidden
+  it("Answer keeps its answers in the page's one scroll and scrolls to them when the keyboard shows", () => {
+    const h = harness(); const tree = (h.load("app/answer.tsx").default as () => Element)();
+    const scroll = h.find(tree, "ScrollView");
+    expect(h.find(scroll, "AskChoices")).toBeTruthy();
+    expect(h.find(scroll, "Open pane")).toBeTruthy();
+    const scrollToEnd = vi.fn();
+    (scroll.props.ref as { current: unknown }).current = { scrollToEnd };
+    const shown = h.keyboard.filter((k) => k.event === "keyboardDidShow");
+    expect(shown).toHaveLength(1);
+    shown[0]!.fn();
+    expect(scrollToEnd).toHaveBeenCalledTimes(1);
+  });
   it("a late answer acknowledgement does not navigate a later visit", async () => {
     const h = harness(); const tree = (h.load("app/answer.tsx").default as () => Element)();
-    (h.find(tree, "Yes").props.onPress as () => void)(); h.auth.resolve({ ok: true }); await flush();
+    void (h.find(tree, "AskChoices").props.onPick as (p: object) => Promise<boolean>)({ choice: 0 }); h.auth.resolve({ ok: true }); await flush();
     expect(h.fleet.answer).toHaveBeenCalledTimes(1);
     h.blur(); h.refocus(); h.ack.resolve({ ok: true, pane: 13 }); await flush(); expect(h.router.back).not.toHaveBeenCalled();
   });

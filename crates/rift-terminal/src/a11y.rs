@@ -8,7 +8,7 @@
 //! Window
 //! ├─ TabList ─ Tab…              (click selects; a rail search leaves
 //! │                               out the tabs it does not match)
-//! ├─ Group "pane" per visible pane
+//! ├─ Group "pane" per visible pane (", focused": a split's focused one)
 //! │  ├─ List "Command blocks" ─ ListItem per block (label = command,
 //! │  │                          description = status, value = output)
 //! │  ├─ Terminal                 (visible screen text)
@@ -372,7 +372,13 @@ pub fn build(s: &Snapshot) -> Built {
         }
 
         let mut group = Node::new(Role::Group);
-        group.set_label(pane.label.as_str());
+        // the focused pane of a split wears the *Focused* pill: say it, or
+        // two panes of one folder read the same
+        if pane.active && s.panes.len() > 1 {
+            group.set_label(format!("{}, focused", pane.label));
+        } else {
+            group.set_label(pane.label.as_str());
+        }
         group.set_children(children);
         t.add(pane_id, group, pane.rect, false);
         root_children.push(pane_id);
@@ -774,6 +780,23 @@ mod tests {
         assert!(text.contains("Button \"Close pane\""), "{text}");
         // clickable nodes carry their rect for action routing
         assert_eq!(built.targets.len(), 5);
+    }
+
+    /// The *Focused* pill marks the focused pane of a split; a single pane
+    /// (or a zoomed one, the only pane shown) has none.
+    #[test]
+    fn the_focused_pane_of_a_split_says_so() {
+        let mut s = snapshot();
+        let text = describe(&build(&s).update);
+        assert!(text.contains("Group \"Pane ~/src\"\n"), "{text}");
+        let mut other = snapshot().panes.remove(0);
+        other.id = 8;
+        other.active = false;
+        other.editor = None;
+        s.panes.push(other);
+        let text = describe(&build(&s).update);
+        assert!(text.contains("Group \"Pane ~/src, focused\"\n"), "{text}");
+        assert!(text.contains("Group \"Pane ~/src\"\n"), "{text}");
     }
 
     #[test]

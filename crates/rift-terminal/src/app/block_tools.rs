@@ -217,6 +217,15 @@ impl App {
                     text,
                     format!("{name}-output.txt"),
                 );
+                let cmd = rift_core::secrets::mask(cmd.trim()).into_owned();
+                self.win.palette.dialog = Some((
+                    "Save block output".into(),
+                    if cmd.is_empty() {
+                        "Write the block's stdout and stderr to a file.".into()
+                    } else {
+                        format!("Write stdout and stderr from {cmd} to a file.")
+                    },
+                ));
             }
             MenuAction::ExportBuffer => {
                 let Some(pane) = self.pane_ref(pane_id) else {
@@ -224,6 +233,10 @@ impl App {
                 };
                 let text = terminal::buffer_text(&pane.session);
                 self.open_save(pane_id, "the buffer".into(), text, "rift-buffer.txt".into());
+                self.win.palette.dialog = Some((
+                    "Export buffer".into(),
+                    "Write the pane's whole buffer to a file.".into(),
+                ));
             }
             MenuAction::ClearFilter => {
                 if let Some(pane) = self.pane_mut_ref(pane_id) {
@@ -429,6 +442,11 @@ impl App {
         {
             path = std::path::Path::new(&cwd).join(path);
         }
+        // a missing folder: the dialog already says so under the path
+        if crate::views::palette::missing_folder(&path).is_some() {
+            self.restore_save_prompt(what, text);
+            return;
+        }
         if path.is_dir() {
             self.restore_save_prompt(what, text);
             self.toast_error(format!("Save: {} is a directory", path.display()));
@@ -471,13 +489,29 @@ impl App {
         replace: bool,
     ) {
         match write_regular_file(path, text.as_bytes(), replace) {
-            Ok(()) => self.toast(format!(
-                "Saved {what} to {}",
-                crate::views::editor::shorten_home(&path.to_string_lossy())
-            )),
+            // "Output saved to ~/…" with Open (spec: Toast · success)
+            Ok(()) => {
+                let noun = what.strip_prefix("the ").unwrap_or(what);
+                let mut noun = noun.to_string();
+                if let Some(first) = noun.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                self.toast_with(
+                    crate::views::confirm::ToastKind::Done,
+                    format!(
+                        "{noun} saved to {}",
+                        crate::views::editor::shorten_home(&path.to_string_lossy())
+                    ),
+                    super::ToastAction::OpenPath,
+                    (path.to_string_lossy().into_owned(), None),
+                );
+            }
             Err(e) => {
                 self.restore_save_prompt(what.to_string(), text.to_string());
-                self.toast_error(format!("Could not save to {}: {e}", path.display()));
+                self.toast_error(format!(
+                    "Could not save to {}: {e}",
+                    crate::views::editor::shorten_home(&path.to_string_lossy())
+                ));
             }
         }
     }

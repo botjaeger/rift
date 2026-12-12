@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appVersionText, updateStatusText, formatClock, formatDuration, insertedChar, plainPunctuation, osName, tailLines } from "../src/ui/format";
+import { appVersionText, updateStatusText, formatClock, insertedChar, plainPunctuation, osName } from "../src/ui/format";
 
 describe("plainPunctuation", () => {
   it("undoes the keyboard's smart dashes and quotes", () => {
@@ -22,23 +22,6 @@ describe("format", () => {
     expect(osName("macos")).toBe("macOS");
     expect(osName("linux")).toBe("Linux");
     expect(osName("haiku")).toBe("haiku");
-  });
-
-  it("formatDuration", () => {
-    expect(formatDuration(12)).toBe("12ms");
-    expect(formatDuration(8123)).toBe("8.1s");
-    expect(formatDuration(252000)).toBe("4m 12s");
-    expect(formatDuration(3_723_000)).toBe("1h 2m");
-  });
-  it("tailLines keeps the last lines and counts the hidden ones", () => {
-    const text = Array.from({ length: 100 }, (_, i) => `l${i + 1}`).join("\n") + "\n";
-    const { shown, hidden } = tailLines(text, 40);
-    expect(hidden).toBe(60);
-    expect(shown.split("\n")).toHaveLength(40);
-    expect(shown.startsWith("l61\n")).toBe(true);
-    expect(tailLines("a\nb\n", 40)).toEqual({ shown: "a\nb", hidden: 0 });
-    expect(tailLines("", 40)).toEqual({ shown: "", hidden: 0 });
-    expect(tailLines(text, Infinity).hidden).toBe(0);
   });
 });
 

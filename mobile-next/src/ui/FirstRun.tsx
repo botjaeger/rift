@@ -54,10 +54,11 @@ export function FirstRun() {
           ))}
         </View>
       </ScrollView>
-      {/* the board's foot: a hairline, 10 pt to the buttons, stacked at full height */}
+      {/* the board's foot: flat, 10 pt to the buttons, stacked at full height */}
       <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
         <Button label="Scan the code" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="primary" icon={<Icon name="scan" size={16} color={colors.onAccent} />} onPress={() => router.push("/scan")} />
-        <Button label="Paste a pairing link" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="text" icon={<Icon name="link" size={16} color={colors.accent} />} onPress={() => router.push("/add")} />
+        {/* the same neutral button as Add a computer's (R4: one primary per screen) */}
+        <Button label="Paste a pairing link" maxFontSizeMultiplier={CONTROL_FONT_SCALE} onPress={() => router.push("/add")} />
       </View>
     </View>
   );
@@ -71,9 +72,10 @@ const useStyles = makeStyles((colors) => ({
   h1: { fontFamily: ui(600), color: colors.textBright, fontSize: 28, lineHeight: 34, letterSpacing: -0.28, marginTop: 18, marginBottom: 6 },
   lead: { fontFamily: ui(400), color: colors.textMuted, fontSize: 15, lineHeight: 22, marginBottom: 18 },
   step: { flexDirection: "row", alignItems: "flex-start", gap: 14, paddingVertical: 12 },
-  stepNo: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.rim, alignItems: "center", justifyContent: "center" },
+  // flat (no rims): the number on the raised ground
+  stepNo: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
   stepNoText: { fontFamily: mono, color: colors.accent, fontSize: 13 },
   stepText: { fontFamily: ui(400), flex: 1, color: colors.text, fontSize: 15.5, lineHeight: 22.5, paddingTop: 3 },
   bold: { fontFamily: ui(600), color: colors.textBright },
-  actions: { paddingTop: 10, paddingHorizontal: 16, gap: 8, borderTopWidth: 1, borderTopColor: colors.soft },
+  actions: { paddingTop: 10, paddingHorizontal: 16, gap: 8 },
 }));

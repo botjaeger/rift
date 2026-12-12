@@ -16,15 +16,9 @@ export interface PaneState {
   hasOlder: boolean;
   /** Sum of `output.length` over `blocks`. */
   outputChars: number;
-  /** The last `older` reply kept none of its blocks (no room left); cleared once room frees. */
-  olderBlocked: boolean;
 }
 
 export type PaneMsg = SnapshotMsg | UpdateMsg | OlderMsg;
-
-export function emptyPane(pane: number): PaneState {
-  return { pane, seq: 0, blocks: [], hasOlder: false, outputChars: 0, olderBlocked: false };
-}
 
 const byId = (a: Block, b: Block) => a.id - b.id;
 
@@ -66,7 +60,6 @@ export function reducePane(state: PaneState | null, msg: PaneMsg): PaneState | n
     return {
       pane: msg.pane,
       seq: msg.seq,
-      olderBlocked: false,
       ...bound([...msg.blocks].sort(byId), msg.has_older),
     };
   }
@@ -91,7 +84,6 @@ export function reducePane(state: PaneState | null, msg: PaneMsg): PaneState | n
     return {
       ...state,
       seq: msg.seq,
-      olderBlocked: state.olderBlocked && msg.removed.length === 0,
       ...bound(next, state.hasOlder),
     };
   }
@@ -99,17 +91,6 @@ export function reducePane(state: PaneState | null, msg: PaneMsg): PaneState | n
   const have = new Set(state.blocks.map((b) => b.id));
   const older = msg.blocks.filter((b) => !have.has(b.id));
   const merged = [...older, ...state.blocks].sort(byId);
-  const result = bound(merged, msg.has_older);
-  const keptAny = older.length > 0 && result.blocks[0]!.id < (state.blocks[0]?.id ?? Infinity);
-  return { ...state, ...result, olderBlocked: older.length > 0 && !keptAny };
+  return { ...state, ...bound(merged, msg.has_older) };
 }
 
-/** True when the pane is at either bound: older blocks would be trimmed straight back off. */
-export function atCapacity(state: PaneState): boolean {
-  return state.blocks.length >= MAX_BLOCKS || state.outputChars >= MAX_OUTPUT_CHARS;
-}
-
-/** Whether "Load earlier blocks" may fetch: the gateway has older blocks and they would be kept. */
-export function canLoadOlder(state: PaneState | null): boolean {
-  return state !== null && state.hasOlder && !state.olderBlocked && !atCapacity(state);
-}

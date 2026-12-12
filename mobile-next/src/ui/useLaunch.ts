@@ -24,8 +24,8 @@ export interface Start {
  * The New sheet's work: a tile tapped (`pick`) asks first when it types something and Settings ›
  * Ask before running is on (`ask`, then `go`), Face ID as any Run, opens the tab beside `pane`
  * (else the computer's active one) or splits `pane`, types the commands into it, keeps the folder among the computer's recent ones,
- * and goes to the new pane. `from` is where the sheet was opened: "home" (the All tabs page, one
- * sheet to close, the pane opens over it), "sheet" (the All tabs sheet over a pane: two to close)
+ * and goes to the new pane. `from` is where the sheet was opened: "home" (Home, one
+ * sheet to close, the pane opens over it), "sheet" (the Tabs sheet over a pane: two to close)
  * or a pane itself (absent: its ⋯ menu, ⌘T; one to close). Over a pane the new pane takes that
  * pane's place, so Back still leads where it led.
  */

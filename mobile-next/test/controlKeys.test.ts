@@ -3,7 +3,9 @@ import {
   ARROW_KEYS,
   CONTROL_KEYS,
   DEFAULT_KEY_SETS,
+  KEY_PANEL,
   KEY_SET_NAMES,
+  KEY_SET_TITLES,
   MAX_ROW_KEYS,
   NO_MODS,
   NUB_DEAD,
@@ -11,26 +13,26 @@ import {
   NUB_FAST_MS,
   NUB_SLOW_MS,
   NubDrive,
+  PAD_TAP_MS,
+  PANEL_TABS,
+  panelCaption,
   PressGate,
-  addChoices,
+  ROW_PALETTE,
   anyHeld,
   canAddKey,
   controlKey,
   defaultKeySets,
-  editKeys,
-  FKEYS_CHIP,
   heldMods,
   keyName,
   keySetFor,
-  keyTipTitle,
+  keysSubtitle,
   latchTap,
-  moveKeyTo,
   nubDirection,
   nubInterval,
+  padTap,
   spendMods,
-  toggleKey,
+  toggleRowKey,
   validKeySets,
-  type KeyEdit,
   type Mods,
 } from "../src/controlKeys";
 import { DOUBLE_TAP_MS, isDoubleTap } from "../src/paneView";
@@ -47,50 +49,52 @@ describe("control keys", () => {
       ["new_tab", "tab", "+Tab"],
       ["new_pane", "pane", "+Pane"],
     ]);
-    expect(addChoices(DEFAULT_KEY_SETS.shell).map((c) => c.label)).toEqual(expect.arrayContaining(["+Tab", "+Pane", "Paste"]));
     expect(new Set(CONTROL_KEYS.map((k) => k.id)).size).toBe(CONTROL_KEYS.length);
     // every key of every default set is in the catalogue
     for (const name of KEY_SET_NAMES) for (const id of DEFAULT_KEY_SETS[name]) expect(controlKey(id), id).toBeDefined();
   });
 
-  it("drag to reorder moves a key anywhere, clamped to the row", () => {
-    expect(moveKeyTo(["a", "b", "c", "d"], 0, 2)).toEqual(["b", "c", "a", "d"]);
-    expect(moveKeyTo(["a", "b", "c", "d"], 3, 0)).toEqual(["d", "a", "b", "c"]);
-    expect(moveKeyTo(["a", "b", "c"], 1, 9)).toEqual(["a", "c", "b"]);
-    expect(moveKeyTo(["a", "b", "c"], 1, -4)).toEqual(["b", "a", "c"]);
-    expect(moveKeyTo(["a", "b"], 5, 0)).toEqual(["a", "b"]);
+  it("the Edit row sheet's palette offers every key a row can hold, once, and never an arrow (the arrow key has them)", () => {
+    const offered = ROW_PALETTE.flatMap((g) => g.ids);
+    expect(new Set(offered).size).toBe(offered.length);
+    for (const id of offered) expect(controlKey(id), id).toBeDefined();
+    for (const id of ARROW_KEYS) expect(offered).not.toContain(id);
+    expect([...offered].sort()).toEqual(CONTROL_KEYS.map((k) => k.id).filter((id) => !ARROW_KEYS.includes(id)).sort());
+    expect(ROW_PALETTE.map((g) => g.title)).toEqual(["Control", "Move", "Fn", "Symbols", "More"]);
   });
 
-  it("the tray and Add a key: every key not in the set and never an arrow, in the UxKeyEdit board's order, found by a search", () => {
-    const add = addChoices(DEFAULT_KEY_SETS.shell);
-    // the board's tray for the Shell set: Esc ⌃D ⌃Z ⌃L ⌥ ⇧ Home End PgUp PgDn F1 & * Paste
-    expect(add.slice(0, 14).map((c) => c.label)).toEqual(["Esc", "⌃D", "⌃Z", "⌃L", "⌥", "⇧", "Home", "End", "PgUp", "PgDn", FKEYS_CHIP, "&", "*", "Paste"]);
-    // the arrows are the nub's: never offered, never added
-    for (const id of ARROW_KEYS) expect(add.some((c) => c.ids[0] === id)).toBe(false);
-    expect(toggleKey(["esc"], "up", true)).toEqual(["esc"]);
-    // the function keys: one F1–F12 chip holding the twelve; laid out one by one when it is tapped
-    const f = add.find((c) => c.label === FKEYS_CHIP)!;
-    expect(f.ids).toEqual(Array.from({ length: 12 }, (_, i) => `f${i + 1}`));
-    expect(addChoices(DEFAULT_KEY_SETS.shell, "", true).filter((c) => /^F\d+$/.test(c.label))).toHaveLength(12);
-    expect(addChoices([...DEFAULT_KEY_SETS.shell, "f5"]).find((c) => c.label === FKEYS_CHIP)!.ids).toHaveLength(11);
-    // a search finds each one
-    expect(addChoices(DEFAULT_KEY_SETS.shell, "f5").map((c) => c.label)).toEqual(["F5"]);
-    expect(addChoices(CONTROL_KEYS.map((k) => k.id))).toEqual([]);
-    // the search: by name, short word or id, any case; nothing when nothing matches
-    expect(addChoices(DEFAULT_KEY_SETS.shell, "back tab").map((c) => c.ids[0])).toEqual(["shift+tab"]);
-    expect(addChoices(DEFAULT_KEY_SETS.shell, "PgUp").map((c) => c.ids[0])).toEqual(["pageup"]);
-    expect(addChoices(DEFAULT_KEY_SETS.shell, "suspend").map((c) => c.ids[0])).toEqual(["ctrl+z"]);
-    expect(addChoices(DEFAULT_KEY_SETS.shell, "pipe")).toEqual([]);
-    expect(addChoices(DEFAULT_KEY_SETS.agent, "pipe").map((c) => c.ids[0])).toEqual(["|"]);
-    expect(addChoices(DEFAULT_KEY_SETS.shell, "  ")).toEqual(add);
-    expect(addChoices(DEFAULT_KEY_SETS.shell, "zzz")).toEqual([]);
+  it("the key panel: Control / Move / Fn / Symbols, each key a known one; Control's say what they do", () => {
+    expect(PANEL_TABS).toEqual(["Control", "Move", "Fn", "Symbols"]);
+    for (const t of PANEL_TABS) for (const p of KEY_PANEL[t]) expect(controlKey(p.id), p.id).toBeDefined();
+    // the word under each is the key's one name (keyName), as the row key and the Edit row say it
+    expect(KEY_PANEL.Control.map((p) => `${controlKey(p.id)!.label} ${panelCaption(p) ?? ""}`.trim())).toEqual([
+      "⌃C interrupt",
+      "⌃D end input",
+      "⌃Z suspend",
+      "⌃R history",
+      "⌃L redraw",
+      "⌃A line start",
+      "⌃E line end",
+      "⌃U clear line",
+      "⌃W delete word",
+      "⌃K delete to end",
+      "esc",
+      "tab",
+    ]);
+    for (const p of KEY_PANEL.Control) if (panelCaption(p)) expect(panelCaption(p)).toBe(keyName(controlKey(p.id)!).toLowerCase());
+    // the panel sends: ⌃C is the protocol's ctrl+c (it stops `sleep 9`)
+    expect(isKeyName(KEY_PANEL.Control[0]!.id)).toBe(true);
+    expect(KEY_PANEL.Move.map((p) => p.id)).toEqual(["up", "down", "left", "right", "home", "end", "pageup", "pagedown", "shift+tab", "enter"]);
+    expect(KEY_PANEL.Fn).toHaveLength(12);
+    expect(KEY_PANEL.Symbols.every((p) => controlKey(p.id)!.char === p.id)).toBe(true);
   });
 
-  it("the three default sets of the UxKeys board, each in room of the row", () => {
-    const labels = (ids: readonly string[]) => ids.map((id) => controlKey(id)!.label);
-    expect(labels(DEFAULT_KEY_SETS.shell)).toEqual(["Tab", "⌃C", "⌃R", "|", "~", "-"]);
-    expect(labels(DEFAULT_KEY_SETS.agent)).toEqual(["Esc", "⇧Tab", "↵", "/", "@", "⌃C"]);
-    expect(labels(DEFAULT_KEY_SETS.screen)).toEqual(["Esc", ":", "⌃", "Tab", "q", "⌃C"]);
+  it("the three default sets of phone plan §4, each in room of the row", () => {
+    const labels = (ids: readonly string[]) => ids.map((id) => controlKey(id)!.label).join(" ");
+    expect(labels(DEFAULT_KEY_SETS.shell)).toBe("esc tab ctrl alt | ~");
+    expect(labels(DEFAULT_KEY_SETS.agent)).toBe("esc ctrl tab / @");
+    expect(labels(DEFAULT_KEY_SETS.screen)).toBe("esc ctrl q / F9");
+    expect(KEY_SET_TITLES).toEqual({ shell: "Shell", agent: "Claude", screen: "Full screen" });
     for (const name of KEY_SET_NAMES) expect(DEFAULT_KEY_SETS[name].length).toBeLessThanOrEqual(MAX_ROW_KEYS);
     // ⌃C is one key, not ⌃ then C
     expect(controlKey("ctrl+c")!.sticky).toBeUndefined();
@@ -100,28 +104,34 @@ describe("control keys", () => {
     expect(defaultKeySets().shell).toEqual(DEFAULT_KEY_SETS.shell);
   });
 
-  it("a full set takes no more keys: eight (the KeysFull board)", () => {
-    expect(MAX_ROW_KEYS).toBe(8);
-    const full = ["esc", "tab", "ctrl", "enter", "paste", "ctrl+c", "alt", "shift"];
+  it("a full set takes no more keys: six (the arrow key and fn come on top)", () => {
+    expect(MAX_ROW_KEYS).toBe(6);
+    const full = ["esc", "tab", "ctrl", "alt", "|", "~"];
     expect(canAddKey(full)).toBe(false);
-    expect(canAddKey(full.slice(0, 7))).toBe(true);
-    expect(toggleKey(full, "f5", true)).toEqual(full);
-    expect(toggleKey(full, "esc", false)).toHaveLength(7);
-    expect(canAddKey(toggleKey(full, "esc", false))).toBe(true);
+    expect(canAddKey(full.slice(0, 5))).toBe(true);
+    expect(keysSubtitle(6)).toBe("6 of 6 · Row is full");
+    expect(keysSubtitle(4)).toBe("4 of 6 · Room for 2 more");
+    expect(keysSubtitle(0)).toBe("0 of 6 · Room for 6 more");
+  });
+
+  it("the Edit row sheet's tap: a key in the row goes, one not in it goes to the end, a seventh is refused (4.5)", () => {
+    const full = [...DEFAULT_KEY_SETS.shell];
+    expect(toggleRowKey(full, "f5")).toEqual({ ids: full, full: true });
+    expect(toggleRowKey(full, "tab")).toEqual({ ids: ["esc", "ctrl", "alt", "|", "~"], full: false });
+    expect(toggleRowKey(["esc"], "f5")).toEqual({ ids: ["esc", "f5"], full: false });
+    // arrows and unknown ids change nothing
+    expect(toggleRowKey(["esc"], "up")).toEqual({ ids: ["esc"], full: false });
+    expect(toggleRowKey(["esc"], "nope")).toEqual({ ids: ["esc"], full: false });
   });
 
   it("every catalogue key names what it does (tip, a11y hint)", () => {
-    for (const k of CONTROL_KEYS) {
-      expect(k.tip.length, k.id).toBeGreaterThan(10);
-      expect(keyTipTitle(k), k.id).toBe(keyName(k));
-    }
-    // the KeysTip board's card: the name Settings › Keys lists it by
-    expect(keyTipTitle(controlKey("ctrl+c")!)).toBe("Interrupt");
+    for (const k of CONTROL_KEYS) expect(k.tip.length, k.id).toBeGreaterThan(10);
+    expect(keyName(controlKey("ctrl+c")!)).toBe("Interrupt");
     expect(keyName(controlKey("ctrl+r")!)).toBe("History");
     expect(controlKey("|")!.tip).toBe("Types |: sends one command's output to the next");
   });
 
-  it("a long press (tip or edit mode) does not send; a tap sends", () => {
+  it("a long press (the Edit row sheet) does not send; a tap sends", () => {
     const sent: string[] = [];
     const gate = new PressGate();
     const press = (long: boolean) => {
@@ -137,12 +147,15 @@ describe("control keys", () => {
     press(true);
     expect(sent).toEqual(["x"]);
   });
+});
 
-  it("toggles: on adds at the end (once), off removes; unknown ids are not added", () => {
-    expect(toggleKey(["esc"], "f5", true)).toEqual(["esc", "f5"]);
-    expect(toggleKey(["esc", "f5"], "esc", true)).toEqual(["esc", "f5"]);
-    expect(toggleKey(["esc", "f5"], "esc", false)).toEqual(["f5"]);
-    expect(toggleKey(["esc"], "rm", true)).toEqual(["esc"]);
+describe("the arrow key's pad", () => {
+  it("a tap opens it to stay; a slide, a long hold or a tap on an open pad closes it", () => {
+    expect(padTap({ far: 0, ms: 120, wasOpen: false })).toBe(true);
+    expect(padTap({ far: NUB_DEAD - 1, ms: PAD_TAP_MS - 1, wasOpen: false })).toBe(true);
+    expect(padTap({ far: NUB_DEAD, ms: 120, wasOpen: false })).toBe(false);
+    expect(padTap({ far: 0, ms: PAD_TAP_MS, wasOpen: false })).toBe(false);
+    expect(padTap({ far: 0, ms: 120, wasOpen: true })).toBe(false);
   });
 });
 
@@ -150,7 +163,7 @@ describe("which set the row shows", () => {
   // the pane's state over time, as the pane screen reads it: an agent flag and the alternate screen
   const at = (agent: boolean, alt: boolean) => keySetFor({ agent, alt });
 
-  it("a shell's prompt and a command in the blocks: Shell; a coding agent on either screen: Agent; another full-screen program: Full screen", () => {
+  it("a shell's prompt and a command in the blocks: Shell; a coding agent on either screen: Claude; another full-screen program: Full screen", () => {
     expect(at(false, false)).toBe("shell");
     expect(at(true, false)).toBe("agent");
     expect(at(true, true)).toBe("agent");
@@ -174,15 +187,19 @@ describe("the sets as stored", () => {
   it("before the sets: a customised list becomes the Shell set; the others keep their defaults", () => {
     const custom = ["esc", "ctrl+c", "f5", "ctrl+r"];
     expect(validKeySets(undefined, custom)).toEqual({ shell: custom, agent: [...DEFAULT_KEY_SETS.agent], screen: [...DEFAULT_KEY_SETS.screen] });
-    // its arrows went to the nub, junk and doubles are dropped, the order kept
+    // its arrows went to the arrow key, junk and doubles are dropped, the order kept
     expect(validKeySets(undefined, ["tab", "up", "nope", "tab", 3, "esc"]).shell).toEqual(["tab", "esc"]);
     // a customised empty list stays empty
     expect(validKeySets(undefined, []).shell).toEqual([]);
-    // a customised set of the old seven (and a full eight) is kept as stored, order and all
-    const seven = ["ctrl+c", "tab", "|", "~", "-", "esc", "ctrl+r"];
-    expect(validKeySets({ shell: seven }).shell).toEqual(seven);
-    const eight = [...seven, "ctrl+d"];
-    expect(validKeySets({ shell: eight, agent: ["esc"] })).toEqual({ shell: eight, agent: ["esc"], screen: [...DEFAULT_KEY_SETS.screen] });
+    // a set stored when a row held eight keeps its first six
+    const eight = ["ctrl+c", "tab", "|", "~", "-", "esc", "ctrl+r", "ctrl+d"];
+    expect(validKeySets({ shell: eight, agent: ["esc"] })).toEqual({ shell: eight.slice(0, 6), agent: ["esc"], screen: [...DEFAULT_KEY_SETS.screen] });
+  });
+
+  it("a set still at its default from before the fn row takes the new default; a changed one stays", () => {
+    const old = { shell: ["tab", "ctrl+c", "ctrl+r", "|", "~", "-"], agent: ["esc", "shift+tab", "enter", "/", "@", "ctrl+c"], screen: ["esc", ":", "ctrl", "tab", "q", "ctrl+c"] };
+    expect(validKeySets(old)).toEqual(defaultKeySets());
+    expect(validKeySets({ ...old, shell: ["tab", "ctrl+c"] }).shell).toEqual(["tab", "ctrl+c"]);
   });
 
   it("an untouched user (no list, or any default the one list ever had) gets every default set", () => {
@@ -205,42 +222,6 @@ describe("the sets as stored", () => {
     expect(sets).toEqual({ shell: ["esc"], agent: [...DEFAULT_KEY_SETS.agent], screen: ["q", "ctrl"] });
     expect(validKeySets({ agent: [] }).agent).toEqual([]);
     expect(validKeySets([], ["f1"]).shell).toEqual(["f1"]);
-  });
-});
-
-describe("edit mode", () => {
-  const start = (set: KeyEdit["set"] = "shell"): KeyEdit => ({ set, sets: defaultKeySets() });
-
-  it("removes every key of the set, one ✕ at a time; the other sets stay", () => {
-    let e = start();
-    for (const id of DEFAULT_KEY_SETS.shell) e = editKeys(e, { type: "remove", id });
-    expect(e.sets.shell).toEqual([]);
-    expect(e.sets.agent).toEqual(DEFAULT_KEY_SETS.agent);
-    expect(e.sets.screen).toEqual(DEFAULT_KEY_SETS.screen);
-  });
-
-  it("adds a tray key at the end; a key the set has is refused (nothing changes), so is an eighth", () => {
-    const fresh = start();
-    // a key the set has, with room left: refused, not moved to the end
-    expect(editKeys(fresh, { type: "add", id: "tab" })).toBe(fresh);
-    const e = editKeys(fresh, { type: "add", id: "esc" });
-    expect(e.sets.shell).toEqual([...DEFAULT_KEY_SETS.shell, "esc"]);
-    expect(editKeys(e, { type: "add", id: "esc" })).toBe(e);
-    expect(editKeys(e, { type: "add", id: "tab" })).toBe(e);
-    expect(editKeys(e, { type: "add", id: "f5" }).sets.shell).toHaveLength(MAX_ROW_KEYS);
-    expect(editKeys(e, { type: "add", id: "up" })).toBe(e);
-  });
-
-  it("edits another set while one is in use: the chip picks it, the change lands there only", () => {
-    // the Shell set is in use (the row opened on it); the Agent chip is chosen
-    const e = editKeys(start("shell"), { type: "pick", set: "agent" });
-    expect(e.set).toBe("agent");
-    const moved = editKeys(e, { type: "move", from: 5, to: 0 });
-    expect(moved.sets.agent).toEqual(["ctrl+c", "esc", "shift+tab", "enter", "/", "@"]);
-    expect(moved.sets.shell).toEqual(DEFAULT_KEY_SETS.shell);
-    const removed = editKeys(moved, { type: "remove", id: "@" });
-    expect(removed.sets.agent).not.toContain("@");
-    expect(removed.sets.shell).toEqual(DEFAULT_KEY_SETS.shell);
   });
 });
 

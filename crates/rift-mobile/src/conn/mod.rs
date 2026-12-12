@@ -5,7 +5,7 @@
 //! into the terminal a view draws.
 //!
 //! [`client::Client`] is the connection logic without any I/O (ported from
-//! the app's `mobile/src/protocol/client.ts`): sockets and the clock come
+//! the app's `mobile-next/src/protocol/client.ts`): sockets and the clock come
 //! from its caller, so its tests drive it with fake sockets and a fake
 //! clock. [`runtime::Conn`] runs it on its own thread over real sockets.
 //! Everything the core does not own (screens, chips, outputs, uploads…)

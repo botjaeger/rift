@@ -1,26 +1,34 @@
+import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { computerDetail } from "@/appearance";
 import { fleet, useApp } from "@/runtime";
 import type { Appearance } from "@/stores";
 import { BUILTIN_THEMES } from "@/themes.data";
-import { CardBox, ChoiceRow, Group, SettingsPage } from "@/ui/Rows";
+import { NavRow, PageGroup, RowCard, SettingsPage, SwitchRow } from "@/ui/Rows";
 import { SaveError } from "@/ui/SaveError";
 import { computerInView } from "@/ui/inView";
-import { CONTROL_FONT_SCALE, makeStyles, paletteOf, tint, ui, useColors } from "@/ui/theme";
+import { contrast } from "@/ui/palette";
+import { CONTROL_FONT_SCALE, makeStyles, mono, paletteOf, ui, useColors } from "@/ui/theme";
 
-/** Themes per row of the swatch grid (the AppearanceChoose board). */
-export const SWATCH_COLUMNS = 5;
+/** Below this ratio to its card a theme's preview gets an edge (it would vanish into the card). */
+const PREVIEW_EDGE = 1.1;
 
-/** A swatch's side (the AppearanceChoose board: 52 × 52, radius 12). */
-export const SWATCH = 52;
+/** The themes the grid shows first (R10: the terminal's own four); the rest wait under More themes. */
+export const MAIN_THEMES = ["Dark Default", "Light Default", "Graphite", "Paper"] as const;
+
+/** Themes per row of the grid (the Stitch "Top bar · Appearance" render). */
+export const THEME_COLUMNS = 2;
 
 /**
- * A theme's swatch (the AppearanceChoose board): its ground, 52 pt square, with its accent as a
- * 10 pt dot 6 pt from the corner, and its name under it (bright when chosen); a tap chooses it.
- * The chosen one is ringed in the accent.
+ * A theme's card (the render): a preview on its own ground with "Aa" in its text, its name under
+ * it; the chosen one ringed in the accent with its name in the accent. A tap chooses it.
  */
-function Swatch({ name, bg, accent, chosen, onPress }: { name: string; bg: string; accent: string; chosen: boolean; onPress: () => void }) {
+function ThemeCard({ name, chosen, onPress }: { name: string; chosen: boolean; onPress: () => void }) {
+  const colors = useColors();
   const styles = useStyles();
+  const p = paletteOf(BUILTIN_THEMES.find((t) => t.name === name)!);
+  // a preview the colour of the card it sits on (Light Default's white on Paper's card) keeps an edge
+  const edge = contrast(p.bg, colors.surface) < PREVIEW_EDGE;
   return (
     <Pressable
       accessibilityRole="radio"
@@ -28,10 +36,13 @@ function Swatch({ name, bg, accent, chosen, onPress }: { name: string; bg: strin
       accessibilityState={{ checked: chosen }}
       aria-checked={chosen}
       onPress={onPress}
-      style={({ pressed }) => [styles.cell, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.card, chosen && styles.chosen, pressed && styles.pressed]}
     >
-      <View style={[styles.swatch, { backgroundColor: bg }, chosen && styles.chosen]}>
-        <View style={[styles.swatchDot, { backgroundColor: accent }]} />
+      <View style={[styles.preview, { backgroundColor: p.bg }, edge && styles.previewEdge]}>
+        <Text style={[styles.aa, { color: p.textBright }]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          Aa
+        </Text>
+        <View style={[styles.accentDot, { backgroundColor: p.accent }]} />
       </View>
       <Text style={[styles.name, chosen && styles.nameChosen]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
         {name}
@@ -41,9 +52,10 @@ function Swatch({ name, bg, accent, chosen, onPress }: { name: string; bg: strin
 }
 
 /**
- * Settings › Appearance (the Appearance boards): the computer's theme (the default), the phone's
- * light or dark, or one of the desktop's builtin themes, picked from the swatch grid that opens
- * under the choices once "Choose a theme" is chosen. The choice stays on this phone.
+ * Settings › Appearance (the Stitch "Top bar · Appearance" render, R1 page): the theme grid (the
+ * terminal's four, then More themes for the rest of the desktop's builtin themes), then whether
+ * the app follows the computer's theme or the phone's light and dark instead. The choice stays on
+ * this phone.
  */
 export default function AppearanceScreen() {
   const colors = useColors();
@@ -52,71 +64,82 @@ export default function AppearanceScreen() {
   const a = s.settings.appearance;
   const host = computerInView(s);
   const set = (appearance: Appearance) => void fleet.updateSettings({ appearance });
-  // "Choose a theme" starts on the theme shown now when it is a builtin one
-  const chosen = a.mode === "theme" ? a.theme : BUILTIN_THEMES.some((t) => t.name === colors.name) ? colors.name : "Dark Default";
+  const others = BUILTIN_THEMES.map((t) => t.name).filter((n) => !(MAIN_THEMES as readonly string[]).includes(n));
+  // More themes opens by itself when the chosen theme is one of them
+  const [more, setMore] = useState(() => a.mode === "theme" && others.includes(a.theme));
+  // a switch turned off goes back to a chosen theme: the one shown now when it is a builtin one
+  const shown = BUILTIN_THEMES.some((t) => t.name === colors.name) ? colors.name : "Dark Default";
+  const chosen = a.mode === "theme" ? a.theme : null;
+  const grid = (names: readonly string[]) => (
+    <View style={styles.grid}>
+      {names.map((n) => (
+        <View key={n} style={styles.cell}>
+          <ThemeCard name={n} chosen={chosen === n} onPress={() => set({ mode: "theme", theme: n })} />
+        </View>
+      ))}
+    </View>
+  );
   return (
     <SettingsPage title="Appearance" notice={<SaveError />}>
-      <Group title="Theme">
-        <CardBox>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Theme">
-            <ChoiceRow
-              first
-              label="Same as the computer"
-              detail={computerDetail(host ? { name: host.record.name, theme: host.theme } : null, s.lastTheme)}
-              selected={a.mode === "computer"}
-              onSelect={() => set({ mode: "computer" })}
-            />
-            <ChoiceRow
-              label="Match this phone"
-              detail="Light Default by day, Dark Default at night"
-              selected={a.mode === "phone"}
-              onSelect={() => set({ mode: "phone" })}
-            />
-            <ChoiceRow
-              label="Choose a theme"
-              detail={`The same ${BUILTIN_THEMES.length} themes as the terminal`}
-              selected={a.mode === "theme"}
-              onSelect={() => set({ mode: "theme", theme: chosen })}
-            />
-          </View>
-        </CardBox>
-      </Group>
-      {a.mode === "theme" ? (
-        <View style={styles.grid} accessibilityRole="radiogroup" accessibilityLabel="Themes">
-          {BUILTIN_THEMES.map((t) => {
-            const p = paletteOf(t);
-            return <Swatch key={t.name} name={t.name} bg={p.bg} accent={p.accent} chosen={a.theme === t.name} onPress={() => set({ mode: "theme", theme: t.name })} />;
-          })}
+      <View style={styles.group}>
+        <Text style={styles.caption} accessibilityRole="header">
+          Theme
+        </Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Theme">
+          {grid(MAIN_THEMES)}
+          {more ? <View style={styles.moreGrid}>{grid(others)}</View> : null}
         </View>
-      ) : null}
-      <Text style={[styles.foot, a.mode !== "theme" && styles.footUnderCard]}>With several computers paired, a pane uses its own computer’s theme; All tabs and Settings use the last one opened.</Text>
+        <RowCard>
+          <NavRow
+            first
+            label={more ? "Fewer themes" : "More themes"}
+            value={more ? undefined : String(others.length)}
+            monoValue
+            expanded={more}
+            hint={`The other ${others.length} themes of the terminal`}
+            onPress={() => setMore((m) => !m)}
+          />
+        </RowCard>
+      </View>
+      <PageGroup footer="With several computers paired, a pane uses its own computer’s theme; All tabs and Settings use the last one opened.">
+        <RowCard>
+          <SwitchRow
+            first
+            label="Follow the computer’s theme"
+            detail={computerDetail(host ? { name: host.record.name, theme: host.theme } : null, s.lastTheme)}
+            value={a.mode === "computer"}
+            onChange={(on) => set(on ? { mode: "computer" } : { mode: "theme", theme: shown })}
+          />
+        </RowCard>
+        <RowCard>
+          <SwitchRow
+            first
+            label="Match this phone"
+            detail="Light Default by day, Dark Default at night"
+            value={a.mode === "phone"}
+            onChange={(on) => set(on ? { mode: "phone" } : { mode: "theme", theme: shown })}
+          />
+        </RowCard>
+      </PageGroup>
     </SettingsPage>
   );
 }
 
-// The board, in the page's 12 pt gutter (SettingsPage's groups 18 apart): swatches 18 pt under the
-// card, 20 pt from the page's edge and 72 pt apart at 390 pt (five 20 % columns, 3 pt further in),
-// rows 10 pt apart; the note 12.5 pt, 18 pt under the names (14 under the card without the grid)
-// and 24 pt in.
+// The render: the caption 13 muted, the grid's cards in two columns 8 apart, each a 14 pt card
+// on the row cards' ground with an 8 pt inset preview (radius 10) and its name under it.
 const useStyles = makeStyles((colors) => ({
-  grid: { flexDirection: "row", flexWrap: "wrap", rowGap: 10, paddingHorizontal: 3 },
-  cell: { width: `${100 / SWATCH_COLUMNS}%`, alignItems: "center", gap: 5 },
-  swatch: {
-    width: SWATCH,
-    height: SWATCH,
-    borderRadius: 12,
-    borderWidth: 1,
-    // the board's rim: a faint line on light and dark grounds alike
-    borderColor: tint(colors.textBright, 0x22),
-    alignItems: "flex-end",
-    justifyContent: "flex-end",
-    padding: 6,
-  },
-  chosen: { borderColor: colors.accent, borderWidth: 2, padding: 5 },
-  swatchDot: { width: 10, height: 10, borderRadius: 5 },
-  name: { fontFamily: ui(400), color: colors.textMuted, fontSize: 10.5, lineHeight: 14, maxWidth: 62, textAlign: "center" },
-  nameChosen: { color: colors.textBright },
-  pressed: { opacity: 0.7 },
-  foot: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 12 },
-  footUnderCard: { marginTop: -4 },
+  group: { gap: 8 },
+  caption: { fontFamily: ui(500), color: colors.textMuted, fontSize: 13, lineHeight: 17, paddingHorizontal: 4 },
+  grid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -4, rowGap: 8 },
+  moreGrid: { marginTop: 8 },
+  cell: { width: `${100 / THEME_COLUMNS}%`, paddingHorizontal: 4 },
+  card: { backgroundColor: colors.surface, borderRadius: 14, padding: 8, gap: 8, borderWidth: 2, borderColor: "transparent" },
+  chosen: { borderColor: colors.accent, backgroundColor: colors.tints.accentBadge },
+  pressed: { opacity: 0.8 },
+  preview: { height: 48, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  previewEdge: { borderWidth: 1, borderColor: colors.borderStrong },
+  aa: { fontFamily: mono, fontSize: 14 },
+  accentDot: { position: "absolute", right: 8, bottom: 8, width: 8, height: 8, borderRadius: 4 },
+  name: { fontFamily: ui(500), color: colors.textMuted, fontSize: 13, lineHeight: 17, textAlign: "center", paddingBottom: 2 },
+  nameChosen: { color: colors.accent },
 }));

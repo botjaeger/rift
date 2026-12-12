@@ -18,7 +18,10 @@ cards"; `layout = "cards"`, Classic keeps the Runway look): pane cards, tab
 pills on top, Files/Changes panels (icon buttons, user decision
 2026-12-08), Graphite and Paper themes derived from
 four colours and ANSI, Geist as the interface font (DESIGN.md, Theme model
-and Cards layout). The `dark-default`/`light-default` themes mirror Warp's
+and Cards layout). Blocks, shared controls and selected rows follow the
+desktop redesign of 2026-12-11 in both layouts (user decisions: one block
+anatomy with a gutter mark and a hairline, no coloured side stripe or ring
+anywhere; DESIGN.md, Block anatomy and Components). The `dark-default`/`light-default` themes mirror Warp's
 (user decision 2026-10-16; the tokens are in DESIGN.md and
 `crates/rift-core/src/theme/`). Keybindings follow
 Warp's default macOS layout (user decision; supersedes spec §4: ⌘K = clear
@@ -83,7 +86,7 @@ The terminal updates through *Check for updates* (tags `vX.Y.Z`, published to
 `botjaeger/rift-releases`). The phone app gets an over-the-air update, or a
 native rebuild when its native code changed (tags `app-vX.Y.Z[-uN]`).
 `/release` (the local skill in `.claude/skills/release/`) decides which of the
-two ship, sets the versions, writes `CHANGELOG.md` / `mobile/CHANGELOG.md`, then
+two ship, sets the versions, writes `CHANGELOG.md` / `mobile-next/CHANGELOG.md`, then
 tags, builds and publishes.
 
 - After pushing work to `main`, run `.claude/skills/release/plan.sh`. When it
@@ -125,7 +128,11 @@ click on the control the accessibility tree names), `dblclick`, `rclick`,
 `drag_tab` (a tab dragged to another window or out of every one),
 `link` (open a `rift://` link),
 `a11y` (a screen reader's action request on a labelled node), `fault`
-(headless: an unavailable clipboard or missing opener), `quit`. `menu` (native menu bar) works on macOS only; scripts that
+(headless: `clipboard` unavailable, `opener` missing, `slow_load MS` a
+slow file-viewer read, `slow_palette MS` a slow palette listing, `none`),
+`quit`. Every pointer step also takes an anchor instead of `x y`: `tab:N`
+(tab N's centre as last drawn, `tab:N+D` D px across) or `on:LABEL` (the
+control the accessibility tree names). `menu` (native menu bar) works on macOS only; scripts that
 must also pass on Linux use key chords instead.
 
 Lasting UI regressions belong in `scripts/ui-smoke.py` (the `ui` gate): add
@@ -146,10 +153,10 @@ the shell gate and the scripted UI regressions (under Xvfb) in
 
 ## Architecture
 
-Seven crates; dependencies flow strictly downward. The Expo companion app
-lives outside the workspace in `mobile/` (pnpm; the `mobile` gate); its
-native rewrite, which draws with the Rust core in `rift-mobile`, is in
-`mobile-next/`. The website is in `site/` (Astro, pnpm; the `site` gate). The site's docs pages are
+Seven crates; dependencies flow strictly downward. The phone app (Expo)
+lives outside the workspace in `mobile-next/` (pnpm; the `mobile` gate) and
+draws its terminal with the Rust core in `rift-mobile`.
+The website is in `site/` (Astro, pnpm; the `site` gate). The site's docs pages are
 built from `docs/`, `README.md` and the keymap at build time
 (`site/scripts/sync-docs.mjs`), so a docs change is a site change.
 
@@ -198,7 +205,7 @@ built from `docs/`, `README.md` and the keymap at build time
   `dropdown.rs` holds its geometry and the macOS hooks (window level,
   Spaces, pointer screen, reduced motion, handing focus back).
 - **rift-remote** — no app or graphics deps: the mobile wire protocol
-  (`protocol.rs`, fixtures shared with `mobile/` in `fixtures/`), the Noise
+  (`protocol.rs`, fixtures shared with `mobile-next/` in `fixtures/`), the Noise
   transport (`transport.rs`), the device registry (`registry.rs`), the
   WebSocket gateway (`server.rs`: auth, limits, diff, replay ring) over a
   `Source` trait, its relay client (`uplink.rs`) and the relay itself

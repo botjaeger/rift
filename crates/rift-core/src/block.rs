@@ -161,6 +161,11 @@ pub struct BlockStore {
     /// next prompt and echoes or runs them there, so until a command starts
     /// (133;C) output at the prompt is that, not a background job's.
     typed_ahead: bool,
+    /// A line end (or ^C) was typed straight to the waiting shell, past the
+    /// app's editor (a phone's keys, `ctl send-text`): the shell accepts the
+    /// line, and its echo's line break before 133;C (or the prompt that
+    /// follows) is that, not a background job's output.
+    line_typed: bool,
     /// The grid was resized while the prompt was up: the shell's redraw of
     /// the prompt that follows (zsh on SIGWINCH) can land below a reflowed
     /// copy of the old one, which must stay hidden with it.
@@ -263,6 +268,7 @@ impl BlockStore {
         };
         self.background_open = false;
         self.answer_pending = false;
+        self.line_typed = false;
         let after_resize = std::mem::take(&mut self.resized_at_prompt);
         if let Some(last) = self.blocks.back_mut()
             && last.state == BlockState::Prompt
@@ -345,6 +351,20 @@ impl BlockStore {
         }
     }
 
+    /// Input that reached the waiting shell held a line end or ^C
+    /// ([`BlockStore::note_input`] covers a running command): until its
+    /// command starts (133;C) or a new prompt shows, what the shell prints is
+    /// its own answer, not a background job's output.
+    pub fn note_line_input(&mut self) {
+        if self
+            .blocks
+            .back()
+            .is_some_and(|b| b.state == BlockState::Prompt)
+        {
+            self.line_typed = true;
+        }
+    }
+
     /// The app wrote a key the waiting shell answers itself (^C, ^D, ^L):
     /// what it prints before its next prompt is not background output.
     pub fn expect_answer(&mut self) {
@@ -375,6 +395,7 @@ impl BlockStore {
             || self.submitted.is_some()
             || self.answer_pending
             || self.typed_ahead
+            || self.line_typed
             || line <= input_line
         {
             return;
@@ -532,6 +553,7 @@ impl BlockStore {
         self.has_activity = true;
         let now = self.now();
         self.typed_ahead = false;
+        self.line_typed = false;
         let submitted = self.submitted.take();
         self.submitted_at = None;
         if let Some(last) = self.blocks.back_mut()
@@ -758,7 +780,8 @@ mod tests {
             s.on_prompt_start(at);
             s.on_command_start(at, 2);
             s.on_output_start(at + 1, cmd.to_string());
-            s.on_done(at + 2, Some(0));
+            // a failed and an interrupted one: the replay's 133;D says so
+            s.on_done(at + 2, Some([1, 130][i]));
         }
         s.on_prompt_start(6);
         let when = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
@@ -786,6 +809,11 @@ mod tests {
         assert_eq!(done[1].host, None);
         // the replay's own time is not when it ran
         assert_eq!(done[1].finished_at, None);
+        // restored blocks keep their status (the error wash and ✕ mark)
+        assert_eq!(
+            done.iter().map(|b| b.exit_code()).collect::<Vec<_>>(),
+            [Some(1), Some(130)]
+        );
         // stamping: only a remote block takes a host, once
         s.on_command_start(6, 2);
         s.stamp_context(Some("/srv".into()), true, None);
@@ -1011,6 +1039,48 @@ mod tests {
         s.on_prompt_start(11);
         assert_eq!(s.blocks.len(), 3);
         assert_eq!(s.last().unwrap().prompt_start, 11);
+    }
+
+    #[test]
+    fn a_line_typed_past_the_editor_is_a_command_not_background_output() {
+        let bg = |s: &BlockStore| s.blocks.iter().filter(|b| b.background).count();
+        let mut s = BlockStore::default();
+        s.on_prompt_start(0);
+        s.on_command_start(0, 18);
+        // `ls⏎` typed straight to the shell: its echo moves to row 1 before 133;C
+        s.note_line_input();
+        s.on_background_output(1, 0, true);
+        assert_eq!(bg(&s), 0);
+        s.on_output_start(1, "ls".into());
+        s.on_done(2, Some(0));
+        let b = s.last().unwrap();
+        assert_eq!(
+            (b.prompt_start, b.output_start, b.end),
+            (0, Some(1), Some(2))
+        );
+        // armed again once the command started
+        s.on_prompt_start(2);
+        s.on_command_start(2, 18);
+        s.on_background_output(3, 0, true);
+        assert_eq!(bg(&s), 1, "a job's output after it");
+        // an empty line: the shell's new prompt clears it too
+        s.on_prompt_start(4);
+        s.on_command_start(4, 18);
+        s.note_line_input();
+        s.on_background_output(5, 0, false);
+        assert_eq!(bg(&s), 1);
+        s.on_prompt_start(5);
+        s.on_command_start(5, 18);
+        s.on_background_output(6, 0, true);
+        assert_eq!(bg(&s), 2, "armed again at the new prompt");
+        // typed into a running command it is type-ahead's business, not this
+        s.on_output_start(6, "sleep 1".into());
+        s.note_line_input();
+        s.on_done(7, Some(0));
+        s.on_prompt_start(7);
+        s.on_command_start(7, 18);
+        s.on_background_output(8, 0, true);
+        assert_eq!(bg(&s), 3);
     }
 
     #[test]

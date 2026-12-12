@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect } from "react";
+import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from "react-native";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import type { PaneBanner, PaneStep } from "./paneLoad";
 import { glyph } from "./Screen";
 import { WaitCursor } from "./StatusMark";
-import { useReduceMotion } from "./useReduceMotion";
 import { DOCKED_FONT_SCALE, fromPalette, radius, ui, makeStyles, useColors, useStacked } from "./theme";
 
 const bannerFg = fromPalette((colors) => ({ busy: colors.warning, quiet: colors.textMuted, bad: colors.error }));
@@ -98,49 +97,6 @@ export function PaneSteps({ steps, hint }: { steps: PaneStep[]; hint: string | n
   );
 }
 
-/** The board's pulse: .45 to .9 and back, still with Reduce Motion. */
-function usePulse(): Animated.Value {
-  const [v] = useState(() => new Animated.Value(0.6));
-  // Reduce Motion read at once and followed while the pane loads
-  const still = useReduceMotion();
-  useEffect(() => {
-    if (still) return;
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(v, { toValue: 0.9, duration: 800, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        Animated.timing(v, { toValue: 0.45, duration: 800, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [still, v]);
-  return v;
-}
-
-// the PaneLoading board's four cards: height, the title bar's width, the card's fade
-const BLOCKS = [
-  { h: 84, w: "40%", o: 1 },
-  { h: 120, w: "55%", o: 0.8 },
-  { h: 70, w: "35%", o: 0.6 },
-  { h: 110, w: "50%", o: 0.4 },
-] as const;
-
-/** Blocks that are not there yet (the PaneLoading board): four cards from the top, each fainter, their bars pulsing. */
-export function BlockSkeleton() {
-  const styles = useStyles();
-  const opacity = usePulse();
-  return (
-    <View style={styles.blocks} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      {BLOCKS.map((k, i) => (
-        <View key={i} style={[styles.block, { height: k.h, opacity: k.o }]}>
-          <Animated.View style={[styles.bar, { width: k.w, opacity }]} />
-          <Animated.View style={[styles.subBar, { opacity }]} />
-        </View>
-      ))}
-    </View>
-  );
-}
-
 // The banner (`banner` in the pane boards): 12 pt in at the sides, 8 over the chips, 10 pt corners
 // on the surface with the line; Try now a small button (34 pt, 44 to the touch).
 const useStyles = makeStyles((colors) => ({
@@ -154,8 +110,6 @@ const useStyles = makeStyles((colors) => ({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: radius.field,
-    borderWidth: 1,
-    borderColor: colors.hairline,
     backgroundColor: colors.surface,
   },
   bannerStacked: { flexDirection: "column", alignItems: "stretch" },
@@ -179,8 +133,4 @@ const useStyles = makeStyles((colors) => ({
   stepNote: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
   hint: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18 },
   // `card` 6 pt in and 6 pt apart, from the top; a 10 pt bar 12 pt in, an 8 pt one under it
-  blocks: { ...StyleSheet.absoluteFill, paddingTop: 2 },
-  block: { marginHorizontal: 6, marginTop: 6, borderRadius: radius.card, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.surface },
-  bar: { margin: 12, height: 10, borderRadius: 5, backgroundColor: colors.raised },
-  subBar: { marginHorizontal: 12, width: "70%", height: 8, borderRadius: 4, backgroundColor: colors.faint },
 }));

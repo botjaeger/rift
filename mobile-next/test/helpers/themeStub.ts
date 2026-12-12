@@ -19,7 +19,7 @@ export const themeStub = {
   monoMedium: "monoMedium",
   monoSemibold: "monoSemibold",
   monoBold: "monoBold",
-  radius: { control: 8, small: 8, button: 10, field: 10, chip: 16, card: 8, sheet: 14 },
+  radius: { control: 8, small: 8, button: 14, field: 10, chip: 16, card: 8, sheet: 14 },
   TOUCH: 44,
   CONTROL_FONT_SCALE: 1.35,
   STACK_FONT_SCALE: 1.6,

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { redirectSystemPath } from "../src/app/+native-intent";
 import { openOnTop, paneOfLink } from "../src/ui/openOnTop";
-import { addKeyEmpty, newFootnote, sheetEmpty } from "../src/ui/sheetCopy";
 
 // Sweep A (phone UX redesign): a page opened from outside over a sheet, the empty search under a
 // filter, the New sheet's foot in Split mode.
@@ -47,31 +46,6 @@ describe("a page opened from outside the app closes the sheets first (D8)", () =
     expect(layout).toContain('openOnTop(router, { pathname: "/host/[key]/pane/[id]"');
     expect(layout).toContain('openOnTop(router, { pathname: "/answer"');
     expect(layout).not.toMatch(/router\.push\(\{ pathname: "\/(answer|host)/);
-  });
-});
-
-describe("All tabs: a search under a filter names the filter (D6)", () => {
-  it("never says no tab matches when the filter hides it", () => {
-    expect(sheetEmpty("vim", "working", "Working").title).toBe("No Working tab matches “vim”");
-    expect(sheetEmpty("vim", "all", "All").title).toBe("No tab matches “vim”");
-    expect(sheetEmpty("  ", "needs", "Needs you").title).toBe("Nothing needs you");
-  });
-});
-
-describe("New sheet foot (minor)", () => {
-  it("a split starts in the tab, a new tab beside it", () => {
-    expect(newFootnote("split", "studio-mac", "project1")).toBe("A tap starts it in a new pane of project1, on studio-mac.");
-    expect(newFootnote("tab", "studio-mac", "project1")).toBe("A tap starts it. On studio-mac, beside project1.");
-    expect(newFootnote("tab", "studio-mac", null)).toBe("A tap starts it. On studio-mac.");
-  });
-});
-
-describe("Settings › Keys: a search for a key the row has (D5 walk)", () => {
-  it("says it is in the row, never that no key matches", () => {
-    expect(addKeyEmpty("q", ["Q"])).toBe("Q is in the row already.");
-    expect(addKeyEmpty("ctrl", ["Interrupt", "Control R, search history"])).toBe("Interrupt, Control R, search history are in the row already.");
-    expect(addKeyEmpty("zz", [])).toBe("No key matches “zz”.");
-    expect(addKeyEmpty("", [])).toBe("Every key is in the row.");
   });
 });
 

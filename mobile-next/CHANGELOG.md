@@ -6,6 +6,195 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## Unreleased
+
+### Improved
+
+- **Command blocks** — A shell's commands now show as blocks, as on the
+  computer: a green ❯ for one that worked, a red ✕ for one that failed or was
+  interrupted (with a faint red wash and `exit 1` or `^C 130` beside its
+  time), a blue spinner and a running clock while it runs, the program's name
+  in blue and a hairline between blocks. Tap a command's line to select its
+  block; it stays selected when you come back to the tab, after a reconnect
+  and when the app opens again. The last screen a tab showed opens with its
+  blocks. Full-screen programs (vim, Claude Code) show as they are.
+- **Home** — The first page is now Home: the *Tabs* title with Rift's mark
+  and the Settings gear, your computer's card (tap it for Computers), one
+  filter for All, Needs you, Working and Failed with their counts, and your
+  tabs as live cards in two columns, each with its last lines, its state and a
+  × to close it. One question waiting for you sits over the cards with its
+  answers, then *N more need you ›*, so your tabs stay in view. At the foot, *Find a tab or run a command* (Return opens the first
+  match, or runs it in a new tab) and a round + for a new tab.
+- **Tabs** — A tap on the tab pill opens *Tabs*: this computer's tabs in its
+  order, each with its folder, its state and ×, the one on screen ticked, a
+  split tab's panes under it. From six tabs, *Filter tabs* and *Showing 1–9
+  of 40* help you find one. *New tab* is at the foot.
+- **New tab** — Choose *Shell* or *Claude*, a recent folder (or *Browse…*),
+  then *Open*.
+- **Continue offline** — When the computer can't be reached at launch,
+  *Continue offline* under *Try again* opens Home without waiting for it.
+- **Every pane is a terminal** — A shell's pane shows the computer's terminal
+  instead of block cards: a long result reads from its first line to its last,
+  with no "Line continues". A pane opens at its newest output, and when you
+  scroll up a ↓ button takes you back to the newest line. A tap on the output
+  puts the keyboard away.
+- **Selecting text** — Hold to select, drag the ends with the magnifier over
+  your finger, then *Copy*, *Insert* (into the command line), *Find* or *All*
+  from the bar over the selection.
+- **A two-row top bar** — The computer, *Find* and ⋯ sit on the first
+  row, which steps aside while the keyboard is up. The second row always shows
+  the tab pill (tap for all tabs, swipe for the next one) with the folder,
+  branch and changes chips beside it; the old tab card and its ‹ › arrows are
+  gone. On iPhone, two fingers sideways on the output switch tabs too, and two
+  fingers up or down scroll.
+- **The ⋯ menu** — New tab, Split pane, Close pane and Close tab, then Find,
+  Select all output, Text size, This pane and Settings, in one menu.
+- **Offline at a glance** — While the computer is away its name turns amber,
+  "Reconnecting…", and the message box says it is waiting for it. Tap the name
+  to try again at once; the reconnect card above the message box is gone.
+- **Toasts** — One quiet pill, just above the message box.
+- **Chip sheets** — *Change folder* shows where you are, `..` with the parent's
+  path and *cd here* at the foot; *Switch branch* names a new branch as you type
+  (*Create …*) and ticks the current one with how far ahead it is; *Changes*
+  lists each file with its letter and counts, and its *Diff* numbers the lines
+  and keeps ‹ and *Done* at the top; VoiceOver reads each diff line once ("Line
+  2, removed: …"). Every sheet closes with *Done*, except a question: *Run this?*
+  and New tab's *Run Shell on MacBook Pro?* have *Run* over *Cancel*.
+- **This pane** — Every chip is a row (folder, branch and changes first), then
+  the computer, *Open a local page*, *Tabs*, *Find*,
+  *Notifications* and *Text size*. Split, New tab and Close live in ⋯.
+- **Chips in every tab** — The folder, branch and changes chips show beside a
+  Claude or full-screen tab too. Folders still browse there, but *cd here* and a
+  checkout wait until it quits ("Quit Claude to cd").
+- **Why it is offline** — The amber name says why when the phone knows:
+  "Rift quit", "Remote access off", "Can’t reach", "Pair again", "Update
+  Rift". A computer that refused this phone says so in red everywhere it is
+  listed (Home, Computers, Settings, its page), never "Can’t reach it", and a
+  tap on it opens Connection, which offers *Pair again*. Turning Remote access
+  off on the computer no longer reads "Rift quit".
+- **Computers** — A page of every paired computer with its state, round trip,
+  tabs and how many panes need you; the one you are on has a ✓. A tap switches
+  to that computer's last pane; hold one for its page. *Add a computer* sits at
+  the foot.
+- **A computer's page** — Rename the computer on this phone (an empty name goes
+  back to its own), see its system, when it was paired and its key in groups of
+  four, open *Connection* and *Speed test*, and *Remove this computer*, which asks
+  first.
+- **Add a computer and Pair** — The camera frame with its corners, the menu path
+  on your computer under it, *Paste a pairing link* at the foot. *Pair* shows the
+  computer and its key to compare, *Pair* over *Cancel*. A code that expired or
+  was already used offers *Scan again*, not a *Try again* that cannot work.
+- **Connection and Speed test** — Pages of their own: each path in its card with
+  the round trip and typing delay, *Run a speed test* at the foot; the speed test
+  shows a bar for the round trip, typing and scrolling, with *Run again*.
+- **Appearance** — Dark Default, Light Default, Graphite and Paper as cards, the
+  other themes under *More themes*, then switches to follow the computer or the
+  phone.
+- **Opening** — After "rift" is typed, the mark glides into place on Home. While
+  the computer is still connecting the splash says so, and after five seconds
+  offers *Try again*.
+- **A flatter look** — Pages open with a round ‹ and a large title; buttons,
+  fields, cards and chips have rounder corners and no outlines, and sheet
+  buttons no line over them, on *Attach*, *Run this?*, *What's new*, *Open a
+  local page* and the notification settings too.
+- **The key row and fn** — The row is the arrow key, six keys and *fn*, each the
+  same width. *fn* puts every key in the keyboard's place (Control, Move, Fn,
+  Symbols) with *ABC*, space, delete and return under them. Tap the arrow key
+  for a round arrow pad, or hold and slide to repeat. While Claude works, *Send*
+  becomes ■ *Stop*.
+- **Edit row** — Hold a key, or tap *Edit row* in the key panel: six slots,
+  *Reset*, a palette of every key, and a switch to keep the row with the
+  keyboard closed.
+- **One keyboard button** — The *Control keys* button beside the message box is
+  gone; the keyboard comes with the field, and *fn* and *ABC* swap it for the
+  key panel.
+- **Find** — *Find* puts a field in the message box's place, with the count of
+  matches (`2/12`, `0/0`), ↑ ↓ to step between them and *Done*. It searches the
+  whole scrollback; every match is tinted and the current one is solid, and
+  *Done* clears them and goes back to the newest output. It replaces the old
+  search over command cards, and *Wrap long lines* went with those cards.
+- **One name per key** — A key has the same name on the row, in the key panel,
+  in *Edit row* and for a screen reader: ⌃C is *Interrupt* everywhere, ⌃L
+  *Redraw*, ⌃R *History*, ⌃U *Clear line*.
+- **Claude's questions** — When Claude asks to run a tool, the card says
+  *Claude needs your OK* with an amber dot and the tool's name, and shows the
+  command in a code well. Every question, on the card and on the answer page,
+  lists Claude's own options as numbered rows, the first one highlighted; the
+  option that asks what to do instead opens its field right under it.
+- **Password prompts** — When a command asks for a password, the message box
+  becomes a secure field with a lock and the key row steps aside. What you type
+  shows as dots and is never kept.
+- **Full-screen programs** — htop, vim and other programs with their own keys
+  fill the screen down to the key row; tap the screen to type.
+- **Settings** — Sentence-case groups of flat cards: *Computers* (with *Add a
+  computer*, in the Computers page's words, as on an unpaired pane), *This phone* (*Name*, *Text size*, *Appearance*, *App lock*,
+  *Haptics*), *Notifications*, *Running commands*, *Panes* (*Keys* and *Key
+  row with the keyboard closed*), *About*.
+- **Text size kept** — The terminal's text size (Settings, ⋯ › *Text size* or
+  a pinch) is kept when the app restarts.
+- **Haptics switch** — Turn the app's small vibrations off in Settings.
+- **What's new** — Each change is a card with its mark.
+
+### Fixed
+
+- **↓ to the newest output** — Tapping ↓ while the output still glides from a
+  flick now goes all the way to the newest output.
+- **Claude Code opens at the bottom** — A tab with Claude Code (full screen)
+  opens at its newest lines with its footer in view, no ↓ needed, and typing
+  no longer jumps the view up the conversation.
+- **No blank gap in a short Claude Code chat** — A short conversation sits
+  right over the input box instead of at the top of a screen of empty rows.
+- **Desktop is active** — While you use the pane's window on the computer, an
+  amber *Desktop is active* label stays in the top bar instead of a toast that
+  was easy to miss.
+- **Hide the key panel** — The key panel (fn) has a hide key at the end of its
+  bottom row.
+- **Tap to put the keys away** — With the keyboard or the key panel up, a tap on
+  the screen puts it away, also over vim, htop or a full-screen Claude, where
+  the tap used to click or bring the keyboard back. In vim or htop a tap (or
+  *ABC* in the key panel) brings the keyboard again.
+- **Long Claude options** — An option that wraps on the phone (*Yes, and don't
+  ask again for git push commands in ~/code/api*) shows whole, and the options
+  after it are no longer lost. Needs the terminal update.
+- **Cancel a password prompt** — The password line has *Cancel*, which sends
+  ⌃C: `sudo` stops asking and the message box comes back.
+- **Mouse notice under htop** — "The program does not track the mouse." goes
+  after a few seconds, or with your next tap.
+- **Answer page title** — The title is never cut: *Open pane* moved under the
+  note, and a password or other input is titled by what it needs (*Needs a
+  password*), with the program in the line under it.
+- **Alerts in Claude's words** — A question's alert buttons use Claude's own
+  option words, as the card does, cut in the middle when long.
+- **Short output with the keyboard up** — A few lines of output no longer
+  vanish behind the keyboard or the key panel: the newest line stays in view.
+- **Edit row's first tap** — Holding a key opens *Edit row* when your finger
+  lifts, so the first tap on a slot counts.
+- **Home folders** — Paths are shortened to `~` by the computer's own home, as
+  on the computer, wherever that home lives.
+- **Long program names** — The message box names a program with a long name,
+  cut in the middle, instead of saying "Waiting…".
+- **Needs you alerts** — The app now asks to post alerts once a computer is
+  paired. Before, a question's alert was dropped unseen unless you had turned
+  on another notification first.
+- **No Passwords bar on a password prompt** — The password line no longer
+  shows iOS's Passwords bar over the keyboard.
+- **Readable selections** — Selected text in the terminal stays readable on
+  the selection's tint, dim and grey text included.
+- **Reduce Motion** — With Reduce Motion on, every page crossfades instead of
+  sliding in.
+- **Pagers open at the top** — `less`, `man` and git's pager open on their
+  document's first lines, as on the computer, instead of a wall of `~` at the
+  end of a short one.
+- **A pager after the keyboard** — Closing a full-screen program while the
+  keyboard was up no longer leaves the next program a row or two taller than
+  the screen, its first line cut.
+- **A space at the wrap** — A long Claude option the terminal wrapped at a
+  space keeps it (*commands in ~/code/api*). Needs the terminal update.
+- **Answer with the keyboard up** — The answers no longer cover the note and
+  *Open pane* while you type a reply: the page scrolls.
+- **New tab tiles** — Both tiles say what they start and where (*shell ·
+  MacBook Pro*, *agent · MacBook Pro*).
+
 ## 0.11.0 — 2026-12-08
 
 A new look in your computer's colours, the tabs on top of every pane, one list of

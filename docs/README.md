@@ -23,7 +23,7 @@ keyboard. The [project README](../README.md) explains what Rift is and why.
 | [../DESIGN.md](../DESIGN.md) | Design tokens, metrics, typography, layers, visual rules |
 | [../CLAUDE.md](../CLAUDE.md) | Guide for coding agents (same as `AGENTS.md`): invariants, pins, safety |
 | [performance.md](performance.md) | Benchmark harness and recorded baseline |
-| [../mobile/README.md](../mobile/README.md) | The Expo phone companion: build, run, test |
+| [../mobile-next/README.md](../mobile-next/README.md) | The phone app (Expo, with the Rust core): build, run, test |
 
 ## Plans
 

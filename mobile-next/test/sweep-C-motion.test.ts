@@ -8,18 +8,22 @@ import { paneAnimation } from "../src/paneAnimation";
 // setting, useReduceMotion (read at once, followed while mounted); every looping animation and the
 // tab-to-tab slide go through it.
 describe("the class: motion that ignores Reduce Motion", () => {
-  it("the tab-to-tab slide fades with Reduce Motion; a plain push stays the platform's", () => {
+  it("with Reduce Motion every pane fades in, the tab-to-tab one too; without it a plain push stays the platform's", () => {
     expect(paneAnimation("prev")).toBe("slide_from_left");
     expect(paneAnimation("next")).toBe("slide_from_right");
+    expect(paneAnimation(undefined)).toBe("default");
     expect(paneAnimation("prev", true)).toBe("fade");
     expect(paneAnimation("next", true)).toBe("fade");
-    expect(paneAnimation(undefined, true)).toBe("default");
+    // a pane opened from Home or an alert slid in sideways with Reduce Motion on (batch 9 walk)
+    expect(paneAnimation(undefined, true)).toBe("fade");
   });
 
-  it("the pane's stack entry hands the setting to paneAnimation", () => {
+  it("every page crossfades with Reduce Motion: the stack's options and the pane's entry follow it", () => {
     const layout = readFileSync(new URL("../src/app/_layout.tsx", import.meta.url), "utf8");
     expect(layout).toMatch(/const reduceMotion = useReduceMotion\(\);/);
     expect(layout).toMatch(/paneAnimation\([^\n]*, reduceMotion\)/);
+    const options = layout.slice(layout.indexOf("screenOptions={{"), layout.indexOf("}}", layout.indexOf("screenOptions={{")));
+    expect(options).toContain('...(reduceMotion ? { animation: "fade" as const } : null)');
   });
 
   it("every looping animation in src follows useReduceMotion", () => {

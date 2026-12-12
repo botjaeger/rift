@@ -4,15 +4,14 @@ import { useMemo } from "react";
 import { parseChangelog, releaseKey, releasesSince } from "@/changelog";
 import { CHANGELOG } from "@/changelog.data";
 import { APP_UPDATE } from "@/release";
-import { Button } from "@/ui/Button";
 import { SheetFrame } from "@/ui/SheetFrame";
 import { ReleaseList, releaseLabel } from "@/ui/ReleaseNotes";
 import { makeStyles } from "@/ui/theme";
 
 /**
  * What's new, once after an update or a new build (the root opens it, useWhatsNew): the notes
- * of every release since the one last seen, and one Done pinned to the sheet's foot. `seen` is
- * that release's key ("" for none known).
+ * of every release since the one last seen. It closes with the header's Done (R2, R4: no button
+ * at its foot). `seen` is that release's key ("" for none known).
  */
 export default function WhatsNewScreen() {
   const styles = useStyles();
@@ -28,18 +27,17 @@ export default function WhatsNewScreen() {
   return (
     <SheetFrame
       board="whatsNew"
-      title="What's new"
+      title="What’s new"
       subtitle={releaseLabel(releases[0]!)}
       onClose={() => router.back()}
       bodyStyle={styles.body}
-      footer={<Button label="Done" variant="primary" onPress={() => router.back()} />}
     >
       <ReleaseList releases={releases} named={false} />
     </SheetFrame>
   );
 }
 
-// the board: 20 pt in, 4 under the header
+// R13: 16 pt in, 4 under the header
 const useStyles = makeStyles(() => ({
-  body: { paddingHorizontal: 20, paddingTop: 4 },
+  body: { paddingHorizontal: 16, paddingTop: 4 },
 }));

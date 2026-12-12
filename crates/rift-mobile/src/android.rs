@@ -184,7 +184,11 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeGeneration(
     handle: jlong,
 ) -> jlong {
     let mut g = 0;
-    with(handle, |v| g = v.pane().generation as jlong);
+    with(handle, |v| {
+        // a running block's clock is drawn: it moves the generation
+        v.tick();
+        g = v.pane().generation as jlong
+    });
     g
 }
 
@@ -468,6 +472,21 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeClearSelectio
     with(handle, |v| v.clear_selection());
 }
 
+/// A tap on a command block's header selects or unselects the block;
+/// whether it was a header.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeSelectBlockAt(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    _x: jfloat,
+    y: jfloat,
+) -> jni::sys::jboolean {
+    let mut hit = false;
+    with(handle, |v| hit = v.select_block_at(y));
+    u8::from(hit)
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeWheelMode(
     _env: JNIEnv,
@@ -490,7 +509,8 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeAltScreen(
     u8::from(on)
 }
 
-/// The document row the cursor is on (0 = the oldest history row).
+/// The document row (0 = the oldest history row) a program held tall works
+/// at: the cursor's, or a pager's page top ([`crate::view::work_row`]).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeCursorRow(
     _env: JNIEnv,
