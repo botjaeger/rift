@@ -8,7 +8,7 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
-## Unreleased
+## 0.43.0 — 2026-12-12
 
 A calmer, more consistent look in both layouts: blocks, tabs, panels,
 menus and dialogs now share one design.
