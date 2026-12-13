@@ -8,6 +8,20 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.43.3 — 2026-12-13
+
+### Improved
+
+- **Quieter selection** — a selected block and the current theme, layout or
+  tab style are told by their lighter background alone: the *Selected* and
+  *Active* labels are gone.
+
+### Fixed
+
+- **Clicking another pane** — a click that moves you to another pane of a
+  split now only focuses it; it no longer selects the block under the
+  pointer. Click again to select it.
+
 ## 0.43.2 — 2026-12-13
 
 ### Fixed
