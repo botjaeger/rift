@@ -8,6 +8,14 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.43.2 — 2026-12-13
+
+### Fixed
+
+- **The focused pane's highlight** — in a split, the pane you are typing in
+  has its coloured edge again (the card outline, or Classic's top line);
+  0.43.1 took it away along with the *Focused* label. The label stays gone.
+
 ## 0.43.1 — 2026-12-13
 
 ### Improved
