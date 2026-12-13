@@ -11390,14 +11390,19 @@ impl App {
             // pane chrome (design 02; the cards design)
             if framed {
                 if cards {
-                    // a rounded card; the focused one is told by its
-                    // bright title, never an outline (user decision
+                    // a rounded card; the focused one of a split carries
+                    // a 1 px accent border (no pill: user decision
                     // 2026-12-13)
+                    let edge = if split && is_active_pane {
+                        theme.accent
+                    } else {
+                        theme.border
+                    };
                     scene.layer(0).bordered(
                         [pr.rect[0], pr.rect[1]],
                         [pr.rect[2], pr.rect[3]],
                         theme.card_fill(),
-                        theme.border,
+                        edge,
                         crate::pane::CARD_RADIUS,
                         1.0,
                     );
@@ -12041,7 +12046,8 @@ impl App {
             }
 
             // inactive panes wash lighter (darker on a light theme); the
-            // focused one is told by its bright title (Cards: no wash)
+            // focused one's title bar carries the accent edge. Cards show
+            // focus on the focused card's border instead.
             if split && !cards && !is_active_pane && pane_dim > 0.0 {
                 scene.layer(2).rect(
                     [pr.rect[0], pr.rect[1]],
@@ -23309,7 +23315,12 @@ impl App {
             .win
             .pane_heads
             .iter()
-            .map(|(id, h)| format!("{id}:buttons={}:title={}", h.buttons, h.title))
+            .map(|(id, h)| {
+                format!(
+                    "{id}:edge={}:buttons={}:title={}",
+                    h.edge, h.buttons, h.title
+                )
+            })
             .collect();
         let _ = writeln!(out, "pane_heads={heads:?}");
         let _ = writeln!(

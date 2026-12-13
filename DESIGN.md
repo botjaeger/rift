@@ -168,7 +168,7 @@ the derivation to the canvas.
 | Element | Value | Constant |
 |---|---|---|
 | Pane card radius / border / gap (between cards and to the window edge) | 8 px / 1 px `border` (`focus` on the focused pane of a split) / 6 px | `pane::CARD_RADIUS`, `CARD_GAP` |
-| Card head (every pane) | 32 px, icon at 17 px, title `text_bright` at 32 px, a hairline below; the focused pane's title `text_bright`, the others' `text_dim` | `CARD_HEADER_H` |
+| Card head (every pane) | 32 px, icon at 17 px, title `text_bright` at 32 px, a hairline below; the focused pane's title `text_bright`, the others' `text_dim` (no pill, user decision 2026-12-13) | `CARD_HEADER_H` |
 | Card fill | `card`, at the window's opacity while translucent | `Theme::card_fill` |
 | Tabs | on top by default: pills 28 px, radius 7, padding 10, a 16 px icon tile, gap 7, the active one `selected` fill and border, in a 44 px strip on the window ground (`tabbar::CARD_TAB_H`). Side (`tab_layout = "vertical"`): a 240 px rail card headed *Tabs* + (32 px); rows inset 6 px with the shared selected-row fill when active (no edge), status at the left, the last run's time or `exit N` at the right end of line 1 (else `+a −d` on the active tab and `#PR`); line 2 folder (mono, muted) left, panes and branch right | `rail::ROW_INSET`, `HEAD_H` |
 | Rail search | 28 px, radius 7, shortcut on the right | `rail::SEARCH_H` |
@@ -488,9 +488,10 @@ No other animation. Motion never delays input.
   badge (Nerd Font `fa-bell`; a terminal bell `fa-bell_o`). Tabs show it as their
   status (see **Tabs**).
 - **Split panes** (Warp style): flush, square-cornered panes divided by a
-  1 px `pane_border_inactive` line; the focused pane of a split is told by
-  its `text_bright` title (the others `text_dim`), never a pill, edge or
-  outline (user decision 2026-12-13); with `dim_inactive_panes` (off by
+  1 px `pane_border_inactive` line; the focused pane of a split has its
+  `text_bright` title (the others `text_dim`) and an `accent` edge: Cards a
+  1 px card outline, Classic a 2 px top edge on its title bar; no pill
+  (user decision 2026-12-13); with `dim_inactive_panes` (off by
   default) the others wash lighter under 10 % white (`INACTIVE_LIFT`, as
   Warp's inactive panes; 5 % black on a light theme). Title bar: Cards a
   32 px card head on every pane, Classic 28 px only while the tab is

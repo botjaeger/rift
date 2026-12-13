@@ -1,9 +1,11 @@
 //! Head of a pane (the cards design's 32 px card head; Classic's 28 px bar,
 //! drawn only while the tab is split): the status mark (the accent spinner
 //! while a command runs, else the terminal mark) and the title (bright on the
-//! focused pane, dim elsewhere: no pill, rule or outline marks the focused
-//! pane, user decision 2026-12-13). Cards follow the title with its folder;
-//! Classic sets the folder at the right end. Split / ⋮ (pane menu) / × sit on the right (Cards: on
+//! focused pane, dim elsewhere; no pill, user decision 2026-12-13). Cards
+//! follow the title with its folder (the focused card of a split has an
+//! accent outline, drawn by the app); Classic sets the folder at the right
+//! end and marks the focused pane of a split with a 2 px accent top rule.
+//! Split / ⋮ (pane menu) / × sit on the right (Cards: on
 //! every pane of a split, else focused or hovered; Classic: hovered).
 //! Pressing the bar and dragging moves the pane (see `App::drop_pane`); the
 //! drop zone and the dragged chip are drawn here too.
@@ -26,9 +28,12 @@ const DETAIL_SIZE: f32 = 11.0;
 /// Hit square of the header buttons.
 const BUTTON: f32 = 24.0;
 
-/// What a pane's head drew (the state dump): the title, the buttons.
+/// What a pane's head drew (the state dump): the focused pane's accent
+/// edge (Cards: the card's outline, Classic: the top rule), the title, the
+/// buttons.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Head {
+    pub edge: bool,
     /// Some of the title drew.
     pub title: bool,
     pub buttons: bool,
@@ -65,13 +70,21 @@ pub fn render(
     };
     let hovered = over(rect);
 
-    // a hairline under the head (cards: inside the card's border)
+    // a hairline under the head (cards: inside the card's border); the
+    // focused pane of a Classic split carries a 2 px accent top rule (Cards:
+    // the app draws its card's accent outline)
     layer.rect(
         [x + if cards { 1.0 } else { 0.0 }, y + h - 1.0],
         [w - if cards { 2.0 } else { 0.0 }, 1.0],
         theme.hairline(),
         0.0,
     );
+    if split && active {
+        if !cards {
+            layer.rect([x, y], [w, 2.0], theme.accent, 0.0);
+        }
+        head.edge = true;
+    }
     // the status slot: the accent spinner while a command runs, else the
     // terminal mark (a lock on a read-only pane)
     let mark_c = [x + PAD + 7.0, cy];

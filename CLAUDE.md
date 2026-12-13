@@ -50,6 +50,12 @@ blocks, ⌘P = palette).
   or focused, the clipboard is private to the run, and links and the global
   hotkey are skipped. On a machine without a display, use the Linux docker
   image.
+- Close what you start as soon as you are done with it: every scripted
+  instance, gateway, simulator, emulator, Metro, browser (`playwright-cli
+  -s=<name> close`, then its daemon by PID if it survives), container and
+  background task you or a subagent started, by its own PID, name or id.
+  Before reporting, check `ps` that none of them is left. Never a pattern
+  kill, and never what the user or another session started.
 
 ## Commands
 

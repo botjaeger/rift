@@ -10801,8 +10801,9 @@ subprocess.run([sys.executable, str(Path(__file__).resolve().with_name("settings
 # pane-chrome: the pane heads and the strip follow the layout (the Stitch
 # redesign). Cards: every pane is a card with a 32 px head; Classic: no head
 # on a lone pane, a 28 px head per pane of a split, the buttons only under
-# the pointer. No pill, rule or outline marks the focused pane (user
-# decision 2026-12-13): the a11y tree still says which one is focused.
+# the pointer. The focused pane of a split carries the accent edge (Cards:
+# the card outline, Classic: the top rule), a lone pane none; no pill (user
+# decision 2026-12-13).
 # Strip: Cards 44 px, Classic 36 px; the rail 240.
 for layout in ("cards", "classic"):
     pc = run_own(f"pane-chrome-{layout}", f'layout = "{layout}"\ntab_layout = "horizontal"\n', [
@@ -10814,14 +10815,14 @@ for layout in ("cards", "classic"):
     strip_h = lambda t: re.search(r"^strip style=\S+ h=(\d+)", t, re.M)[1]
     assert strip_h(one) == ("44" if layout == "cards" else "36"), (layout, strip_h(one))
     if layout == "cards":
-        assert heads(one) == '["1:buttons=true:title=true"]', heads(one)
-        assert heads(split) == ('["1:buttons=true:title=true", '
-                                '"2:buttons=true:title=true"]'), heads(split)
+        assert heads(one) == '["1:edge=false:buttons=true:title=true"]', heads(one)
+        assert heads(split) == ('["1:edge=false:buttons=true:title=true", '
+                                '"2:edge=true:buttons=true:title=true"]'), heads(split)
     else:
         assert heads(one) == "[]", heads(one)
         # the pointer sits on pane 1's head: its buttons show there only
-        assert heads(split) == ('["1:buttons=true:title=true", '
-                                '"2:buttons=false:title=true"]'), heads(split)
+        assert heads(split) == ('["1:edge=false:buttons=true:title=true", '
+                                '"2:edge=true:buttons=false:title=true"]'), heads(split)
     assert re.search(r'Group "[^"]*, focused"', split), (layout, re.findall(r'Group "[^"]*"', split))
 # a narrow pane keeps its title: three panes in a 560 px window each draw
 # their (elided) title

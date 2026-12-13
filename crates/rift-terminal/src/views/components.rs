@@ -1287,6 +1287,11 @@ mod tests {
             ),
             (
                 "views/pane_header.rs",
+                "[w, 2.0], theme.accent",
+                "the focused pane of a Classic split: keyboard focus (DESIGN.md, Cards layout)",
+            ),
+            (
+                "views/pane_header.rs",
                 "theme.accent.with_alpha(0.16)",
                 "drop zone under a dragged pane",
             ),
