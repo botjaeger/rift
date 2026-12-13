@@ -10799,11 +10799,11 @@ subprocess.run([sys.executable, str(Path(__file__).resolve().with_name("settings
                check=True, timeout=240)
 
 # pane-chrome: the pane heads and the strip follow the layout (the Stitch
-# redesign). Cards: every pane is a card with a 32 px head, the focused pane
-# of a split carries the "Focused" pill (its card's accent border), no top
-# rule; Classic: no head on a lone pane, a 28 px head per pane of a split,
-# the focused one with the pill and the 2 px accent top rule, the buttons
-# only under the pointer. Strip: Cards 44 px, Classic 36 px; the rail 240.
+# redesign). Cards: every pane is a card with a 32 px head; Classic: no head
+# on a lone pane, a 28 px head per pane of a split, the buttons only under
+# the pointer. No pill, rule or outline marks the focused pane (user
+# decision 2026-12-13): the a11y tree still says which one is focused.
+# Strip: Cards 44 px, Classic 36 px; the rail 240.
 for layout in ("cards", "classic"):
     pc = run_own(f"pane-chrome-{layout}", f'layout = "{layout}"\ntab_layout = "horizontal"\n', [
         "move 600 400", f"dump {scratch}/pane-chrome-{layout}/one.txt",
@@ -10814,16 +10814,17 @@ for layout in ("cards", "classic"):
     strip_h = lambda t: re.search(r"^strip style=\S+ h=(\d+)", t, re.M)[1]
     assert strip_h(one) == ("44" if layout == "cards" else "36"), (layout, strip_h(one))
     if layout == "cards":
-        assert heads(one) == '["1:pill=false:rule=false:buttons=true:title=true"]', heads(one)
-        assert heads(split) == ('["1:pill=false:rule=false:buttons=true:title=true", '
-                                '"2:pill=true:rule=false:buttons=true:title=true"]'), heads(split)
+        assert heads(one) == '["1:buttons=true:title=true"]', heads(one)
+        assert heads(split) == ('["1:buttons=true:title=true", '
+                                '"2:buttons=true:title=true"]'), heads(split)
     else:
         assert heads(one) == "[]", heads(one)
         # the pointer sits on pane 1's head: its buttons show there only
-        assert heads(split) == ('["1:pill=false:rule=false:buttons=true:title=true", '
-                                '"2:pill=true:rule=true:buttons=false:title=true"]'), heads(split)
-# a narrow pane keeps its title: three panes in a 560 px window drop the
-# focused one's "Focused" pill (not room for both) and draw its elided title
+        assert heads(split) == ('["1:buttons=true:title=true", '
+                                '"2:buttons=false:title=true"]'), heads(split)
+    assert re.search(r'Group "[^"]*, focused"', split), (layout, re.findall(r'Group "[^"]*"', split))
+# a narrow pane keeps its title: three panes in a 560 px window each draw
+# their (elided) title
 for layout in ("cards", "classic"):
     pn = run_own(f"pane-chrome-narrow-{layout}", f'layout = "{layout}"\ntab_layout = "horizontal"\n', [
         "resize 560 600", "key cmd+d", "wait 1200", "key cmd+d", "wait 1200", "move 5 300",
@@ -10971,6 +10972,28 @@ for layout in ("cards", "classic"):
         (layout, re.findall(r"^toasts=.*$", ov_t("saved"), re.M))
     assert re.search(r'Some\(RetryCopy\), "Couldn\'t copy: clipboard unavailable"', ov_t("copy")), \
         (layout, re.findall(r"^toasts=.*$", ov_t("copy"), re.M))
+
+# ⌘1–⌘9 count the Settings tab as the strip's last entry: its number shows
+# it (⌘9 too), a shell tab's number leaves it, the shell under it included,
+# and held ⌘ draws its number like every tab's
+sn = run_own("settings-tab-numbers", "", [
+    f"key {P}+t", "wait_prompt", "key cmd+,", "wait 500", f"dump {scratch}/settings-tab-numbers/open.txt",
+    f"key {P}+2", "wait 300", f"dump {scratch}/settings-tab-numbers/under.txt",
+    f"key {P}+3", "wait 300", f"dump {scratch}/settings-tab-numbers/third.txt",
+    f"key {P}+1", "wait 300", f"dump {scratch}/settings-tab-numbers/first.txt",
+    f"key {P}+9", "wait 300", f"dump {scratch}/settings-tab-numbers/last.txt",
+    "focus true", "mods none", "mods cmd" if MAC else "mods ctrl", "wait 700", f"dump {scratch}/settings-tab-numbers/hints.txt",
+    "mods none"])
+sn_t = lambda n: (sn / f"{n}.txt").read_text()
+sn_state = lambda n: (re.search(r"^window 0: tabs=\d+ active=(\d+)", sn_t(n), re.M)[1],
+                      re.search(r"settings_open=(\w+)", sn_t(n))[1])
+assert sn_state("open") == ("1", "true"), sn_state("open")
+assert sn_state("under") == ("1", "false"), sn_state("under")
+assert sn_state("third") == ("1", "true"), sn_state("third")
+assert sn_state("first") == ("0", "false"), sn_state("first")
+assert sn_state("last") == ("0", "true"), sn_state("last")
+sn_hints = re.findall(r'hint=(\S+)', re.search(r"^strip .*$", sn_t("hints"), re.M)[0])
+assert sn_hints == [f"⌘{n}" if MAC else f"Ctrl+{n}" for n in (1, 2, 3)], (sn_hints, sn)
 
 for client in clients:
     client.close()

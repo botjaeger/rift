@@ -1,10 +1,9 @@
 //! Head of a pane (the cards design's 32 px card head; Classic's 28 px bar,
 //! drawn only while the tab is split): the status mark (the accent spinner
-//! while a command runs, else the terminal mark), the title (bright on the
-//! focused pane, dim elsewhere) and, on the focused pane of a split, an
-//! accent "Focused" pill. Cards follow the title with its folder; Classic
-//! sets the folder at the right end and marks the focused pane with a 2 px
-//! accent top rule. Split / ⋮ (pane menu) / × sit on the right (Cards: on
+//! while a command runs, else the terminal mark) and the title (bright on the
+//! focused pane, dim elsewhere: no pill, rule or outline marks the focused
+//! pane, user decision 2026-12-13). Cards follow the title with its folder;
+//! Classic sets the folder at the right end. Split / ⋮ (pane menu) / × sit on the right (Cards: on
 //! every pane of a split, else focused or hovered; Classic: hovered).
 //! Pressing the bar and dragging moves the pane (see `App::drop_pane`); the
 //! drop zone and the dragged chip are drawn here too.
@@ -24,27 +23,20 @@ const TITLE_SIZE: f32 = 12.0;
 const PAD: f32 = 12.0;
 /// Classic's folder at the right end (mono).
 const DETAIL_SIZE: f32 = 11.0;
-const FOCUSED: &str = "Focused";
-/// Narrowest title the "Focused" pill leaves beside it.
-const MIN_TITLE_W: f32 = 48.0;
 /// Hit square of the header buttons.
 const BUTTON: f32 = 24.0;
 
-/// What a pane's head drew (the state dump): the "Focused" pill, the
-/// Classic accent top rule, the buttons.
+/// What a pane's head drew (the state dump): the title, the buttons.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Head {
-    pub pill: bool,
-    /// Some of the title drew (a narrow pane drops the pill before it).
+    /// Some of the title drew.
     pub title: bool,
-    pub rule: bool,
     pub buttons: bool,
 }
 
 /// Draw the bar over `rect` (the pane's top `rect[3]` px) and report its
 /// targets: the buttons first, then the whole bar as the drag handle.
-/// `draggable` is true for the panes of a split: only they carry the
-/// "Focused" pill (the focused one) and drag.
+/// `draggable` is true for the panes of a split: only they drag.
 #[allow(clippy::too_many_arguments)]
 pub fn render(
     layer: &mut Layer,
@@ -73,18 +65,13 @@ pub fn render(
     };
     let hovered = over(rect);
 
-    // a hairline under the head (cards: inside the card's border); the
-    // focused pane of a Classic split carries a 2 px accent top rule
+    // a hairline under the head (cards: inside the card's border)
     layer.rect(
         [x + if cards { 1.0 } else { 0.0 }, y + h - 1.0],
         [w - if cards { 2.0 } else { 0.0 }, 1.0],
         theme.hairline(),
         0.0,
     );
-    if !cards && split && active {
-        layer.rect([x, y], [w, 2.0], theme.accent, 0.0);
-        head.rule = true;
-    }
     // the status slot: the accent spinner while a command runs, else the
     // terminal mark (a lock on a read-only pane)
     let mark_c = [x + PAD + 7.0, cy];
@@ -151,15 +138,9 @@ pub fn render(
         }
     }
 
-    // the title after the mark, bright on the focused pane, dim elsewhere;
-    // the focused pane of a split gets the "Focused" pill after it
+    // the title after the mark, bright on the focused pane, dim elsewhere
     let start = x + PAD + 14.0 + 8.0;
-    // the pill only where it leaves the title some room: a narrow pane
-    // drops the pill first and keeps its (elided) title
-    let pill_w = Some(ui::solid_chip_width(engine, FOCUSED))
-        .filter(|pw| split && active && room_end - start >= pw + 8.0 + MIN_TITLE_W)
-        .unwrap_or(0.0);
-    let room = (room_end - start - if pill_w > 0.0 { pill_w + 8.0 } else { 0.0 }).max(0.0);
+    let room = (room_end - start).max(0.0);
     let measure =
         |engine: &mut TextEngine, s: &str| engine.measure(s, TITLE_SIZE, FONT_SANS, Weight::MEDIUM);
     let label = super::editor::elide_head(title, room, |s| measure(engine, s));
@@ -183,13 +164,7 @@ pub fn render(
         );
         head.title = true;
     }
-    let mut lx = start + tw;
-    if pill_w > 0.0 {
-        let px = (lx + if tw > 0.0 { 8.0 } else { 0.0 }).round();
-        let py = (cy - ui::CHIP_H / 2.0).round();
-        lx = px + ui::solid_chip(layer, engine, theme, [px, py], FOCUSED, theme.accent);
-        head.pill = true;
-    }
+    let lx = start + tw;
     // cards: the muted detail (the folder) follows when it fits whole
     if cards && !detail.is_empty() && label == title {
         let dx = lx + 8.0;

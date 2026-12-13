@@ -373,13 +373,23 @@ impl App {
         }
     }
 
-    /// The `n`th shown tab for ⌘1–⌘8, the last shown for ⌘9.
-    pub(super) fn nth_shown_tab(&self, n: u8) -> Option<usize> {
-        let shown = self.visible_tabs();
+    /// The strip's entries in their order: the shown tabs, then the
+    /// Settings tab (`None`) while it is open. What ⌘1–⌘9 count.
+    pub(super) fn strip_slots(&self) -> Vec<Option<usize>> {
+        let mut slots: Vec<Option<usize>> = self.visible_tabs().into_iter().map(Some).collect();
+        if self.win.settings.tab {
+            slots.push(None);
+        }
+        slots
+    }
+
+    /// The `n`th strip entry for ⌘1–⌘8, the last for ⌘9 (`strip_slots`).
+    pub(super) fn nth_strip_slot(&self, n: u8) -> Option<Option<usize>> {
+        let slots = self.strip_slots();
         if n == 9 {
-            shown.last().copied()
+            slots.last().copied()
         } else {
-            shown.get(n as usize - 1).copied()
+            slots.get(n as usize - 1).copied()
         }
     }
 

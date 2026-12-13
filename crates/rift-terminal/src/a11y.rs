@@ -372,8 +372,8 @@ pub fn build(s: &Snapshot) -> Built {
         }
 
         let mut group = Node::new(Role::Group);
-        // the focused pane of a split wears the *Focused* pill: say it, or
-        // two panes of one folder read the same
+        // the focused pane of a split shows a bright title: say it, or two
+        // panes of one folder read the same
         if pane.active && s.panes.len() > 1 {
             group.set_label(format!("{}, focused", pane.label));
         } else {

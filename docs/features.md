@@ -2147,11 +2147,11 @@ on the desktop (also for shells a phone started while no window is open).
   ⌃D end input, ⌃Z suspend, ⌃R history, ⌃L redraw, ⌃A line start, ⌃E line
   end, ⌃U clear line, ⌃W delete word, ⌃K delete to end, esc, tab: the word
   under a key is its one name, the one the key row, the Edit row and a screen
-  reader use), *Move*, *Fn* (F1–F12) and *Symbols*, with *Edit row* beside them; the
-  last tab is kept. Its bottom row is *ABC* (the keyboard comes back), space,
-  delete (the character before the cursor, or Backspace to the program with
-  nothing typed), return and *Hide keys* (the panel goes, no keyboard in its
-  place). A tap on the screen closes it. Under a program with its own keys (vim,
+  reader use), *Move*, *Fn* (F1–F12) and *Symbols*, with *Hide keys* beside
+  them (the panel goes, no keyboard in its place); the last tab is kept. Its
+  bottom row is *ABC* (the keyboard comes back), space, delete (the character
+  before the cursor, or Backspace to the program with nothing typed), return
+  and *Edit row*. A tap on the screen closes it. Under a program with its own keys (vim,
   htop) *ABC* gives the screen the keyboard.
 - **Putting the keys away.** While the keyboard or the key panel is up, a tap on
   the screen only puts it away: it is never a click for a program that tracks

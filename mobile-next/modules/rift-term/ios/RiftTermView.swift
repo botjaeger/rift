@@ -102,6 +102,8 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   private var altScreen = false
   /// The cursor's document row last shown (a program held tall); .max: none yet.
   private var cursorRow: UInt32 = .max
+  /// The height the view was last laid out at (`keepBottomEdge`); 0: not yet.
+  private var laidHeight: CGFloat = 0
   /// How far the drag has pulled past an end (points, up positive).
   private var overPull: CGFloat = 0
   private var wheelPending: CGFloat = 0
@@ -243,8 +245,29 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     } else {
       rift_view_resize(core, Float(bounds.width), Float(bounds.height), Float(scale))
       fit()
+      keepBottomEdge(from: laidHeight)
       dirty = true
     }
+    laidHeight = bounds.height
+  }
+
+  /// The view's height changed (the key panel, the keyboard, the controls under them) while it
+  /// was not following: the rows at its bottom edge stay there. Keeping the top edge instead
+  /// put the newest rows (an agent's message box) under the panel, the view showing the middle.
+  private func keepBottomEdge(from old: CGFloat) {
+    guard !wheelMode, !following, old > 0, old != bounds.height, !scroller.isDragging,
+      !scroller.isDecelerating
+    else { return }
+    let maxY = max(0, scroller.contentSize.height - bounds.height)
+    scroller.contentOffset.y = min(max(0, scroller.contentOffset.y + old - bounds.height), maxY)
+    // within two rows of the newest output (a drag that stopped just short of it): following
+    // again, else the rows the program draws once it is resized came in under the bottom edge
+    let rows = 2 * CGFloat(rift_view_row_height(core))
+    if followY() - scroller.contentOffset.y <= rows {
+      following = true
+      scroller.contentOffset.y = followY()
+    }
+    tellFollow()
   }
 
   override func didMoveToWindow() {

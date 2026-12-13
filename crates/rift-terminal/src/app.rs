@@ -5907,10 +5907,10 @@ impl App {
         {
             lines.push(format!("Worktree {} · {branch}", wt.name));
         }
-        let shown = self.visible_tabs();
-        let place = shown.iter().position(|&j| j == i);
+        let slots = self.strip_slots();
+        let place = slots.iter().position(|&j| j == Some(i));
         let number = place.and_then(|k| {
-            crate::tab_status::hint_numbers(shown.len())
+            crate::tab_status::hint_numbers(slots.len())
                 .get(k)
                 .copied()
                 .flatten()
@@ -5947,18 +5947,20 @@ impl App {
     /// The ⌘-numbers the tabs show this frame (none until the modifiers of
     /// `tab_select_1` have been held alone for `HINT_DELAY`): tabs 1–8 by
     /// place among the shown tabs, the last one `tab_select_9`'s, each as
-    /// its chord's key caps; an unbound action shows nothing.
+    /// its chord's key caps; an unbound action shows nothing. One more entry
+    /// than the tabs: the Settings tab's (`strip_slots`).
     fn tab_hints(&self) -> Vec<Option<String>> {
-        let mut out = vec![None; self.win.tabs.len()];
+        let settings = self.win.tabs.len();
+        let mut out = vec![None; settings + 1];
         if !self.hints_due() {
             return out;
         }
-        let shown = self.visible_tabs();
-        let numbers = crate::tab_status::hint_numbers(shown.len());
-        for (&i, n) in shown.iter().zip(numbers) {
+        let slots = self.strip_slots();
+        let numbers = crate::tab_status::hint_numbers(slots.len());
+        for (&i, n) in slots.iter().zip(numbers) {
             if let Some(n) = n
                 && let Some(b) = self.keymap.preferred(&format!("tab_select_{n}"))
-                && let Some(slot) = out.get_mut(i)
+                && let Some(slot) = out.get_mut(i.unwrap_or(settings))
             {
                 *slot = Some(b.label());
             }
@@ -10822,6 +10824,7 @@ impl App {
                 idle_line: self.win.settings.page.label().into(),
                 subtitle: self.win.settings.page.label().into(),
                 settings: true,
+                hint: hints[self.win.tabs.len()].clone(),
                 ..tabbar::TabInfo::plain("Settings")
             }))
             .collect();
@@ -11387,18 +11390,14 @@ impl App {
             // pane chrome (design 02; the cards design)
             if framed {
                 if cards {
-                    // a rounded card; the focused one of a split carries
-                    // a 1 px accent border (and the head's "Focused" pill)
-                    let edge = if split && is_active_pane {
-                        theme.accent
-                    } else {
-                        theme.border
-                    };
+                    // a rounded card; the focused one is told by its
+                    // bright title, never an outline (user decision
+                    // 2026-12-13)
                     scene.layer(0).bordered(
                         [pr.rect[0], pr.rect[1]],
                         [pr.rect[2], pr.rect[3]],
                         theme.card_fill(),
-                        edge,
+                        theme.border,
                         crate::pane::CARD_RADIUS,
                         1.0,
                     );
@@ -12042,8 +12041,7 @@ impl App {
             }
 
             // inactive panes wash lighter (darker on a light theme); the
-            // focused one's title bar carries the accent edge. Cards show
-            // focus on the focused card's border instead.
+            // focused one is told by its bright title (Cards: no wash)
             if split && !cards && !is_active_pane && pane_dim > 0.0 {
                 scene.layer(2).rect(
                     [pr.rect[0], pr.rect[1]],
@@ -13944,11 +13942,15 @@ impl App {
             AppAction::NewTabProfile(n) => self.open_profile_at(n as usize - 1),
             AppAction::TabSelect(n) => {
                 // Warp: ⌘9 = last tab; out-of-range numbers are no-ops. The
-                // shown tabs count (pinned first, a folded group's skipped)
-                if let Some(idx) = self.nth_shown_tab(n)
-                    && idx != self.win.active
-                {
-                    self.switch_tab(idx);
+                // strip's entries count (pinned first, a folded group's
+                // skipped, the Settings tab last): its number shows it, a
+                // shell tab's leaves it, the one under it included
+                match self.nth_strip_slot(n) {
+                    Some(Some(idx)) if idx != self.win.active || self.win.settings.open => {
+                        self.switch_tab(idx);
+                    }
+                    Some(None) => self.win.settings.open = true,
+                    _ => {}
                 }
             }
             AppAction::MoveTabLeft | AppAction::MoveTabRight => {
@@ -23307,12 +23309,7 @@ impl App {
             .win
             .pane_heads
             .iter()
-            .map(|(id, h)| {
-                format!(
-                    "{id}:pill={}:rule={}:buttons={}:title={}",
-                    h.pill, h.rule, h.buttons, h.title
-                )
-            })
+            .map(|(id, h)| format!("{id}:buttons={}:title={}", h.buttons, h.title))
             .collect();
         let _ = writeln!(out, "pane_heads={heads:?}");
         let _ = writeln!(
@@ -23458,7 +23455,7 @@ impl App {
         let _ = writeln!(out, "tips={tips:?}");
         let _ = writeln!(
             out,
-            "settings_tab={} settings_query={:?} settings_select={:?} completion_tab={} completion_selected={} history={} scope={:?} history_rows={} history_selected={:?}",
+            "settings_tab={} settings_query={:?} settings_select={:?} completion_tab={} completion_selected={} history={} scope={:?} history_rows={} history_selected={:?} settings_open={}",
             self.win.settings.tab,
             self.win.settings.query,
             self.win.settings.dropdown.as_ref().map(|d| d.id),
@@ -23468,6 +23465,7 @@ impl App {
             self.win.history.scope,
             self.win.history.results.len(),
             self.win.history.current().map(|e| e.command.as_str()),
+            self.win.settings.open,
         );
         let _ = writeln!(out, "{}", self.results_dump());
         // links/paths as-is; blocks as `block <label> <block id>`

@@ -142,7 +142,7 @@ describe("the class: one spoken name for every item's control", () => {
       "ui/ArrowNub.tsx: Arrows",
       "ui/Composer.tsx: Send",
       "ui/Composer.tsx: Stop",
-      "ui/KeyPanel.tsx: Edit row",
+      "ui/KeyPanel.tsx: Hide keys",
       "ui/NewSheet.tsx: Browse…",
     ]);
     const hits = new Set<string>();

@@ -15,9 +15,10 @@ const lastTab: { tab: PanelTab } = { tab: "Control" };
 /**
  * The key panel (phone plan §4, the Stitch key panel): fn puts it in the keyboard's place and the
  * key row hides. On top the tabs (Control / Move / Fn / Symbols, the one segmented control R7) and
- * Edit row (the Edit row sheet); then the tab's keys (Control's with what each does under it);
- * at its foot ABC (the keyboard back: the only one), space, delete and return, which act as the
- * keyboard's own would, and hide (the panel goes, no keyboard in its place). `height`: the keyboard's, so nothing above it moves.
+ * hide (the panel goes, no keyboard in its place); then the tab's keys (Control's with what each
+ * does under it); at its foot ABC (the keyboard back: the only one), space, delete and return,
+ * which act as the keyboard's own would, and Edit row (the Edit row sheet). Hide on top, Edit row
+ * at the foot: user decision 2026-12-13. `height`: the keyboard's, so nothing above it moves.
  */
 export function KeyPanel({
   height,
@@ -66,10 +67,8 @@ export function KeyPanel({
         <View style={styles.tabs}>
           <Segmented label="Keys" options={PANEL_TABS.map((t) => ({ value: t, label: t }))} value={tab} onChange={setTab} />
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Edit row" accessibilityHint="Picks the key row's keys" onPress={onEdit} hitSlop={4} style={({ pressed }) => [styles.edit, pressed && styles.pressed]}>
-          <Text style={styles.editText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            Edit row
-          </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Hide keys" onPress={onHide} hitSlop={4} style={({ pressed }) => [styles.edit, styles.hide, pressed && styles.pressed]}>
+          <Icon name="hideKeyboard" size={18} color={colors.textBright} />
         </Pressable>
       </View>
       <ScrollView style={styles.flex} contentContainerStyle={styles.grid} keyboardShouldPersistTaps="always" onLayout={(e: LayoutChangeEvent) => setGridW(e.nativeEvent.layout.width)}>
@@ -119,8 +118,10 @@ export function KeyPanel({
             return
           </Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Hide keys" onPress={onHide} style={({ pressed }) => [styles.footKey, styles.hide, pressed && styles.keyPressed]}>
-          <Icon name="hideKeyboard" size={18} color={colors.textBright} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Edit row" accessibilityHint="Picks the key row's keys" onPress={onEdit} style={({ pressed }) => [styles.footKey, pressed && styles.keyPressed]}>
+          <Text style={styles.footText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            Edit row
+          </Text>
         </Pressable>
       </View>
     </View>
@@ -136,7 +137,6 @@ const useStyles = makeStyles((colors) => ({
   tabs: { flex: 1, minWidth: 0 },
   edit: { height: 36, paddingHorizontal: 12, borderRadius: 14, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
   hide: { minWidth: 44, paddingHorizontal: 0 },
-  editText: { fontFamily: ui(600), color: colors.textBright, fontSize: 13 },
   pressed: { opacity: 0.7 },
   flex: { flex: 1 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP },

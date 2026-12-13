@@ -19,8 +19,8 @@ source; Classic is the look described in the sections below where they
 differ.
 
 - **Panes** are cards: radius 8, a 6 px gap between them and to the window's
-  edges, a 1 px border (the focused pane of a split in the accent colour,
-  its head marked by an accent *Focused* pill after the title). Every pane
+  edges, a 1 px border (the same on every pane: the focused one is told by
+  its bright title, the others' dim). Every pane
   has a 32 px head: its icon, the title left-aligned, the split, menu and
   close buttons; a single pane's head does not drag.
 - **Tabs** sit on top by default: pills in a 44 px strip on the window
@@ -999,8 +999,8 @@ integration). Sits at the bottom of the pane, or at the top with
 - Vertical / horizontal splits, arbitrary nesting (binary tree).
 - Panes are flush and square-cornered, separated by a 1 px divider (Warp
   style).
-- Active pane of a split: an accent *Focused* pill after its title (and, in
-  Classic, a 2 px accent top edge on its title bar). With `dim_inactive_panes = true` (off by
+- Active pane of a split: its title bright, the others' dim; no pill, edge
+  or outline marks it. With `dim_inactive_panes = true` (off by
   default) inactive panes also wash lighter (a 10 % white veil, as in Warp;
   a light 5 % shade on a light theme); `inactive_pane_dim` sets the veil
   (1–40 %, half of it on a light theme). The 1 px dividers are not washed.

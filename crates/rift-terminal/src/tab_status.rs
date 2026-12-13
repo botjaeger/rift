@@ -222,7 +222,7 @@ pub fn rest_of_path(cwd: &str, title: &str) -> String {
 }
 
 /// Which `tab_select_N` names each of `shown` tabs: 1–8 by place, the last
-/// one 9 (`nth_shown_tab`); tabs 9 … n−1 have none.
+/// one 9 (`nth_strip_slot`); tabs 9 … n−1 have none.
 pub fn hint_numbers(shown: usize) -> Vec<Option<u8>> {
     (0..shown)
         .map(|k| {

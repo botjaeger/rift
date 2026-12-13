@@ -89,6 +89,8 @@ class RiftTermView(context: Context, appContext: AppContext) :
   private var following = true
   /** The cursor's document row last shown (a program held tall); -1: none yet. */
   private var cursorRow = -1
+  /** The height (dp) the view was last laid out at (`keepBottomEdge`); 0: not yet. */
+  private var laidHeight = 0f
 
   /**
    * A program held tall: the finger left the view away from its cursor. The cursor moving then
@@ -206,8 +208,27 @@ class RiftTermView(context: Context, appContext: AppContext) :
     if (core == 0L) rebuild() else {
       RiftCore.nativeResize(core, w / density, h / density, density)
       fit()
+      keepBottomEdge(laidHeight)
     }
+    laidHeight = h / density
     invalidateFrame()
+  }
+
+  /**
+   * The view's height changed (the key panel, the keyboard, the controls under them) while it
+   * was not following: the rows at its bottom edge stay there. Keeping the top edge instead put
+   * the newest rows (an agent's message box) under the panel, the view showing the middle.
+   */
+  private fun keepBottomEdge(old: Float) {
+    val now = heightDp()
+    if (wheelMode || following || old <= 0f || old == now || dragging || !scroller.isFinished) return
+    offset = (offset + old - now).coerceIn(0f, maxOffset())
+    // within two rows of the newest output (a drag that stopped just short of it): following
+    // again, else the rows the program draws once it is resized came in under the bottom edge
+    if (maxOffset() - offset <= 2 * RiftCore.nativeRowHeight(core)) {
+      following = true
+      offset = maxOffset()
+    }
   }
 
   override fun surfaceDestroyed(holder: SurfaceHolder) {

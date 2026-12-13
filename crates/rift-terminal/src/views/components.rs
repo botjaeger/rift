@@ -693,34 +693,6 @@ pub fn status_chip(
     w
 }
 
-/// Width of a [`solid_chip`].
-pub fn solid_chip_width(engine: &mut TextEngine, text: &str) -> f32 {
-    (tnum_width(engine, text, UI_XS, Weight::MEDIUM) + 2.0 * CHIP_PAD).round()
-}
-
-/// A solid chip at `at` (top left; 20 tall): `tone` at full strength
-/// (accent, error, success) with the ink that reads on it, radius 4, 11 px
-/// medium. A loud tag (the focused pane's "Focused"). Its width.
-pub fn solid_chip(
-    layer: &mut Layer,
-    engine: &mut TextEngine,
-    theme: &Theme,
-    at: [f32; 2],
-    text: &str,
-    tone: Color,
-) -> f32 {
-    let w = solid_chip_width(engine, text);
-    let (x, y) = (at[0].round(), at[1].round());
-    layer.rect([x, y], [w, CHIP_H], tone, RADIUS);
-    layer.text(
-        tnum(engine, text, UI_XS, Weight::MEDIUM),
-        x + CHIP_PAD,
-        text_top(y, CHIP_H, UI_XS),
-        on_color(theme, tone),
-    );
-    w
-}
-
 /// Width of a [`badge`].
 pub fn badge_width(engine: &mut TextEngine, text: &str) -> f32 {
     (tnum_width(engine, text, UI_XS, Weight::MEDIUM) + 2.0 * BADGE_PAD)
@@ -1315,11 +1287,6 @@ mod tests {
             ),
             (
                 "views/pane_header.rs",
-                "[w, 2.0], theme.accent",
-                "the focused pane of a Classic split: keyboard focus (DESIGN.md, Cards layout)",
-            ),
-            (
-                "views/pane_header.rs",
                 "theme.accent.with_alpha(0.16)",
                 "drop zone under a dragged pane",
             ),
@@ -1485,7 +1452,7 @@ mod tests {
             regex::Regex::new(r"(?m)^\s*(?:pub(?:\([a-z]+\))? )?fn ([a-z_0-9]+)\s*[<(]").unwrap();
         let draws = regex::Regex::new(r"\.(rect|bordered|circle)\(").unwrap();
         let shared = regex::Regex::new(
-            r"\b(?:ui|components)::(?:button|icon_button|small_button|kbd|kbd_ink|key_cap|key_cap_ink|kbd_alert|status_chip|solid_chip|badge|toggle|checkbox|choice|row|input|segmented|focus_ring)\(",
+            r"\b(?:ui|components)::(?:button|icon_button|small_button|kbd|kbd_ink|key_cap|key_cap_ink|kbd_alert|status_chip|badge|toggle|checkbox|choice|row|input|segmented|focus_ring)\(",
         )
         .unwrap();
         let mut found = Vec::new();
