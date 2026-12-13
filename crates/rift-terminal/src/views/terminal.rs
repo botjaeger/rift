@@ -4630,13 +4630,6 @@ fn render_header(
         );
         layer.text(lbuf, x, ty, theme.error);
     }
-    if selected {
-        let label = "Selected";
-        let lw = engine.measure(label, 11.0, FONT_SANS, Weight::MEDIUM);
-        x -= 8.0 + lw;
-        let lbuf = make_text(engine, label, 11.0, grid.line_h, FONT_SANS, Weight::MEDIUM);
-        layer.text(lbuf, x, ty, theme.accent);
-    }
     let badge_left = x;
     // a gap before the right column, so "comm…" never touches it
     let left_limit = badge_left - 12.0;

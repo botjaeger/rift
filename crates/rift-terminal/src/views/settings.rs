@@ -2811,9 +2811,7 @@ impl Form<'_> {
                     self.theme.text_bright,
                 );
                 let end = r[0] + r[2] - PAD;
-                if on {
-                    active_mark(self.layer, self.engine, self.theme, end, cy);
-                } else if let Some(tag) = tags.get(i).filter(|t| !t.is_empty()) {
+                if let Some(tag) = tags.get(i).filter(|t| !t.is_empty()) {
                     let tw = self
                         .engine
                         .measure(tag, ui::UI_XS, FONT_SANS, Weight::NORMAL);
@@ -7465,14 +7463,12 @@ fn theme_card(
             );
         }
     }
-    // the name, then at the end its kind (or the active mark) and, the
-    // theme light mode switches to, "light mode"
+    // the name, then at the end its kind and, the theme light mode
+    // switches to, "light mode" (the active card is told by its selected
+    // fill alone, no mark: user decision 2026-12-13)
     let ny = m[1] + m[3] + 12.0;
-    let mid = ny + 9.0;
     let end = r[0] + r[2] - THEME_PAD;
-    let mut x = if active {
-        end - active_mark(form.layer, form.engine, ui, end, mid)
-    } else {
+    let mut x = {
         let kind = if t.is_none() {
             "Invalid"
         } else if light {
@@ -7511,33 +7507,6 @@ fn theme_card(
         ny,
         ui.text_bright,
     );
-}
-
-/// The current choice's mark at a tile's end (themes, layout, tab style):
-/// an accent check and "Active", ending at `end` and centred on `mid`
-/// (no ring: the tile takes the selected fill). Its width.
-fn active_mark(
-    layer: &mut Layer,
-    engine: &mut TextEngine,
-    theme: &Theme,
-    end: f32,
-    mid: f32,
-) -> f32 {
-    let tw = engine.measure("Active", ui::UI_XS, FONT_SANS, Weight::MEDIUM);
-    layer.text(
-        sans(engine, "Active", ui::UI_XS, Weight::MEDIUM),
-        end - tw,
-        ui::text_top(mid - 9.0, 18.0, ui::UI_XS),
-        theme.accent,
-    );
-    icons::draw(
-        layer,
-        Icon::Check,
-        [end - tw - 10.0, mid],
-        13.0,
-        theme.accent,
-    );
-    tw + 17.0
 }
 
 /// A small Rift window in `t`'s colours at `m`: the chrome strip with its

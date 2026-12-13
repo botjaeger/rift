@@ -20,7 +20,8 @@ chrome where they differ, and `layout = "classic"` keeps the Runway look
   its gutter mark (`❯` green, `✕` red, a spinner while it runs) and the
   status at its row's right end (`exit 1 · 26ms`, `^C 130 · 1.74s`; a
   success shows only its time). Failed and interrupted blocks get a faint
-  red wash; the selected block is lifted and labelled *Selected*.
+  red wash; the selected block is lifted (no label, user decision
+  2026-12-13).
 - **No side stripes, no selection rings.** A selected row, tab, block or
   choice is the `selected` fill (radius 4) with bright text, in every
   view and both layouts (owner ruling 2026-12-11). The only ring is
@@ -188,7 +189,7 @@ One anatomy in Cards and Classic (`views/terminal.rs`):
 | Gutter | 16 px, then 8 px: `❯` `success` after exit 0, `✕` `error` after a failure or `^C`, an accent spinner (9 dots, 0.8 s) while running, `❯` `text_muted` with no status; a click collapses | `GUTTER_W`, `GUTTER_GAP` |
 | Indent | 14 px | `BLOCK_INDENT` |
 | Command | syntax colours (program in `accent`), cut by cells; then the context `~/path git:(branch)` 12 px `text_dim` (only where it changed, only if it fits whole), `▸ N lines hidden` when collapsed, or the filter pill in `warning` | `render_header` |
-| Status column | 12 px mono from the right edge: copy and ⋮ buttons (24 px; on hover, selection or just copied), the duration (accent while running, else `text_dim`, after a failure and `^C` too: 12 px text needs 4.5:1), a failure label in `error` and a muted `·` (`exit 1 · 26ms`, `^C 130 · 1.74s`), *Selected* 11 px Geist medium in `accent` | `header_status` |
+| Status column | 12 px mono from the right edge: copy and ⋮ buttons (24 px; on hover, selection or just copied), the duration (accent while running, else `text_dim`, after a failure and `^C` too: 12 px text needs 4.5:1), a failure label in `error` and a muted `·` (`exit 1 · 26ms`, `^C 130 · 1.74s`); no *Selected* label | `header_status` |
 | Error wash | `error_wash` behind a block with a non-zero exit (130 included); none for running, exit 0 or unknown | `block_ground` |
 | Selected block | lifted: the `selected` fill, radius 4, across the whole block (instead of its wash); no side rule, no ring | `block_ground` |
 | Inline filter bar | 44 px under the header (+22 px for an invalid regex's line), `selected_band`, hairline under it | `FILTER_BAR_H`, `FILTER_ERROR_H` |
@@ -400,8 +401,8 @@ No other animation. Motion never delays input.
   strip with three dots, an active tab with a 1.5 px `accent` edge, a passed
   block (❯ in the gutter) and a failed one (✕ in `error`) parted by a
   hairline, the prompt's `accent` chevron and a `cursor` block), then the
-  name (Inter 13 medium) and a `Dark` / `Light` tag, or an `accent` check
-  and *Active* on the active card. The last card is dashed: Add your own with Open themes folder.
+  name (Inter 13 medium) and a `Dark` / `Light` tag; the active card takes
+  the selected fill, no check or *Active* (user decision 2026-12-13). The last card is dashed: Add your own with Open themes folder.
 - **Modals** (palette and its modes): `surface` ground, hairline border,
   soft shadow, 40 % black backdrop, radius 8. Rows show a fuzzy match
   highlight and right-aligned key caps resolved from the live keymap.

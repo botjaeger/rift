@@ -736,6 +736,9 @@ struct PendingSelection {
     started: bool,
     /// ⌥-drag: rectangular (column) selection.
     block: bool,
+    /// The press focused another pane: its click only focuses, never
+    /// selects the block under it.
+    focusing: bool,
 }
 
 /// A press on a link held back from a mouse-tracking program
@@ -3062,6 +3065,7 @@ impl App {
                     origin: (mx, my),
                     started: true,
                     block: false,
+                    focusing: false,
                 });
             }
             _ => {
@@ -3075,6 +3079,7 @@ impl App {
                     origin: (mx, my),
                     started: false,
                     block: self.win.modifiers.alt_key(),
+                    focusing: false,
                 });
             }
         }
@@ -17970,8 +17975,9 @@ impl App {
             if let Some((pane, pressed)) = link {
                 self.click_link(pane, &pressed);
                 window.request_redraw();
-            } else if let Some(p) = pending.filter(|p| !p.started) {
-                // Warp: a click (no drag) on a command's output selects its block
+            } else if let Some(p) = pending.filter(|p| !p.started && !p.focusing) {
+                // Warp: a click (no drag) on a command's output selects its
+                // block; not the click that focused its pane
                 self.select_block_at(p.pane, p.abs);
                 window.request_redraw();
             }
@@ -18510,11 +18516,13 @@ impl App {
             }
             Some(ClickTarget::PaneFocus(id)) => {
                 let id = *id;
+                let mut focusing = false;
                 if let Some(tab) = self.win.tabs.get_mut(self.win.active) {
                     if tab.active_pane != id
                         && let Some(prev) = tab.active_mut()
                     {
                         prev.selected_block = None;
+                        focusing = true;
                     }
                     tab.active_pane = id;
                 }
@@ -18523,6 +18531,10 @@ impl App {
                     self.win.last_click = None;
                 } else {
                     self.press_selection(id, clicks);
+                    // a click that focuses another pane only focuses it
+                    if let Some(p) = self.win.pending_sel.as_mut() {
+                        p.focusing = focusing;
+                    }
                     self.press_link(id, clicks);
                 }
             }

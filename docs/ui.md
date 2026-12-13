@@ -42,7 +42,7 @@ differ.
 - **Blocks** look the same in both layouts (see Blocks below): a hairline
   above each block, a command band with a gutter mark (❯, ✕ or a spinner)
   and the status at the right end; failed and interrupted blocks get a
-  faint red wash; a selected block is lifted and labelled *Selected*. No
+  faint red wash; a selected block is lifted. No
   block has a side rule or a ring.
 - **Colours** come from Graphite (dark) and Paper (light) by default
   ([configuration.md](configuration.md), Themes); the interface font is
@@ -676,8 +676,7 @@ One anatomy in both layouts (Cards and Classic):
     (`exit 1`, or `^C 130` for an interrupt) and a muted `·`, then the
     duration (accent and live while running; dim after a success, muted
     after an interrupt): `exit 1 · 26ms`, `^C 130 · 1.74s`. A success
-    shows only its time. A selected block adds *Selected* (11 px, accent)
-    before it. Then the copy-output and ⋮ buttons (24 px). A block restored from a saved transcript shows `restored · 1.2s`
+    shows only its time. Then the copy-output and ⋮ buttons (24 px). A block restored from a saved transcript shows `restored · 1.2s`
     as its duration. Hovering the duration shows the full time (`Took 1 min
     18.432 s · finished 03:48:05 pm, October 11, 2026`; `Running for …`
     while it runs; `Took … · restored from a previous session` for a
@@ -694,12 +693,13 @@ One anatomy in both layouts (Cards and Classic):
   `^C 130` included) gets a faint red wash (`error_wash`, the error colour
   at 10 %) behind the whole block. Running, successful and unknown blocks
   get none. No block has a side rule or a ring.
-- **Selected block**: selected via a click on the header or the output, or ⌘↑/⌘↓; target of
+- **Selected block**: selected via a click on the header or the output (not
+  the click that focuses its pane), or ⌘↑/⌘↓; target of
   ⇧⌘C / ⌥⇧⌘C / ⌘I / ⌘B / ⌃M; Esc or clicking again deselects. ⌘-click,
   ⇧-click, ⇧↑ / ⇧↓ and ⌘A (with a block selected) select several. A
   selected block is lifted: the `selected` fill (radius 4) across the whole
-  block in place of its wash, its band in `selected_band`, and the
-  *Selected* label in the status column; each block node in the
+  block in place of its wash and its band in `selected_band` (no label);
+  each block node in the
   accessibility tree is `selected`.
 - **Filter separator**: with a block filter's context lines on, a dashed
   `text_muted` rule (4 px dashes, 8 px apart) fills a row between runs of
@@ -1816,8 +1816,8 @@ with `…`); the row grows to fit.
   block (`cargo test`, ❯ in the gutter, accent command), a failing one (`git
   push`, ✕ in the error colour), a hairline between them, and the prompt's
   chevron with a cursor in the theme's cursor colour — then its name and a
-  `Dark` / `Light` tag. The active theme's card takes the selected fill and
-  shows a check and *Active* in place of the tag; a file that does not load draws `This file
+  `Dark` / `Light` tag. The active theme's card takes the selected fill
+  (no check or label); a file that does not load draws `This file
   does not load` in the error colour and an `Invalid` tag (its accessible
   name says `(invalid theme file)`); the `theme_light` theme carries a `light
   mode` tag while `sync_os_theme` is on. Clicking a card sets `theme`; with

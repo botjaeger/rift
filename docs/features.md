@@ -9,7 +9,7 @@ Blocks are delimited by shell-integration OSC 133 markers
   mark, the command, prompt-time cwd/branch context, the status column —
   `exit 1 · 26ms`, `^C 130 · 1.74s`, or just the time after a success —
   and the copy and menu buttons). Failed and interrupted blocks get a faint
-  red wash; a selected block is lifted and labelled *Selected* (ui.md,
+  red wash; a selected block is lifted (ui.md,
   Blocks).
   The command is the text the editor submitted, else the line the shell
   reports in `133;C;cmdline_url=` (a reattached shell's output is replayed

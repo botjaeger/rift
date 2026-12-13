@@ -10832,6 +10832,24 @@ for layout in ("cards", "classic"):
         f"dump {scratch}/pane-chrome-narrow-{layout}/n.txt"])
     nh = re.search(r"^pane_heads=(.*)$", (pn / "n.txt").read_text(), re.M)[1]
     assert nh.count(":title=true") == 3, (layout, nh)
+# a click on another pane's command output only focuses that pane (user
+# report 2026-12-13: it also selected the block under it); a second click
+# selects the block. Cells of the left pane's `seq` output come from a
+# first run's geometry.
+pf_steps = ["resize 1000 600", "type seq 1 5\\n", "wait 800", "key cmd+d", "wait 1500"]
+pfg = run_own("pane-chrome-focus-geo", 'layout = "cards"\n', [
+    *pf_steps, f"dump {scratch}/pane-chrome-focus-geo/g.txt"])
+pf_rows = re.findall(r"^    geometry .* rows=\[([^\]]*)\]", (pfg / "g.txt").read_text(), re.M)[0]
+# the last row: `seq`'s output (the shell's own lines before the first
+# block come first and belong to no block)
+pf_y = float(pf_rows.split()[-1].split(":")[1].split("@")[0]) + 9
+pff = run_own("pane-chrome-focus", 'layout = "cards"\n', [
+    *pf_steps, f"click 200 {pf_y}", "wait 800", f"dump {scratch}/pane-chrome-focus/one.txt",
+    f"click 200 {pf_y}", "wait 600", f"dump {scratch}/pane-chrome-focus/two.txt"])
+pf_pane1 = lambda f: re.search(r"^  pane 1 .*", (pff / f).read_text(), re.M)[0]
+assert "selected_block=None" in pf_pane1("one.txt") and \
+    re.search(r"^tab 0 .* active_pane=1\b", (pff / "one.txt").read_text(), re.M), pf_pane1("one.txt")
+assert "selected_block=Some(" in pf_pane1("two.txt"), pf_pane1("two.txt")
 # the rail: its "Tabs" head's + (x 240-8-12, the 44 px strip + 16)
 # opens a tab; each row tells how its last command went (`exit 1`, the
 # running time), and ⌃Tab's order knows when each tab was last active
