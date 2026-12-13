@@ -8,6 +8,20 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.43.1 — 2026-12-13
+
+### Improved
+
+- **The focused pane** — in a split, the pane you are typing in is now told
+  by its bright title alone: the *Focused* label, the coloured card outline
+  and Classic's coloured top line are gone.
+
+### Fixed
+
+- **⌘1–9 with Settings open** — the number shortcuts now count the Settings
+  tab: ⌘1–⌘8 switch from Settings to a tab and back, ⌘9 goes to the last
+  one, and the hints shown while you hold ⌘ number Settings too.
+
 ## 0.43.0 — 2026-12-12
 
 A calmer, more consistent look in both layouts: blocks, tabs, panels,

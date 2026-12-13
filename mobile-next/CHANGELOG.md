@@ -6,6 +6,21 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.11.1 — 2026-12-13
+
+### Improved
+
+- **Key panel** — *Hide keys* now sits beside the panel's tabs, and *Edit
+  row* is the last key of the bottom row.
+
+### Fixed
+
+- **The newest lines under the key panel** — opening the key panel or the
+  keyboard while scrolled a little up no longer leaves the view in the
+  middle with the newest lines (an agent's message box) hidden under the
+  panel: the lines at the bottom stay in view, and a view close to the end
+  follows new output again.
+
 ## 0.11.0 — 2026-12-12
 
 ### Improved
