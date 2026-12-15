@@ -8,6 +8,16 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.44.1 — 2026-12-16
+
+### Fixed
+
+- **Full Disk Access for your shells** — Rift Helper, which runs your
+  shells, keeps running when Rift restarts, and macOS gives a Full Disk
+  Access switch only to apps started after it was turned on. Settings ›
+  Permissions now has a Restart button on the Rift Helper row: it asks
+  first, then starts every shell again in its folder with the new grant.
+
 ## 0.44.0 — 2026-12-15
 
 ### New
