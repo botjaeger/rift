@@ -132,6 +132,37 @@ impl App {
     /// place in the layout; a durable session's in the session service.
     /// A running shell is ended first.
     pub(super) fn restart_pane(&mut self, pane: PaneId) {
+        self.restart_pane_in(pane, true);
+    }
+
+    /// Settings › Permissions › Rift Helper › Restart: end the session
+    /// service, then start every pane it ran again, in a new one (macOS
+    /// gives a privacy switch only to processes started after it was
+    /// turned on). Panes with local shells stay as they are.
+    pub(super) fn restart_helper(&mut self) {
+        if !rift_pty::service::restart() {
+            self.toast_error("Couldn't restart Rift Helper".to_string());
+            return;
+        }
+        self.each_window(|app| {
+            let ids: Vec<PaneId> = app
+                .win
+                .tabs
+                .iter()
+                .flat_map(|t| t.panes.iter())
+                .filter(|p| p.session.service_id().is_some())
+                .map(|p| p.session.id)
+                .collect();
+            for id in ids {
+                app.restart_pane_in(id, false);
+            }
+        });
+        self.refresh_permissions_after(Duration::from_secs(1));
+    }
+
+    /// [`Self::restart_pane`]; `reattach`: a pane whose service stopped
+    /// answering reconnects to its shell instead of starting a new one.
+    fn restart_pane_in(&mut self, pane: PaneId, reattach: bool) {
         let Some(p) = self.win.tabs.iter().find_map(|t| t.pane(pane)) else {
             return;
         };
@@ -148,9 +179,7 @@ impl App {
             .map(std::path::PathBuf::from);
         // a pane whose service stopped answering reconnects to its shell,
         // which may still be running there
-        let reattach = p
-            .session
-            .service_lost()
+        let reattach = (reattach && p.session.service_lost())
             .then(|| p.session.service_id())
             .flatten();
         // closing ends a service-owned shell; a local one ends as its PTY

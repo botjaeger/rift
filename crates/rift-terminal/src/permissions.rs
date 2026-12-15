@@ -111,6 +111,10 @@ pub struct AppRow {
     /// A Show in Finder button: Rift Helper while its switch is off (it is
     /// in no list until dragged in).
     pub reveal: bool,
+    /// A Restart button: the session service while its switch reads off.
+    /// macOS gives a switch turned on only to processes started after it,
+    /// and the service outlives Rift's own restarts.
+    pub restart: bool,
 }
 
 impl AppRow {
@@ -122,18 +126,26 @@ impl AppRow {
 
 /// The apps whose switch the user may turn on, shells' host first.
 pub fn full_disk_rows(v: &View) -> Vec<AppRow> {
-    let row = |app: &'static str, role: &str, access: Access| AppRow {
+    let row = |app: &'static str, role: &str, access: Access, service: bool| AppRow {
         reveal: app == HELPER && access == Access::Missing,
+        restart: service && access == Access::Missing,
         app,
-        role: if access == Access::Missing {
-            format!("{role} · switch it on, or add it with +")
-        } else {
-            role.to_string()
+        role: match access {
+            Access::Missing if service => {
+                format!("{role} · switch it on, or add it with +, then restart it")
+            }
+            Access::Missing => format!("{role} · switch it on, or add it with +"),
+            _ => role.to_string(),
         },
         access,
     };
     match v.host {
-        ShellHost::Window => vec![row("Rift", "Runs your shells and this window", v.window)],
+        ShellHost::Window => vec![row(
+            "Rift",
+            "Runs your shells and this window",
+            v.window,
+            false,
+        )],
         ShellHost::Service { helper } => vec![
             row(
                 if helper {
@@ -143,11 +155,13 @@ pub fn full_disk_rows(v: &View) -> Vec<AppRow> {
                 },
                 "Runs your shells",
                 v.service,
+                true,
             ),
             row(
                 "Rift",
                 "This window: file explorer, editor, drops",
                 v.window,
+                false,
             ),
         ],
     }
@@ -272,7 +286,16 @@ mod tests {
         let rows = full_disk_rows(&view(helper, Access::Granted, Access::Missing));
         assert_eq!(rows[0].app, "Rift Helper");
         assert_eq!(rows[0].access, Access::Missing);
-        assert!(rows[0].role.ends_with("switch it on, or add it with +"));
+        assert!(
+            rows[0]
+                .role
+                .ends_with("switch it on, or add it with +, then restart it")
+        );
+        assert!(
+            rows[0].restart,
+            "a switch turned on reaches only a new helper"
+        );
+        assert!(!rows[1].restart, "the window is not the session service");
         assert_eq!(rows[1].app, "Rift");
         assert_eq!(rows[1].access, Access::Granted);
         assert!(!rows[1].role.contains("turn it on"));
@@ -293,6 +316,7 @@ mod tests {
         assert!(!off[1].reveal, "Rift itself is in the list already");
         let on = full_disk_rows(&view(helper, Access::Missing, Access::Granted));
         assert!(!on[0].reveal);
+        assert!(!on[0].restart, "granted: nothing to restart for");
         let unsure = full_disk_rows(&view(helper, Access::Missing, Access::NotRunning));
         assert!(!unsure[0].reveal);
         let plain = full_disk_rows(&view(

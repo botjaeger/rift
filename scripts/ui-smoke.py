@@ -10171,6 +10171,8 @@ if sys.platform == "darwin":
                     'Label "Full Disk Access, Rift: Granted"',
                     # macOS lists the helper only once added: Finder shows it to drag in
                     'Button "Show Rift Helper in Finder"',
+                    # a switch turned on reaches only a helper started after it
+                    'Button "Restart Rift Helper"',
                     'Button "Open Settings, Notifications"', 'Label "Notifications: Granted"'):
         assert sp_want in sp_helper, (sp_want, sp_helper[-2500:])
     # the switch to turn on is the helper's: it is listed before the window
@@ -10189,6 +10191,7 @@ if sys.platform == "darwin":
     assert 'Label "Full Disk Access, Rift: Not granted"' in sp_flipped, sp_flipped[-2500:]
     assert 'Label "Notifications: Not granted"' in sp_flipped, sp_flipped[-2500:]
     assert "Show Rift Helper in Finder" not in sp_flipped, sp_flipped[-2500:]
+    assert "Restart Rift Helper" not in sp_flipped, sp_flipped[-2500:]
     sp_run("restart", "host=helper window=granted service=restart notifications=unasked", [
         f"dump {sp}/restart.txt"])
     sp_restart = (sp / "restart.txt").read_text()
@@ -10229,7 +10232,7 @@ if sys.platform == "darwin":
     sp_notice = (sp / "notice.txt").read_text()
     assert f'Button "{sp_note}"' in sp_notice, sp_notice[-2500:]
     assert f'Button "Dismiss: {sp_note}"' in sp_notice, sp_notice[-2500:]
-    assert "Switch on Rift Helper in Permissions" in sp_notice, sp_notice[-2500:]
+    assert "Switch on Rift Helper, then restart it" in sp_notice, sp_notice[-2500:]
     assert (sp / "notice-again.txt").read_text().count(f'Button "{sp_note}"') == 1
     sp_click = (sp / "notice-click.txt").read_text()
     assert "settings=true page=Permissions" in sp_click, sp_click[-2500:]
@@ -10242,6 +10245,38 @@ if sys.platform == "darwin":
         sp_start("quiet", sp_quiet, [f"dump {sp}/quiet.txt"])
         sp_q = (sp / "quiet.txt").read_text()
         assert sp_note not in sp_q, (sp_quiet, sp_q[-2500:])
+    # Restart (asks first) ends the session service and starts the pane's
+    # shell again in a new one: macOS gives a switch turned on only to
+    # processes started after it, and the service outlives Rift's restarts
+    rs = scratch / "settings-permissions-restart"
+    for sub in ("cfg/rift", "data", "home"):
+        (rs / sub).mkdir(parents=True, exist_ok=True)
+    (rs / "cfg/rift/config.toml").write_text(
+        'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = true\n'
+        'check_for_updates = false\n')
+    (rs / "t.rift").write_text("\n".join([
+        "resize 1000 700", "wait 9000", "wait_prompt",
+        f"type echo $PPID > {rs}/before\\n", "wait 800",
+        "key cmd+,", "wait 400", "a11y click Permissions", "wait 500",
+        "click_on Restart Rift Helper", "wait 400", f"dump {rs}/dialog.txt",
+        "click_on Restart", "wait 3000", "key cmd+,", "wait 500", "wait_prompt",
+        f"type echo $PPID > {rs}/after\\n", "wait 1000", "quit"]) + "\n")
+    with (rs / "log").open("w") as log:
+        rc = subprocess.run([str(binary), "--script", str(rs / "t.rift"), "--headless"],
+                            env=dict(env, HOME=str(rs / "home"), XDG_CONFIG_HOME=str(rs / "cfg"),
+                                     XDG_DATA_HOME=str(rs / "data"), RIFT_PERSIST_SESSION="1",
+                                     RIFT_SCRIPT_PERMISSIONS="host=helper window=granted service=missing"),
+                            stdout=log, stderr=log, timeout=90).returncode
+    rs_pids = [int((rs / n).read_text().strip()) for n in ("before", "after") if (rs / n).exists()]
+    for rs_pid in rs_pids:
+        # the services this run started (shells end on quit; never wait them out)
+        try:
+            os.kill(rs_pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    assert rc == 0, died("settings-permissions-restart run failed", rs / "log")
+    assert "Restart Rift Helper?" in (rs / "dialog.txt").read_text()
+    assert len(rs_pids) == 2 and rs_pids[0] != rs_pids[1], (rs_pids, (rs / "log").read_text()[-1500:])
 
 # UI review fixes: the welcome list hides under the history pane and the
 # completion panel; a quick success out of view is listed but not unread (a

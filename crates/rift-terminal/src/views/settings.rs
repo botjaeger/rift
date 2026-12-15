@@ -741,6 +741,7 @@ fn focusable(target: &ClickTarget) -> bool {
             | ClickTarget::SettingsNotifyPermission
             | ClickTarget::SettingsOpenFullDisk
             | ClickTarget::SettingsRevealHelper
+            | ClickTarget::SettingsRestartHelper
             | ClickTarget::SettingsThemeFilter(_)
             | ClickTarget::SettingsOpenThemes
             | ClickTarget::RemotePair
@@ -6607,13 +6608,29 @@ fn permissions_page(form: &mut Form, view: &crate::permissions::View) {
         let pw = pill_width(form, text);
         // the helper is not in the list until added: Finder shows it to drag in
         let reveal = row.reveal.then_some("Show in Finder");
-        let bw = reveal.map_or(0.0, |b| form.button_w(b) + 10.0);
+        // a switch turned on reaches only a service started after it
+        let restart = row.restart.then_some("Restart");
+        let bw = reveal.map_or(0.0, |b| form.button_w(b) + 10.0)
+            + restart.map_or(0.0, |b| form.button_w(b) + 10.0);
         form.reserve = pw + bw + 40.0;
         form.label_desc(row.app, &row.role, y);
         if !form.hidden {
             let mut right = form.right();
+            if let Some(b) = restart {
+                let w = form.button_w(b);
+                let bx = right - w;
+                form.button(
+                    bx,
+                    y + (ROW_H - CONTROL_H) / 2.0,
+                    b,
+                    ButtonKind::Secondary,
+                    ClickTarget::SettingsRestartHelper,
+                    format!("Restart {}", row.app),
+                );
+                right = bx - 10.0;
+            }
             if let Some(b) = reveal {
-                let bx = right - (bw - 10.0);
+                let bx = right - form.button_w(b);
                 form.button(
                     bx,
                     y + (ROW_H - CONTROL_H) / 2.0,

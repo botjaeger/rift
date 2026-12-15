@@ -1927,13 +1927,19 @@ with `…`); the row grows to fit.
     *· switch it on, or add it with +*; the `Rift Helper` row then also has
     `Show in Finder`, which reveals Rift Helper.app (inside
     `Rift.app/Contents/Library/LoginItems`) to drag into the list, since
-    macOS lists an app there only once it was added. Pill words: `Checking…`, `Granted`, `Not
+    macOS lists an app there only once it was added. The service's row
+    (`Rift Helper` or `Rift session service`) adds *, then restart it* and a
+    `Restart` button: macOS gives a switch turned on only to processes started
+    after it, and the service outlives Rift's own restarts. `Restart` asks
+    first (*Restart Rift Helper?*, listing what runs), then ends the service
+    and starts every pane it ran again in its folder, in a new one; panes with
+    local shells stay. Pill words: `Checking…`, `Granted`, `Not
     granted`, `Unknown` (the app could not tell), `Unknown · restart Rift` (the
     running session service is older than this Rift and cannot be asked; once
     it runs no shell, the next shell replaces it with this release's) and
     `Not running` (no session service). At start, when `Rift` reads `Granted`
     and `Rift Helper` `Not granted`, a sticky notice *Your shells have no Full
-    Disk Access* · *Switch on Rift Helper in Permissions* opens this page on
+    Disk Access* · *Switch on Rift Helper, then restart it* opens this page on
     a click (once per start).
   - `Optional` › `Notifications` — *Banners when a command finishes or an agent
     needs you*; the pill follows the system's notification permission

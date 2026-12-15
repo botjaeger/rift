@@ -1966,6 +1966,9 @@ enum ConfirmAction {
     },
     /// Restart a pane while a job runs in it (`restart_pane`).
     Restart(PaneId),
+    /// End the session service and start every pane's shell again in a new
+    /// one (Settings › Permissions: a switch turned on reaches only it).
+    RestartHelper,
     /// Close a pinned tab (⌘W, its ×, its menu): asked first; the close
     /// then goes on as usual (the running-jobs warning included).
     ClosePinned(CloseScope),
@@ -4750,6 +4753,7 @@ impl App {
                     | ClickTarget::SettingsNotifyPermission
                     | ClickTarget::SettingsOpenFullDisk
                     | ClickTarget::SettingsRevealHelper
+                    | ClickTarget::SettingsRestartHelper
                     | ClickTarget::UpdateChip
                     | ClickTarget::RemoteChip
                     | ClickTarget::RemotePair
@@ -6211,7 +6215,7 @@ impl App {
         }
         self.app_note(
             "Your shells have no Full Disk Access".into(),
-            "Switch on Rift Helper in Permissions".into(),
+            "Switch on Rift Helper, then restart it".into(),
             AppNoteAction::Permissions,
             true,
         );
@@ -12829,6 +12833,24 @@ impl App {
                     extra_label: None,
                     confirm_disabled: false,
                 },
+                ConfirmAction::RestartHelper => Dialog {
+                    title: "Restart Rift Helper?",
+                    description: format!(
+                        "Every shell ends and starts again in its folder, so it gets Full \
+                         Disk Access.{}",
+                        if commands.is_empty() { "" } else { " Running:" }
+                    ),
+                    note: "This cannot be undone. Cancel to keep them running.",
+                    lines: commands,
+                    empty_line: "<no command running>",
+                    confirm_label: "Restart",
+                    cancel_label: "Cancel",
+                    destructive: true,
+                    processes: true,
+                    focus_cancel: *focus_cancel,
+                    extra_label: None,
+                    confirm_disabled: false,
+                },
                 ConfirmAction::ClosePinned(_) => Dialog {
                     title: "Close pinned tab?",
                     description: "This tab is pinned. Unpin it to close it without asking.".into(),
@@ -16453,6 +16475,7 @@ impl App {
                 self.launch_from_link(&config, new_window, event_loop);
             }
             ConfirmAction::Restart(pane) => self.restart_pane(pane),
+            ConfirmAction::RestartHelper => self.restart_helper(),
             ConfirmAction::Overwrite { path, what, text } => {
                 self.write_saved(&path, &what, &text, true)
             }
@@ -18846,6 +18869,14 @@ impl App {
                     }
                     None => log::info!("permissions: no Rift Helper.app in this run"),
                 }
+            }
+            Some(ClickTarget::SettingsRestartHelper) => {
+                self.win.confirm = Some(ConfirmClose {
+                    opened: Instant::now(),
+                    focus_cancel: false,
+                    action: ConfirmAction::RestartHelper,
+                    commands: self.running_in(CloseScope::App),
+                });
             }
             Some(ClickTarget::SettingsRingBell) => {
                 log::info!("bell: rung from Settings ({:?})", self.config.bell);
@@ -22040,6 +22071,13 @@ impl App {
                     "Restart pane?".to_string(),
                     format!("Running: {}", c.commands.join(", ")),
                 ),
+                ConfirmAction::RestartHelper => (
+                    "Restart Rift Helper?".to_string(),
+                    format!(
+                        "Every shell ends and starts again. Running: {}",
+                        c.commands.join(", ")
+                    ),
+                ),
                 ConfirmAction::ClosePinned(_) => (
                     "Close pinned tab?".to_string(),
                     "This tab is pinned. Unpin it to close it without asking.".into(),
@@ -22067,7 +22105,7 @@ impl App {
                 ConfirmAction::RevokeDevice { .. } => "Revoke",
                 ConfirmAction::AllowOperate { .. } => "Allow",
                 ConfirmAction::DeleteProfile { .. } => "Delete",
-                ConfirmAction::Restart(_) => "Restart",
+                ConfirmAction::Restart(_) | ConfirmAction::RestartHelper => "Restart",
                 ConfirmAction::ClosePinned(_) => "Close tab",
                 ConfirmAction::Overwrite { .. } => "Replace",
                 ConfirmAction::RunCode { .. } => "Run",
@@ -22422,6 +22460,7 @@ impl App {
                         | ClickTarget::SettingsNotifyPermission
                         | ClickTarget::SettingsOpenFullDisk
                         | ClickTarget::SettingsRevealHelper
+                        | ClickTarget::SettingsRestartHelper
                         | ClickTarget::SettingsEditPrompt
                         | ClickTarget::SettingsEditToolbar
                         | ClickTarget::SettingsKeybind(_)

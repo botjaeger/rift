@@ -78,11 +78,36 @@ fn retire_if_empty(s: &mut UnixStream, path: &std::path::Path) -> bool {
         Ok(Event::Sessions { sessions }) if sessions.is_empty() => {}
         _ => return false,
     }
+    log::info!("the session service is from an earlier release and runs no shell: replacing it");
+    end_service(s, path)
+}
+
+/// End the running session service, its shells with it, so the next shell
+/// starts a new one: macOS gives a privacy switch turned on to processes
+/// started after it, never to one already running. Never starts the
+/// service. True once it no longer accepts (or none ran).
+pub fn restart() -> bool {
+    let Some(path) = ipc::socket_path() else {
+        return false;
+    };
+    let Ok(s) = UnixStream::connect(&path) else {
+        return true;
+    };
+    let Ok((mut s, _)) = handshake_features(s) else {
+        return false;
+    };
+    log::info!("ending the session service on request");
+    end_service(&mut s, &path)
+}
+
+/// SIGTERM the service serving `path` on `s`; true once it no longer
+/// accepts there.
+fn end_service(s: &mut UnixStream, path: &std::path::Path) -> bool {
     // the kernel's word for who serves the socket, not the hello's
     let Some(pid) = ipc::peer_pid(s) else {
         return false;
     };
-    log::info!("session service {pid} is from an earlier release and runs no shell: replacing it");
+    log::info!("ending session service {pid}");
     #[cfg(unix)]
     {
         let Ok(pid) = libc::pid_t::try_from(pid) else {

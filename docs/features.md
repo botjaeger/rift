@@ -1608,11 +1608,14 @@ right System Settings pane: Full Disk Access per app that runs shells (the
 helper's status is read inside the service, over its socket; a service older
 than this Rift reads `Unknown · restart Rift`, and once it runs no shell the
 next shell replaces it with this release's; while it is off, `Show in Finder`
-reveals Rift Helper.app to drag into the list) and Notifications. The page
+reveals Rift Helper.app to drag into the list, and `Restart` ends the service
+and starts its panes' shells again in a new one, after asking: macOS gives a
+switch turned on only to processes started after it, and the service
+outlives Rift's own restarts) and Notifications. The page
 exists on macOS only. Five seconds after the start Rift reads both switches
 once: when *Rift* has Full Disk Access and *Rift Helper* has not, a notice
-(*Your shells have no Full Disk Access* · *Switch on Rift Helper in
-Permissions*) stays until dismissed, and a click on it opens Settings ›
+(*Your shells have no Full Disk Access* · *Switch on Rift Helper, then
+restart it*) stays until dismissed, and a click on it opens Settings ›
 Permissions; both off stays quiet. One grant cannot cover both: the helper is
 started by launchd, so macOS asks it on its own. Releases are signed with one fixed identity, so a grant
 survives updates.

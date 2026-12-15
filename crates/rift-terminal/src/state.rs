@@ -157,6 +157,10 @@ pub enum ClickTarget {
     /// to drag into the Full Disk Access list (macOS lists an app only once
     /// it was added).
     SettingsRevealHelper,
+    /// Settings › Permissions › Rift Helper: end the session service (asks
+    /// first) and start every pane's shell again in a new one, which gets
+    /// the switch turned on since the old one started.
+    SettingsRestartHelper,
     SettingsSlider(&'static str),
     SettingsTheme(u8),
     /// Settings › Themes: show all themes (0), the dark (1) or the light
