@@ -11342,14 +11342,8 @@ impl App {
                     mouse: chrome_mouse,
                     // the link under the pointer as last drawn: a URL wrapped
                     // across rows underlines on every row, not just this one
-                    hover_link: chrome_mouse.and_then(|(mx, my)| {
-                        pane.url_hits
-                            .iter()
-                            .find(|(r, _)| {
-                                mx >= r[0] && mx < r[0] + r[2] && my >= r[1] && my < r[1] + r[3]
-                            })
-                            .map(|(_, u)| crate::views::terminal::link_key(u))
-                    }),
+                    hover_link: chrome_mouse
+                        .and_then(|m| crate::views::terminal::hovered_link(&pane.url_hits, m)),
                     copied: self
                         .win
                         .copied

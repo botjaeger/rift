@@ -50,8 +50,9 @@ pub struct GridLayout {
     pub mouse: Option<(f32, f32)>,
     /// The link (URI) under the pointer as last drawn: every row of a
     /// wrapped link underlines while any of its rows is hovered.
-    /// ([`link_key`] of it: the layout stays `Copy`).
-    pub hover_link: Option<u64>,
+    /// ([`hovered_link`]: its URI's key and the top and bottom of its rows,
+    /// so another copy of the same URL elsewhere stays plain).
+    pub hover_link: Option<(u64, f32, f32)>,
     /// The block whose output was just copied: its copy button shows a check.
     pub copied: Option<BlockId>,
     /// Device pixels per logical pixel (cell backgrounds snap to them).
@@ -1628,6 +1629,35 @@ pub fn link_key(uri: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     uri.hash(&mut h);
     h.finish()
+}
+
+/// The link under the pointer `m` among last frame's `hits`: its
+/// [`link_key`] and the tops of its first and last rows. A wrapped link's
+/// rows are the hits of the same URI on the rows right above and below,
+/// so another copy of that URL further away is not part of it.
+pub fn hovered_link(hits: &[([f32; 4], String)], m: (f32, f32)) -> Option<(u64, f32, f32)> {
+    let (mx, my) = m;
+    let (r, uri) = hits
+        .iter()
+        .find(|(r, _)| mx >= r[0] && mx < r[0] + r[2] && my >= r[1] && my < r[1] + r[3])?;
+    // the same URI's piece on the next row up (`dir` -1) or down (+1)
+    let next = |y: f32, dir: f32| {
+        hits.iter()
+            .filter(|(_, u)| u == uri)
+            .map(|(o, _)| o[1])
+            .find(|&oy| {
+                let d = (oy - y) * dir;
+                d > 0.5 && d < r[3] * 1.6
+            })
+    };
+    let (mut top, mut bottom) = (r[1], r[1]);
+    while let Some(y) = next(top, -1.0) {
+        top = y;
+    }
+    while let Some(y) = next(bottom, 1.0) {
+        bottom = y;
+    }
+    Some((link_key(uri), top, bottom))
 }
 
 /// Detected URLs on absolute row `abs`, one soft-wrapped across rows
@@ -3603,7 +3633,9 @@ pub fn render(
                     ];
                     let hovered = grid.mouse.is_some_and(|(mx, my)| {
                         mx >= rect[0] && mx < rect[0] + rect[2] && my >= y && my < y + grid.line_h
-                    }) || grid.hover_link == Some(link_key(&uri));
+                    }) || grid.hover_link.is_some_and(|(k, top, bottom)| {
+                        k == link_key(&uri) && y >= top - 0.5 && y <= bottom + 0.5
+                    });
                     links.push(LinkSpan { col, len, hovered });
                     out.url_hits.push((rect, uri));
                 }
@@ -4812,6 +4844,24 @@ pub fn remote_running(session: &Session) -> Option<rift_remote::protocol::PaneRu
 mod tests {
     use super::*;
     use std::time::Duration as StdDuration;
+
+    #[test]
+    fn hovering_a_link_marks_its_own_rows_not_other_copies() {
+        let hit = |x: f32, y: f32, w: f32, u: &str| ([x, y, w, 20.0], u.to_string());
+        let hits = vec![
+            hit(60.0, 100.0, 200.0, "https://a"), // a copy above
+            hit(10.0, 160.0, 900.0, "https://w"), // wrapped: row 1
+            hit(10.0, 180.0, 300.0, "https://w"), // wrapped: row 2
+            hit(60.0, 220.0, 200.0, "https://a"), // the hovered copy
+            hit(10.0, 280.0, 900.0, "https://w"), // another wrapped copy
+            hit(10.0, 300.0, 300.0, "https://w"),
+        ];
+        let a = hovered_link(&hits, (100.0, 225.0)).unwrap();
+        assert_eq!((a.1, a.2), (220.0, 220.0));
+        let w = hovered_link(&hits, (100.0, 185.0)).unwrap();
+        assert_eq!((w.0, w.1, w.2), (link_key("https://w"), 160.0, 180.0));
+        assert!(hovered_link(&hits, (5.0, 5.0)).is_none());
+    }
 
     /// A geometry over `display` with `rows` lines of 15.6 px.
     fn geom(display: &[DisplayLine], rows: usize, bottom_up: bool) -> RowGeom {
