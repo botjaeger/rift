@@ -8,6 +8,14 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.43.4 — 2026-12-15
+
+### Fixed
+
+- **Wrapped links** — a link that wraps onto several rows is underlined on
+  every row while the pointer is over any part of it, not only on the row
+  under the pointer.
+
 ## 0.43.3 — 2026-12-13
 
 ### Improved
