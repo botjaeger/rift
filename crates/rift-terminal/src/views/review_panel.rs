@@ -435,6 +435,7 @@ impl ReviewPanelState {
             }
             (ReviewStop::Section(false), StopAct::Stage) => Some(ReviewHit::StageAll),
             (ReviewStop::Section(true), StopAct::Unstage) => Some(ReviewHit::UnstageAll),
+            (ReviewStop::Section(false), StopAct::Revert) => Some(ReviewHit::RevertAll),
             (ReviewStop::File(false, p), StopAct::Stage) => Some(ReviewHit::Stage(p.clone(), None)),
             (ReviewStop::File(true, p), StopAct::Unstage) => {
                 Some(ReviewHit::Unstage(p.clone(), None))
@@ -628,6 +629,8 @@ pub enum ReviewHit {
     Close,
     StageAll,
     UnstageAll,
+    /// Discard every unstaged change (asks first).
+    RevertAll,
     /// Cover the panes / back beside them.
     Maximize,
     /// Copy a hunk as a unified diff.
@@ -1347,7 +1350,7 @@ pub fn render(
     // the counts' left edge: the base chip stops before it
     let mut header_room = maximize[0] - 8.0;
     // (a clean tree shows no `+0 −0`)
-    let totals = state
+    let mut totals = state
         .model()
         .filter(|r| !(r.staged.is_empty() && r.unstaged.is_empty()))
         .map(|review| {
@@ -1357,13 +1360,26 @@ pub fn render(
                 .chain(&review.unstaged)
                 .fold((0, 0), |(a, d), f| (a + f.added, d + f.removed))
         });
+    // Never overlap: a narrow header drops the branch first, then the
+    // totals (each file row still shows its own), so the base chip keeps
+    // room for a readable label.
+    const CHIP_MIN: f32 = 80.0;
+    const BRANCH_MIN: f32 = 40.0;
     if let Some((add, del)) = totals {
-        let both = format!("+{add}−{del}");
-        header_room -= ui::tnum_width(engine, &both, ui::UI_SM, Weight::NORMAL) + 8.0 + 8.0;
+        let counts_w = ui::tnum_width(engine, &format!("+{add}"), ui::UI_SM, Weight::NORMAL)
+            + 6.0
+            + ui::tnum_width(engine, &format!("−{del}"), ui::UI_SM, Weight::NORMAL)
+            + 8.0;
+        if header_room - counts_w - chip_x >= CHIP_MIN {
+            header_room -= counts_w;
+        } else {
+            totals = None;
+        }
     }
-    if let Some(review) = state.model().cloned() {
+    let show_branch = header_room - chip_x >= CHIP_MIN + BRANCH_MIN + 8.0;
+    if let Some(review) = state.model().cloned().filter(|_| show_branch) {
         // the branch, cut so the chip still fits
-        let room = (header_room - chip_x - 110.0).max(40.0);
+        let room = (header_room - chip_x - 110.0).max(BRANCH_MIN);
         let branch = super::palette::elide_to(engine, &review.branch, 12.0, mono_family(), room);
         layer.text(
             text(engine, &branch, 12.0, mono_family(), Weight::NORMAL),
@@ -1381,7 +1397,7 @@ pub fn render(
             (Base::DefaultBranch, None) => "vs default branch".to_string(),
             (Base::Branch(n), None) => format!("vs {n}"),
         };
-        let room = (header_room - chip_x - 26.0).max(30.0);
+        let room = (header_room - chip_x - 26.0).max(0.0);
         let label = super::palette::elide_to(engine, &label, 11.0, FONT_SANS, room);
         let lw = engine.measure(&label, 11.0, FONT_SANS, Weight::MEDIUM);
         let chip = [chip_x, cy - 10.0, lw + 26.0, 20.0];
@@ -1712,10 +1728,8 @@ pub fn render(
                     theme.text_dim,
                     bounds,
                 );
-                hits.push((
-                    [x, ry, main_w - 150.0, rh],
-                    ReviewHit::ToggleSection(*staged),
-                ));
+                // the toggle ends where the buttons begin
+                let mut toggle_r = x + main_w - 150.0;
                 if fully(ry, rh) && !read_only {
                     let (label, hit) = if *staged {
                         ("Unstage all", ReviewHit::UnstageAll)
@@ -1734,7 +1748,28 @@ pub fn render(
                         rh,
                     );
                     hits.push((r, hit));
+                    toggle_r = r[0] - 8.0;
+                    // unstaged changes can also be thrown away at once
+                    if !*staged {
+                        let d = button(
+                            layer,
+                            engine,
+                            theme,
+                            "Discard all",
+                            ButtonKind::QuietDestructive,
+                            false,
+                            r[0] - 8.0,
+                            ry,
+                            rh,
+                        );
+                        hits.push((d, ReviewHit::RevertAll));
+                        toggle_r = d[0] - 8.0;
+                    }
                 }
+                hits.push((
+                    [x, ry, (toggle_r - x).max(0.0), rh],
+                    ReviewHit::ToggleSection(*staged),
+                ));
             }
             RowKind::File(staged, f) => {
                 let key = (*staged, f.path.clone());

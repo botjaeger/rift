@@ -1936,10 +1936,11 @@ enum ConfirmAction {
     },
     /// Write Rift's shell hooks to an ssh host (runs in a new tab).
     InstallRemote(rift_core::ssh::SshProfile),
-    /// Discard unstaged changes to a file or one hunk (review panel).
+    /// Discard unstaged changes to files, or to one hunk of one file
+    /// (review panel; Discard all lists every unstaged file).
     Revert {
         root: std::path::PathBuf,
-        path: String,
+        paths: Vec<String>,
         hunk: Option<rift_core::review::HunkId>,
     },
     /// Install a release and restart (Update / Later).
@@ -10141,6 +10142,7 @@ impl App {
                     | ReviewHit::Revert(..)
                     | ReviewHit::StageAll
                     | ReviewHit::UnstageAll
+                    | ReviewHit::RevertAll
             )
         {
             self.toast(crate::views::review_panel::READ_ONLY_REASON.into());
@@ -10239,8 +10241,42 @@ impl App {
                 self.win.confirm = Some(ConfirmClose {
                     opened: Instant::now(),
                     focus_cancel: false,
-                    action: ConfirmAction::Revert { root, path, hunk },
+                    action: ConfirmAction::Revert {
+                        root,
+                        paths: vec![path],
+                        hunk,
+                    },
                     commands: vec![what],
+                });
+                return;
+            }
+            ReviewHit::RevertAll => {
+                // a new folder is never deleted (it may be a nested
+                // repository): leave it out so the rest still go
+                let paths: Vec<String> = model
+                    .unstaged
+                    .iter()
+                    .map(|f| f.path.clone())
+                    .filter(|p| !root.join(p).is_dir())
+                    .collect();
+                if paths.is_empty() {
+                    return;
+                }
+                // the dialog names the first few; the count says the rest
+                const SHOWN: usize = 8;
+                let mut commands: Vec<String> = paths.iter().take(SHOWN).cloned().collect();
+                if paths.len() > SHOWN {
+                    commands.push(format!("and {} more", paths.len() - SHOWN));
+                }
+                self.win.confirm = Some(ConfirmClose {
+                    opened: Instant::now(),
+                    focus_cancel: false,
+                    action: ConfirmAction::Revert {
+                        root,
+                        paths,
+                        hunk: None,
+                    },
+                    commands,
                 });
                 return;
             }
@@ -10619,12 +10655,22 @@ impl App {
                     || self.win.review.open && self.panel_widths(self.logical_size().0).1 > 0.0),
             // the Settings tab has no repository: no counts carried over
             // from the tab before it
-            diff: self.win.review.model().filter(|_| !settings_open).map(|m| {
-                m.staged
-                    .iter()
-                    .chain(&m.unstaged)
-                    .fold((0, 0), |(a, d), f| (a + f.added, d + f.removed))
-            }),
+            // (before the review has loaded, the pane's git status says it)
+            diff: self
+                .win
+                .review
+                .model()
+                .map(|m| {
+                    m.staged
+                        .iter()
+                        .chain(&m.unstaged)
+                        .fold((0, 0), |(a, d), f| (a + f.added, d + f.removed))
+                })
+                .or_else(|| {
+                    let g = self.win.tabs.get(self.win.active)?.active()?.git.as_ref()?;
+                    Some((g.added, g.removed))
+                })
+                .filter(|_| !settings_open),
             review_unavailable: settings_open,
             notifications_open: self.win.notifications.open,
             unread: self.unread_attention(),
@@ -12723,17 +12769,27 @@ impl App {
                     extra_label: None,
                     confirm_disabled: false,
                 },
-                ConfirmAction::Revert { hunk, .. } => Dialog {
+                ConfirmAction::Revert { hunk, paths, .. } => Dialog {
                     title: if hunk.is_some() {
                         "Revert this change?"
+                    } else if paths.len() > 1 {
+                        "Discard all changes?"
                     } else {
                         "Revert file?"
                     },
                     description: "Unstaged changes will be discarded:".into(),
-                    note: "This cannot be undone. Staged changes are kept.",
+                    note: if paths.len() > 1 {
+                        "This cannot be undone. New files are deleted; staged changes are kept."
+                    } else {
+                        "This cannot be undone. Staged changes are kept."
+                    },
                     lines: commands,
                     empty_line: "",
-                    confirm_label: "Revert",
+                    confirm_label: if paths.len() > 1 {
+                        "Discard all"
+                    } else {
+                        "Revert"
+                    },
                     cancel_label: "Cancel",
                     destructive: true,
                     processes: false,
@@ -13264,6 +13320,7 @@ impl App {
                 ReviewHit::Revert(_, Some(_)) => "Discard the hunk",
                 ReviewHit::StageAll => "Stage all",
                 ReviewHit::UnstageAll => "Unstage all",
+                ReviewHit::RevertAll => "Discard all unstaged changes",
                 ReviewHit::Open(_) => "Open file",
                 ReviewHit::Copy(..) => "Copy hunk",
                 ReviewHit::Maximize if self.win.review.maximized => "Restore",
@@ -16413,8 +16470,12 @@ impl App {
                     None => self.toast_error("Could not write the installer script".into()),
                 }
             }
-            ConfirmAction::Revert { root, path, hunk } => {
-                self.queue_review_write(root, vec![(rift_core::review::Op::Revert, path, hunk)]);
+            ConfirmAction::Revert { root, paths, hunk } => {
+                let ops = paths
+                    .into_iter()
+                    .map(|p| (rift_core::review::Op::Revert, p, hunk))
+                    .collect();
+                self.queue_review_write(root, ops);
             }
             ConfirmAction::Update(plan) => self.confirm_update(*plan),
             ConfirmAction::RevokeDevice { id, name } => self.revoke_device(&id, &name),
@@ -22786,6 +22847,7 @@ impl App {
                         ReviewHit::Menu(p) => format!("More actions for {p}"),
                         ReviewHit::StageAll => "Stage all".into(),
                         ReviewHit::UnstageAll => "Unstage all".into(),
+                        ReviewHit::RevertAll => "Discard all".into(),
                         ReviewHit::Maximize if self.win.review.maximized => "Restore".into(),
                         ReviewHit::Maximize => "Maximize".into(),
                         ReviewHit::Copy(_, p, h) => format!("Copy {p}{}", hunk_label(&Some(*h))),
@@ -23637,6 +23699,7 @@ impl App {
                         ReviewHit::Stage(..) | ReviewHit::StageAll => "stage",
                         ReviewHit::Unstage(..) | ReviewHit::UnstageAll => "unstage",
                         ReviewHit::Revert(..) => "revert",
+                        ReviewHit::RevertAll => "revert-all",
                         _ => return None,
                     };
                     Some(format!(

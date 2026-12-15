@@ -261,8 +261,10 @@ removes both within a moment.
   active one behind `‹ N` / `N ›` chips.
 - Panel buttons (Warp layout), accent while their panel is open: a sidebar
   icon right after the traffic lights toggles the file explorer; at the far
-  right, a `±` toggles code review, brighter while the active pane's
-  repository has changes (reloaded on `cd`, tab or pane switch and after each
+  right, a `±` toggles code review, brighter and marked with the
+  Notifications button's accent dot while the active pane's
+  repository has changes (the pane's git status says so before the panel
+  has ever loaded) (reloaded on `cd`, tab or pane switch and after each
   command; the `+added −removed` counts show in the prompt's chip and the
   panel, not here too). Each panel opens on its button's side (moved with
   Edit toolbar, it takes the panel along). The Settings tab has no
@@ -539,7 +541,8 @@ A 384 px panel beside the panes listing the repository's changes. The
 32 px header shows `Changes` (maximized too) with the file count
 in a pill, the branch, the base chip (`Uncommitted ▾` or `vs <branch> ▾`)
 and total `+added −removed` (tabular), then ⤢ (maximize), ↻ (reload) and ✕
-(close). The panel is opaque even with a translucent window. Like the
+(close). Nothing overlaps: a narrow header drops the branch first, then the
+totals (each file row keeps its own). The panel is opaque even with a translucent window. Like the
 explorer it is the tab's own (open, closed or maximized per tab; a new tab
 opens without it). An error notice (a failed action) shows as a red strip
 under the header. With nothing to list the body says `Loading changes…`;
@@ -580,7 +583,10 @@ branch: *No changes* · *Nothing differs from <branch>.*).
 - **Staged** (HEAD → index) and **Changes** (index → working tree, untracked
   files included) sections, each collapsible and titled in uppercase with the
   file count (`STAGED (3)`, `CHANGES (5)`), with **Unstage all** / **Stage
-  all**.
+  all**; Changes also has **Discard all** (quiet red), which asks first
+  (*Discard all changes?*, the first 8 files named, `and N more`) and then
+  reverts every unstaged change, deleting new files (a new folder is left
+  alone).
 - Each file is a flat 32 px row (an open one filled with `selected`): status
   letter, name (mono) and folder, `+a −d` (a zero side left out: `+4`, not
   `+4 −0`; `±0` when neither), then 24 px icon buttons: ↗ open in the

@@ -759,7 +759,8 @@ fn toolbar_item(
     rect
 }
 
-/// The code review button: a ±, brighter while the working tree has
+/// The code review button: a ±, brighter and marked with the corner dot
+/// the Notifications button uses for unread while the working tree has
 /// changes (their counts show in the prompt's chip and the panel).
 fn review_button(
     layer: &mut Layer,
@@ -783,6 +784,11 @@ fn review_button(
     };
     // ± as quads (crisp at any scale)
     draw_plus_minus(layer, [rx + size / 2.0, by + 13.0], color);
+    if dirty && !panels.review_open && !panels.review_unavailable {
+        let c = [rx + size - 7.0, by + 7.0];
+        layer.circle(c, 9.0, theme.ground(theme.bg_chrome));
+        layer.circle(c, 6.0, theme.accent);
+    }
 }
 
 /// The tab being dragged: its index and the pointer-following left edge.
