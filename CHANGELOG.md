@@ -8,6 +8,24 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.44.0 — 2026-12-15
+
+### New
+
+- **Discard all** — the Changes panel's CHANGES section has a Discard all
+  button beside Stage all. It asks first, then throws away every unstaged
+  change and deletes new files (new folders are left alone).
+
+### Improved
+
+- **Changes button** — the ± in the top bar carries a dot while the
+  project has uncommitted changes, so you can tell without opening it.
+
+### Fixed
+
+- **Changes header** — on a narrow panel the base chip no longer sits on
+  top of the line counts: the branch name, then the totals make room.
+
 ## 0.43.5 — 2026-12-15
 
 ### Fixed
