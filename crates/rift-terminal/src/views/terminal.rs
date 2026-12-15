@@ -48,6 +48,10 @@ pub struct GridLayout {
     /// Pointer position (block headers show their copy and menu buttons on
     /// hover).
     pub mouse: Option<(f32, f32)>,
+    /// The link (URI) under the pointer as last drawn: every row of a
+    /// wrapped link underlines while any of its rows is hovered.
+    /// ([`link_key`] of it: the layout stays `Copy`).
+    pub hover_link: Option<u64>,
     /// The block whose output was just copied: its copy button shows a check.
     pub copied: Option<BlockId>,
     /// Device pixels per logical pixel (cell backgrounds snap to them).
@@ -1616,6 +1620,14 @@ pub fn session_read_text(session: &Session, abs: u64) -> Option<String> {
     let scrolled = session.scrolled.load(std::sync::atomic::Ordering::Acquire);
     let term = session.term.lock();
     copy_line(term.grid(), scrolled, abs).map(|(text, _)| text.trim_end_matches(' ').to_string())
+}
+
+/// A link's identity for [`GridLayout::hover_link`].
+pub fn link_key(uri: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    uri.hash(&mut h);
+    h.finish()
 }
 
 /// Detected URLs on absolute row `abs`, one soft-wrapped across rows
@@ -3591,7 +3603,7 @@ pub fn render(
                     ];
                     let hovered = grid.mouse.is_some_and(|(mx, my)| {
                         mx >= rect[0] && mx < rect[0] + rect[2] && my >= y && my < y + grid.line_h
-                    });
+                    }) || grid.hover_link == Some(link_key(&uri));
                     links.push(LinkSpan { col, len, hovered });
                     out.url_hits.push((rect, uri));
                 }
@@ -6053,6 +6065,7 @@ mod tests {
             text_blink_on: true,
             bottom_up: true,
             mouse: None,
+            hover_link: None,
             copied: None,
             scale: 2.0,
             spaced_blocks: false,
