@@ -8,6 +8,13 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.43.5 — 2026-12-15
+
+### Fixed
+
+- **Link hover** — hovering a link underlines that link alone: other
+  places showing the same address no longer light up with it.
+
 ## 0.43.4 — 2026-12-15
 
 ### Fixed
