@@ -10996,11 +10996,11 @@ for layout in ("cards", "classic"):
 # it (⌘9 too), a shell tab's number leaves it, the shell under it included,
 # and held ⌘ draws its number like every tab's
 sn = run_own("settings-tab-numbers", "", [
-    f"key {P}+t", "wait_prompt", "key cmd+,", "wait 500", f"dump {scratch}/settings-tab-numbers/open.txt",
-    f"key {P}+2", "wait 300", f"dump {scratch}/settings-tab-numbers/under.txt",
-    f"key {P}+3", "wait 300", f"dump {scratch}/settings-tab-numbers/third.txt",
-    f"key {P}+1", "wait 300", f"dump {scratch}/settings-tab-numbers/first.txt",
-    f"key {P}+9", "wait 300", f"dump {scratch}/settings-tab-numbers/last.txt",
+    f"key cmd+t", "wait_prompt", "key cmd+,", "wait 500", f"dump {scratch}/settings-tab-numbers/open.txt",
+    f"key cmd+2", "wait 300", f"dump {scratch}/settings-tab-numbers/under.txt",
+    f"key cmd+3", "wait 300", f"dump {scratch}/settings-tab-numbers/third.txt",
+    f"key cmd+1", "wait 300", f"dump {scratch}/settings-tab-numbers/first.txt",
+    f"key cmd+9", "wait 300", f"dump {scratch}/settings-tab-numbers/last.txt",
     "focus true", "mods none", "mods cmd" if MAC else "mods ctrl", "wait 700", f"dump {scratch}/settings-tab-numbers/hints.txt",
     "mods none"])
 sn_t = lambda n: (sn / f"{n}.txt").read_text()
