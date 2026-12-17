@@ -8,6 +8,14 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.45.0 — 2026-12-17
+
+### Improved
+
+- **Faster attachments from your phone** — A photo or file travels to your
+  computer while you are still typing the message, so *Send* only pastes
+  it. Needs Rift 0.12.0 on the phone.
+
 ## 0.44.1 — 2026-12-16
 
 ### Fixed
