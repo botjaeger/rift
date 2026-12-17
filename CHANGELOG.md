@@ -8,6 +8,14 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.45.1 — 2026-12-18
+
+### Fixed
+
+- **Links after accented and wide characters** — A link on a line with
+  letters such as İ, or with Chinese, Japanese or emoji characters before
+  it, now opens and underlines in the right place.
+
 ## 0.45.0 — 2026-12-17
 
 ### Improved

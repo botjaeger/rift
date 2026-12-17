@@ -6,6 +6,22 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.12.1 — 2026-12-18
+
+Links look like links, and sending shows on the send button.
+
+### Improved
+
+- **Links in the terminal** — Links are underlined in the accent colour,
+  and a link that wraps onto the next row opens whole.
+- **Sending** — The send arrow spins while your message reaches the
+  computer, in place of a separate line.
+
+### Fixed
+
+- **No false "No answer"** — A slow computer no longer shows "No answer"
+  after 10 seconds; it waits 45, and a dropped connection still shows at once.
+
 ## 0.12.0 — 2026-12-17
 
 ### New
