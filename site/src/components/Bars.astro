@@ -1,0 +1,34 @@
+---
+// Before and now as two bars per row, with the numbers in text. Without `max` each row has its own scale.
+interface Props {
+  rows: { name: string; before: number; now: number; label: (n: number) => string }[];
+  max?: number;
+  /** The names are code. */
+  mono?: boolean;
+}
+const { rows, max, mono = false } = Astro.props;
+---
+
+<div class="st-key" aria-hidden="true"><span class="was"><i></i>Before</span><span><i></i>Now</span></div>
+<ul class="st-bars">
+  {
+    rows.map((r) => {
+      const full = max ?? Math.max(r.before, r.now);
+      return (
+        <li>
+          <span class:list={[mono && 'm']}>{r.name}</span>
+          <div class="p m num">
+            <span class="was"><i style={`--f: ${r.before / full}`}></i><span><span class="sr-only">Before: </span>{r.label(r.before)}</span></span>
+            <span><i style={`--f: ${r.now / full}`}></i><span><span class="sr-only">Now: </span>{r.label(r.now)}</span></span>
+          </div>
+        </li>
+      );
+    })
+  }
+</ul>
+
+<style>
+  /* A bar is a share of the room beside its number, so the proportions hold on a narrow screen. */
+  .p i { flex: none; width: calc(min(84%, 100% - 84px) * var(--f)); }
+  .p > span > span { white-space: nowrap; }
+</style>

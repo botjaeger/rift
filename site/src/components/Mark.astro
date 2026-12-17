@@ -1,0 +1,16 @@
+---
+// A program's own mark: the coding agents' logos, a prompt for a shell, a window for the rest.
+import { url } from '../lib/url';
+import Icon from './Icon.astro';
+
+interface Props {
+  program: 'claude' | 'codex' | 'opencode' | 'shell' | 'program';
+  size?: number;
+}
+const { program, size = 16 } = Astro.props;
+const logo = program === 'claude' || program === 'codex' || program === 'opencode' ? url(`/${program}.png`) : null;
+// OpenCode's mark is one colour and takes the text's.
+const paint = program === 'opencode' ? `background:currentColor;-webkit-mask:url(${logo}) center/contain no-repeat;mask:url(${logo}) center/contain no-repeat` : `background:url(${logo}) center/contain no-repeat`;
+---
+
+{logo ? <span class="rp-mark" aria-hidden="true" style={`width:${size}px;height:${size}px;${paint}`} /> : <Icon name={program === 'shell' ? 'shell' : 'program'} size={size} />}

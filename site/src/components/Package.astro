@@ -1,0 +1,18 @@
+---
+// One download: what it is, its file name and its size.
+import type { Package } from '../lib/downloads';
+import Icon from './Icon.astro';
+
+interface Props {
+  pkg: Package;
+  /** The platform's main download, in the accent colour. */
+  main?: boolean;
+}
+const { pkg, main = false } = Astro.props;
+---
+
+<a class:list={['pkg', main && 'go']} href={pkg.url}>
+  <span class="w"><b>{pkg.title}</b><span class="m q">{pkg.name}</span></span>
+  <span class="m z num">{pkg.sizeLabel}</span>
+  <Icon name="download" size={18} />
+</a>

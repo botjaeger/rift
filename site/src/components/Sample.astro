@@ -1,0 +1,163 @@
+---
+// Drawn samples of Rift's windows, for the home and features pages. Pictures, not controls: each is
+// one image to a screen reader. Names and paths are made up.
+import Icon from './Icon.astro';
+import Mark from './Mark.astro';
+
+interface Props {
+  name: 'filter' | 'review' | 'files' | 'split' | 'agents' | 'editor' | 'palette' | 'toml';
+}
+const { name } = Astro.props;
+---
+
+{name === 'filter' && (
+  <div class="st-win st-pane" role="img" aria-label="A failed build filtered to the lines with error">
+    <div class="st-bar"><span class="tab on"><Mark program="shell" size={16} />project2</span>
+    </div>
+    <div class="st-pad st-more">
+      <div style="display: flex; gap: 12px;"><span class="d" style="width: 14px;">❯</span><span>git pull</span><span class="d" style="margin-left: auto;">0.9s</span>
+      </div>
+      <div class="d" style="padding-left: 26px;">Already up to date.</div>
+    </div>
+    <div class="st-pad" style="margin-top: auto; background: var(--term-pick);">
+      <div style="display: flex; gap: 12px; align-items: center;"><span class="r"><Icon name="failed" size={14} class="rp-failed" /></span><b style="font-weight: 500;">cargo build --release</b><span class="d" style="margin-left: auto;">101 · 38.1s</span>
+      </div>
+      <div class="st-find" style="margin: 14px 0 16px;"><span class="d" style="display: flex;"><Icon name="search" size={16} /></span>error<span class="d" style="margin-left: auto;">3 of 214 lines</span>
+      </div>
+      <div class="st-line"><span class="r">error[E0425]</span>: cannot find value `cfg` in this scope</div>
+      <div class="st-line"><span class="r">error[E0308]</span>: mismatched types</div>
+      <div class="st-line"><span class="r">error</span>: could not compile `project2`</div>
+    </div>
+  </div>
+)}
+{name === 'review' && (
+  <div class="st-win st-pane" role="img" aria-label="The Changes panel: one changed file and its diff">
+    <div class="st-bar"><span class="tab on"><Icon name="branch" size={16} />Changes</span><span style="margin-left: auto; padding-right: 8px;"><span class="g">+2</span> <span class="r">−1</span></span>
+    </div>
+    <div style="padding: 8px 0 20px;">
+      <div style="padding: 0 24px 10px; display: flex; gap: 10px;"><Icon name="file" size={16} /> src/server.ts</div>
+      <div class="st-diff"><span class="d">41</span><span class="st-line">async function send(file) {'{'}</span>
+      </div>
+      <div class="st-diff del"><span class="d">42</span><span class="st-line r">  await upload(file);</span>
+      </div>
+      <div class="st-diff add"><span class="d">42</span><span class="st-line g">  const tries = 1;</span>
+      </div>
+      <div class="st-diff add"><span class="d">43</span><span class="st-line g">  await retry(() =&gt; upload(file), tries);</span>
+      </div>
+      <div class="st-diff"><span class="d">44</span><span class="st-line">{'}'}</span>
+      </div>
+    </div>
+    <div class="st-chips" style="margin-top: auto; padding: 0 24px 24px;"><span>Stage</span><span>Revert</span><span>Send to agent…</span>
+    </div>
+  </div>
+)}
+{name === 'files' && (
+  <div class="st-win st-pane" role="img" aria-label="The file explorer with git status">
+    <div class="st-bar"><span class="tab on"><Icon name="folder" size={16} />project1</span><span class="end" style="padding-right: 8px;">main</span>
+    </div>
+    <ul class="st-rows">
+      <li style="padding-left: 14px;"><Icon name="folder" size={16} /><span class="cl">src</span><span class="e"></span>
+      </li>
+      <li class="on" style="padding-left: 38px;"><Icon name="file" size={16} /><span class="cl"><span class="y">server.ts</span></span><span class="e"><span class="y">M</span></span>
+      </li>
+      <li style="padding-left: 38px;"><Icon name="file" size={16} /><span class="cl">upload.ts</span><span class="e"></span>
+      </li>
+      <li style="padding-left: 14px;"><Icon name="folder" size={16} /><span class="cl">tests</span><span class="e"></span>
+      </li>
+      <li style="padding-left: 14px;"><Icon name="file" size={16} /><span class="cl"><span class="g">notes.md</span></span><span class="e"><span class="g">U</span></span>
+      </li>
+      <li style="padding-left: 14px;"><Icon name="file" size={16} /><span class="cl">package.json</span><span class="e"></span>
+      </li>
+      <li style="padding-left: 14px;"><Icon name="file" size={16} /><span class="cl">README.md</span><span class="e"></span>
+      </li>
+    </ul>
+  </div>
+)}
+{name === 'split' && (
+  <div class="st-win st-pane" role="img" aria-label="One window split into three panes">
+    <div class="st-bar"><span class="tab on"><Mark program="claude" size={16} />project1</span><span class="tab"><Mark program="shell" size={16} />api</span><span class="tab"><Mark program="shell" size={16} />docs</span>
+    </div>
+    <div class="st-split">
+      <div class="tall">
+        <div><span class="d">&gt;</span> retry the upload once</div><br>
+        <div>● Update(src/server.ts)</div>
+        <div class="d">  ⎿ 2 additions, 1 removal</div><br>
+        <div><span class="y">✻</span> <span class="d">Running the tests…</span>
+        </div>
+      </div>
+      <div>
+        <div><span class="d">❯</span> pnpm dev</div>
+        <div>ready in 412 ms</div>
+        <div class="b">localhost:4321</div>
+      </div>
+      <div>
+        <div><span class="d">❯</span> git log --oneline</div>
+        <div class="st-line"><span class="y">a1b2c3d</span> fix upload</div>
+        <div class="st-line"><span class="y">9f8e7d6</span> add retry</div>
+      </div>
+    </div>
+  </div>
+)}
+{name === 'agents' && (
+  <div class="st-win st-pane" role="img" aria-label="The notifications inbox: an agent waits, a build failed, tests passed">
+    <div class="st-bar"><span class="tab on">Notifications</span><span class="end" style="padding-right: 8px;">⇧⌘A</span>
+    </div>
+    <ul class="st-rows">
+      <li style="min-height: 60px;"><Mark program="claude" size={18} /><span class="cl" style="font-family: var(--font-sans); font-size: 15px;"><b style="font-weight: 600;">Claude Code</b> needs your input<br><span class="d" style="font-size: 14px;">project1 · just now</span></span><span class="e y"><Icon name="waiting" size={18} class="rp-waiting" /></span>
+      </li>
+      <li style="min-height: 60px;"><Mark program="shell" size={18} /><span class="cl" style="font-family: var(--font-sans); font-size: 15px;"><b style="font-weight: 600;">cargo build</b> failed<br><span class="d" style="font-size: 14px;">project2 · 2 min ago</span></span><span class="e r"><Icon name="failed" size={18} class="rp-failed" /></span>
+      </li>
+      <li style="min-height: 60px;"><Mark program="codex" size={18} /><span class="cl" style="font-family: var(--font-sans); font-size: 15px;"><b style="font-weight: 600;">Codex</b> asks to run a command<br><span class="d" style="font-size: 14px;">api · 4 min ago</span></span><span class="e y"><Icon name="waiting" size={18} class="rp-waiting" /></span>
+      </li>
+      <li style="min-height: 60px;"><Mark program="shell" size={18} /><span class="cl" style="font-family: var(--font-sans); font-size: 15px;"><b style="font-weight: 600;">pnpm test</b> finished in 4.2s<br><span class="d" style="font-size: 14px;">project1 · 5 min ago</span></span><span class="e g"><Icon name="idle" size={18} class="rp-idle" /></span>
+      </li>
+    </ul>
+  </div>
+)}
+{name === 'editor' && (
+  <div class="st-win" role="img" aria-label="The command editor with completions">
+    <div class="st-pad">
+      <div class="d">~/code/project1 on main</div>
+      <div style="font-size: 14px; margin: 4px 0 14px;"><span class="d">❯</span> <span class="b">git</span> che<span class="cur"></span><span class="d">ckout main</span>
+      </div>
+    </div>
+    <ul class="st-rows" style="padding-top: 0; margin-top: -16px;">
+      <li class="on" style="padding-left: 14px;"><span class="cl">checkout</span><span class="e">Switch branches</span>
+      </li>
+      <li style="padding-left: 14px;"><span class="cl">cherry-pick</span><span class="e">Apply a commit</span>
+      </li>
+      <li style="padding-left: 14px;"><span class="cl">cherry</span><span class="e">Unapplied commits</span>
+      </li>
+    </ul>
+  </div>
+)}
+{name === 'palette' && (
+  <div class="st-win" role="img" aria-label="The command palette filtered by theme">
+    <div class="st-find" style="margin: 12px 12px 0; height: 44px;"><span class="d" style="display: flex;"><Icon name="search" size={16} /></span><span>theme<span class="cur"></span></span><span class="d" style="margin-left: auto;">⌘P</span>
+    </div>
+    <ul class="st-rows">
+      <li class="on" style="padding-left: 14px;"><span class="cl">Theme picker</span><span class="e">live preview</span>
+      </li>
+      <li style="padding-left: 14px;"><span class="cl">Pane theme: name</span><span class="e"></span>
+      </li>
+      <li style="padding-left: 14px;"><span class="cl">Toggle secret masking</span><span class="e"></span>
+      </li>
+    </ul>
+  </div>
+)}
+{name === 'toml' && (
+  <div class="st-win" role="img" aria-label="A few lines of config.toml">
+    <div class="st-pad">
+      <div class="d">~/.config/rift/config.toml</div><br>
+      <div><span class="b">font_family</span> = <span class="g">"JetBrains Mono"</span>
+      </div>
+      <div><span class="b">font_size</span> = <span class="y">13.0</span>
+      </div>
+      <div><span class="b">theme</span> = <span class="g">"graphite"</span>
+      </div><br>
+      <div class="d">[keybindings]</div>
+      <div><span class="b">palette</span> = <span class="g">"cmd+shift+space"</span>
+      </div>
+    </div>
+  </div>
+)}

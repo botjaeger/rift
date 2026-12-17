@@ -1,110 +1,31 @@
 ---
-import { url } from '../lib/url';
 import Base from '../layouts/Base.astro';
-import HeroWindow from '../components/HeroWindow.astro';
-import PhonePortals from '../components/PhonePortals.astro';
-import { LAST_INTEL_URL, LAST_INTEL_VERSION, getRelease, platforms } from '../lib/release';
+import Commands from '../components/Commands.astro';
+import HeroTerminal from '../components/HeroTerminal.astro';
+import Icon from '../components/Icon.astro';
+import Package from '../components/Package.astro';
+import Pick from '../components/Pick.astro';
+import PlatformTabs from '../components/PlatformTabs.astro';
+import RiftPhone from '../components/RiftPhone.astro';
+import Sample from '../components/Sample.astro';
+import Stores from '../components/Stores.astro';
+import { downloads } from '../lib/downloads';
+import { featureRows } from '../lib/features';
+import { getRelease, platforms } from '../lib/release';
+import { url } from '../lib/url';
 
 const release = await getRelease();
-const win = release.windows;
+const systems = downloads(release);
+const [mac, linux, win] = systems;
+const count = (await featureRows()).length;
 
-const features = [
-  {
-    title: 'Filter and compare output',
-    body: 'Keep only matching lines with text or regex, or diff two runs of the same command line by line.',
-    keys: ['⌥⇧F'],
-  },
-  {
-    title: 'Code review built in',
-    body: 'Staged and unstaged diffs; stage, unstage or revert a hunk, then commit and push without leaving the window.',
-    keys: ['⇧⌘G'],
-  },
-  {
-    title: 'File explorer',
-    body: 'The project tree with git status, and a viewer that renders Markdown and runs its shell blocks on request.',
-    keys: ['⇧⌘E'],
-  },
-  {
-    title: 'Tabs, splits, vertical rail',
-    body: "Split panes, tab groups and pins, colours by folder, and a searchable side rail with each pane's branch and changes.",
-    keys: ['⌘D', '⇧⌘D'],
-  },
-  {
-    title: 'Knows when agents need you',
-    body: 'Claude Code and Codex tabs spin only while the agent works; finished and failed commands land in one inbox.',
-    keys: ['⇧⌘A'],
-  },
-  {
-    title: "13 themes, or bring Warp's",
-    body: 'Your own TOML or Warp YAML themes, gradients included, a theme per pane, and light/dark that follows the OS.',
-    keys: ['⌘P'],
-    hint: 'Theme picker',
-  },
-  {
-    title: 'SSH with remote blocks',
-    body: 'SSH profiles in the palette; install the shell integration on a host once and its commands become blocks too.',
-    keys: ['⌘P'],
-    hint: 'SSH: host',
-  },
-  {
-    title: 'Shells survive updates',
-    body: 'Rift updates itself; tabs and running shells come back after the restart, and after a crash.',
-    keys: ['Update Rift'],
-  },
-];
-
-const protocols = [
-  'Kitty keyboard',
-  'Kitty graphics',
-  'iTerm2 images',
-  'OSC 8 links',
-  'OSC 52 clipboard',
-  'Synchronized output',
-  'Bracketed paste',
-  'OSC 9 / 777 / 99',
-  'VoiceOver · Orca',
-];
-
-// The hero's download button, one per platform; <html data-get> shows the visitor's (global.css).
-const primaries = [
-  { id: 'mac', os: 'macOS', dl: release.macArm, meta: `Apple silicon · .dmg · ${release.macArm.sizeLabel} · no account, no telemetry` },
-  { id: 'linux', os: 'Linux', dl: release.appImage, meta: `AppImage · x86_64 · ${release.appImage.sizeLabel} · no account, no telemetry` },
-  ...(win ? [{ id: 'win', os: 'Windows', dl: win, meta: `beta · .zip · x64 · ${win.sizeLabel} · no account, no telemetry` }] : []),
-];
-
-// The "Get Rift" switcher's tabs (a Windows tab only when the release has a Windows build).
-const installs = {
-  mac: {
-    code: `# open the DMG, drag Rift to Applications
-# first launch: Done, then System Settings ›
-#   Privacy & Security › Open Anyway
-# or clear the quarantine flag yourself:
-xattr -dr com.apple.quarantine /Applications/Rift.app`,
-    note: 'Updates installed from inside Rift need neither step.',
-  },
-  linux: {
-    code: `chmod +x ${release.appImage.name}
-./${release.appImage.name}
-
-# or the .deb
-sudo dpkg -i ${release.deb.name}
-sudo apt-get install -f   # only if dependencies are missing`,
-    note: 'Ubuntu 24.04 needs FUSE 2 for AppImages: sudo apt install libfuse2t64',
-  },
-  win: {
-    code: `# unzip ${win?.name ?? ''}, then run
-Rift.exe
-# first launch: More info › Run anyway`,
-    note: 'The shells you have installed, PowerShell and Command Prompt among them, are found for you.',
-  },
-};
-const tabs = [
-  { id: 'mac', label: 'macOS' },
-  { id: 'linux', label: 'Linux' },
-  ...(win ? [{ id: 'win', label: 'Windows', beta: true }] : []),
-] as { id: 'mac' | 'linux' | 'win'; label: string; beta?: boolean }[];
-
-const arrow = '<path d="M8 2v9M4 7.5 8 11.5l4-4M3 14h10"></path>';
+const show = [
+  { id: 'filter', title: 'Filter any output', text: 'Text or regex. Only the matching lines stay, and the rest comes back when you are done.', key: '⌥⇧F' },
+  { id: 'review', title: 'Review your changes', text: 'Stage, unstage or revert a hunk, then commit and push in the same window.', key: '⇧⌘G' },
+  { id: 'files', title: 'Browse the project', text: 'The tree with git status, and a viewer that renders Markdown.', key: '⇧⌘E' },
+  { id: 'split', title: 'Split and group', text: 'Panes, tab groups, pins and an optional side rail.', key: '⌘D' },
+  { id: 'agents', title: 'Hear from your agents', text: 'Claude Code and Codex spin only while they work, and say so when they need you.', key: '⇧⌘A' },
+] as const;
 ---
 
 <Base
@@ -112,414 +33,92 @@ const arrow = '<path d="M8 2v9M4 7.5 8 11.5l4-4M3 14h10"></path>';
   title={`Rift: a block-based GPU terminal for ${platforms(release)}`}
   description={`Rift is a GPU-accelerated terminal for ${platforms(release)} that turns every command into a block you can select, copy, search, bookmark, re-run or pipe, with a phone companion app.`}
 >
-  <!-- Hero -->
-  <section id="top" class="hero-sec">
-    <div class="grid-bg" aria-hidden="true"></div>
-    <div class="wrap hero">
-      <div class="hero-copy">
-        <a class="rise pill" href={release.notesUrl}><span class="live" aria-hidden="true"></span>v{release.version} · {release.date} · what's new →</a>
-        <h1 class="rise d1">Every command is <span class="blockword">a block.<span class="frame" aria-hidden="true"></span><span class="tag" aria-hidden="true">✓ 0 · 14ms</span></span></h1>
-        <p class="rise d2 hero-lead">
-          A GPU-accelerated terminal for {platforms(release)} that keeps each command, its output, exit status and duration
-          together, so you can select, copy, search, bookmark, re-run or pipe it in one keystroke.
-        </p>
-        <div class="rise d3 actions">
-          {
-            primaries.map((p) => (
-              <a class="btn btn-primary btn-lg" href={p.dl.url} data-for={p.id}>
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={arrow} />
-                Download for {p.os}
-              </a>
-            ))
-          }
-          <a class="btn btn-ghost btn-lg" href="#get">Other platforms</a>
-        </div>
-        <p class="rise d4 mono hero-meta">{primaries.map((p) => <span data-for={p.id}>{p.meta}</span>)}</p>
+  <section class="st-wrap">
+    <div class="st-hero">
+      <h1>Every command is a block.</h1>
+      <p class="lead">
+        A fast terminal for {platforms(release)}. Each command keeps its output, exit status and time together, so you can
+        copy it, filter it or run it again.
+      </p>
+      <div class="st-cta">
+        {systems.map((p) => <a class="btn go big" data-for={p.id} href={p.packages[0].url}>Download for {p.label}<Icon name="download" size={18} /></a>)}
+        {systems.map((p) => <span class="m q" data-for={p.id}>v{release.version} · {p.packages[0].sizeLabel} · no account, no telemetry</span>)}
       </div>
-      <HeroWindow />
+    </div>
+    <HeroTerminal />
+  </section>
+
+  <section class="st-wrap st-sec">
+    <h2>Built for a whole day in the terminal</h2>
+    <div class="st-show">
+      <div>
+        <Pick id="show" label="Features" items={[...show]} />
+        <div class="all"><a class="link" href={url('/features/')}>All {count} features</a></div>
+      </div>
+      <div class="samples">{show.map((s, i) => <div role="tabpanel" id={`show-${s.id}`} aria-labelledby={`show-tab-${s.id}`} data-later={i > 0}><Sample name={s.id} /></div>)}</div>
+      {/* One sample from the first paint on; the list shows the others. */}
+      <script is:inline>for (const panel of document.querySelectorAll('[data-later="true"]')) panel.hidden = true;</script>
     </div>
   </section>
 
-  <!-- Three reasons -->
-  <section class="rule deep">
-    <div class="wrap reveal pillars">
-      <div class="pillar">
-        <span class="bar" aria-hidden="true"></span>
-        <h2>Output has structure</h2>
-        <p>Rift knows where each command starts and ends. Copying the output of a failed build, or jumping to the last error, is one keystroke instead of a scroll hunt.</p>
-      </div>
-      <div class="pillar">
-        <span class="bar" aria-hidden="true"></span>
-        <h2>The command line is an editor</h2>
-        <p>Syntax highlighting, completions with descriptions, multi-line editing, several carets, undo and optional vim keys, before the shell sees anything.</p>
-      </div>
-      <div class="pillar">
-        <span class="bar" aria-hidden="true"></span>
-        <h2>A full terminal underneath</h2>
-        <p>vim, tmux, htop, ssh and every TUI run unchanged. When a program is running, Rift hands it the keyboard.</p>
-      </div>
-    </div>
-  </section>
-
-  <!-- Features -->
-  <section id="features" class="rule">
-    <div class="wrap section stack-48">
-      <div class="reveal head-row">
-        <div class="head">
-          <p class="eyebrow">Features</p>
-          <h2 class="h-section">Built for the work you do in a terminal all day</h2>
-        </div>
-        <a class="more" href={url('/features/')}>See all features →</a>
-      </div>
-      <div class="reveal feature-grid">
-        {
-          features.map((f) => (
-            <div class="feature">
-              <h3>{f.title}</h3>
-              <p class="fbody">{f.body}</p>
-              <p class="fkeys">
-                {f.keys.map((k) => <span class="chip">{k}</span>)}
-                {f.hint && <span class="fhint">{f.hint}</span>}
-              </p>
-            </div>
-          ))
-        }
-      </div>
-    </div>
-  </section>
-
-  <!-- Phone -->
-  <section id="phone" class="rule deep">
-    <div class="wrap section reveal phone-row">
-      <div class="phone-copy">
-        <p class="eyebrow">Phone companion</p>
-        <h2 class="h-section">Your terminal, away from your desk</h2>
-        <p class="lead">Pair an iPhone or Android phone with a QR code. Follow panes live, answer an agent, run a command or send Ctrl-C from anywhere.</p>
-        <ul class="checks">
-          <li><span aria-hidden="true"></span>End-to-end encrypted (Noise), paired by QR</li>
-          <li><span aria-hidden="true"></span>Directly on your network, or through a relay that only sees ciphertext</li>
-          <li><span aria-hidden="true"></span>Run your own relay if you prefer</li>
+  <section class="st-wrap st-sec">
+    <div class="st-two">
+      <div class="st-copy">
+        <h2>Your terminal, away from your desk</h2>
+        <p class="lead">Scan a code and your tabs are on your phone. Follow them live, answer an agent, run a command.</p>
+        <ul class="st-say">
+          <li><Icon name="lock" /><span>Encrypted from end to end</span></li>
+          <li><Icon name="computer" /><span>Straight to your computer on your own network</span></li>
+          <li><Icon name="relay" /><span>Through a relay that reads nothing when you are away</span></li>
         </ul>
-        <div class="store-links">
-          <a class="btn btn-ghost placeholder" href="#phone">[APP STORE LINK]</a>
-          <a class="btn btn-ghost placeholder" href="#phone">[GOOGLE PLAY LINK]</a>
-        </div>
+        <Stores />
+        <a class="link" href={url('/phone/')}>How the phone works</a>
       </div>
-      <div class="phone-wrap">
-        <PhonePortals />
-      </div>
+      <RiftPhone kind="tabs" />
     </div>
   </section>
 
-  <!-- Performance and protocols -->
-  <section id="speed" class="rule">
-    <div class="wrap section speed">
-      <div class="reveal speed-col">
-        <p class="eyebrow">Performance</p>
-        <div class="big">
-          <p class="big-row"><span class="display big-num">0.54 s</span><span>to render 500,000 lines of output</span></p>
-          <div class="track" aria-hidden="true"><div class="bar-fill"></div></div>
-        </div>
-        <div class="smalls">
-          <p class="small"><span class="display small-num">138 MiB</span><span>peak memory for that run</span></p>
-          <p class="small"><span class="display small-num">1 binary</span><span>fonts, themes and shell hooks embedded</span></p>
-        </div>
-        <a class="more" href={url('/performance/')}>Full numbers: latency, throughput and test suites →</a>
-      </div>
-      <div class="reveal speed-col side">
-        <div class="warp">
-          <h2>Warp's habits, without the account</h2>
-          <p>Warp's default keys, themes and launch configurations work unchanged. Settings live in one file and apply as you save.</p>
-          <span class="mono path">~/.config/rift/config.toml</span>
-        </div>
-        <div class="protos">
-          <h3>Modern protocols</h3>
-          <ul class="chips">
-            {protocols.map((p) => <li class="chip">{p}</li>)}
-          </ul>
-        </div>
-      </div>
-    </div>
+  <section class="st-wrap st-sec">
+    <h2>Fast where you feel it</h2>
+    <dl class="st-nums">
+      <div><dt>4.34 ms</dt><dd>from a key press to the frame that shows it</dd></div>
+      <div><dt>0.54 s</dt><dd>to render 500,000 lines of output</dd></div>
+      <div><dt>322 ms</dt><dd>from launch to the first prompt</dd></div>
+    </dl>
+    <div style="padding-top: 16px;"><a class="link" href={url('/performance/')}>All the numbers, and how they were measured</a></div>
   </section>
 
-  <!-- Get Rift -->
-  <section id="get" class="rule deep">
-    <div class="wrap section get">
-      <div class="reveal head-row">
-        <div class="head">
-          <p class="eyebrow">Get Rift</p>
-          <h2 class="h-section">Type a command. It becomes a block.</h2>
+  <section class="st-wrap st-sec" id="get">
+    <h2 style="margin-bottom: 28px;">Get Rift</h2>
+    <PlatformTabs id="get" platforms={systems}>
+      <div class="st-get" slot="mac">
+        <div class="st-pkgs">
+          {mac.packages.map((pkg, i) => <Package pkg={pkg} main={i === 0} />)}
+          <p class="note" style="padding-top: 8px;" set:html={mac.note} />
         </div>
-        <p class="mono get-meta">v{release.version} · {release.date} · <a href={url('/download/')}>every package →</a></p>
+        <Commands code={mac.code} what="macOS commands" />
       </div>
-
-      <!-- Without JavaScript every panel shows, stacked; the script below turns them into tabs. -->
-      <div class="reveal switch" id="get-switch" style={`--n: ${tabs.length}`}>
-        <div class="tablist" role="tablist" aria-label="Platform">
-          <span class="slider" aria-hidden="true"></span>
-          {
-            tabs.map((t, i) => (
-              <button class="tab" type="button" role="tab" id={`tab-${t.id}`} aria-controls={`panel-${t.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-platform={t.id}>
-                {t.label}
-                {t.beta && <span class="beta">beta</span>}
-              </button>
-            ))
-          }
+      <div class="st-get" slot="linux">
+        <div class="st-pkgs">
+          {linux.packages.map((pkg, i) => <Package pkg={pkg} main={i === 0} />)}
+          <p class="note" style="padding-top: 8px;" set:html={linux.note} />
         </div>
-
-        {
-          tabs.map((t) => (
-            <div class="panel" role="tabpanel" id={`panel-${t.id}`} aria-labelledby={`tab-${t.id}`}>
-              <div class="pl">
-                {t.id === 'mac' && (
-                  <>
-                    <a class="btn btn-primary btn-dl" href={release.macArm.url}>
-                      <span class="dl-text"><span>Download for Mac</span><span class="dl-meta">Apple silicon · macOS 11+ · {release.macArm.sizeLabel}</span></span>
-                      <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={arrow} />
-                    </a>
-                    <a class="pkg" href={release.tarMacArm.url}>
-                      <span class="pkg-name"><span class="pkg-file big">{release.tarMacArm.name}</span></span>
-                      <span class="pkg-size">{release.tarMacArm.sizeLabel}</span><span class="arrow" aria-hidden="true">↓</span>
-                    </a>
-                    <p class="note">Updates itself from inside Rift and keeps your tabs and running shells. Intel Macs: <a href={LAST_INTEL_URL}>{LAST_INTEL_VERSION}</a> is their last release.</p>
-                  </>
-                )}
-                {t.id === 'linux' && (
-                  <>
-                    <a class="btn btn-primary btn-dl" href={release.appImage.url}>
-                      <span class="dl-text"><span>Download AppImage</span><span class="dl-meta">any distribution · x86_64 · {release.appImage.sizeLabel} · updates itself</span></span>
-                      <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={arrow} />
-                    </a>
-                    <a class="pkg" href={release.deb.url}>
-                      <span class="pkg-name row"><span class="pkg-title">Debian / Ubuntu</span><span class="pkg-file">{release.deb.name}</span></span>
-                      <span class="pkg-size">{release.deb.sizeLabel}</span><span class="arrow" aria-hidden="true">↓</span>
-                    </a>
-                    <a class="pkg" href={release.tarLinux.url}>
-                      <span class="pkg-name row"><span class="pkg-title">Tarball</span><span class="pkg-file">{release.tarLinux.name}</span></span>
-                      <span class="pkg-size">{release.tarLinux.sizeLabel}</span><span class="arrow" aria-hidden="true">↓</span>
-                    </a>
-                    <p class="note">Needs a Vulkan, OpenGL or software (Mesa) GPU driver, on X11 or Wayland.</p>
-                  </>
-                )}
-                {t.id === 'win' && win && (
-                  <>
-                    <a class="btn btn-primary btn-dl" href={win.url}>
-                      <span class="dl-text"><span>Download for Windows</span><span class="dl-meta">beta · Windows 10 (1809)+ · x64, runs on ARM · {win.sizeLabel}</span></span>
-                      <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={arrow} />
-                    </a>
-                    <p class="note">In the beta, updates are manual (download the next zip), shells end when Rift quits, and the phone app does not connect yet.</p>
-                  </>
-                )}
-              </div>
-              <div class="pr">
-                <div class="install-head">
-                  <span class="eyebrow">Install</span>
-                  <button class="btn btn-ghost copy" type="button" data-copy={`code-${t.id}`}><span data-label>Copy</span><span class="sr-only"> the install commands</span></button>
-                  <span class="sr-only" aria-live="polite" data-status></span>
-                </div>
-                <pre class="code install" id={`code-${t.id}`}>{installs[t.id].code}</pre>
-                <p class="install-note">{installs[t.id].note}</p>
-              </div>
-            </div>
-          ))
-        }
+        <Commands code={linux.code} what="Linux commands" />
       </div>
-    </div>
+      {win && (
+        <div class="st-get" slot="win">
+          <div class="st-pkgs">
+            {win.packages.map((pkg, i) => <Package pkg={pkg} main={i === 0} />)}
+            <p class="note" style="padding-top: 8px;" set:html={win.note} />
+          </div>
+          <Commands code={win.code} what="Windows commands" />
+        </div>
+      )}
+    </PlatformTabs>
   </section>
 </Base>
 
-<script is:inline>
-  (() => {
-    const root = document.getElementById('get-switch');
-    if (!root) return;
-
-    // Platform tabs (ARIA tabs, automatic activation). Starts on <html data-get>: Base.astro.
-    const tabs = [...root.querySelectorAll('[role="tab"]')];
-    const panels = tabs.map((t) => document.getElementById(t.getAttribute('aria-controls')));
-    const slider = root.querySelector('.slider');
-    const select = (i, focus) => {
-      tabs.forEach((t, j) => {
-        t.setAttribute('aria-selected', String(i === j));
-        t.tabIndex = i === j ? 0 : -1;
-        panels[j].hidden = i !== j;
-      });
-      place();
-      if (focus) tabs[i].focus();
-    };
-    // The highlight takes the selected tab's own box ("Windows beta" is wider than "Linux").
-    const place = () => {
-      const t = tabs.find((x) => x.getAttribute('aria-selected') === 'true');
-      slider.style.width = `${t.offsetWidth}px`;
-      slider.style.transform = `translateX(${t.offsetLeft - 4}px)`;
-    };
-    addEventListener('resize', place);
-    const start = Math.max(0, tabs.findIndex((t) => t.dataset.platform === document.documentElement.dataset.get));
-    root.classList.add('tabbed');
-    select(start, false);
-    tabs.forEach((t, i) => {
-      t.addEventListener('click', () => select(i, false));
-      t.addEventListener('keydown', (e) => {
-        const n = tabs.length;
-        const next = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
-        if (next === undefined) return;
-        e.preventDefault();
-        select(next, true);
-      });
-    });
-
-    // Copy buttons: "Copied" for 1.6 s; when the clipboard refuses, the text is selected instead.
-    for (const btn of root.querySelectorAll('[data-copy]')) {
-      const label = btn.querySelector('[data-label]');
-      const status = btn.parentElement.querySelector('[data-status]');
-      const pre = document.getElementById(btn.dataset.copy);
-      let timer;
-      btn.addEventListener('click', async () => {
-        clearTimeout(timer);
-        let wait = 1600;
-        try {
-          await navigator.clipboard.writeText(pre.textContent);
-          label.textContent = 'Copied';
-          status.textContent = 'Copied the install commands';
-        } catch {
-          label.textContent = 'Copy failed — select the text';
-          status.textContent = 'Copy failed. The commands are selected: copy them yourself.';
-          const range = document.createRange();
-          range.selectNodeContents(pre);
-          const sel = getSelection();
-          sel.removeAllRanges();
-          sel.addRange(range);
-          wait = 4000;
-        }
-        timer = setTimeout(() => {
-          label.textContent = 'Copy';
-          status.textContent = '';
-        }, wait);
-      });
-    }
-  })();
-</script>
-
 <style>
-  .hero-sec { position: relative; overflow: hidden; }
-  .grid-bg {
-    position: absolute; inset: 0; pointer-events: none;
-    background-image: linear-gradient(#ffffff08 1px, transparent 1px), linear-gradient(90deg, #ffffff08 1px, transparent 1px);
-    background-size: 48px 48px;
-    -webkit-mask: radial-gradient(ellipse 70% 60% at 70% 30%, #000 30%, transparent 75%);
-    mask: radial-gradient(ellipse 70% 60% at 70% 30%, #000 30%, transparent 75%);
-  }
-  .hero { position: relative; padding-top: 96px; padding-bottom: 88px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: center; }
-  .hero-copy { display: flex; flex-direction: column; gap: 26px; min-width: 0; }
-  .pill { align-self: flex-start; display: inline-flex; align-items: center; gap: 10px; font-size: 13px; color: #c9ced6; border: 1px solid #ffffff1f; border-radius: 999px; padding: 10px 14px; line-height: 1.3; min-height: 44px; box-sizing: border-box; }
-  .pill:hover { color: var(--text-strong); border-color: #ffffff40; }
-  .live { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #3fb950; }
-  .hero h1 { margin: 0; font-size: clamp(44px, 5.6vw, 76px); line-height: 1.02; letter-spacing: -0.04em; font-weight: 700; color: var(--text-strong); }
-  .hero-lead { margin: 0; font-size: 19px; line-height: 1.55; color: var(--text-muted); max-width: 500px; }
-  .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-  .hero-meta { margin: 0; font-size: 12.5px; color: var(--text-faint); }
-
-  /* The outline draws itself around "a block." */
-  /* margin-top: room above the line for the tag, so it never covers the line before. */
-  .blockword { position: relative; display: inline-block; padding: 0 .12em; margin-top: 22px; }
-  .blockword .frame { position: absolute; inset: -.04em -.02em -.02em -.02em; border: 2px solid var(--accent); border-radius: .16em; pointer-events: none; clip-path: inset(0 100% 100% 0); animation: draw 1.1s cubic-bezier(.65, 0, .35, 1) .55s forwards; }
-  .blockword .tag { position: absolute; right: -.02em; top: -1.55em; font-family: var(--font-mono); font-size: 12px; font-weight: 500; letter-spacing: 0; line-height: 1.4; white-space: nowrap; color: var(--bg); background: var(--accent); border-radius: 4px 4px 0 0; padding: 2px 7px; opacity: 0; animation: fade .3s ease 1.5s forwards; }
-  @keyframes draw { 0% { clip-path: inset(0 100% 100% 0); } 50% { clip-path: inset(0 0 100% 0); } 100% { clip-path: inset(0 0 0 0); } }
-
-  .pillars { padding-top: 72px; padding-bottom: 72px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 40px; }
-  .pillar { display: flex; flex-direction: column; gap: 12px; }
-  .pillar .bar { width: 28px; height: 3px; border-radius: 2px; background: var(--accent); }
-  .pillar h2 { margin: 0; font-size: 24px; letter-spacing: -0.02em; color: var(--text-strong); }
-  .pillar p { margin: 0; font-size: 16px; line-height: 1.6; color: var(--text-muted); }
-
-  .section { padding-top: 104px; padding-bottom: 104px; }
-  .stack-48 { display: flex; flex-direction: column; gap: 48px; }
-  .head-row { display: flex; flex-wrap: wrap; gap: 16px 48px; align-items: flex-end; justify-content: space-between; }
-  .head { display: flex; flex-direction: column; gap: 14px; max-width: 620px; }
-  .more { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; align-self: flex-start; }
-  .head-row .more { align-self: auto; }
-  .feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
-  .feature { padding: 28px 26px 30px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; min-height: 200px; }
-  .feature h3 { margin: 0; font-size: 17px; font-weight: 600; color: var(--text-strong); }
-  .fbody { margin: 0; font-size: 14.5px; line-height: 1.6; color: var(--text-muted); flex: 1 1 auto; }
-  .fkeys { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .fhint { font-size: 12.5px; color: var(--text-faint); }
-
-  .phone-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 56px; align-items: center; }
-  .phone-copy { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
-  .phone-copy .lead { line-height: 1.6; }
-  .checks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 15px; color: #c9ced6; }
-  .checks li { display: flex; gap: 10px; }
-  .checks span { flex: none; width: 7px; height: 7px; margin-top: 8px; border-radius: 2px; background: var(--accent); }
-  .store-links { display: flex; gap: 10px; flex-wrap: wrap; }
-  .phone-wrap { justify-self: center; display: flex; justify-content: center; min-width: 0; }
-
-  .speed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 64px; }
-  .speed-col { display: flex; flex-direction: column; gap: 30px; min-width: 0; }
-  .speed-col.side { gap: 28px; }
-  .big { display: flex; flex-direction: column; gap: 10px; }
-  .big-row { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; color: var(--text-muted); font-size: 15px; }
-  .big-num { font-size: 64px; font-weight: 700; letter-spacing: -0.04em; color: var(--text-strong); line-height: 1.1; }
-  .track { height: 3px; background: #ffffff10; border-radius: 3px; overflow: hidden; }
-  .bar-fill { height: 100%; width: 100%; background: var(--accent); transform-origin: left; }
-  .smalls { display: flex; gap: 24px 48px; flex-wrap: wrap; }
-  .small { margin: 0; display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); font-size: 14px; }
-  .small-num { font-size: 36px; font-weight: 700; letter-spacing: -0.03em; color: var(--text-strong); }
-  .warp { display: flex; flex-direction: column; gap: 12px; }
-  .warp h2 { margin: 0; font-size: 26px; letter-spacing: -0.02em; color: var(--text-strong); }
-  .warp p { margin: 0; font-size: 16px; line-height: 1.6; color: var(--text-muted); }
-  .path { font-size: 13px; color: #c9ced6; overflow-wrap: anywhere; }
-  .protos { display: flex; flex-direction: column; gap: 12px; }
-  .protos h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--text-strong); }
-  .chips { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
-  .chips .chip { font-size: 12.5px; padding: 6px 10px; }
-
-  .get { padding-bottom: 112px; display: flex; flex-direction: column; gap: 40px; }
-  .get-meta { margin: 0; font-size: 13px; color: var(--text-faint); }
-  .get-meta a { display: inline-block; padding: 12px 0; }
-
-  /* The switcher. Without JavaScript: the panels one under another, no tab row. */
-  .switch { display: flex; flex-direction: column; gap: 40px; }
-  .tablist { display: none; position: relative; padding: 4px; border: 1px solid #ffffff1a; border-radius: 13px; background: var(--bg); }
-  .tabbed .tablist { display: flex; }
-  .slider { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / var(--n)); border-radius: 9px; background: var(--text-bright); transition: transform .35s cubic-bezier(.65, 0, .35, 1); }
-  .tab { flex: 1 1 auto; min-width: 0; padding: 0 10px; min-height: 48px; border: 0; background: transparent; color: var(--text-muted); font: 600 15px var(--font-sans); cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 9px; position: relative; z-index: 1; transition: color .2s; }
-  .tab:hover { color: var(--text-strong); }
-  .tab[aria-selected='true'] { color: var(--bg); }
-  .tab[aria-selected='true'] .beta { color: #8a5a00; border-color: #8a5a0066; }
-  .tab:focus-visible { outline-offset: 2px; border-radius: 9px; }
-  .panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 20px; align-items: start; }
-  .panel[hidden] { display: none !important; }
-  .tabbed .panel { animation: swap .35s cubic-bezier(.2, .8, .2, 1); }
-  @keyframes swap { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-  .pl { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .pr { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .note { margin: 4px 0 0; font-size: 14px; line-height: 1.6; color: var(--text-muted); }
-  .pkg-name.row { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 14px; }
-  .pkg-name.row .pkg-title { font-size: 14px; }
-  .pkg-name.row .pkg-file { font-size: 12.5px; }
-  .pkg-file.big { font-size: 13px; color: inherit; }
-  .install-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .copy { font-size: 13px; padding: 0 12px; }
-  :global(html:not(.js)) .copy { display: none; }
-  .install { min-height: 150px; }
-  .install-note { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-faint); }
-
-  /* Tabs on, wide: the tab row over the downloads on the left, the install commands beside both. */
-  @media (min-width: 1000px) {
-    .switch.tabbed { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 20px; }
-    .tabbed .tablist { grid-column: 1; grid-row: 1; z-index: 1; }
-    .tabbed .panel { grid-column: 1 / -1; grid-row: 1 / span 2; grid-template-columns: subgrid; grid-template-rows: subgrid; gap: 20px; }
-    .tabbed .pl { grid-column: 1; grid-row: 2; }
-    .tabbed .pr { grid-column: 2; grid-row: 1 / span 2; }
-  }
-  @media (max-width: 999px) {
-    .switch.tabbed { gap: 20px; }
-  }
-
-  @media (max-width: 760px) {
-    .hero { grid-template-columns: minmax(0, 1fr); padding-top: 72px; padding-bottom: 72px; }
-    .section { padding-top: 80px; padding-bottom: 80px; }
-    .pillars { padding-top: 56px; padding-bottom: 56px; }
-    .big-num { font-size: 52px; }
-  }
+  .all { padding: 8px 0; }
+  .samples { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
 </style>

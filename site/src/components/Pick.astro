@@ -1,0 +1,42 @@
+---
+// A list of things to look at, each showing its own panel: ARIA tabs, upright. The panel for an item
+// has the id `${id}-${item.id}`. Without JavaScript the list is plain text.
+export interface Item {
+  id: string;
+  title: string;
+  text: string;
+  key?: string;
+}
+interface Props {
+  id: string;
+  label: string;
+  items: Item[];
+}
+const { id, label, items } = Astro.props;
+---
+
+<div class="st-pick js-only" role="tablist" aria-label={label} aria-orientation="vertical" data-pick={id}>
+  {
+    items.map((item, i) => (
+      <button type="button" role="tab" id={`${id}-tab-${item.id}`} aria-controls={`${id}-${item.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-item={item.id}>
+        <span class="t">{item.title}</span>{item.key && <span class="m q key mac-key">{item.key}</span>}<span class="s">{item.text}</span>
+      </button>
+    ))
+  }
+</div>
+<noscript>
+  <dl class="plain">{items.map((item) => <div><dt>{item.title}{item.key && <span class="m q key"> {item.key}</span>}</dt><dd class="q">{item.text}</dd></div>)}</dl>
+</noscript>
+
+<style>
+  .key { line-height: 24px; }
+  button[aria-selected='false'] .s { display: none; }
+  .plain { display: grid; gap: 16px; }
+  .plain dt { font-weight: 600; }
+</style>
+
+<script>
+  import { wireTabs } from '../lib/tabs';
+
+  for (const list of document.querySelectorAll<HTMLElement>('[data-pick]')) wireTabs(list);
+</script>

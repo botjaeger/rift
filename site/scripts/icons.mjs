@@ -1,4 +1,4 @@
-// Regenerates the logo sizes and favicons in public/ from the 1024 px app icon.
+// Regenerates the favicons and the touch icon in public/ from the 1024 px app icon.
 // Usage: node scripts/icons.mjs [path/to/rift-1024.png]   (default: scripts/rift-1024.png)
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -9,9 +9,6 @@ const src = process.argv[2] ?? `${root}scripts/rift-1024.png`;
 const png = (size) => sharp(src).resize(size, size, { kernel: 'lanczos3' }).png({ compressionLevel: 9 }).toBuffer();
 
 const outputs = {
-  'public/rift-40.png': 40, // footer, 20 px at 2x
-  'public/rift-56.png': 56, // nav, 28 px at 2x
-  'public/rift-144.png': 144, // closing call to action, 72 px at 2x
   'public/apple-touch-icon.png': 180,
   'public/favicon-32.png': 32,
 };

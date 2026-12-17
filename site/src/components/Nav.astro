@@ -1,37 +1,74 @@
 ---
 import { url } from '../lib/url';
-import { RELEASES_URL, getRelease } from '../lib/release';
+import Icon from './Icon.astro';
+import Logo from './Logo.astro';
 
 interface Props {
   page: 'home' | 'download' | 'features' | 'phone' | 'performance' | 'docs' | 'about' | 'other';
 }
 const { page } = Astro.props;
-const release = await getRelease();
+const links = [
+  ['features', 'Features'],
+  ['phone', 'Phone'],
+  ['performance', 'Performance'],
+  ['docs', 'Docs'],
+] as const;
+const current = (id: string) => (page === id ? 'page' : undefined);
 ---
 
-<header class="site-header">
-  <nav class="wrap site-nav" aria-label="Main">
-    <a class="brand" href={page === 'home' ? '#top' : url('/')}>
-      <img src={url('/rift-56.png')} alt="" width="26" height="26" />Rift
-    </a>
-    <div class="nav-links hide-sm">
-      <a class="navlink" href={url('/features/')} aria-current={page === 'features' ? 'page' : undefined}>Features</a>
-      <a class="navlink" href={url('/phone/')} aria-current={page === 'phone' ? 'page' : undefined}>Phone</a>
-      <a class="navlink" href={url('/performance/')} aria-current={page === 'performance' ? 'page' : undefined}>Performance</a>
-      <a class="navlink" href={url('/docs/')} aria-current={page === 'docs' ? 'page' : undefined}>Docs</a>
-    </div>
-    <div class="nav-actions">
-      <a class="navlink show-sm" href={url('/docs/')} aria-current={page === 'docs' ? 'page' : undefined}>Docs</a>
-      {
-        page === 'download' ? (
-          <a class="btn btn-ghost btn-sm" href={RELEASES_URL}>All releases</a>
-        ) : (
-          <>
-            <a class="navlink mono nav-version hide-sm" href={release.notesUrl} aria-label={`v${release.version} release notes`}>v{release.version}</a>
-            <a class="btn btn-primary btn-sm" href={page === 'home' ? '#get' : url('/download/')}>Download</a>
-          </>
-        )
-      }
+<header class="st-wrap">
+  <nav class="st-nav" aria-label="Main">
+    <a class="st-brand" href={url('/')} aria-current={current('home')}><Logo />Rift</a>
+    {links.map(([id, label]) => <a class="n" href={url(`/${id}/`)} aria-current={current(id)}>{label}</a>)}
+    <div class="end">
+      <button type="button" class="st-ib js-only" data-theme-flip aria-label="Use the light theme"><Icon name="theme" /></button>
+      <a class="btn" href={url('/download/')} aria-current={current('download')}>Download</a>
+      <button type="button" class="st-ib st-menu" data-menu aria-label="Menu" aria-expanded="false" aria-controls="menu"><Icon name="list" size={22} /></button>
     </div>
   </nav>
+  {/* The phone's menu; without JavaScript it stays open. */}
+  <nav class="st-drop" id="menu" aria-label="Menu">
+    {links.map(([id, label]) => <a href={url(`/${id}/`)} aria-current={current(id)}>{label}</a>)}
+    <a class="btn" href={url('/download/')} aria-current={current('download')}>Download</a>
+  </nav>
 </header>
+
+<script>
+  import { paintTheme } from '../lib/theme';
+
+  const flip = document.querySelector<HTMLButtonElement>('[data-theme-flip]')!;
+  const root = document.documentElement;
+  const say = () => flip.setAttribute('aria-label', root.dataset.theme === 'light' ? 'Use the dark theme' : 'Use the light theme');
+  say();
+  flip.addEventListener('click', () => {
+    const next = root.dataset.theme === 'light' ? 'dark' : 'light';
+    paintTheme(next);
+    say();
+    try {
+      localStorage.setItem('rift-theme', next);
+    } catch {
+      // Storage is blocked: the choice lasts for this page.
+    }
+  });
+  // Another tab changed it.
+  addEventListener('storage', (e) => {
+    if (e.key !== 'rift-theme') return;
+    paintTheme(e.newValue === 'light' ? 'light' : 'dark');
+    say();
+  });
+
+  const menu = document.querySelector<HTMLButtonElement>('[data-menu]')!;
+  const drop = document.getElementById('menu')!;
+  const open = (on: boolean) => {
+    menu.setAttribute('aria-expanded', String(on));
+    drop.classList.toggle('open', on);
+  };
+  menu.addEventListener('click', () => open(menu.getAttribute('aria-expanded') !== 'true'));
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || menu.getAttribute('aria-expanded') !== 'true') return;
+    open(false);
+    menu.focus();
+  });
+  // Back to a page the browser kept: its menu is closed.
+  addEventListener('pageshow', () => open(false));
+</script>

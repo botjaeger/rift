@@ -1,0 +1,264 @@
+---
+// The home page's terminal. The three blocks below are the server's: without JavaScript they stay as
+// a picture of Rift; with it the script draws the same blocks again, as ones that work.
+import { START, TRY, meta, run } from '../lib/hero-terminal';
+import Icon from './Icon.astro';
+import Line from './Line.astro';
+import Mark from './Mark.astro';
+
+const blocks = START.map((cmd, i) => ({ cmd, on: i === START.length - 1, ...run(cmd) }));
+---
+
+<div class="st-win hero" data-terminal>
+  <div class="st-bar">
+    <span class="st-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="tab on"><Mark program="shell" />project1</span><span class="tab"><Mark program="claude" />api</span><span class="tab"><Mark program="shell" />docs</span><span class="end" style="padding-right: 8px;">main</span>
+  </div>
+  <div class="st-feed" data-feed>
+    {
+      blocks.map((b) => (
+        <div class:list={['st-blk', b.on && 'on']}>
+          <span class:list={[b.code ? 'r' : 'd', 'gut']}>{b.code ? <Icon name="failed" size={14} label="Failed" /> : <span aria-hidden="true">❯</span>}</span>
+          <div class="head">
+            <span class="cmd">{b.cmd}</span>
+            {b.on && <span class="acts js-only" aria-hidden="true"><span>Copy output</span><span>Filter</span><span>Run again</span></span>}
+            <span class:list={['meta', b.on && 'no-js']}>{meta(b)}</span>
+          </div>
+          <div class="out">{b.out.map((l) => <div><Line line={l} /></div>)}</div>
+        </div>
+      ))
+    }
+  </div>
+  <script is:inline>document.querySelector('[data-feed]').scrollTop = 1e6;</script>
+  <form class="st-prompt js-only" data-prompt>
+    <label><span class="b" aria-hidden="true">❯</span><input type="text" aria-label="Type a command" placeholder="Type a command, or help" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" /></label>
+  </form>
+  <template data-icon="failed"><Icon name="failed" size={14} label="Failed" /></template>
+  <template data-icon="running"><Icon name="running" size={14} label="Running" /></template>
+  <template data-icon="search"><Icon name="search" size={16} /></template>
+  <span class="sr-only" role="status" data-said></span>
+</div>
+<div class="st-try js-only" data-try>
+  <span class="q" style="font-size: 15px; padding-right: 8px;">Try it</span>
+  {TRY.map((cmd) => <button type="button" class="m">{cmd}</button>)}
+</div>
+
+<style>
+  .acts span { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; color: var(--term-dim); font-family: var(--font-sans); font-size: 13px; font-weight: 500; white-space: nowrap; }
+  :global(html.js) .no-js { display: none; }
+  :global(html:not(.js)) .head { cursor: auto; }
+  @media (max-width: 680px) { .acts span { height: 44px; } }
+  /* Without the script nothing scrolls to the last block, so all of them show. */
+  :global(html:not(.js)) .st-feed { height: auto; }
+</style>
+
+<script>
+  import { reachable } from '../lib/scrollable';
+  import { MAX_BLOCKS, START, lineText, matching, meta, run, step, type Line, type Result } from '../lib/hero-terminal';
+
+  interface Block extends Result {
+    id: number;
+    cmd: string;
+    done: boolean;
+    el: HTMLElement;
+    paint: () => void;
+    show: () => void;
+  }
+
+  const root = document.querySelector<HTMLElement>('[data-terminal]')!;
+  const feed = root.querySelector<HTMLElement>('[data-feed]')!;
+  const form = root.querySelector<HTMLFormElement>('[data-prompt]')!;
+  const prompt = form.querySelector('input')!;
+  const said = root.querySelector<HTMLElement>('[data-said]')!;
+
+  let blocks: Block[] = [];
+  let next = 1;
+  let selected = 0;
+  let filtering = 0;
+
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  };
+  const button = (cls: string, text: string) => {
+    const b = el('button', cls, text);
+    b.type = 'button';
+    return b;
+  };
+  const icon = (name: string) => root.querySelector<HTMLTemplateElement>(`template[data-icon="${name}"]`)!.content.cloneNode(true);
+  const draw = (line: Line) => {
+    const row = el('div');
+    for (const [cls, text] of line) row.append(el('span', cls, text));
+    return row;
+  };
+  const toEnd = () => (feed.scrollTop = feed.scrollHeight);
+
+  function add(cmd: string, r: Result, done: boolean): Block {
+    const id = next++;
+    const gut = el('span');
+    const name = button('cmd', cmd);
+    const copy = button('', 'Copy output');
+    const filter = button('', 'Filter');
+    const again = button('', 'Run again');
+    const acts = el('span', 'acts');
+    acts.append(copy, filter, again);
+    const info = el('span', 'meta');
+    const head = el('div', 'head');
+    head.append(name, acts, info);
+
+    const find = el('label', 'st-find');
+    const glass = el('span', 'd');
+    glass.style.display = 'flex';
+    glass.append(icon('search'));
+    const query = el('input');
+    query.type = 'text';
+    query.placeholder = 'Filter lines';
+    query.setAttribute('aria-label', 'Filter this output');
+    const hits = el('span', 'd');
+    hits.setAttribute('aria-live', 'polite');
+    find.append(glass, query, hits);
+    const out = el('div', 'out');
+
+    const row = el('div', done ? 'st-blk' : 'st-blk new');
+    row.append(gut, head, find, out);
+
+    const b: Block = {
+      ...r,
+      id,
+      cmd,
+      done,
+      el: row,
+      paint() {
+        const on = b.done && selected === id;
+        const open = on && filtering === id;
+        row.classList.toggle('on', on);
+        name.setAttribute('aria-pressed', String(on));
+        acts.hidden = !on;
+        info.hidden = on;
+        info.textContent = b.done ? meta(b) : 'running';
+        filter.setAttribute('aria-pressed', String(open));
+        find.hidden = !open;
+      },
+      // The output and the status mark: drawn once the command ends and when the filter changes.
+      show() {
+        gut.className = `${!b.done ? 'g' : b.code ? 'r' : 'd'} gut`;
+        if (b.done && !b.code) {
+          const mark = el('span', '', '❯');
+          mark.setAttribute('aria-hidden', 'true');
+          gut.replaceChildren(mark);
+        } else gut.replaceChildren(icon(b.done ? 'failed' : 'running'));
+        const q = filtering === id ? query.value : '';
+        const lines = b.done ? matching(b.out, q) : [];
+        hits.textContent = q ? `${lines.length} of ${b.out.length}` : '';
+        out.hidden = !lines.length;
+        out.replaceChildren(...lines.map(draw));
+        reachable([out]);
+      },
+    };
+
+    head.addEventListener('click', () => b.done && pick(selected === id ? 0 : id));
+    acts.addEventListener('click', (e) => e.stopPropagation());
+    let timer = 0;
+    copy.addEventListener('click', async () => {
+      clearTimeout(timer);
+      try {
+        await navigator.clipboard.writeText(b.out.map(lineText).join('\n'));
+        copy.textContent = 'Copied';
+      } catch {
+        copy.textContent = 'Copy failed';
+      }
+      said.textContent = copy.textContent;
+      timer = window.setTimeout(() => (copy.textContent = 'Copy output'), 1600);
+    });
+    const openFilter = (open: boolean) => {
+      filtering = open ? id : 0;
+      query.value = open && b.code ? 'error' : '';
+      b.show();
+      b.paint();
+      (open ? query : filter).focus({ preventScroll: true });
+      reveal(b);
+    };
+    filter.addEventListener('click', () => openFilter(filtering !== id));
+    query.addEventListener('input', () => b.show());
+    query.addEventListener('keydown', (e) => e.key === 'Escape' && openFilter(false));
+    // Its own button goes away, so the keyboard moves to the new block.
+    again.addEventListener('click', () => start(cmd)?.el.querySelector('button')!.focus({ preventScroll: true }));
+
+    feed.append(row);
+    b.show();
+    b.paint();
+    blocks.push(b);
+    return b;
+  }
+
+  /** Scrolls the feed, never the page, until the block is in view. */
+  function reveal(b: Block) {
+    const box = feed.getBoundingClientRect();
+    const row = b.el.getBoundingClientRect();
+    if (row.top < box.top || row.height > box.height) feed.scrollTop += row.top - box.top;
+    else if (row.bottom > box.bottom) feed.scrollTop += row.bottom - box.bottom;
+  }
+
+  function pick(id: number) {
+    const open = blocks.find((b) => b.id === filtering);
+    selected = id;
+    filtering = 0;
+    open?.show();
+    for (const b of blocks) b.paint();
+  }
+
+  function start(raw: string): Block | undefined {
+    const cmd = raw.trim();
+    if (!cmd) return;
+    if (cmd === 'clear') {
+      blocks = [];
+      selected = filtering = 0;
+      feed.replaceChildren();
+      said.textContent = 'Cleared';
+      return;
+    }
+    pick(0);
+    const b = add(cmd, run(cmd), false);
+    while (blocks.length > MAX_BLOCKS) blocks.shift()!.el.remove();
+    toEnd();
+    setTimeout(() => {
+      if (!blocks.includes(b)) return;
+      b.done = true;
+      b.show();
+      // A block picked meanwhile stays picked, and in view.
+      if (selected) b.paint();
+      else {
+        pick(b.id);
+        toEnd();
+      }
+      said.textContent = b.code ? `${cmd} failed, exit ${b.code}` : `${cmd} finished in ${b.took}`;
+    }, b.ms);
+    return b;
+  }
+
+  addEventListener('resize', () => reachable(feed.querySelectorAll<HTMLElement>('.out')));
+
+  feed.replaceChildren();
+  for (const cmd of START) add(cmd, run(cmd), true);
+  pick(blocks[blocks.length - 1].id);
+  toEnd();
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    start(prompt.value);
+    prompt.value = '';
+  });
+  prompt.addEventListener('keydown', (e) => {
+    const by = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+    if (!by || !(e.metaKey || e.ctrlKey) || !blocks.length) return;
+    e.preventDefault();
+    const b = blocks[step(blocks.findIndex((x) => x.id === selected), blocks.length, by)];
+    pick(b.id);
+    reveal(b);
+  });
+  document.querySelector('[data-try]')!.addEventListener('click', (e) => {
+    const cmd = (e.target as HTMLElement).closest('button')?.textContent;
+    if (cmd) start(cmd);
+  });
+</script>

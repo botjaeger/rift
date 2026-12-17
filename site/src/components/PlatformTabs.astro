@@ -1,0 +1,31 @@
+---
+// One panel per platform behind a switch, starting on the visitor's own (<html data-get>). The
+// slot for a platform is named after it: mac, linux, win. Without JavaScript all panels show.
+import type { PlatformDownloads } from '../lib/downloads';
+
+interface Props {
+  id: string;
+  platforms: PlatformDownloads[];
+}
+const { id, platforms } = Astro.props;
+---
+
+<div>
+  <div class="st-seg js-only" role="tablist" aria-label="Platform" data-platform-tabs>
+    {
+      platforms.map((p, i) => (
+        <button type="button" role="tab" id={`${id}-tab-${p.id}`} aria-controls={`${id}-${p.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-platform={p.id}>{p.label}</button>
+      ))
+    }
+  </div>
+  {platforms.map((p) => <div role="tabpanel" id={`${id}-${p.id}`} aria-labelledby={`${id}-tab-${p.id}`}>{p.id === 'mac' ? <slot name="mac" /> : p.id === 'linux' ? <slot name="linux" /> : <slot name="win" />}</div>)}
+</div>
+
+<script>
+  import { wireTabs } from '../lib/tabs';
+
+  for (const list of document.querySelectorAll<HTMLElement>('[data-platform-tabs]')) {
+    const own = [...list.querySelectorAll<HTMLElement>('[role="tab"]')].findIndex((t) => t.dataset.platform === document.documentElement.dataset.get);
+    wireTabs(list, own);
+  }
+</script>

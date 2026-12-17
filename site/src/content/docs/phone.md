@@ -1,6 +1,6 @@
 ---
-title: "Phone companion"
-description: "Pair an iPhone or Android phone with Rift: follow panes live, answer coding agents, run commands and send keys, directly on your network or through an encrypted relay."
+title: "Phone"
+description: "Pairing, connection, security and notifications."
 order: 5
 source: "written for the site from docs/getting-started.md and docs/features.md (Remote access)"
 ---
@@ -15,9 +15,9 @@ commands and sends keys to them. Remote access is off until you turn it on.
    camera). The code works once, for 2 minutes; *Cancel* withdraws it. Tick
    *The new phone can only watch* first for a phone that should not run
    commands.
-3. On the phone, pick a host, a tab and a pane: its blocks follow live. Type a
-   command and confirm to run it at the prompt, or use the key row (^C, esc,
-   tab, arrows) to talk to a running program.
+3. On the phone, tap a tab: its pane follows live. Type a command and tap
+   *Send* to run it at the prompt, or use the key row (esc, tab, ctrl, arrows)
+   to talk to a running program.
 
 `rift-terminal remote pair` prints the same QR code and link in a terminal
 (`--view` pairs a phone that can only watch).
@@ -36,11 +36,10 @@ commands and sends keys to them. Remote access is off until you turn it on.
   shows the pane's screen with its colours, and types into the program from
   the soft keyboard or a hardware one. The computer says "&lt;device&gt; typed into
   a program", never with the text.
-- A tap on a block opens its sheet: run the command again, put it in the
-  command field (*Edit*), or copy the command or its output. A running
-  block's sheet offers *Stop* (ctrl+c).
-- *New tab* and *New pane* start a shell, or Claude Code, Codex or OpenCode,
-  on the computer. View-only phones get neither button.
+- A hold on the output selects text: copy it, put it in the command line, or
+  find it. *Find* searches the pane's whole output.
+- *New tab* and *Split pane* start a shell, Claude Code, Codex or OpenCode in a
+  folder on the computer. A view-only phone cannot open them.
 - On macOS, with Rift closed, a phone that may run commands can still open a
   tab (after Face ID or the passcode on the phone). The next Rift window
   shows these shells as tabs.
@@ -49,21 +48,21 @@ commands and sends keys to them. Remote access is off until you turn it on.
 
 The computer tells the phone when a pane's running command waits for you: a
 password prompt (`sudo`, `ssh`), or a Claude Code or Codex question. The
-phone alerts when a question starts (Yes / No / Open on the lock screen) and
-docks the question at the bottom of the pane, with the file and its changed
-lines. A phone that may run commands answers it; "No" can carry what to do
+phone alerts when a question starts, with the program's own choices on the lock
+screen, and shows the question over the message box with its answers; a tap on
+it opens the file and its changed lines. A phone that may run commands answers it; "No" can carry what to do
 instead, and a password is typed, never shown, logged or kept on either side.
 Each answer is ordinary input: the computer shows its toast and the pane goes
 on.
 
-## Portals: the home screen
+## Home
 
-*Portals* lists each paired computer in a card. Its line says where it is
-(*This network · 30 tabs*, *Over the relay*, *Can't reach it · last seen 2 h
-ago*), and under the title one line counts the tabs in words (*● 1 needs you
-· 2 working · 1 failed · 27 idle*). A card shows up to five tabs; past five,
-the five that matter most, and *Show all N tabs* opens the rest. The gear
-opens Settings and **+** pairs another computer.
+Home lists the computer's tabs, as a list or a grid. Each says
+what it is doing and for how long, and one that waits for you shows its question;
+a menu filters by state. Type at the foot to
+find a tab, or to run a command in a new one; **+** opens the *New tab* sheet. A
+row slides left to close its tab. The computer's name at the top switches to
+another paired computer, and the gear opens Settings.
 
 ## How the phone connects
 
@@ -88,9 +87,9 @@ reconnects at once when the phone changes networks.
 - Traffic is end-to-end encrypted (Noise XX) and the phone pins the
   computer's key.
 - A relay never sees your terminal: it only forwards encrypted traffic.
-- In the app, Settings › This phone › *App lock* can require Face ID or a
+- In the app, Settings › *App lock* can require Face ID or a
   fingerprint on launch or after 5 minutes away. With *Ask before running*
-  on, Settings › Running commands › *Confirm with Face ID* asks before each
+  on, Settings › *Confirm with Face ID* asks before each
   command runs.
 
 ## Manage paired phones
@@ -109,7 +108,7 @@ one, and `remote history` lists connections.
 
 ## Notifications
 
-- *Commands I ran from here* (on by default) tells you about every command
+- *Commands I ran here* (on by default) tells you about every command
   run from the phone.
 - *Other commands* chooses *Nothing*, *Failures* or *Everything*, and *Only
   if it ran longer than* sets how long a command must run (10 s – 5 min).
@@ -120,6 +119,6 @@ one, and `remote history` lists connections.
 ## Get the app
 
 <div class="store-row">
-<a class="btn btn-ghost placeholder" href="#get-the-app">[APP STORE LINK]</a>
-<a class="btn btn-ghost placeholder" href="#get-the-app">[GOOGLE PLAY LINK]</a>
+<span class="btn">[APP STORE LINK]</span>
+<span class="btn">[GOOGLE PLAY LINK]</span>
 </div>

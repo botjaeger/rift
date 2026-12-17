@@ -1,0 +1,121 @@
+---
+// The phone app, drawn at its own size and scaled into a phone: either the list of tabs with the
+// pane behind each, or one scene at a time (the phone page's list, components/Pick.astro, picks it).
+// Without JavaScript it is a picture: the script takes `inert` away.
+import '../styles/phone.css';
+import { KEY_PANEL, SCENES, TABS, type Look } from '../lib/phone-panes';
+import Icon from './Icon.astro';
+import Line from './Line.astro';
+import Logo from './Logo.astro';
+import Mark from './Mark.astro';
+import PhonePane from './PhonePane.astro';
+
+interface Props {
+  kind: 'tabs' | 'scenes';
+}
+const { kind } = Astro.props;
+const scenes = kind === 'scenes';
+const filters = ['all', 'waiting', 'running', 'failed', 'idle'] as const;
+const names = { all: 'All', waiting: 'Waiting', running: 'Running', failed: 'Failed', idle: 'Idle' };
+const count = (f: (typeof filters)[number]) => (f === 'all' ? TABS.length : TABS.filter((t) => t.looks[0].status === f).length);
+const now = (look: Look) => (look.states ? { 'data-in': look.states, 'data-status': look.status, hidden: !look.states.split(' ').includes('ask') } : { 'data-status': look.status });
+---
+
+<div class="st-ph" role="img" aria-label={scenes ? 'Drawn sample of the Rift phone app: one pane' : 'Drawn sample of the Rift phone app: the list of open tabs'} data-phone={kind}>
+  <div>
+    <div class="rp-phone" data-state="ask" data-panel={scenes ? undefined : 'shut'} inert>
+      <div class="rp-clock" aria-hidden="true">
+        <span class="label-md">9:41</span>
+        <span>
+          <svg viewBox="0 0 18 12" width="16" height="12" fill="currentColor"><rect x="1" y="8" width="2.5" height="3" rx="0.5"></rect><rect x="5" y="6" width="2.5" height="5" rx="0.5"></rect><rect x="9" y="3.5" width="2.5" height="7.5" rx="0.5"></rect><rect x="13" y="1" width="2.5" height="10" rx="0.5"></rect></svg>
+          <svg viewBox="0 0 16 12" width="16" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4.5a8.5 8.5 0 0 1 12 0"></path><path d="M4.8 7.5a4.5 4.5 0 0 1 6.4 0"></path><circle cx="8" cy="10.2" r="0.8" fill="currentColor" stroke="none"></circle></svg>
+          <svg viewBox="0 0 24 12" width="24" height="12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="1" y="1.5" width="19" height="9" rx="2"></rect><rect x="3" y="3.5" width="14" height="5" rx="1" fill="currentColor" stroke="none"></rect><path d="M22 4.5v3" stroke-linecap="round"></path></svg>
+        </span>
+      </div>
+
+      {
+        !scenes && (
+          <div class="rp-home" data-home>
+            <div class="rp-header">
+              <span class="rp-brand"><Logo /><span class="page-title">Tabs</span></span>
+              <span class="rp-computer"><Icon name="computer" size={16} class="rp-running" /><span class="label-md">MacBook Pro</span><span class="mono-md rp-quiet rp-num">114ms</span></span>
+              <span class="rp-iconbtn"><Icon name="settings" /></span>
+            </div>
+            <div class="rp-tools">
+              <div class="rp-filter" data-filter>
+                <button type="button" class="rp-filterbtn" aria-haspopup="menu" aria-expanded="false" aria-controls="phone-filter"><span class="sr-only">Show: </span><span class="label-md" data-name>All</span><span class="mono-md rp-quiet rp-num">· <span data-count>{TABS.length}</span></span><Icon name="chevron" size={16} class="rp-quiet" /></button>
+                <div class="rp-menu" id="phone-filter" role="menu" aria-label="Filter tabs by status" hidden>
+                  {filters.map((f) => <button type="button" role="menuitemradio" aria-checked={f === 'all' ? 'true' : 'false'} tabindex="-1" class="rp-option" data-value={f}><span class="rp-optmark">{f === 'all' ? <Icon name="check" size={16} class="rp-accent" /> : <Icon name={f} size={16} class={`rp-${f}`} />}</span><span class="label-md">{names[f]}</span><span class="mono-md rp-quiet rp-num">{count(f)}</span></button>)}
+                </div>
+              </div>
+              <div class="rp-toggle" role="group" aria-label="View" data-views>
+                <button type="button" class="rp-view" aria-label="List view" aria-pressed="true" data-view="list"><Icon name="list" size={18} /></button>
+                <button type="button" class="rp-view" aria-label="Grid view" aria-pressed="false" data-view="grid"><Icon name="grid" size={18} /></button>
+              </div>
+            </div>
+            <div class="rp-tabs">
+              <div data-list="list">
+                {TABS.map((tab, i) => (
+                  <button type="button" class:list={['rp-entry', i === 0 && 'is-current']} aria-current={i === 0 ? 'true' : undefined} data-open={tab.id}>
+                    <span class="rp-disc"><Mark program={tab.mark} size={18} /></span>
+                    <span class="rp-looks">
+                      {tab.looks.map((l) => (
+                        <span class="rp-body" {...now(l)}>
+                          <span class="rp-line"><span class="tab-name rp-clip">{tab.pane.name}</span>{l.status === 'waiting' || l.status === 'failed' ? <span class={`rp-state label-md rp-${l.status}`}>{names[l.status]}<Icon name={l.status} size={16} /></span> : <span class="rp-state mono-md rp-quiet rp-num">{l.since}{l.status === 'running' && <Icon name="running" size={16} class="rp-running" label="Running" />}</span>}</span>
+                          <span class:list={['rp-clip', l.mono ? 'mono-md' : 'body-md', l.status !== 'waiting' && 'rp-quiet']}>{l.task}</span>
+                          {l.peek && <span class="rp-screen mono-sm">{l.peek.map((r) => <span class="rp-row"><Line line={r} /></span>)}</span>}
+                        </span>
+                      ))}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div class="rp-grid" data-list="grid" hidden>
+                {TABS.map((tab, i) => (
+                  <button type="button" class:list={['rp-tile', i === 0 && 'is-current']} aria-current={i === 0 ? 'true' : undefined} data-open={tab.id}>
+                    {tab.looks.map((l) => (
+                      <span class="rp-tilelook" {...now(l)}>
+                        <span class="rp-screen mono-sm" aria-hidden="true">{l.tile.map((r) => <span class="rp-row"><Line line={r} /></span>)}</span>
+                        <span class="rp-line"><span class="rp-caption"><Icon name={l.status} size={14} class={`rp-${l.status}`} label={l.status === 'running' || l.status === 'idle' ? names[l.status] : undefined} /><span class="tab-name-compact rp-clip">{tab.pane.name}</span></span>{(l.status === 'waiting' || l.status === 'failed') && <span class={`label-md rp-${l.status}`}>{names[l.status]}</span>}</span>
+                        <span class="rp-caption"><span class="label-md rp-accent rp-cur">Current</span><span class="mono-md rp-quiet rp-clip rp-doing"><Mark program={tab.mark} size={14} />{l.task}</span></span>
+                      </span>
+                    ))}
+                  </button>
+                ))}
+              </div>
+              <p class="body-md rp-none" data-none hidden>No tabs here now.</p>
+            </div>
+            <div class="rp-bottom"><span class="rp-search"><Icon name="search" size={18} class="rp-quiet" /><span class="body-lg rp-hint">Find a tab or run a command</span></span><span class="rp-new"><Icon name="plus" /></span></div>
+          </div>
+        )
+      }
+      {!scenes && TABS.map((tab) => <div class="rp-pane" data-pane={tab.id} hidden><PhonePane pane={tab.pane} back /></div>)}
+      {
+        scenes &&
+          SCENES.map((s, i) => {
+            const state = 'state' in s ? s.state : 'ask';
+            const panel = 'panel' in s;
+            return (
+              <div class="rp-pane" role="tabpanel" id={`scene-${s.id}`} aria-labelledby={`scene-tab-${s.id}`} data-scene={s.id} data-state={state} data-start={state} data-panel={panel ? 'open' : 'shut'} hidden={i > 0}>
+                <PhonePane pane={s.pane} state={state} panel={panel} attach={'attach' in s} />
+              </div>
+            );
+          })
+      }
+
+      <div class="rp-keypanel" role="group" aria-label="More keys" data-keys hidden>
+        <div class="rp-keytabs">{KEY_PANEL.map(([tab], i) => <button type="button" class="rp-view label-md" aria-pressed={i === 0 ? 'true' : 'false'}>{tab}</button>)}</div>
+        {KEY_PANEL.map(([tab, keys], i) => <div class:list={['rp-keygrid mono-md', tab === 'Symbols' && 'is-small']} hidden={i > 0}>{keys.map((k) => <span class="rp-key">{k}</span>)}</div>)}
+        <div class="rp-keyfoot"><span class="label-md rp-key">ABC</span><span class="mono-md rp-key is-wide">space</span><span class="mono-md rp-key">⌫</span><span class="mono-md rp-key">↵</span><span class="label-md rp-key">Edit row</span></div>
+      </div>
+      <div class="rp-bar" aria-hidden="true"></div>
+      <span class="sr-only" role="status" data-phone-said></span>
+    </div>
+  </div>
+</div>
+
+<script>
+  import { wirePhone } from '../lib/phone';
+
+  for (const phone of document.querySelectorAll<HTMLElement>('[data-phone]')) wirePhone(phone);
+</script>

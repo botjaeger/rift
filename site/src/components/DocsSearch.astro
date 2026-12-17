@@ -1,19 +1,19 @@
 ---
+import Icon from './Icon.astro';
+
 interface Props {
   size?: 'large' | 'small';
 }
 const { size = 'small' } = Astro.props;
 ---
 
-<!-- Hidden until the script runs: without JavaScript the box could not search. -->
-<div class:list={['docs-search', size]} data-docs-search hidden>
-  <label class="sr-only" for={`q-${size}`}>Search the docs</label>
-  <div class="field">
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
-    <input id={`q-${size}`} type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby={`q-${size}-status`} />
-    <kbd class="kbd slash" aria-hidden="true">/</kbd>
-  </div>
-  <p class="sr-only" id={`q-${size}-status`} role="status"></p>
+<div class:list={['docs-search', 'js-only', size]} data-docs-search>
+  <label class="st-field">
+    <Icon name="search" size={size === 'large' ? 20 : 18} />
+    <input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false" />
+    <kbd class="m" aria-hidden="true">/</kbd>
+  </label>
+  <p class="sr-only" role="status"></p>
   <ol class="results" hidden></ol>
 </div>
 
@@ -80,7 +80,6 @@ const { size = 'small' } = Astro.props;
     const input = root.querySelector('input')!;
     const list = root.querySelector<HTMLOListElement>('.results')!;
     const status = root.querySelector<HTMLElement>('[role=status]')!;
-    root.hidden = false;
     let seq = 0;
 
     const links = () => [...list.querySelectorAll<HTMLAnchorElement>('a')];
@@ -112,7 +111,7 @@ const { size = 'small' } = Astro.props;
       if (!hits.length) {
         const li = document.createElement('li');
         li.className = 'empty';
-        li.textContent = `Nothing matches “${query.trim()}”.`;
+        li.textContent = `Nothing in the docs matches “${query.trim()}”.`;
         list.append(li);
       }
       for (const r of hits) {
@@ -157,6 +156,15 @@ const { size = 'small' } = Astro.props;
       else if (e.key === 'ArrowUp') { e.preventDefault(); (i > 0 ? all[i - 1] : input).focus(); }
       else if (e.key === 'Escape') { input.focus(); input.value = ''; void update(); }
     });
+    // In an article the list lies over the text: it closes when the reader leaves it, and comes back with the field.
+    if (root.classList.contains('small')) {
+      const leave = (to: EventTarget | null) => {
+        if (to instanceof Node && !root.contains(to)) list.hidden = true;
+      };
+      document.addEventListener('pointerdown', (e) => leave(e.target));
+      root.addEventListener('focusout', (e) => leave(e.relatedTarget));
+      input.addEventListener('focus', () => (list.hidden = !list.childElementCount));
+    }
     // A result inside the current page only moves the anchor: close the list.
     list.addEventListener('click', () => {
       input.value = '';
@@ -178,39 +186,29 @@ const { size = 'small' } = Astro.props;
 
 <style>
   .docs-search { position: relative; width: 100%; }
-  /* Shown from the first paint when JavaScript is on (Base.astro adds html.js); the script then drops hidden. */
-  :global(html.js) .docs-search[hidden] { display: block; }
-  .field {
-    display: flex; align-items: center; gap: 10px; padding: 0 12px;
-    background: var(--surface); border: 1px solid #ffffff1f; border-radius: 8px; color: var(--text-muted);
-    transition: border-color .15s;
+  .large { max-width: 520px; }
+  .large:has(.results:not([hidden])) { max-width: 720px; }
+  input { height: 100%; }
+  kbd { flex: none; padding: 0 7px; border-radius: 4px; background: var(--pressed); }
+  :global([data-theme='light']) kbd { background: var(--sheet); }
+  .st-field:focus-within kbd { display: none; }
+  @media (hover: none) { kbd { display: none; } }
+  .small .st-field { height: 44px; padding: 0 12px; gap: 10px; }
+  .small input { font-size: 15px; }
+  .results { display: flex; flex-direction: column; gap: 2px; }
+  .large .results { margin: 24px -16px 64px; }
+  .small .results {
+    position: absolute; z-index: 5; top: calc(100% + 8px); left: 0; width: min(440px, 100vw - 40px); max-height: min(60vh, 520px);
+    overflow-y: auto; padding: 8px; border: 1px solid var(--rule); border-radius: 12px; background: var(--paper);
   }
-  .field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-  .field svg { flex: none; }
-  input {
-    flex: 1; min-width: 0; height: 44px; background: transparent; border: 0; outline: 0;
-    color: var(--text-strong); font: inherit; font-size: 15px;
-  }
-  input::placeholder { color: var(--text-faint); }
-  input::-webkit-search-cancel-button { filter: invert(1); }
-  .large .field { border-radius: 10px; padding: 0 16px; }
-  .large input { height: 54px; font-size: 17px; }
-  .slash { flex: none; }
-  .field:focus-within .slash { display: none; }
-  @media (hover: none) { .slash { display: none; } }
-  .results {
-    list-style: none; margin: 8px 0 0; padding: 6px; display: flex; flex-direction: column; gap: 2px;
-    background: #0e0e0e; border: 1px solid #ffffff1f; border-radius: 10px;
-    max-height: min(70vh, 560px); overflow-y: auto;
-  }
-  .results[hidden] { display: none; }
-  /* In the sidebar the list sits in the flow, inside the sidebar's own scroll area. */
-  .small .results { max-height: none; overflow: visible; }
-  .results :global(a) { display: grid; gap: 2px; padding: 10px 12px; border-radius: 6px; color: var(--text); }
-  .results :global(a:hover), .results :global(a:focus-visible) { background: #19aad81a; color: var(--text-strong); outline-offset: -2px; }
-  .results :global(.r-head) { font-weight: 600; color: var(--text-strong); font-size: 14px; }
-  .results :global(.r-page) { font-size: 12px; color: var(--accent); }
-  .results :global(.r-snip) { font-size: 13px; line-height: 1.5; color: var(--text-muted); overflow-wrap: anywhere; }
-  .results :global(mark) { background: #19aad840; color: var(--text-strong); border-radius: 2px; }
-  .results :global(.empty) { padding: 12px; font-size: 14px; color: var(--text-muted); }
+  .results :global(a) { display: grid; gap: 2px; padding: 12px 16px; border-radius: 8px; }
+  .results :global(a:hover), .results :global(a:focus-visible) { background: var(--sheet); }
+  .results :global(a:focus-visible) { outline-offset: -2px; }
+  .results :global(.r-head) { font-weight: 600; overflow-wrap: anywhere; }
+  .results :global(.r-page), .results :global(.r-snip) { font-size: 14px; line-height: 21px; color: var(--secondary-ink); overflow-wrap: anywhere; }
+  .results :global(mark) { background: none; color: var(--accent-ink); font-weight: 600; }
+  .results :global(.empty) { padding: 12px 16px; color: var(--secondary-ink); overflow-wrap: anywhere; }
+  .large .results :global(.empty) { font-size: 19px; line-height: 29px; }
+  @media (max-width: 900px) { .small input { font-size: 16px; } } /* iOS zooms into a smaller field */
+  @media (max-width: 680px) { .large .results { margin-inline: -12px; } .results :global(a), .results :global(.empty) { padding-inline: 12px; } }
 </style>

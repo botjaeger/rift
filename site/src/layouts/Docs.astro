@@ -1,7 +1,7 @@
 ---
-import { url } from '../lib/url';
 import Base from './Base.astro';
 import DocsSearch from '../components/DocsSearch.astro';
+import Icon from '../components/Icon.astro';
 import { docUrl, getDocs } from '../lib/docs';
 
 interface Props {
@@ -30,81 +30,57 @@ const docs = await getDocs();
       document.documentElement.dataset.os = os;
     })();
   </script>
-  <div class="wrap docs">
-    <aside class="side" aria-label="Documentation">
-      <DocsSearch />
-      <nav aria-label="Docs pages">
-        <p class="side-label"><a href={url('/docs/')}>Documentation</a></p>
-        <ul class="pages">
-          {
-            docs.map((d) => (
-              <li>
-                <a href={docUrl(d.id)} aria-current={d.id === current ? 'page' : undefined}>
-                  {d.data.title}
-                </a>
-              </li>
-            ))
-          }
-        </ul>
-      </nav>
-      {
-        toc.length > 0 && (
-          <>
-            <nav class="toc toc-wide" aria-label="On this page">
-              <p class="toc-label">On this page</p>
-              <ul>
-                {toc.map((h) => (
-                  <li>
-                    <a href={`#${h.slug}`}>{h.text}</a>
-                  </li>
-                ))}
-              </ul>
-            </nav>
-            <details class="toc toc-narrow">
-              <summary>On this page</summary>
-              <ul>
-                {toc.map((h) => (
-                  <li>
-                    <a href={`#${h.slug}`}>{h.text}</a>
-                  </li>
-                ))}
-              </ul>
+  <section class="st-wrap">
+    <div class="st-doc">
+      <div class="side">
+        <nav class="st-side pages" aria-label="Docs pages">
+          {docs.map((d) => <a href={docUrl(d.id)} aria-current={d.id === current ? 'page' : undefined}>{d.data.title}</a>)}
+        </nav>
+        <DocsSearch />
+      </div>
+      <article class="st-art">
+        <h1>{title}</h1>
+        <p class="lead">{description}</p>
+        {
+          toc.length > 0 && (
+            <details class="contents">
+              <summary>On this page<Icon name="chevron" size={18} /></summary>
+              <nav class="st-side" aria-label="On this page">{toc.map((h) => <a href={`#${h.slug}`}>{h.text}</a>)}</nav>
             </details>
-          </>
-        )
-      }
-    </aside>
-    <article class="prose">
-      <h1>{title}</h1>
-      <p class="lede">{description}</p>
-      {
-        osKeys && (
-          // Without JavaScript the tables show macOS and the toggle stays hidden; the inline script above
-          // marks <html data-os> before the first paint, which reveals it with no layout shift.
-          <div class="os-toggle" role="group" aria-label="Show shortcuts for" hidden>
-            <span>Shortcuts for</span>
-            <button type="button" data-os="mac" aria-pressed="true">macOS</button>
-            <button type="button" data-os="linux" aria-pressed="false">Windows and Linux</button>
-          </div>
-        )
-      }
-      {
-        osKeys && (
-          // The tables switch; the paragraphs keep the macOS symbols, so say how to read them.
-          <p class="os-note">
-            The tables show each action’s Windows and Linux shortcut. In the text, read ⌘ as the Windows / Super key, ⌥ as
-            Alt, ⌃ as Ctrl and ⇧ as Shift.
-          </p>
-        )
-      }
-      <slot />
-    </article>
-  </div>
+          )
+        }
+        {
+          osKeys && (
+            // Without JavaScript the tables show macOS and the toggle stays hidden.
+            <div class="os js-only">
+              <div class="st-seg" role="group" aria-label="Show shortcuts for">
+                <button type="button" data-os="mac" aria-pressed="true">macOS</button>
+                <button type="button" data-os="linux" aria-pressed="false">Windows and Linux</button>
+              </div>
+              {/* The tables switch; the paragraphs keep the macOS symbols, so say how to read them. */}
+              <p class="note os-note">
+                The tables show each action’s Windows and Linux shortcut. In the text, read ⌘ as the Windows / Super key, ⌥ as
+                Alt, ⌃ as Ctrl and ⇧ as Shift.
+              </p>
+            </div>
+          )
+        }
+        <slot />
+      </article>
+      {toc.length > 0 && <nav class="st-side toc" aria-label="On this page">{toc.map((h) => <a href={`#${h.slug}`}>{h.text}</a>)}</nav>}
+    </div>
+  </section>
 </Base>
 
 <script>
+  import { reachable } from '../lib/scrollable';
+
+  const wide = () => reachable(document.querySelectorAll<HTMLElement>('.st-art :is(table, pre)'));
+  wide();
+  addEventListener('resize', wide);
+
   // macOS / Linux shortcuts: the choice is remembered; the first visit follows the visitor's system.
-  const toggle = document.querySelector<HTMLElement>('.os-toggle');
+  const toggle = document.querySelector<HTMLElement>('.os');
   if (toggle) {
     const KEY = 'rift-docs-os';
     const os = document.documentElement.dataset.os === 'linux' ? 'linux' : 'mac'; // set by the inline script above
@@ -113,7 +89,6 @@ const docs = await getDocs();
       for (const b of toggle.querySelectorAll<HTMLButtonElement>('button')) b.setAttribute('aria-pressed', String(b.dataset.os === next));
     };
     show(os);
-    toggle.hidden = false; // CSS already shows it; this keeps the attribute honest
     toggle.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
       if (!b?.dataset.os) return;
@@ -132,107 +107,144 @@ const docs = await getDocs();
   if (row && current && row.scrollWidth > row.clientWidth) {
     row.scrollLeft = current.offsetLeft - (row.clientWidth - current.offsetWidth) / 2;
   }
-  // Keyboard focus on a chip that is only partly on screen scrolls all of it into view.
+  // Keyboard focus on a link that is only partly on screen scrolls all of it into view.
   row?.addEventListener('focusin', (e) => {
     if (row.scrollWidth > row.clientWidth) (e.target as HTMLElement).scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  });
+
+  // "On this page" follows the reader: the last heading above the top of the window, the last one at the
+  // end of the page, and the one just followed while it is on screen there.
+  const toc = document.querySelector<HTMLElement>('.toc');
+  if (toc) {
+    const links = [...toc.querySelectorAll('a')];
+    const heads = links.map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1)))!);
+    let now = -1;
+    const track = () => {
+      let i = heads.findLastIndex((h) => h.getBoundingClientRect().top <= 96);
+      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2 && scrollY > 0) {
+        const followed = heads.findIndex((h) => `#${h.id}` === decodeURIComponent(location.hash));
+        i = followed > i ? followed : heads.length - 1;
+      }
+      i = Math.max(0, i);
+      if (i === now) return;
+      links[now]?.removeAttribute('aria-current');
+      links[i].setAttribute('aria-current', 'true');
+      now = i;
+      const top = links[i].offsetTop;
+      if (top < toc.scrollTop || top + links[i].offsetHeight > toc.scrollTop + toc.clientHeight) toc.scrollTop = top - toc.clientHeight / 2;
+    };
+    let waiting = false;
+    const soon = () => {
+      if (waiting) return;
+      waiting = true;
+      requestAnimationFrame(() => {
+        waiting = false;
+        track();
+      });
+    };
+    addEventListener('scroll', soon, { passive: true });
+    addEventListener('resize', soon);
+    addEventListener('hashchange', soon);
+    track();
+  }
+
+  // The narrow screen's contents close once a section is chosen.
+  const contents = document.querySelector<HTMLDetailsElement>('.contents');
+  contents?.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('a')) contents.open = false;
   });
 </script>
 
 <style>
-  .docs { display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: 56px; padding-top: 40px; padding-bottom: 96px; align-items: start; }
-  .side {
-    position: sticky; top: 77px; max-height: calc(100vh - 93px); overflow-y: auto; overscroll-behavior: contain;
-    display: flex; flex-direction: column; gap: 22px; padding-bottom: 16px; scrollbar-width: thin;
-  }
-  .side-label { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
-  .side-label a { color: var(--text-faint); display: inline-block; padding: 4px 0; }
-  .side-label a:hover { color: var(--text-strong); }
-  .pages, .toc ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-  .pages a { display: block; padding: 8px 12px; border-radius: 6px; font-size: 14px; color: var(--text-muted); }
-  .pages a:hover { color: var(--text-strong); background: #ffffff0a; }
-  .pages a[aria-current='page'] { color: var(--text-strong); background: #19aad81a; box-shadow: inset 2px 0 0 var(--accent); }
-  .toc-narrow { display: none; }
-  .toc-label { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-faint); padding: 6px 0; }
-  .toc summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-faint); }
-  .toc summary:hover { color: var(--text-strong); }
-  .toc ul { border-left: 1px solid var(--line-card); margin-top: 6px; }
-  .toc a { display: block; padding: 6px 12px; font-size: 13px; line-height: 1.4; color: var(--text-muted); margin-left: -1px; border-left: 1px solid transparent; }
-  .toc a:hover { color: var(--text-strong); border-left-color: #ffffff59; }
+  .side, .toc { position: sticky; top: 24px; }
+  .side { display: flex; flex-direction: column; gap: 16px; min-width: 0; z-index: 2; }
+  .side :global(.docs-search) { margin-left: -12px; width: calc(100% + 12px); }
+  .toc { max-height: calc(100vh - 48px); overflow-y: auto; scrollbar-width: none; padding-left: 12px; margin-left: -12px; }
+  .toc a, .contents a { padding-block: 7px; line-height: 20px; }
+  .st-art { min-width: 0; overflow-wrap: break-word; }
+  .st-art > h1 + .lead { margin-top: 12px; }
 
-  @media (max-width: 960px) {
-    .docs { grid-template-columns: minmax(0, 1fr); gap: 28px; padding-top: 24px; }
-    .side { position: static; max-height: none; overflow: visible; gap: 16px; padding-bottom: 0; }
-    /* One row that scrolls sideways, so the page itself starts near the top on a phone. */
-    .pages { flex-direction: row; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)); padding: 0 var(--gutter); scroll-padding-inline: var(--gutter); }
-    .pages li { flex: none; }
-    .pages a { border: 1px solid var(--line-card); padding: 10px 12px; white-space: nowrap; }
-    .pages a[aria-current='page'] { box-shadow: none; border-color: #19aad866; }
-    .toc-wide { display: none; }
-    .toc-narrow { display: block; border: 1px solid var(--line-card); border-radius: 8px; padding: 0 14px; }
-    .toc summary { padding: 12px 0; }
-    .toc ul { max-height: 50vh; overflow-y: auto; margin-bottom: 8px; }
-  }
+  .contents { display: none; margin: 20px 0 0; border-radius: 8px; background: var(--sheet); }
+  :global([data-theme='light']) .contents { background: var(--pressed); }
+  .contents summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 16px; border-radius: 8px; font-size: 15px; font-weight: 500; cursor: pointer; }
+  .contents summary::-webkit-details-marker { display: none; }
+  .contents[open] summary :global(svg) { transform: rotate(180deg); }
+  .contents nav { flex-direction: column; padding: 0 4px 8px; }
+  .contents a { margin: 0; min-height: 44px; white-space: normal; }
 
-  /* Rendered markdown */
-  .prose { min-width: 0; max-width: 780px; font-size: 16px; line-height: 1.7; color: var(--text); overflow-wrap: break-word; }
-  .prose h1 { margin: 0; font-size: clamp(32px, 4.4vw, 44px); line-height: 1.1; letter-spacing: -0.03em; color: var(--text-strong); }
-  .lede { margin: 14px 0 0; font-size: 18px; line-height: 1.55; color: var(--text-muted); }
-  .prose :global(h2) { margin: 56px 0 0; padding-top: 28px; border-top: 1px solid var(--line); font-size: 26px; line-height: 1.25; letter-spacing: -0.02em; color: var(--text-strong); }
-  .prose :global(h3) { margin: 36px 0 0; font-size: 19px; line-height: 1.35; color: var(--text-strong); }
-  .prose :global(h4) { margin: 28px 0 0; font-size: 16px; color: var(--text-strong); }
-  .prose :global(p), .prose :global(ul), .prose :global(ol) { margin: 14px 0 0; }
-  .prose :global(ul), .prose :global(ol) { padding-left: 22px; }
-  .prose :global(li + li) { margin-top: 6px; }
-  .prose :global(li > ul), .prose :global(li > ol) { margin-top: 6px; }
-  .prose :global(strong) { color: var(--text-strong); font-weight: 600; }
-  .prose :global(em) { color: var(--text-strong); font-style: normal; }
-  .prose :global(a) { text-decoration: underline; text-decoration-color: #19aad866; text-underline-offset: 3px; }
-  .prose :global(a:hover) { text-decoration-color: currentColor; }
-  .prose :global(:not(pre) > code) {
-    font-family: var(--font-mono); font-size: 0.86em; color: #f1f1f1;
-    background: #ffffff0f; border: 1px solid #ffffff14; border-radius: 4px; padding: 1px 5px;
-    /* break-word, not anywhere: table columns keep room for a whole identifier. */
-    overflow-wrap: break-word;
-  }
-  .prose :global(pre) {
-    margin: 16px 0 0; padding: 14px 16px; border: 1px solid var(--line-card); border-radius: 8px;
-    background: var(--bg-deep) !important; font-size: 13px; line-height: 1.65; overflow-x: auto;
-  }
-  .prose :global(pre code) { font-family: var(--font-mono); }
-  .prose :global(table) {
-    display: block; max-width: 100%; overflow-x: auto; margin: 18px 0 0;
-    border-collapse: collapse; font-size: 14px; line-height: 1.55;
-  }
-  .prose :global(th), .prose :global(td) { text-align: left; vertical-align: top; padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line-card); }
-  .prose :global(th) { color: var(--text-strong); font-weight: 600; border-bottom-color: #ffffff2e; white-space: nowrap; }
-  .prose :global(td:first-child) { min-width: 120px; }
-  /* Phones: each row becomes a stacked entry, first cell as its title. */
-  @media (max-width: 640px) {
-    .prose :global(table) { overflow: visible; }
-    .prose :global(thead) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-    .prose :global(tbody), .prose :global(tr), .prose :global(td) { display: block; }
-    .prose :global(tr) { padding: 12px 0; border-bottom: 1px solid var(--line-card); }
-    .prose :global(td) { border: 0; padding: 2px 0; min-width: 0; }
-    .prose :global(td:first-child) { min-width: 0; font-weight: 600; color: var(--text-strong); }
-    .prose :global(td:empty) { display: none; }
-  }
-  .os-toggle { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 22px; font-size: 14px; color: var(--text-muted); }
-  .os-toggle[hidden] { display: none; }
-  :global(html[data-os]) .os-toggle[hidden] { display: flex; }
-  .os-toggle span { margin-right: 8px; }
-  .os-note { display: none; margin: 12px 0 0; font-size: 14px; line-height: 1.6; color: var(--text-muted); }
+  .os { margin: 24px 0 0; }
+  .os button { flex: 1 1 auto; padding: 0 12px; }
+  :global(html:not([data-os='linux'])) .os [data-os='mac'],
+  :global(html[data-os='linux']) .os [data-os='linux'] { background: var(--sheet); border-color: var(--rule); color: var(--accent-ink); }
+  .os-note { display: none; }
   :global(html[data-os='linux']) .os-note { display: block; }
-  .os-toggle button {
-    min-height: 44px; padding: 0 16px; font: inherit; font-weight: 600; color: var(--text-muted);
-    background: transparent; border: 1px solid var(--line-card); border-radius: 8px; cursor: pointer;
+  .st-art :global(.os-linux) { display: none; }
+  :global(html[data-os='linux']) .st-art :global(.os-linux) { display: inline; }
+  :global(html[data-os='linux']) .st-art :global(.os-mac) { display: none; }
+
+  @media (max-width: 1100px) {
+    .st-doc { grid-template-columns: 200px minmax(0, 1fr); }
+    .st-side.toc { display: none; }
+    .contents { display: block; }
   }
-  .os-toggle button:hover { color: var(--text-strong); }
-  :global(html:not([data-os='linux'])) .os-toggle [data-os='mac'],
-  :global(html[data-os='linux']) .os-toggle [data-os='linux'] { color: var(--text-strong); background: #19aad81a; border-color: #19aad866; }
-  .prose :global(.os-linux) { display: none; }
-  :global(html[data-os='linux']) .prose :global(.os-linux) { display: inline; }
-  :global(html[data-os='linux']) .prose :global(.os-mac) { display: none; }
-  .prose :global(hr) { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
-  .prose :global(.store-row) { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
-  .prose :global(.store-row a) { text-decoration: none; }
+  @media (max-width: 900px) {
+    .st-doc { grid-template-columns: minmax(0, 1fr); }
+    .side { position: relative; top: 0; gap: 12px; }
+    .side :global(.docs-search) { margin-left: 0; width: 100%; }
+    .pages { margin-inline: -32px; padding-inline: 32px; scroll-padding-inline: 32px; }
+    .pages a { min-height: 44px; flex: none; }
+    .st-art { max-width: none; }
+  }
+  @media (max-width: 680px) { .pages { margin-inline: -20px; padding-inline: 20px; scroll-padding-inline: 20px; } }
+  @media (max-width: 300px) { .pages { margin-inline: -12px; padding-inline: 12px; scroll-padding-inline: 12px; } }
+
+  /* Rendered Markdown, beyond what .st-art gives in global.css */
+  .st-art :global(h3) { margin: 32px 0 0; font-size: 18px; line-height: 26px; }
+  .st-art :global(h4) { margin: 24px 0 0; font-size: 16px; line-height: 24px; font-weight: 600; }
+  .st-art :global(strong) { font-weight: 600; }
+  .st-art :global(em) { font-style: normal; font-weight: 500; }
+  .st-art :global(:is(p, li, td) a:not(.btn)), .st-art :global(blockquote a) { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; }
+  .st-art :global(a:not(.btn):hover) { text-decoration-color: currentColor; }
+  .st-art :global(ol) { display: grid; gap: 10px; margin: 14px 0; padding-left: 24px; list-style: decimal; }
+  .st-art :global(ol > li) { padding-left: 4px; }
+  .st-art :global(ol > li::before) { content: none; }
+  .st-art :global(li::marker) { color: var(--secondary-ink); }
+  .st-art :global(:is(ul, ol)) { grid-template-columns: minmax(0, 1fr); } /* a long name in code wraps */
+  .st-art :global(li > p:first-child) { margin-top: 0; }
+  .st-art :global(li > :is(ul, ol)) { margin: 10px 0 0; }
+  .st-art :global(code) { overflow-wrap: break-word; }
+  .st-art :global(pre) {
+    margin: 16px 0; padding: 18px 24px; border-radius: 12px; overflow-x: auto;
+    background: var(--term-ground) !important; color: var(--term-ink); font-family: var(--font-mono); font-size: 13px; line-height: 23px;
+    font-variant-ligatures: none;
+    --astro-code-foreground: var(--term-ink); --astro-code-background: var(--term-ground);
+    --astro-code-token-comment: var(--term-dim); --astro-code-token-constant: var(--term-yellow);
+    --astro-code-token-string: var(--term-green); --astro-code-token-string-expression: var(--term-green);
+    --astro-code-token-keyword: var(--term-blue); --astro-code-token-function: var(--term-blue);
+    --astro-code-token-parameter: var(--term-ink); --astro-code-token-punctuation: var(--term-ink); --astro-code-token-link: var(--term-cyan);
+  }
+  .st-art :global(pre code) { padding: 0; border-radius: 0; background: none; font-size: inherit; }
+  .st-art :global(blockquote) { margin: 16px 0; padding: 14px 20px; border-radius: 8px; background: var(--sheet); }
+  .st-art :global(blockquote > :first-child) { margin-top: 0; }
+  .st-art :global(blockquote > :last-child) { margin-bottom: 0; }
+  .st-art :global(img) { max-width: 100%; height: auto; border-radius: 12px; }
+  .st-art :global(hr) { height: 1px; margin: 32px 0; border: 0; background: var(--rule); }
+  .st-art :global(table) { display: block; max-width: 100%; margin: 16px 0; overflow-x: auto; border-collapse: collapse; font-size: 15px; line-height: 23px; }
+  .st-art :global(:is(th, td)) { padding: 10px 20px 10px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
+  .st-art :global(:is(th, td):last-child) { padding-right: 0; }
+  .st-art :global(th) { font-size: 14px; font-weight: 500; color: var(--secondary-ink); white-space: nowrap; }
+  .st-art :global(td:first-child) { min-width: 120px; }
+  .st-art :global(:is(.os-mac, .os-linux)) { font-family: var(--font-mono); font-size: 13px; }
+  .st-art :global(.store-row) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  /* Phones: each row becomes a stacked entry, its first cell as the title. */
+  @media (max-width: 680px) {
+    .st-art :global(table) { overflow: visible; }
+    .st-art :global(thead) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .st-art :global(:is(tbody, tr, td)) { display: block; }
+    .st-art :global(tr) { padding: 12px 0; border-bottom: 1px solid var(--rule); }
+    .st-art :global(td) { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+    .st-art :global(td:first-child) { min-width: 0; font-weight: 600; }
+    .st-art :global(td:empty) { display: none; }
+    .st-art :global(pre) { padding: 16px; }
+  }
 </style>

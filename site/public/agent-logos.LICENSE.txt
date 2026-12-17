@@ -1,4 +1,4 @@
-The agent logos in this folder (claude-*.png, codex-*.png, opencode-*.png) are rendered
+The agent logos in this folder (claude.png, codex.png, opencode.png) are rendered
 from Lobe Icons 1.102.0 (@lobehub/icons-static-svg: claude-color.svg, codex-color.svg,
 opencode.svg), https://github.com/lobehub/lobe-icons, under the MIT License below.
 The marks themselves are the trademarks of their owners.

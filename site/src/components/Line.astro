@@ -1,0 +1,9 @@
+---
+import type { Line } from '../lib/hero-terminal';
+
+interface Props {
+  line: Line;
+}
+const { line } = Astro.props;
+---
+{line.map(([cls, text]) => (cls ? <span class={cls}>{text}</span> : text))}

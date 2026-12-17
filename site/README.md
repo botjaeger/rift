@@ -10,11 +10,28 @@ changes `site/`, `docs/`, `README.md` or the keymap.
 pnpm install      # pnpm downloads the Node version pinned in package.json (devEngines)
 pnpm dev          # http://localhost:4321 (syncs the docs pages first)
 pnpm check        # type-check (syncs the docs pages first)
-pnpm test         # the docs transforms and key tables
+pnpm test         # the docs transforms, key tables, feature rows and home terminal
 pnpm build        # static site in dist/ (syncs the docs pages first)
 ```
 
 `scripts/gates.sh site` (from the repo's root) runs install, test, check and build.
+
+## Structure
+
+- `src/layouts/Base.astro`: the head, nav and footer of every page. `src/layouts/Docs.astro`: a docs
+  article (page list, search, "On this page", shortcut toggle, rendered Markdown).
+- `src/pages/`: home, features, phone, performance, download, about, 404 and `docs/`.
+- `src/styles/global.css`: the Rift Paper design system (`DESIGN.md`): colour tokens, type and the
+  `st-*` classes. A style only one page needs stays in that page.
+- `src/components/`: `Sample` (the drawn Rift windows), `Bars` (before and now), `Package`,
+  `PlatformTabs`, `Commands` (copy box), `DocsSearch`, `Icon`, `Mark` (a program's logo) and `Logo`.
+- `src/lib/`: `release.ts` and `downloads.ts` (what each platform downloads and types),
+  `feature-rows.ts` (the README's feature table), `docs.ts`, `tabs.ts`, `theme.ts`, `url.ts`.
+
+Dark is the default on every system; the nav's button switches to light and the browser remembers it
+(`rift-theme`). Colours come from the tokens, so both themes follow; terminal windows and code stay
+dark in both. `[data-for="mac|linux|win"]` shows a variant for the visitor's system, and `js-only`
+hides a control that needs JavaScript when there is none: the pages read in full without it.
 
 ## Release data
 
@@ -45,7 +62,10 @@ asset is missing.
 - `phone.md` is written by hand from the Rift docs (Remote access); the sync never touches it.
 - `/features/` shows the rows of the synced `features.md` table, grouped by the `prefixes` in
   `src/pages/features.astro`. The build fails when a row fits no group, so a new README feature
-  needs a prefix there.
+  needs a prefix there. The build also fails when a row names no shortcut or place for its label
+  (`PLACES` in `src/lib/feature-rows.ts`).
+- `/docs/` offers a few sections per page (`PICKS` in `src/pages/docs/index.astro`); one that its page
+  no longer has fails the build.
 
 ## Assets
 
@@ -55,9 +75,14 @@ asset is missing.
   page the build did not produce.
 - For a custom domain, put it in `public/CNAME` and set the same domain under Settings › Pages ›
   Custom domain (deploys from Actions ignore the file); the site then moves to the domain's root.
-- `node scripts/icons.mjs` regenerates the logo sizes and favicons from `scripts/rift-1024.png`.
-- `scripts/og.html` is the source of `public/og.png` (screenshot it at 1200×630).
+- `node scripts/icons.mjs` regenerates the favicons and the touch icon from `scripts/rift-1024.png`.
+- `scripts/og.html` is the source of `public/og.png`. From `site/`, after `python3 -m http.server 4399`:
+  `playwright-cli open http://localhost:4399/scripts/og.html`, `playwright-cli resize 1200 630`,
+  `playwright-cli screenshot --filename=public/og.png`, `playwright-cli close`.
+- Geist and JetBrains Mono come from Google Fonts. `src/styles/keys.woff2` adds JetBrains Mono's key
+  symbols (⌘ ⇧ ⌥ ⌃ ⏎ ⌫ ⌦ ❯), which Google's files leave out:
+  `pyftsubset ../assets/fonts/JetBrainsMono-Regular.ttf --unicodes=2318,21E7,2325,2303,23CE,232B,2326,276F --flavor=woff2 --layout-features= --output-file=src/styles/keys.woff2`.
 
 ## Placeholders
 
-`[APP STORE LINK]`, `[GOOGLE PLAY LINK]` and `[LICENSE]` are still to be filled in.
+`[APP STORE LINK]` and `[GOOGLE PLAY LINK]` are still to be filled in.

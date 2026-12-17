@@ -1,0 +1,44 @@
+---
+// Commands to copy. "Copied" shows for 1.6 s; when the clipboard refuses, the text is selected instead.
+interface Props {
+  code: string;
+  /** Names what is copied for a screen reader: "Copy the <what>". */
+  what: string;
+}
+const { code, what } = Astro.props;
+const lines = code.split('\n');
+---
+
+<div class="st-code" data-commands data-what={what}>
+  <button type="button" class="copy js-only" aria-label={`Copy the ${what}`}>Copy</button>
+  <span class="sr-only" aria-live="polite"></span>
+  <pre>{lines.map((l, i) => <>{l.startsWith('#') ? <span class="d">{l}</span> : l}{i < lines.length - 1 && '\n'}</>)}</pre>
+</div>
+
+<script>
+  for (const box of document.querySelectorAll<HTMLElement>('[data-commands]')) {
+    const button = box.querySelector('button')!;
+    const status = box.querySelector('[aria-live]')!;
+    const pre = box.querySelector('pre')!;
+    const what = box.dataset.what!;
+    let timer = 0;
+    button.addEventListener('click', async () => {
+      clearTimeout(timer);
+      let wait = 1600;
+      try {
+        await navigator.clipboard.writeText(pre.textContent!);
+        button.textContent = 'Copied';
+        status.textContent = `Copied the ${what}`;
+      } catch {
+        button.textContent = 'Copy failed';
+        status.textContent = `Copy failed. The ${what} are selected: copy them yourself.`;
+        getSelection()?.selectAllChildren(pre);
+        wait = 4000;
+      }
+      timer = window.setTimeout(() => {
+        button.textContent = 'Copy';
+        status.textContent = '';
+      }, wait);
+    });
+  }
+</script>

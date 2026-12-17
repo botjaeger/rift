@@ -9,6 +9,6 @@ export default defineConfig({
   output: 'static',
   trailingSlash: 'ignore',
   build: { format: 'directory' },
-  // github-dark-default: its comment colour passes 4.5:1 on the black code background (github-dark's does not).
-  markdown: { shikiConfig: { theme: 'github-dark-default' } },
+  // The code colours are the terminal's, set as --astro-code-* in src/layouts/Docs.astro.
+  markdown: { shikiConfig: { theme: 'css-variables' } },
 });

@@ -1,0 +1,78 @@
+---
+// One pane on the drawn phone: its bar, its output and what types into it. Only what works is a
+// button (RiftPhone.astro has the script). Parts with data-in show in the named agent states.
+import { AFTER, ANSWERS, QUESTION, type AgentState, type Pane } from '../lib/phone-panes';
+import Icon from './Icon.astro';
+import Line from './Line.astro';
+import Mark from './Mark.astro';
+
+interface Props {
+  pane: Pane;
+  state?: AgentState;
+  /** The back arrow leads to the list of tabs. */
+  back?: boolean;
+  attach?: boolean;
+  panel?: boolean;
+}
+const { pane, state = 'ask', back = false, attach = false, panel = false } = Astro.props;
+const claude = pane.program === 'claude';
+const now = (states: string) => ({ 'data-in': states, hidden: !states.split(' ').includes(state) });
+const files = [['photo', 'Photo'], ['camera', 'Camera'], ['file', 'File'], ['paste', 'Paste']] as const;
+---
+
+<div class="rp-top">
+  <div class="rp-panehead">
+    {back ? <button type="button" class="rp-round" aria-label="Back to the tabs" data-back><span class="rp-fill"><Icon name="chevron" size={18} class="rp-left" /></span>{!claude && <span class="rp-badge mono-sm" aria-hidden="true" data-in="ask">1</span>}</button>
+      : <span class="rp-round"><span class="rp-fill"><Icon name="chevron" size={18} class="rp-left" /></span>{!claude && <span class="rp-badge mono-sm" aria-hidden="true">1</span>}</span>}
+    <span class="rp-switcher"><span class="rp-fill"><span class="rp-disc"><Mark program={pane.program} size={16} /></span><span class="mono-md rp-clip">{pane.name}</span><Icon name="chevron" size={14} /></span></span>
+    <span class="rp-round"><span class="rp-fill"><Icon name="search" size={18} /></span></span>
+    <span class="rp-round"><span class="rp-fill"><Icon name="more" size={18} /></span></span>
+  </div>
+  <div class="rp-place mono-md">
+    <span class="rp-chip is-round"><span class="rp-fill"><Icon name="folder" size={16} class="rp-accent" /></span></span>
+    <span class="rp-chip"><span class="rp-fill"><Icon name="branch" size={14} class="rp-accent" /><span class="rp-clip">{pane.branch}</span>{pane.added && <span class="rp-dirty"></span>}</span></span>
+    {pane.added && <span class="rp-chip"><span class="rp-fill rp-num"><span class="rp-running">+{pane.added}</span>{pane.removed && <span class="rp-failed">−{pane.removed}</span>}</span></span>}
+    <span class="rp-chip is-round"><span class="rp-fill">+1</span></span>
+  </div>
+</div>
+<div class:list={['rp-term mono-md', pane.screen && 'is-screen']} role="group" aria-label={`Output of ${pane.name}`} tabindex="-1" data-term>
+  <div>
+    {pane.rows && (
+      <div class="rp-free">
+        {pane.rows.map((l) => <div class="rp-out"><Line line={l} /></div>)}
+        {claude && AFTER.map(([states, lines]) => lines.map((l) => <div class="rp-out" {...now(states)}><Line line={l} /></div>))}
+        {claude && <div class="rp-out" {...now('busy tested')}></div>}
+        {claude && <div class="rp-out" {...now('busy tested')}><span class="y">✻ Working…</span> <span class="d">(<span data-secs>2</span>s)</span></div>}
+      </div>
+    )}
+    {pane.blocks?.map((b) => (
+      <div class="rp-cmdblock">
+        <div class="rp-cmd"><span class="rp-cmdtext"><span class="d" aria-hidden="true">❯ </span>{b.cmd}</span><span class="rp-cmdend">{b.code && <Icon name="failed" size={14} class="r" label="Failed" />}{b.running && <Icon name="running" size={14} class="g" label="Running" />}{b.code && <span class="r">{b.code}</span>}{b.took && <span class="d">{b.took}</span>}</span></div>
+        {b.out.map((l) => <div class="rp-out"><Line line={l} /></div>)}
+      </div>
+    ))}
+  </div>
+</div>
+<div class:list={['rp-dock', pane.screen && 'is-screen']}>
+  {claude && (
+    <div class="rp-askpanel" role="group" aria-label={QUESTION} {...now('ask')}>
+      <p class="label-md rp-waiting rp-askline"><Icon name="waiting" size={16} /><span>{QUESTION}</span></p>
+      {ANSWERS.map((a, i) => <button type="button" class="rp-setrow" data-answer={i === ANSWERS.length - 1 ? 'no' : 'yes'}><span class="mono-md rp-quiet">{i + 1}</span> <span class="row-label">{a}</span></button>)}
+    </div>
+  )}
+  {pane.secret && <div class="rp-composer"><span class="rp-field"><Icon name="lock" size={18} class="rp-quiet" /><span class="body-lg rp-hint">Password for sudo</span><span class="rp-send"><span class="rp-fill"><Icon name="send" size={18} /></span></span></span><span class="label-md rp-setbtn">Cancel</span></div>}
+  {pane.placeholder && (
+    <div class="rp-composer">
+      <span class:list={['rp-attach', attach && 'is-open']}><Icon name="plus" />{attach && <span class="rp-more">{files.map(([icon, label]) => <span class="rp-moretile"><Icon name={icon} /><span class="label-md">{label}</span></span>)}</span>}</span>
+      <span class="rp-field"><span class="body-lg rp-hint">{pane.placeholder}</span>
+        {claude ? <><span class="rp-send" {...now('ask done no')}><span class="rp-fill"><Icon name="send" size={18} /></span></span><span class="rp-send is-stop" {...now('busy tested')}><span class="rp-fill"><Icon name="stop" size={18} /></span></span></>
+          : <span class:list={['rp-send', pane.busy && 'is-stop']}><span class="rp-fill"><Icon name={pane.busy ? 'stop' : 'send'} size={18} /></span></span>}
+      </span>
+    </div>
+  )}
+  {pane.keys.length > 0 && (
+    <div class="rp-keyrow mono-md">
+      <span class="rp-key"><Icon name="arrows" class="rp-accent" /></span>{pane.keys.map((k) => <span class="rp-key">{k}</span>)}{pane.keys.length < 6 && <span></span>}<button type="button" class:list={['rp-key is-fn', panel && 'is-held']} aria-label="fn, more keys" aria-expanded={panel ? 'true' : 'false'} data-fn>fn</button>
+    </div>
+  )}
+</div>
