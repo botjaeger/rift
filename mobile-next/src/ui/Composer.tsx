@@ -39,7 +39,9 @@ import { usePending } from "./usePending";
 import { insertedChar, plainPunctuation } from "./format";
 import { Icon } from "./Icon";
 import { ErrorText, Note } from "./Notice";
+import { WorkingRing } from "./StatusMark";
 import { useOpenShell } from "./useOpenShell";
+import { useSlow } from "./useSlow";
 import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 
 /** The keyboard's height as last seen (its home indicator's room included): the key panel takes it. */
@@ -61,6 +63,8 @@ const clock = () => Date.now();
 const PLACE_HOLD_MS = 150;
 /** Wait this long after typing stops before asking the computer for completions. */
 const COMPLETE_DELAY_MS = 200;
+/** A send answered sooner than this shows no ring: it would only flicker. */
+const SEND_RING_MS = 150;
 
 /**
  * The pane's command line (operate permission only), top to bottom: the completions (the
@@ -189,6 +193,13 @@ export function Composer({
     error ?? (queued.failure || null) ?? (offlineTried && !online ? running !== null ? "Not connected. The message stays here; Send sends it once the computer is back." : "Not connected. The command stays here; Run runs it once the computer is back." : null);
   // a command on its way: a ref, not state, so a second Return before the re-render sends nothing
   const sending = useRef(false);
+  // the same for the eye: Send's arrow turns into the ring until the computer has it all
+  const [busy, setBusy] = useState(false);
+  const holdSend = (on: boolean) => {
+    sending.current = on;
+    setBusy(on);
+  };
+  const spinning = useSlow(busy || queued.walking, SEND_RING_MS);
   const [completed, setCompleted] = useState<{ draft: string; msg: CompleteMsg } | null>(null);
   // the row leads with Hide keyboard while the keyboard is up
   const [keyboardUp, setKeyboardUp] = useState(false);
@@ -558,7 +569,7 @@ export function Composer({
       if (p.message) setError(p.message);
       return;
     }
-    sending.current = true;
+    holdSend(true);
     setError(null);
     try {
       // the Return submits the line: it asks like Run does, before any text goes out
@@ -583,7 +594,7 @@ export function Composer({
       }
       AccessibilityInfo.announceForAccessibility("Sent");
     } finally {
-      sending.current = false;
+      holdSend(false);
     }
   };
 
@@ -658,11 +669,11 @@ export function Composer({
       router.push({ pathname: "/confirm", params: { key: hostKey, pane: String(paneId) } });
       return;
     }
-    sending.current = true;
+    holdSend(true);
     setError(null);
     const current = scope.capture();
     const r = await fleet.run(hostKey, paneId, draft);
-    sending.current = false;
+    holdSend(false);
     if (!current()) return;
     if (!r.ok) setError(r.message);
     else AccessibilityInfo.announceForAccessibility("Command sent");
@@ -683,7 +694,7 @@ export function Composer({
         return;
       }
     }
-    sending.current = true;
+    holdSend(true);
     setError(null);
     try {
       if (enter && keysNeedAuth(["enter"], s.settings)) {
@@ -732,7 +743,7 @@ export function Composer({
         pending.endWalk(pk, failure);
       }
     } finally {
-      sending.current = false;
+      holdSend(false);
     }
   };
 
@@ -832,13 +843,12 @@ export function Composer({
           {note}
         </Note>
       ) : null}
-      {queued.walking ? <Note style={styles.note}>Sending to the computer…</Note> : null}
       {bareKeys || fieldHidden ? null : (
       <>
       {/* a flick down on the message box puts the keyboard away, whoever holds it (the box, or
           the terminal typing raw into a full-screen program, whose own drags scroll it) */}
       <GestureDetector gesture={flickDown}>
-      <View style={[styles.inputRow, ((waiting && !offlineBox) || queued.walking) && styles.waiting]}>
+      <View style={[styles.inputRow, waiting && !offlineBox && styles.waiting]}>
         <Pressable
           ref={attachAt}
           accessibilityRole="button"
@@ -922,7 +932,14 @@ export function Composer({
                 )
               : null}
           </TextInput>
-          {stoppable ? (
+          {spinning ? (
+            // on its way: the loader takes the arrow's place, no line of its own
+            <View accessible accessibilityRole="button" accessibilityLabel="Sending" accessibilityState={{ busy: true, disabled: true }} style={styles.sendTouch}>
+              <View style={[styles.send, styles.sendOn]}>
+                <WorkingRing size={18} color={colors.onAccent} />
+              </View>
+            </View>
+          ) : stoppable ? (
             // a working Claude with nothing typed: ■ stop sends ^C (the Stitch Claude working render)
             <Pressable
               accessibilityRole="button"

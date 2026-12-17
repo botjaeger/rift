@@ -68,14 +68,22 @@ describe("the command line's states", () => {
     expect(composer).toContain('outRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52,');
     expect(composer).toContain('<Icon name="clock" size={16} color={colors.warning} />');
   });
-  it("a note between the completions and the line, 20 pt in: errors red, one line amber, sending dim with the line dimmed", () => {
+  it("a note between the completions and the line, 20 pt in: errors red, one line amber", () => {
     const at = (s: string) => composer.indexOf(s);
     expect(at("{completions}")).toBeGreaterThan(-1);
     expect(at("{completions}")).toBeLessThan(at("{shownError ? <ErrorText style={styles.note}>"));
     expect(composer).toContain('<Note tone="amber" style={styles.note}>');
-    expect(composer).toContain("{queued.walking ? <Note style={styles.note}>Sending to the computer…</Note> : null}");
-    expect(composer).toContain("((waiting && !offlineBox) || queued.walking) && styles.waiting");
     expect(composer).toContain("note: { paddingHorizontal: 20, paddingTop: 8 },");
+  });
+  it("on its way, Send's arrow is the turning ring: no line of its own, the row not dimmed", () => {
+    expect(composer).not.toContain("Sending to the computer");
+    expect(composer).toContain("const spinning = useSlow(busy || queued.walking, SEND_RING_MS);");
+    const ring = composer.slice(composer.indexOf("{spinning ? ("), composer.indexOf(") : stoppable ? ("));
+    expect(ring).toContain("<WorkingRing size={18} color={colors.onAccent} />");
+    expect(ring).toContain("accessibilityState={{ busy: true, disabled: true }}");
+    expect(composer).toContain("waiting && !offlineBox && styles.waiting");
+    // the ref that stops a double send and the ring start and end together
+    expect(composer.match(/sending\.current = /g)).toHaveLength(1);
   });
   it("connected but the pane not sent yet, the line waits too; only out of reach does a message queue (PaneTakingLonger, PaneOutbox)", () => {
     expect(pane).toContain("waiting={waitingForPane}");

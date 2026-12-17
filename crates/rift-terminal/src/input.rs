@@ -1213,34 +1213,15 @@ mod tests {
     /// chord), an exclusion beside Ctrl / Alt ones, and a macOS-only branch.
     #[test]
     fn super_key_sites_are_platform_aware() {
-        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for e in std::fs::read_dir(dir).unwrap().flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    walk(&p, out);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    out.push(p);
-                }
-            }
-        }
-        let mut files = Vec::new();
-        walk(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut files,
-        );
         let mut bare = Vec::new();
-        for f in files {
-            let name = f.file_name().unwrap().to_string_lossy().to_string();
-            if name == "input.rs" || name == "keyboard.rs" {
+        for (f, src) in crate::source_scan::files() {
+            if f == "input.rs" || f == "keyboard.rs" {
                 continue;
             }
-            let src = std::fs::read_to_string(&f).unwrap();
+            let src = crate::source_scan::without_tests(&src);
             let lines: Vec<&str> = src.lines().collect();
             for (i, line) in lines.iter().enumerate() {
                 let t = line.trim_start();
-                if t.starts_with("#[cfg(test)]") {
-                    break;
-                }
                 if t.starts_with("//") || !line.contains("super_key()") {
                     continue;
                 }
@@ -1268,7 +1249,7 @@ mod tests {
                         .iter()
                         .any(|l| l.contains("cfg!(target_os = \"macos\")"));
                 if !ok {
-                    bare.push(format!("{}:{}: {t}", f.display(), i + 1));
+                    bare.push(format!("{}:{}: {t}", f, i + 1));
                 }
             }
         }

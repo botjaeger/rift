@@ -9,6 +9,7 @@ use rift_pty::alacritty_terminal::term::cell::Flags;
 use rift_pty::alacritty_terminal::vte::ansi::{self, NamedColor};
 use rift_pty::{EventProxy, Session};
 use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, TextBounds, Weight};
+use rift_renderer::links::{Rows, hard_wrap_join, urls_on_row, wrapped_line};
 use rift_renderer::{FONT_SANS, Layer, TextEngine, block_element, mono_family};
 
 /// Terminal cell metrics + content origin, all logical px.
@@ -421,47 +422,6 @@ pub struct RenderOutput {
     /// Cells drawn as geometry instead of glyphs: block elements, box
     /// drawing, Powerline and legacy-computing symbols (dump).
     pub art_cells: usize,
-}
-
-/// Byte-scan for http(s) URLs in a line: (char col, char len, url).
-pub fn urls_in(text: &str) -> Vec<(usize, usize, String)> {
-    const STOP: &[char] = &[' ', '\t', '"', '\'', '<', '>', ')', ']', '}', '`'];
-    let chars: Vec<char> = text.chars().collect();
-    let lower: String = text.to_lowercase();
-    let mut out = Vec::new();
-    let mut search_from = 0usize; // char index
-    let lower_chars: Vec<char> = lower.chars().collect();
-    while search_from + 8 <= chars.len() {
-        // find "http" at char level
-        let rel = lower_chars[search_from..]
-            .windows(4)
-            .position(|w| w == ['h', 't', 't', 'p']);
-        let Some(rel) = rel else { break };
-        let start = search_from + rel;
-        let rest: String = lower_chars[start..].iter().collect();
-        let scheme_len = if rest.starts_with("https://") {
-            8
-        } else if rest.starts_with("http://") {
-            7
-        } else {
-            search_from = start + 4;
-            continue;
-        };
-        let mut end = start + scheme_len;
-        while end < chars.len() && !STOP.contains(&chars[end]) {
-            end += 1;
-        }
-        // trim trailing punctuation
-        while end > start + scheme_len && matches!(chars[end - 1], '.' | ',' | ';' | ':') {
-            end -= 1;
-        }
-        if end > start + scheme_len {
-            let url: String = chars[start..end].iter().collect();
-            out.push((start, end - start, url));
-        }
-        search_from = end.max(start + 4);
-    }
-    out
 }
 
 /// The path-like token covering char column `col` of `text`, split from a
@@ -1585,6 +1545,32 @@ fn drawn_char(c: char, flags: Flags) -> char {
 type CellGrid =
     rift_pty::alacritty_terminal::grid::Grid<rift_pty::alacritty_terminal::term::cell::Cell>;
 
+/// A locked grid by absolute row, for the link and wrap rules shared with the
+/// phone (`rift_renderer::links`).
+struct AbsRows<'a> {
+    g: &'a CellGrid,
+    scrolled: u64,
+}
+
+impl Rows for AbsRows<'_> {
+    fn cols(&self) -> usize {
+        self.g.columns()
+    }
+
+    fn chars(&self, abs: u64) -> Option<String> {
+        let rel = abs as i64 - self.scrolled as i64;
+        if rel < -(self.g.history_size() as i64) || rel >= self.g.screen_lines() as i64 {
+            return None;
+        }
+        let row = &self.g[Line(rel as i32)];
+        Some((0..self.g.columns()).map(|c| row[Column(c)].c).collect())
+    }
+
+    fn wraps(&self, abs: u64) -> Option<bool> {
+        row_wraps(self.g, self.scrolled, abs)
+    }
+}
+
 /// Text of one grid line for copying: no wide-glyph spacers, combining marks
 /// kept. The flag is true when the row soft-wraps into the next one (its
 /// trailing spaces are content then and are kept).
@@ -1660,139 +1646,6 @@ pub fn hovered_link(hits: &[([f32; 4], String)], m: (f32, f32)) -> Option<(u64, 
     Some((link_key(uri), top, bottom))
 }
 
-/// Detected URLs on absolute row `abs`, one soft-wrapped across rows
-/// included: (col, len, url) of this row's share of each, with the whole
-/// URL. Looks at most `WRAP_SPAN` rows each way.
-fn urls_on_row(g: &CellGrid, scrolled: u64, abs: u64) -> Vec<(usize, usize, String)> {
-    let cols = g.columns();
-    let (text, first) = wrapped_line(g, scrolled, abs);
-    let start = (abs - first) as usize * cols;
-    let soft: Vec<_> = urls_in(text.trim_end_matches(' '))
-        .into_iter()
-        .filter_map(|(col, len, url)| {
-            let (s, e) = (col.max(start), (col + len).min(start + cols));
-            (s < e).then(|| (s - start, e - s, url))
-        })
-        .collect();
-    let Some(mut hard) = hard_wrapped_urls(g, scrolled, abs) else {
-        return soft;
-    };
-    // the row's other links stay; its share of a joined one replaces the cut piece
-    for s in soft {
-        if !hard.iter().any(|h| s.0 < h.0 + h.1 && h.0 < s.0 + s.1) {
-            hard.push(s);
-        }
-    }
-    hard.sort_by_key(|h| h.0);
-    hard
-}
-
-/// Columns in from the right edge within which a row counts as filled to
-/// it: a program that wraps its own lines breaks a word too long for one
-/// there (Claude Code leaves a column or two).
-const HARD_WRAP_SLACK: usize = 4;
-
-/// One char per cell of absolute row `abs` (so string positions are
-/// columns); `None` off the grid.
-fn row_chars(g: &CellGrid, scrolled: u64, abs: u64) -> Option<String> {
-    let rel = abs as i64 - scrolled as i64;
-    if rel < -(g.history_size() as i64) || rel >= g.screen_lines() as i64 {
-        return None;
-    }
-    let row = &g[Line(rel as i32)];
-    Some((0..g.columns()).map(|c| row[Column(c)].c).collect())
-}
-
-/// What a program's own line wrap carried onto absolute row `abs` (it
-/// writes the rest of a long word on the next row, indented, instead of
-/// letting the terminal soft-wrap it: Claude Code does): (indent, token).
-/// The row above reaches the right edge with no blank at its end and does
-/// not soft-wrap; this one is indented, then a run of URL characters.
-fn hard_wrap_rest(g: &CellGrid, scrolled: u64, abs: u64) -> Option<(usize, String)> {
-    const STOP: &[char] = &[' ', '\t', '"', '\'', '<', '>', ')', ']', '}', '`'];
-    if abs == 0 || row_wraps(g, scrolled, abs - 1) != Some(false) {
-        return None;
-    }
-    let above = row_chars(g, scrolled, abs - 1)?;
-    if above.trim_end_matches(' ').chars().count() + HARD_WRAP_SLACK < g.columns() {
-        return None;
-    }
-    let here = row_chars(g, scrolled, abs)?;
-    let indent = here.chars().take_while(|c| *c == ' ').count();
-    let token: String = here
-        .chars()
-        .skip(indent)
-        .take_while(|c| !STOP.contains(c))
-        .collect();
-    (indent > 0 && !token.is_empty()).then_some((indent, token))
-}
-
-/// Where each row's part is in a [`hard_wrap_join`]ed line: (absolute row,
-/// index in the joined text, column on the row, chars).
-type JoinPart = (u64, usize, usize, usize);
-
-/// The line around absolute row `abs` that the program wrapped itself
-/// ([`hard_wrap_rest`]): its first row whole (trailing blanks dropped),
-/// then the word each later row carries on. A carried word with more text
-/// after it on its row ends the line there; when the next row goes on from
-/// that row's end, that row starts a new line. `None` when no such wrap
-/// touches the row. Looks at most 8 rows each way.
-fn hard_wrap_join(g: &CellGrid, scrolled: u64, abs: u64) -> Option<(String, Vec<JoinPart>)> {
-    const SPAN: u64 = 8;
-    let mut first = abs;
-    while abs - first < SPAN && hard_wrap_rest(g, scrolled, first).is_some() {
-        first -= 1;
-    }
-    let mut last = abs;
-    while last - abs < SPAN && hard_wrap_rest(g, scrolled, last + 1).is_some() {
-        last += 1;
-    }
-    if first == last {
-        return None;
-    }
-    let filled = |r: u64| -> Option<String> {
-        Some(row_chars(g, scrolled, r)?.trim_end_matches(' ').to_string())
-    };
-    let head = |r: u64| -> Option<(String, Vec<JoinPart>)> {
-        let text = filled(r)?;
-        let n = text.chars().count();
-        Some((text, vec![(r, 0, 0, n)]))
-    };
-    let (mut joined, mut parts) = head(first)?;
-    for r in first + 1..=last {
-        let (indent, token) = hard_wrap_rest(g, scrolled, r)?;
-        let &(prev, _, prev_col, prev_n) = parts.last()?;
-        if prev_col + prev_n < filled(prev)?.chars().count() {
-            if parts.iter().any(|p| p.0 == abs) {
-                break;
-            }
-            (joined, parts) = head(prev)?;
-        }
-        let n = token.chars().count();
-        parts.push((r, joined.chars().count(), indent, n));
-        joined.push_str(&token);
-    }
-    (parts.len() > 1 && parts.iter().any(|p| p.0 == abs)).then_some((joined, parts))
-}
-
-/// URLs on absolute row `abs` when it is part of a line the program wrapped
-/// itself ([`hard_wrap_join`]): the URL whole, from its first row on, and
-/// this row's share of it (col, len, url). `None` when no such wrap touches
-/// the row.
-fn hard_wrapped_urls(g: &CellGrid, scrolled: u64, abs: u64) -> Option<Vec<(usize, usize, String)>> {
-    let (joined, parts) = hard_wrap_join(g, scrolled, abs)?;
-    let &(_, at, col, n) = parts.iter().find(|p| p.0 == abs)?;
-    Some(
-        urls_in(&joined)
-            .into_iter()
-            .filter_map(|(s, len, url)| {
-                let (a, b) = (s.max(at), (s + len).min(at + n));
-                (a < b).then(|| (col + a - at, b - a, url))
-            })
-            .collect(),
-    )
-}
-
 /// Path-like tokens ([`path_tokens`]) that start on absolute row `abs` of
 /// `session`, one soft-wrapped onto the rows below included whole: (col,
 /// cells on this row, token).
@@ -1809,14 +1662,14 @@ fn path_tokens_on_row(g: &CellGrid, scrolled: u64, abs: u64) -> Vec<(usize, usiz
     if cols == 0 {
         return Vec::new();
     }
-    let (text, first) = wrapped_line(g, scrolled, abs);
+    let (text, first) = wrapped_line(&AbsRows { g, scrolled }, abs);
     let start = (abs - first) as usize * cols;
     let mut out: Vec<_> = path_tokens(text.trim_end_matches(' '))
         .into_iter()
         .filter(|(col, _, _)| (start..start + cols).contains(col))
         .map(|(col, len, token)| (col - start, len.min(start + cols - col), token))
         .collect();
-    if let Some((joined, parts)) = hard_wrap_join(g, scrolled, abs)
+    if let Some((joined, parts)) = hard_wrap_join(&AbsRows { g, scrolled }, abs)
         && let Some(&(_, at, col, n)) = parts.iter().find(|p| p.0 == abs)
     {
         // a token that starts on this row, whole, in place of its cut piece;
@@ -1853,49 +1706,15 @@ pub fn session_path_lines(session: &Session, abs: u64, col: usize) -> Vec<(Strin
 
 fn path_lines(g: &CellGrid, scrolled: u64, abs: u64, col: usize) -> Vec<(String, usize)> {
     let mut out = Vec::new();
-    if let Some((joined, parts)) = hard_wrap_join(g, scrolled, abs)
+    if let Some((joined, parts)) = hard_wrap_join(&AbsRows { g, scrolled }, abs)
         && let Some(&(_, at, c0, n)) = parts.iter().find(|p| p.0 == abs)
         && (c0..c0 + n).contains(&col)
     {
         out.push((joined, at + col - c0));
     }
-    let (text, first) = wrapped_line(g, scrolled, abs);
+    let (text, first) = wrapped_line(&AbsRows { g, scrolled }, abs);
     out.push((text, (abs - first) as usize * g.columns() + col));
     out
-}
-
-/// The soft-wrapped line around absolute row `abs`, one char per cell (so
-/// char `i` is row `first + i / cols`, column `i % cols`), and its first
-/// row. Looks at most `WRAP_SPAN` rows each way.
-fn wrapped_line(g: &CellGrid, scrolled: u64, abs: u64) -> (String, u64) {
-    const WRAP_SPAN: u64 = 8;
-    let cols = g.columns();
-    // one char per cell, so string positions are columns
-    let row_text = |r: u64| -> Option<String> {
-        let rel = r as i64 - scrolled as i64;
-        if rel < -(g.history_size() as i64) || rel >= g.screen_lines() as i64 {
-            return None;
-        }
-        let row = &g[Line(rel as i32)];
-        Some((0..cols).map(|c| row[Column(c)].c).collect())
-    };
-    let mut first = abs;
-    while first > 0 && abs - first < WRAP_SPAN && row_wraps(g, scrolled, first - 1) == Some(true) {
-        first -= 1;
-    }
-    let mut last = abs;
-    while last - abs < WRAP_SPAN && row_wraps(g, scrolled, last) == Some(true) {
-        last += 1;
-    }
-    let mut text = String::new();
-    for r in first..=last {
-        match row_text(r) {
-            Some(t) => text.push_str(&t),
-            None if r < abs => text.extend(std::iter::repeat_n(' ', cols)),
-            None => break,
-        }
-    }
-    (text, first)
 }
 
 /// The smart double-click unit (`smart_select`) under column `col` of
@@ -1913,7 +1732,7 @@ pub fn smart_unit_at(
     if cols == 0 {
         return None;
     }
-    let (text, first) = wrapped_line(g, scrolled, abs);
+    let (text, first) = wrapped_line(&AbsRows { g, scrolled }, abs);
     let r = crate::smart_select::unit_at(&text, (abs - first) as usize * cols + col)?;
     let at = |i: usize| (first + (i / cols) as u64, i % cols);
     Some((at(r.start), at(r.end - 1)))
@@ -3621,7 +3440,7 @@ pub fn render(
                 // under the pointer, on the alternate screen too (Claude Code
                 // and Codex run there)
                 let mut links: Vec<LinkSpan> = Vec::new();
-                for (col, len, uri) in urls_on_row(term.grid(), scrolled, *abs)
+                for (col, len, uri) in urls_on_row(&AbsRows { g, scrolled }, *abs)
                     .into_iter()
                     .chain(hyperlinks_in(&term, scrolled, *abs))
                 {
@@ -4843,6 +4662,7 @@ pub fn remote_running(session: &Session) -> Option<rift_remote::protocol::PaneRu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rift_renderer::links::urls_in;
     use std::time::Duration as StdDuration;
 
     #[test]
@@ -5064,6 +4884,13 @@ mod tests {
         t
     }
 
+    fn top_rows(t: &rift_pty::alacritty_terminal::term::Term<Noop>) -> AbsRows<'_> {
+        AbsRows {
+            g: t.grid(),
+            scrolled: 0,
+        }
+    }
+
     #[test]
     fn a_url_soft_wrapped_across_rows_is_a_link_on_each() {
         use rift_pty::alacritty_terminal::term::{Config, test::TermSize};
@@ -5084,12 +4911,12 @@ mod tests {
         g[Line(0)][Column(11)].flags.insert(Flags::WRAPLINE);
         g[Line(1)][Column(11)].flags.insert(Flags::WRAPLINE);
         let url = "https://example.com/abc".to_string();
-        assert_eq!(urls_on_row(t.grid(), 0, 0), vec![(3, 9, url.clone())]);
-        assert_eq!(urls_on_row(t.grid(), 0, 1), vec![(0, 12, url.clone())]);
-        assert_eq!(urls_on_row(t.grid(), 0, 2), vec![(0, 2, url)]);
+        assert_eq!(urls_on_row(&top_rows(&t), 0), vec![(3, 9, url.clone())]);
+        assert_eq!(urls_on_row(&top_rows(&t), 1), vec![(0, 12, url.clone())]);
+        assert_eq!(urls_on_row(&top_rows(&t), 2), vec![(0, 2, url)]);
         // a row that does not wrap stands alone
         assert_eq!(
-            urls_on_row(t.grid(), 0, 3),
+            urls_on_row(&top_rows(&t), 3),
             vec![(2, 9, "https://b".to_string())]
         );
     }
@@ -5172,24 +4999,24 @@ mod tests {
             }
         }
         let url = "https://x.com/abcdefg-hij/edit".to_string();
-        assert_eq!(urls_on_row(t.grid(), 0, 0), vec![(2, 21, url.clone())]);
+        assert_eq!(urls_on_row(&top_rows(&t), 0), vec![(2, 21, url.clone())]);
         // its share of the link, and the row's own link after it
         assert_eq!(
-            urls_on_row(t.grid(), 0, 1),
+            urls_on_row(&top_rows(&t), 1),
             vec![(2, 9, url), (15, 9, "https://b".to_string())]
         );
         // a row that ends short of the edge is not continued
         assert_eq!(
-            urls_on_row(t.grid(), 0, 2),
+            urls_on_row(&top_rows(&t), 2),
             vec![(4, 12, "https://c.io".to_string())]
         );
-        assert_eq!(urls_on_row(t.grid(), 0, 3), vec![]);
+        assert_eq!(urls_on_row(&top_rows(&t), 3), vec![]);
         // nor is one followed by a row that is not indented
         assert_eq!(
-            urls_on_row(t.grid(), 0, 4),
+            urls_on_row(&top_rows(&t), 4),
             vec![(2, 21, "https://y.com/abcdefg".to_string())]
         );
-        assert_eq!(urls_on_row(t.grid(), 0, 5), vec![]);
+        assert_eq!(urls_on_row(&top_rows(&t), 5), vec![]);
     }
 
     #[test]

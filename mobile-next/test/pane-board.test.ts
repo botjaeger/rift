@@ -361,6 +361,6 @@ describe("the keys", () => {
     const composer = src("ui/Composer.tsx");
     expect(composer).toContain("keys: { paddingHorizontal: 12, paddingBottom: 8, zIndex: 2 },");
     expect(composer.indexOf("{completions}")).toBeGreaterThan(-1);
-    expect(composer.indexOf("{completions}")).toBeLessThan(composer.indexOf("<View style={[styles.inputRow, ((waiting && !offlineBox) || queued.walking) && styles.waiting]}>"));
+    expect(composer.indexOf("{completions}")).toBeLessThan(composer.indexOf("<View style={[styles.inputRow, waiting && !offlineBox && styles.waiting]}>"));
   });
 });

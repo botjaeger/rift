@@ -33,6 +33,8 @@ mod script;
 mod secret_mask;
 mod shell_icon;
 mod smart_select;
+#[cfg(test)]
+mod source_scan;
 mod stall;
 mod state;
 #[cfg(target_os = "macos")]

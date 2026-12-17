@@ -553,44 +553,12 @@ mod tests {
     /// `components::key_cap`, or sit in a macOS-only branch. A new bare "⌘S" fails here.
     #[test]
     fn glyph_shortcuts_are_translated_off_macos() {
-        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for e in std::fs::read_dir(dir).unwrap().flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    walk(&p, out);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    out.push(p);
-                }
-            }
-        }
-        let mut files = Vec::new();
-        walk(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut files,
-        );
         let mut bare = Vec::new();
-        for f in files {
-            let src = std::fs::read_to_string(&f).unwrap();
+        for (f, src) in crate::source_scan::files() {
+            let src = crate::source_scan::without_tests(&src);
             let lines: Vec<&str> = src.lines().collect();
-            // a `#[cfg(test)]` item is skipped to its closing brace (tests
-            // assert on the text itself); the code after it is still read
-            // (app.rs has a test module part-way down)
-            let mut in_test: Option<i32> = None;
             for (i, line) in lines.iter().enumerate() {
                 let t = line.trim_start();
-                if t.starts_with("#[cfg(test)]") {
-                    in_test = Some(0);
-                    continue;
-                }
-                if let Some(depth) = in_test.as_mut() {
-                    let opened = *depth > 0 || line.contains('{');
-                    *depth += line.matches('{').count() as i32;
-                    *depth -= line.matches('}').count() as i32;
-                    if opened && *depth <= 0 {
-                        in_test = None;
-                    }
-                    continue;
-                }
                 if t.starts_with("//") {
                     continue;
                 }
@@ -606,7 +574,7 @@ mod tests {
                 {
                     bare.push(format!(
                         "{}:{}: {t} (use Binding::label or keybindings::caps_label)",
-                        f.display(),
+                        f,
                         i + 1
                     ));
                 }
@@ -630,7 +598,7 @@ mod tests {
                     .iter()
                     .any(|l| l.contains("cfg!(target_os = \"macos\")"));
                 if !translated && !mac_branch {
-                    bare.push(format!("{}:{}: {}", f.display(), i + 1, t));
+                    bare.push(format!("{}:{}: {}", f, i + 1, t));
                 }
             }
         }

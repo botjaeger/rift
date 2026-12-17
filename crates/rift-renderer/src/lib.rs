@@ -3,6 +3,7 @@ pub mod box_drawing;
 pub mod color;
 pub mod gpu;
 pub mod image;
+pub mod links;
 // also in a Mac's tests: the iOS lists are checked against the simulator's iOS fonts
 #[cfg(any(
     target_os = "ios",

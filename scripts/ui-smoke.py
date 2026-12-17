@@ -10605,7 +10605,15 @@ def ba_run(name, layout, steps):
     (d / "cfg/rift/config.toml").write_text(
         'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n'
         f'sync_os_theme = false\ntheme = "dark-default"\nlayout = "{layout}"\nwindow_opacity = 1.0\n')
-    (d / "t.rift").write_text("\n".join(s.replace("OUT", str(d)) for s in steps) + "\n")
+    # these dumps are read for the rows as drawn: the frame after the last
+    # step is drawn first (its shot written), however busy the machine is
+    drawn = []
+    for s in steps:
+        if s.startswith("dump OUT/"):
+            png = s.removeprefix("dump ").removesuffix(".txt") + "-drawn.png"
+            drawn += [f"shot {png}", f"wait_file {png} 20000"]
+        drawn.append(s)
+    (d / "t.rift").write_text("\n".join(s.replace("OUT", str(d)) for s in drawn) + "\n")
     ba_env = {k: v for k, v in env.items() if k != "RIFT_SCRIPT_CLASSIC"}
     with (d / "log.txt").open("w") as log:
         rc = subprocess.run([str(binary), "--script", str(d / "t.rift"), "--headless"],

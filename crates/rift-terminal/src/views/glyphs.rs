@@ -126,24 +126,17 @@ mod tests {
     /// keeps turning.
     #[test]
     fn motion_reads_the_one_clock() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/views");
         let mut own_clocks = Vec::new();
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_none_or(|e| e != "rs") {
+        for (name, text) in crate::source_scan::files() {
+            if !name.starts_with("views/") && !name.starts_with("app") {
                 continue;
             }
-            let text = std::fs::read_to_string(&path).unwrap();
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
             // the code, not its tests (this one names the pattern)
-            let code = text
-                .split("#[cfg(test)]\nmod tests")
-                .next()
-                .unwrap_or_default();
+            let code = crate::source_scan::without_tests(&text);
             for (i, line) in code.lines().enumerate() {
                 let own = line.contains("epoch().elapsed()");
                 let the_clock =
-                    name == "glyphs.rs" && line.trim() == "epoch().elapsed().as_secs_f32()";
+                    name == "views/glyphs.rs" && line.trim() == "epoch().elapsed().as_secs_f32()";
                 if own && !the_clock {
                     own_clocks.push(format!("{name}:{}: {}", i + 1, line.trim()));
                 }

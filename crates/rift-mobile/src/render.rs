@@ -562,6 +562,12 @@ fn wants_color_emoji(engine: &mut TextEngine, c: char, family: Option<&'static s
             && !engine.family_covers(mono_family(), c))
 }
 
+/// A link's text and underline: the accent, as on the desktop, lifted where a
+/// program's own ground under it would swallow it.
+fn link_ink(pal: &Palette, bg: Color) -> Color {
+    pal.accent.with_min_contrast(bg, SELECTION_CONTRAST)
+}
+
 /// `ink`: columns whose text takes this colour (the current find match, on
 /// its solid ground).
 fn build_row(
@@ -583,6 +589,7 @@ fn build_row(
         art: Vec::new(),
         emoji: Vec::new(),
     };
+    let links = pane.links_on(doc_row);
     let mut alone_next = false;
     for col in 0..cols {
         let cell = &row[Column(col)];
@@ -597,6 +604,10 @@ fn build_row(
         }
         if flags.contains(Flags::DIM) {
             fg = fg.mix(bg, 0.34);
+        }
+        let link = links.iter().any(|(c, _)| c.contains(&col));
+        if link {
+            fg = link_ink(pal, bg);
         }
         let hidden = flags.contains(Flags::HIDDEN);
         let ink = ink.as_ref().filter(|(c, _)| c.contains(&col)).map(|i| i.1);
@@ -613,7 +624,7 @@ fn build_row(
                 _ => out.backs.push((col, span_cols, bg)),
             }
         }
-        if flags.intersects(Flags::ALL_UNDERLINES) {
+        if link || flags.intersects(Flags::ALL_UNDERLINES) {
             out.lines.push((col, span_cols, fg, false));
         }
         if flags.contains(Flags::STRIKEOUT) {
@@ -1159,6 +1170,15 @@ mod tests {
         assert!(sol.fg.contrast(ground) >= FIND_CONTRAST);
         assert!(find_ink(&sol).contrast(find_ground(&sol)) >= FIND_CONTRAST);
         assert!(sol.bg.contrast(find_ground(&sol)) < FIND_CONTRAST);
+    }
+
+    #[test]
+    fn a_link_is_the_accent_and_reads_on_any_ground() {
+        let pal = Palette::default();
+        assert_eq!(link_ink(&pal, pal.bg), pal.accent);
+        for ground in [pal.accent, pal.fg, pal.ansi[4]] {
+            assert!(link_ink(&pal, ground).contrast(ground) >= SELECTION_CONTRAST);
+        }
     }
 
     #[test]

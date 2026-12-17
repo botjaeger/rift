@@ -6,6 +6,8 @@
 
 use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionRange, SelectionType};
+use alacritty_terminal::term::cell::Flags;
+use rift_renderer::links::{Rows, urls_on_row};
 
 use crate::term::Pane;
 
@@ -128,44 +130,66 @@ impl Pane {
         (first < last).then_some(first..last)
     }
 
-    /// The link under `c`: an OSC 8 hyperlink, else an http(s) URL in the
-    /// row's text.
+    /// The link under `c`.
     pub fn link_at(&self, c: Cell) -> Option<String> {
-        if c.row >= self.total_rows() {
-            return None;
+        self.links_on(c.row)
+            .into_iter()
+            .find(|(cols, _)| cols.contains(&c.col))
+            .map(|(_, url)| url)
+    }
+
+    /// The links on document row `row`, each with the columns it takes there
+    /// and its whole address: OSC 8 hyperlinks, then http(s) URLs in the text
+    /// by the desktop's rules (`rift_renderer::links`: one wrapped onto the
+    /// next rows, by the terminal or by the program itself, is one link).
+    pub fn links_on(&self, row: usize) -> Vec<(std::ops::Range<usize>, String)> {
+        if row >= self.total_rows() {
+            return Vec::new();
         }
-        let p = self.point(c);
-        if let Some(link) = self.term.grid()[p].hyperlink() {
-            return Some(link.uri().to_string());
+        let cells = &self.term.grid()[self.line(row)];
+        let mut out: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+        for col in 0..self.cols() {
+            let Some(link) = cells[Column(col)].hyperlink() else {
+                continue;
+            };
+            match out.last_mut() {
+                Some((cols, uri)) if cols.end == col && uri == link.uri() => cols.end += 1,
+                _ => out.push((col..col + 1, link.uri().to_string())),
+            }
         }
-        url_at(&self.row_text(c.row), c.col)
+        out.extend(
+            urls_on_row(self, row as u64)
+                .into_iter()
+                .map(|(col, len, url)| (col..col + len, url)),
+        );
+        out
     }
 }
 
-/// The http(s) URL covering column `col` of `text` (one char per column
-/// for the ASCII a URL is made of), without trailing punctuation.
-pub fn url_at(text: &str, col: usize) -> Option<String> {
-    let chars: Vec<char> = text.chars().collect();
-    let is_url_char = |c: char| c.is_ascii_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c);
-    if col >= chars.len() || !is_url_char(chars[col]) {
-        return None;
+impl Rows for Pane {
+    fn cols(&self) -> usize {
+        Pane::cols(self)
     }
-    let mut start = col;
-    while start > 0 && is_url_char(chars[start - 1]) {
-        start -= 1;
+
+    fn chars(&self, row: u64) -> Option<String> {
+        let row = usize::try_from(row)
+            .ok()
+            .filter(|r| *r < self.total_rows())?;
+        let cells = &self.term.grid()[self.line(row)];
+        Some((0..Pane::cols(self)).map(|c| cells[Column(c)].c).collect())
     }
-    let mut end = col + 1;
-    while end < chars.len() && is_url_char(chars[end]) {
-        end += 1;
+
+    fn wraps(&self, row: u64) -> Option<bool> {
+        let row = usize::try_from(row)
+            .ok()
+            .filter(|r| *r < self.total_rows())?;
+        let last = Pane::cols(self).checked_sub(1)?;
+        Some(
+            self.term.grid()[self.line(row)][Column(last)]
+                .flags
+                .contains(Flags::WRAPLINE),
+        )
     }
-    let word: String = chars[start..end].iter().collect();
-    let at = word.find("https://").or_else(|| word.find("http://"))?;
-    // the URL starts at its scheme; the touch must be on or after it
-    if start + word[..at].chars().count() > col {
-        return None;
-    }
-    let url = word[at..].trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', ')', ']']);
-    (url.len() > "https://".len()).then(|| url.to_string())
 }
 
 #[cfg(test)]
@@ -256,11 +280,26 @@ mod tests {
             p.link_at(Cell { row: 0, col: here }).as_deref(),
             Some("https://rift.dev/x")
         );
-        assert_eq!(
-            url_at("xhttps://a.b", 0),
-            None,
-            "the touch is before the scheme"
-        );
-        assert_eq!(url_at("https://", 3), None, "a bare scheme");
+    }
+
+    #[test]
+    fn a_wrapped_link_is_whole_from_each_of_its_rows() {
+        // the program's own wrap (Claude Code: the last digit alone, indented)
+        let own = pane("* https://example.com/projects/123456789\r\n  0\r\ndone");
+        // the terminal's
+        let soft = pane("go to https://example.com/projects/1234567890 now");
+        let url = Some("https://example.com/projects/1234567890".to_string());
+        assert_eq!(own.link_at(Cell { row: 0, col: 9 }), url);
+        assert_eq!(own.link_at(Cell { row: 1, col: 2 }), url);
+        assert_eq!(own.links_on(2), vec![]);
+        assert_eq!(soft.link_at(Cell { row: 0, col: 39 }), url);
+        assert_eq!(soft.link_at(Cell { row: 1, col: 4 }), url);
+        assert_eq!(soft.link_at(Cell { row: 1, col: 7 }), None);
+    }
+
+    #[test]
+    fn a_link_after_wide_characters_is_where_it_is_drawn() {
+        let p = pane("日本 https://a.b/c");
+        assert_eq!(p.links_on(0)[0].0, 5..18);
     }
 }

@@ -25,7 +25,7 @@ import { MAX_HOST_NAME, type PairLink } from "./pairing";
 import { BatchedStore, FRAME_MS } from "./protocol/batch";
 import { MAX_TEXT_BYTES, MAX_UPLOAD_BYTES, textProblem } from "./protocol/types";
 import { UPLOAD_GAP_MS, UPLOAD_TIMEOUT_MS, uploadChunks, uploadRefusal } from "./upload";
-import { RiftClient, type ConnState, type CoreFactory, type Failure, type SocketFactory, type TunnelTarget } from "./protocol/client";
+import { IDLE_TIMEOUT_MS, RiftClient, type ConnState, type CoreFactory, type Failure, type SocketFactory, type TunnelTarget } from "./protocol/client";
 import type { SpeedSnapshot } from "./protocol/speed";
 import { reducePane, type PaneState } from "./protocol/store";
 import { findPane, tabTitle } from "./topology";
@@ -84,8 +84,12 @@ export const MAX_ACTIVITY = 100;
 export function sameTheme(a: Theme, b: Theme): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
-/** An `ack` that has not arrived by then is reported as unanswered. */
-export const ACK_TIMEOUT_MS = 10_000;
+/**
+ * An `ack` that has not arrived by then is reported as unanswered. As long as the link's own silence
+ * limit: while the connection lives the answer is only late (a busy computer, a weak signal), and a
+ * connection that ends says so at once. At 10 s the pane could show the reply over "No answer".
+ */
+export const ACK_TIMEOUT_MS = IDLE_TIMEOUT_MS;
 /**
  * A `stream` refused past the gateway's rate (four a second, `error` `rate`: quick pane switches)
  * is asked again this long after: the second is over by then.

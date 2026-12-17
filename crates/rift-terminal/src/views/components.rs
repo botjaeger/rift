@@ -1067,52 +1067,26 @@ mod tests {
         }
     }
 
-    /// Every view source (`src/views/**`, `src/app.rs`, `src/app/**`), its
-    /// `#[cfg(test)]` tail cut: (path relative to `src`, text).
+    /// Every view source (`src/views/**`, `src/app.rs`, `src/app/**`)
+    /// without its tests: (path relative to `src`, text).
     fn view_sources() -> Vec<(String, String)> {
-        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for e in std::fs::read_dir(dir).unwrap().flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    walk(&p, out);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    out.push(p);
-                }
-            }
+        let mut files = crate::source_scan::files();
+        files.retain(|(f, _)| f == "app.rs" || f.starts_with("app/") || f.starts_with("views/"));
+        for (_, text) in &mut files {
+            // comment lines blanked (kept as lines: line numbers hold)
+            *text = crate::source_scan::without_tests(text)
+                .lines()
+                .map(|l| {
+                    if l.trim_start().starts_with("//") {
+                        ""
+                    } else {
+                        l
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
         }
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files = vec![src.join("app.rs")];
-        walk(&src.join("views"), &mut files);
-        walk(&src.join("app"), &mut files);
         files
-            .into_iter()
-            .map(|f| {
-                let text = std::fs::read_to_string(&f).unwrap();
-                let text = match text.find("#[cfg(test)]") {
-                    Some(i) => text[..i].to_string(),
-                    None => text,
-                };
-                // comment lines blanked (kept as lines: line numbers hold)
-                let text: String = text
-                    .lines()
-                    .map(|l| {
-                        if l.trim_start().starts_with("//") {
-                            ""
-                        } else {
-                            l
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                // `/` on every OS: the allowlists name files that way
-                let rel = f
-                    .strip_prefix(&src)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                (rel, text)
-            })
-            .collect()
     }
 
     /// The top-level arguments of the call whose `(` is at `open`, and the
@@ -1311,6 +1285,26 @@ mod tests {
                 "find bar edge, error while the query is invalid (spec find-error)",
             ),
             ("views/search.rs", "caret", "text caret"),
+            (
+                "app/scene/panes.rs",
+                "theme.card_fill(), edge",
+                "the focused pane card of a split: keyboard focus (owner ruling 2026-12-13)",
+            ),
+            (
+                "app/scene/surfaces.rs",
+                "[rect[2], 2.0], theme.accent",
+                "the focused viewer pane of a Classic split: keyboard focus, as in views/pane_header.rs",
+            ),
+            (
+                "app/scene/surfaces.rs",
+                "[tw, 1.5], theme.accent",
+                "underline of text an input method is composing",
+            ),
+            (
+                "app/scene/surfaces.rs",
+                "[g.cell_w, g.line_h]",
+                "mark mode's block cursor",
+            ),
         ];
         let state = regex::Regex::new(
             r"\baccent\b|\bsuccess\b|\berror\b|\bwarning\b|focus\(\)|working\(\)",

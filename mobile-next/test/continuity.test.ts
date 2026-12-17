@@ -86,6 +86,15 @@ describe("a request on its way when the connection drops", () => {
     expect(await again).toEqual({ ok: true });
   });
 
+  it("an answer that is only late is an answer: no warning while the connection lives", async () => {
+    const t = await setup();
+    const p = t.fleet.run(t.host, 12, "sleep 1", { notify: false });
+    const id = t.last().sent.find((m) => m.t === "run")!.id;
+    vi.advanceTimersByTime(30_000);
+    t.last().recv({ t: "ack", id, ok: true });
+    expect(await p).toEqual({ ok: true });
+  });
+
   it("a wait that runs out says the same", async () => {
     const t = await setup();
     const p = t.fleet.run(t.host, 12, "sleep 1", { notify: false });

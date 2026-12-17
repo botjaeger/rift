@@ -335,7 +335,10 @@ on the desktop (also for shells a phone started while no window is open).
   *File*, *Paste*; the plus turns into its ✕), then the field (*Run a command*
   at a prompt, *Message Claude* for an agent) with its *Send* button, filled
   with the accent only when there is something to send. While a coding
-  agent is working and nothing is typed, *Send* is ■ *Stop*, which sends ⌃C.
+  agent is working and nothing is typed, *Send* is ■ *Stop*, which sends ⌃C. Until
+  the computer has what was sent, *Send*'s arrow is a turning ring. An answer that
+  is late while the connection lives is waited for; only 45 s without one, or a
+  lost connection, says that it may not have gone through.
   The keyboard comes and goes with the field and *fn*; there is no separate
   keyboard button. At a prompt the phone keyboard's
   Return is a new line and only *Send* sends; a command is one line, so a

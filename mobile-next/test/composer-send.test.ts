@@ -32,7 +32,7 @@ function harness() {
   const module = { exports: {} as { send: (authed?: boolean, enter?: boolean) => Promise<void> } };
   runInNewContext(compiled, {
     exports: module.exports, scope: { capture: () => () => active }, programSend,
-    draft: stored, canType: true, canPaste: false, sendWhole: vi.fn(), sending: { current: false }, setError: vi.fn(),
+    draft: stored, canType: true, canPaste: false, sendWhole: vi.fn(), sending: { current: false }, holdSend: vi.fn(), setError: vi.fn(),
     keysNeedAuth: () => false, s: { settings: {} }, hostKey: "host", paneId: 12,
     fleet: { sendText, sendKeys, clearDraft }, AccessibilityInfo: { announceForAccessibility: vi.fn() },
   });
@@ -146,7 +146,7 @@ describe("Composer Return and Enter", () => {
     const sendKeys = vi.fn(), sendToProgram = vi.fn(), sendWithItems = vi.fn();
     const out = { run: (_withReturn?: boolean) => Promise.resolve() };
     runInNewContext(compiled, {
-      exports: out, sending: { current: false }, pending: { view: () => ({ walking: false }) }, pk: "k", online: true, setOfflineTried: () => {},
+      exports: out, sending: { current: false }, holdSend: () => {}, pending: { view: () => ({ walking: false }) }, pk: "k", online: true, setOfflineTried: () => {},
       keystrokes: o.keystrokes, running: "vim", draft: o.draft, queued: { items: Array.from({ length: o.items ?? 0 }, () => ({ kind: "text" })) },
       sendKeys, sendToProgram, sendWithItems,
     });

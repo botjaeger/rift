@@ -56,7 +56,7 @@ export const KIND_ICON: Record<TabKind, IconName> = { needs: "waiting", working:
 export const TURN_MS = 1000;
 
 /** The open ring of something at work, turning; still under Reduce Motion. */
-function WorkingRing({ size, color }: { size: number; color: string }) {
+export function WorkingRing({ size, color }: { size: number; color: string }) {
   const [turn] = useState(() => new Animated.Value(0));
   const still = useReduceMotion();
   useEffect(() => {

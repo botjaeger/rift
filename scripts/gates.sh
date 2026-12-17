@@ -35,7 +35,8 @@ test     cargo test --workspace --locked, and each vendored crate (all features)
 doc      cargo doc --workspace --no-deps --locked, rustdoc warnings denied
 shell    shellcheck on packaging/*.sh, scripts/*.sh, .githooks/*, bash hooks; zsh -n and fish --no-execute on their hooks
 docs     CLAUDE.md and AGENTS.md identical; every relative link in *.md resolves, its #heading too (scripts/doc-links.py);
-         DESIGN.md's metric tables match the constants they name (scripts/doc-metrics.py)
+         DESIGN.md's metric tables match the constants they name (scripts/doc-metrics.py);
+         the terminal's app.rs stays under 2,000 lines (its methods live in src/app/)
 mobile   the phone app in mobile-next/: pnpm install --frozen-lockfile, typecheck, eslint, vitest (incl. the shared protocol fixtures)
 mobile-core  the phone's Rust core (crates/rift-mobile) for the phones: clippy for Android (arm64-v8a, x86_64) and a linked arm64-v8a
          debug build through cargo-ndk (the NDK), clippy for iOS and its simulator (macOS: the SDK); its host tests are in test
@@ -163,6 +164,14 @@ gate_docs() {
     # check reads both and fails on a drift (its self-test must catch one)
     python3 scripts/doc-metrics.py --self-test || rc=1
     python3 scripts/doc-metrics.py || rc=1
+    # App's methods live in crates/rift-terminal/src/app/, by subject: app.rs
+    # alone was once 28,000 lines
+    local app_lines
+    app_lines=$(wc -l <crates/rift-terminal/src/app.rs)
+    if ((app_lines >= 2000)); then
+        echo "crates/rift-terminal/src/app.rs has $((app_lines)) lines (limit 2000): move methods into src/app/"
+        rc=1
+    fi
     # build output is never source: a native module's Gradle or Xcode build
     # folder must be ignored, or `git add` picks up thousands of files
     local built

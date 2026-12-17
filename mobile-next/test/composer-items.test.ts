@@ -56,10 +56,11 @@ function harness(opts: { failAt?: string; auth?: boolean; authFail?: boolean; ca
   const authenticate = vi.fn(async () => (opts.authFail ? { ok: false as const, message: "Cancelled." } : { ok: true as const }));
   const out = { exports: {} as { send: () => Promise<void> } };
   const sending = { current: false };
+  const holdSend = (on: boolean) => void (sending.current = on);
   const run = () => {
     runInNewContext(compiled, {
       exports: out.exports, program: "claude", isImageItem: () => false, holds, ATTACH_GAP_MS: 1, UPLOAD_GAP_MS: 2, waitForImage: async () => {}, boxImages: () => 0, setTimeout: (f: () => void, ms: number) => { gaps.push(ms); f(); }, Promise, scope: { capture: () => () => live }, programSend, partSend, draft, canType: true, canPaste: opts.canPaste ?? true,
-      sending, setError, liveDraft: () => draft, keysNeedAuth: () => opts.auth ?? false, keysReason, s: { settings: {} }, authenticate,
+      sending, holdSend, setError, liveDraft: () => draft, keysNeedAuth: () => opts.auth ?? false, keysReason, s: { settings: {} }, authenticate,
       sendParts, outParts, outHead, plainDraft, queued: pending.view(pk), pk, hostKey: "host", paneId: 12, fleet, pending, sendWhole, Map,
       AccessibilityInfo: { announceForAccessibility: (t: string) => log.push(`announce ${t}`) },
     });

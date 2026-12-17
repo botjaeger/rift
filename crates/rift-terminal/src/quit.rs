@@ -166,12 +166,10 @@ mod tests {
     #[test]
     fn every_quit_arms_the_watchdog() {
         // a bare `event_loop.exit()` hangs under an open menu (module doc)
-        for (name, src) in [
-            ("app.rs", include_str!("app.rs")),
-            ("control.rs", include_str!("control.rs")),
-            ("script.rs", include_str!("script.rs")),
-            ("updater.rs", include_str!("updater.rs")),
-        ] {
+        for (name, src) in crate::source_scan::files() {
+            if name == "quit.rs" {
+                continue;
+            }
             assert!(
                 !src.contains("event_loop.exit()"),
                 "{name} quits without crate::quit::exit"

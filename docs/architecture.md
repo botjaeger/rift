@@ -20,7 +20,8 @@ mobile-next/      the phone app (iOS, Android): Expo, pnpm, outside the Cargo wo
 site/             the website (Astro, pnpm): docs pages built from docs/, deployed by .github/workflows/site.yml
 ```
 
-**One process, many windows.** `App` (`app.rs`) holds what every window
+**One process, many windows.** `App` (`app.rs`; its methods are in `app/`, see
+[Where App's code is](#where-apps-code-is)) holds what every window
 shares — config and its watcher, the theme and font metrics, the
 `TextEngine` (fonts, glyph atlas, shape cache), the git/PR/Docker and
 completion workers, the global hotkey, menu bar, update state, control
@@ -102,12 +103,14 @@ Read the [load-bearing invariants](#load-bearing-invariants) before changing
   (`graphics.rs`).
 - **rift-renderer** — wgpu SDF quad pipeline (`quad.wgsl`: rounded rects,
   borders, circles, line strokes, soft shadows, rounded clips), image sprites
-  (`sprite.rs`), glyphon text.
+  (`sprite.rs`), glyphon text. What the desktop and the phone must decide alike
+  about a row's characters is here too, as plain functions: box drawing, block
+  elements, and which cells are a link (`links.rs`, wrapped addresses whole).
   `Scene` is a per-frame list of layers; within a layer quads draw first, then
   text; later layers composite over earlier ones (0 chrome, 1 terminal +
   editor, 2 completion/sticky headers, 3 settings/find bar, 4 palette, 5 context menu/hints,
   6 toasts/dialogs, 7 tooltips).
-- **rift-terminal** — winit `ApplicationHandler` (`app.rs`), views, input
+- **rift-terminal** — winit `ApplicationHandler` (`app/event_loop.rs`), views, input
   routing, per-frame `Hit` rects, kitty keyboard encoder (`keyboard.rs`),
   AccessKit tree (`a11y.rs`), control socket and `ctl` client (`control.rs`), script
   driver, offscreen capture, update restarts across processes (`updater.rs`),
@@ -138,6 +141,25 @@ Read the [load-bearing invariants](#load-bearing-invariants) before changing
   CAMetalLayer or an Android Surface. Its C ABI is `ffi.rs` (header in
   `include/`), its JNI entry points `android.rs`. The native views that host
   it are the `rift-term` module in `mobile-next/modules/`.
+
+### Where App's code is
+
+`app.rs` declares `App`, `WindowState` and how both start. Everything `App`
+does is an `impl App` block in a file of `crates/rift-terminal/src/app/`, named
+for what it serves. The `docs` gate keeps `app.rs` under 2,000 lines: a new
+method goes in the file of its subject, or in a new one.
+
+| Subject | Files |
+|---|---|
+| Events and frames | `event_loop`, `windows`, `layout`, `scene` (the order a frame is drawn in), `scene/frame` (what is read once per frame), `scene/panes`, `scene/surfaces`, `scene/dialogs`, `free_later` |
+| Keyboard and commands | `keys`, `editor_keys`, `actions` (every keymap and menu command), `user_actions`, `mark_mode`, `shell_widgets` |
+| Pointer | `click` (a press, in the order surfaces take it), `click_settings`, `mouse`, `selection`, `scroll_bar`, `tooltips`, `open_target`, `links`, `pane_drag` |
+| Tabs, panes, windows | `sessions`, `pane_life`, `pane_theme`, `profiles`, `tab_info`, `tab_colors`, `tab_groups`, `tab_move`, `tab_mru`, `strip`, `rail`, `window_opts`, `hotkey_window`, `confirm` |
+| Command line | `completions`, `ghost_chips`, `chips_ui`, `composer`, `inspector`, `history_ui`, `command_history`, `results` |
+| Blocks | `block_nav`, `block_tools`, `find`, `pipes`, `sticky`, `subshell`, `clipboard`, `secrets`, `progress` |
+| Panels and pages | `panels`, `explorer_menu`, `review_git`, `viewer_ui`, `md_run`, `menus`, `palette_ui`, `theme_picker`, `settings_ui`, `settings_text`, `settings_collections`, `profiles_page` |
+| Outside the window | `control_requests`, `remote_ui`, `attention`, `update`, `config_apply`, `install_cli`, `a11y_tree` |
+| Scripted runs | `script_steps`, `dump` |
 
 ## Data flow
 
