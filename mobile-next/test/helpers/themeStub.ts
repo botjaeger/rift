@@ -1,8 +1,10 @@
 // What a test that runs a component in a bare context gets for `ui/theme`: the palette hooks
-// over Dark Default's palette (palette.ts is free of React Native), the faces as plain names.
-import { DARK_DEFAULT, paletteFrom, type Palette } from "../../src/ui/palette";
+// over the phone's Dark palette (palette.ts is free of React Native), the faces as plain names.
+import { PHONE_DARK } from "../../src/themes.phone";
+import { paletteFrom, type Palette } from "../../src/ui/palette";
+import { radius, space, typeScale } from "../../src/ui/scale";
 
-export const stubColors: Palette = paletteFrom(DARK_DEFAULT);
+export const stubColors: Palette = paletteFrom(PHONE_DARK);
 
 export const themeStub = {
   makeStyles: (factory: (c: Palette) => object) => () => factory(stubColors),
@@ -19,7 +21,9 @@ export const themeStub = {
   monoMedium: "monoMedium",
   monoSemibold: "monoSemibold",
   monoBold: "monoBold",
-  radius: { control: 8, small: 8, button: 14, field: 10, chip: 16, card: 8, sheet: 14 },
+  radius,
+  space,
+  font: typeScale((weight) => `ui${weight}`, "mono", "monoMedium"),
   TOUCH: 44,
   CONTROL_FONT_SCALE: 1.35,
   STACK_FONT_SCALE: 1.6,

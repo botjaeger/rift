@@ -75,6 +75,8 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   private var generation: UInt64 = 0
   private var lastStats = CACurrentMediaTime()
   private var lastTick: CFTimeInterval = 0
+  /// The last turn of a running block's ring: one round a second, 20 steps of it.
+  private var lastSpin: CFTimeInterval = 0
   /// Display-link intervals longer than 1.5 frames: frames the screen
   /// showed twice while it scrolled (what a person sees as a stutter).
   private var hitches: UInt64 = 0
@@ -372,9 +374,9 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     }
     // following: at the newest output, also when only the view's height changed (the keyboard,
     // the controls under it): the old offset left the newest rows under the bottom edge, or a
-    // black band past the document's end. The newest output is the rows in use, not the
-    // document's end: a shell's screen is blank under its prompt, and a view shorter than the
-    // screen (the keyboard up, the pane kept at its size) showed only those blank rows
+    // black band past the document's end. The document ends with the rows in use (a shell's
+    // blank rows under its prompt are no part of it), and output shorter than the view sits at
+    // the view's bottom: the core lays it out for each height
     let end = followY()
     if following, scroller.contentOffset.y != end, !scroller.isDragging, !scroller.isDecelerating {
       scroller.contentOffset.y = end
@@ -511,7 +513,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     }
   }
 
-  /// At the newest output (`followY`), or past it into the blank rows under a shell's prompt.
+  /// At the newest output (`followY`), or past it in the bounce.
   private func atBottom() -> Bool {
     scroller.contentOffset.y >= followY() - 2
   }
@@ -891,7 +893,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   /// The row elements, kept: an element made fresh on every read is gone
   /// before the screen reader asks it anything.
   private var rowElements: [UIAccessibilityElement] = []
-  private var rowsKey: (UInt32, UInt32, UInt64, Float, CGFloat) = (0, 0, .max, 0, -1)
+  private var rowsKey: (UInt32, UInt32, UInt64, Float, CGFloat, CGFloat) = (0, 0, .max, 0, -1, -1)
 
   override var accessibilityElements: [Any]? {
     get {
@@ -900,18 +902,26 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       var last: UInt32 = 0
       rift_view_set_scroll(core, docScroll())
       rift_view_visible_rows(core, &first, &last)
-      let key = (first, last, generation, rift_view_font_size(core), scroller.contentOffset.y)
+      // the height too: output shorter than the view sits at its bottom, at the same offset
+      let key = (
+        first, last, generation, rift_view_font_size(core),
+        scroller.contentOffset.y, bounds.height
+      )
       if key == rowsKey { return rowElements }
       rowsKey = key
-      let h = CGFloat(rift_view_row_height(core))
       let action = copyScreenAction()
-      rowElements = (first..<max(first, last)).map { r in
+      rowElements = (first..<max(first, last)).compactMap { r -> UIAccessibilityElement? in
+        // a row that is not drawn (the prompt's, under a block's header) has no element
+        guard let s = rift_view_row_label(core, r) else { return nil }
+        defer { rift_string_free(s) }
         let e = UIAccessibilityElement(accessibilityContainer: self)
-        let text = rowText(r).trimmingCharacters(in: .whitespaces)
+        let text = String(cString: s).trimmingCharacters(in: .whitespaces)
         e.accessibilityLabel = text.isEmpty ? "blank" : text
         e.accessibilityTraits = .staticText
+        // to the next row's top: a header is as tall as its command wraps
+        let top = CGFloat(rift_view_row_top(core, r))
         e.accessibilityFrameInContainerSpace = CGRect(
-          x: 0, y: CGFloat(rift_view_row_top(core, r)), width: bounds.width, height: h)
+          x: 0, y: top, width: bounds.width, height: CGFloat(rift_view_row_top(core, r + 1)) - top)
         e.accessibilityCustomActions = [action]
         return e
       }
@@ -1053,6 +1063,10 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       }
     }
     lastTick = l.timestamp
+    if l.timestamp - lastSpin >= 0.05, !UIAccessibility.isReduceMotionEnabled {
+      lastSpin = l.timestamp
+      if rift_view_spin(core, Float(l.timestamp.truncatingRemainder(dividingBy: 1))) { dirty = true }
+    }
     if dirty {
       dirty = false
       rift_view_set_scroll(core, docScroll())

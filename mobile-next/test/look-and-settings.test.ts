@@ -3,8 +3,7 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Batch 9, Look and Settings: the flat 2026 look as a source rule. No control draws a rim, a
-// highlight or a bevel (the palette's `rim` and `glassRim` stay for the terminal's own lines and
-// the themes, never on a control); captions are sentence case (R10), never set in capitals by a
+// highlight or a bevel; captions are sentence case (R10), never set in capitals by a
 // style; every Pressable says what it is to VoiceOver, or leaves it to an element around it.
 
 const SRC = join(__dirname, "..", "src");

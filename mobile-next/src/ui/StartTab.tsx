@@ -7,7 +7,7 @@ import { openTabReason } from "@/lock";
 import { authenticate, fleet } from "@/runtime";
 import { Button } from "./Button";
 import { ErrorText } from "./Notice";
-import { ui, makeStyles } from "./theme";
+import { font, makeStyles } from "./theme";
 
 /** Whether `host` takes a shell from this phone while no Rift window is open (feature `start`). */
 export function canStartTab(host: HostView): boolean {
@@ -81,6 +81,6 @@ export function StartTab({ host, onOpened }: { host: HostView; onOpened?: (pane:
 }
 
 const useStyles = makeStyles((colors) => ({
-  box: { gap: 10, paddingHorizontal: 20, paddingTop: 14 },
-  note: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18 },
+  box: { gap: 12, paddingTop: 16 },
+  note: { ...font.bodySmall, color: colors.textMuted },
 }));

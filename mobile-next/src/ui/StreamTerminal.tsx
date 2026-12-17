@@ -12,6 +12,7 @@ import {
   type HostInstance,
   type LayoutChangeEvent,
 } from "react-native";
+import { phoneClipboard } from "@/phoneClipboard";
 import { clipboardFiles, dismissKeyboard, KeyCaptureView, type KeyCaptureHandle, type KeyEvent } from "../../modules/rift-keys";
 import { RiftTermView, type RiftTermViewRef, type ScreenInfo, type SelectionInfo, type TapCell } from "../../modules/rift-term";
 import { showsDeskWidth } from "@/deskWide";
@@ -39,22 +40,21 @@ import {
 } from "@/paneView";
 import { pending, PENDING_FULL, readClipboard, type AttachRules, type Attached } from "@/pending";
 import { authenticate, fleet, useApp } from "@/runtime";
-import { promptText, selectionBarSpot, type SelectionBox } from "@/selection";
+import { promptText } from "@/selection";
 import { NOT_TRACKING_MS, dropNotTracking, notTracking, tapAction } from "@/terminal";
 import { anyHeld, heldMods, spendMods, type Mods } from "@/controlKeys";
 import { ErrorText, WarningText } from "./Notice";
 import { Toast } from "./useToast";
-import { SelectionBar } from "./SelectionBar";
+import type { SelectionActions } from "./SelectionBar";
 import { Icon } from "./Icon";
-import { glyph } from "./Screen";
-import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 import { useActionScope } from "./useActionScope";
 import { useFlash } from "./useFlash";
 import { lastScreens } from "./useLastScreen";
 
 /** The rows' inset the fit leaves (the core draws the cells inside a padding of about this). */
 const PADDING = 8;
-const PADDING_X = 10;
+const PADDING_X = 12;
 /** How long the pane must show wider than its fit before the header says the computer is in use. */
 export const WIDE_AFTER_MS = 1500;
 
@@ -147,8 +147,8 @@ export function StreamTerminal({
   keepHeight?: boolean;
   /** A menu is open over the view: the keyboard goes away. */
   covered?: boolean;
-  /** Text is selected (the pane turns off its Back swipe: a handle dragged sideways took the pane away). */
-  onSelecting?: (on: boolean) => void;
+  /** Text is selected: what can be done with it, for the pane's selection bar (and it turns off its Back swipe: a handle dragged sideways took the pane away). Null once it is not. */
+  onSelecting?: (actions: SelectionActions | null) => void;
   /** The selection bar's Find: the pane's search with the selected text. */
   onFind?: (text: string) => void;
   /** The pane shows wider than the fit asked (the computer's window is in use, so it keeps its own width), or not. */
@@ -417,7 +417,7 @@ export function StreamTerminal({
   };
   const onPaste = async () => {
     const current = scope.capture();
-    const a = await readClipboard(Clipboard, clipboardFiles, rules);
+    const a = await readClipboard(phoneClipboard, clipboardFiles, rules);
     if (current()) deliver(a);
   };
   const typing = operate && canType && ownKeys;
@@ -497,12 +497,10 @@ export function StreamTerminal({
     return () => sub.remove();
   }, []);
 
-  // Selection: the core selects (a hold and a drag, the handles) and tells its text and box; the
-  // floating bar over it copies it, puts it in the command line, finds it or selects all.
+  // Selection: the core selects (a hold and a drag, the handles) and tells its text; the
+  // pane's bar copies it, puts it in the command line, finds it or selects all (SelectionBar.tsx).
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState("");
-  const [selBox, setSelBox] = useState<SelectionBox | null>(null);
-  const [barSize, setBarSize] = useState({ width: 0, height: 0 });
   const [copied, flashCopied] = useFlash();
   // a program on the computer copied to this phone (OSC 52, fleet's `copiedAt`): the same Copied toast
   const programCopy = s.hosts.find((h) => h.record.key === hostKey)?.copiedAt;
@@ -523,20 +521,14 @@ export function StreamTerminal({
     flashCopied();
   };
   const onSelection = (e: { nativeEvent: SelectionInfo }) => {
-    const { on, text, left, top, right, bottom } = e.nativeEvent;
+    const { on, text } = e.nativeEvent;
     setSelecting(on);
     if (!on) {
       setSelected("");
-      setSelBox(null);
       return;
     }
     if (text !== undefined) setSelected(text);
-    setSelBox(left !== undefined && top !== undefined && right !== undefined && bottom !== undefined ? { left, top, right, bottom } : null);
   };
-  useEffect(() => {
-    onSelecting?.(selecting && shown);
-  }, [selecting, shown, onSelecting]);
-  useEffect(() => () => onSelecting?.(false), [onSelecting]);
   const endSelection = useCallback(() => void term.current?.clearSelection(), []);
   const latest = useRef({ selected, hostKey, paneId });
   useEffect(() => {
@@ -569,8 +561,26 @@ export function StreamTerminal({
     endSelection();
     onFind(text);
   };
-  // the command line is always under the screen (the UxTui board)
-  const prompts = operate;
+  // the pane's selection bar: made once per selection, each tap runs the latest render's handler
+  const acts = useRef({ copySelection, toPrompt, findSelection });
+  useEffect(() => {
+    acts.current = { copySelection, toPrompt, findSelection };
+  });
+  const canFind = !!onFind;
+  useEffect(() => {
+    onSelecting?.(
+      selecting && shown
+        ? {
+            onCopy: () => acts.current.copySelection(),
+            onInsert: operate ? () => acts.current.toPrompt() : undefined,
+            onFind: canFind ? () => acts.current.findSelection() : undefined,
+            onAll: () => void term.current?.selectAll(),
+            onCancel: endSelection,
+          }
+        : null,
+    );
+  }, [selecting, shown, operate, canFind, onSelecting, endSelection]);
+  useEffect(() => () => onSelecting?.(null), [onSelecting]);
   // ↓: shown while a finger took the view up from the newest output (iOS tells it)
   const [away, setAway] = useState(false);
   const onFollow = (e: { nativeEvent: { away: boolean } }) => setAway(e.nativeEvent.away);
@@ -604,8 +614,6 @@ export function StreamTerminal({
   // counted on every render, so a hold that ends (the keyboard told gone) takes the measured size
   const counted = fitArea(area, measured, holdsHeight);
   if (counted !== area) setArea(counted);
-  // the floating selection bar: over the selection, inside the terminal's area
-  const barSpot = selectionBarSpot(selBox, barSize, area);
   const fitting = !!canFit && operate && online && shown;
   const size = fitting ? fitSize(area.width - PADDING_X * 2, area.height - PADDING * 2, fitFontSize(zoom)) : null;
   const cols = size?.cols;
@@ -726,31 +734,15 @@ export function StreamTerminal({
           {view}
         </KeyCaptureView>
         {shown && (zoomShown || readerOn) && !selecting ? zoomRow : null}
-        {shown && selecting ? (
-          <SelectionBar
-            onCopy={copySelection}
-            onInsert={prompts ? toPrompt : undefined}
-            onFind={onFind ? findSelection : undefined}
-            onAll={() => void term.current?.selectAll()}
-            onCancel={endSelection}
-            onLayout={(e) => {
-              const { width, height } = e.nativeEvent.layout;
-              setBarSize((b) => (b.width === width && b.height === height ? b : { width, height }));
-            }}
-            // unmeasured, it waits unseen for its size
-            style={[{ left: barSpot.left, top: barSpot.top }, barSize.width === 0 && styles.unmeasured]}
-          />
-        ) : null}
         {shown && away && !selecting ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Newest output"
             accessibilityHint="Scrolls to the end of the output"
             onPress={toEnd}
-            hitSlop={6}
             style={({ pressed }) => [styles.toEnd, pressed && styles.pressed]}
           >
-            <Icon name="toEnd" size={glyph(18, 15)} color={colors.textBright} />
+            <Icon name="toEnd" size={20} color={colors.textBright} />
           </Pressable>
         ) : null}
         {shown && !selecting && copied ? (
@@ -772,30 +764,29 @@ export function StreamTerminal({
 
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1 },
-  // the PaneZoom board: − the size + on the raised ground, 4 pt in and apart, radius 10, 16 pt from
-  // the right; − and + small buttons (34 pt), the size in mono 13, 48 pt wide
-  zoomRow: { position: "absolute", top: 6, right: 16, flexDirection: "row", alignItems: "center", gap: 4, padding: 4, borderRadius: 10, backgroundColor: colors.raised, elevation: 8 },
-  zoomButton: { width: 34, height: 34, borderRadius: 8, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
-  zoomGlyph: { fontFamily: ui(500), color: colors.textBright, fontSize: 13.5 },
-  zoomValue: { fontFamily: mono, color: colors.textBright, fontSize: 13, width: 48, textAlign: "center" },
+  // − the size +, on the menus' ground at the top right
+  zoomRow: { position: "absolute", top: 8, right: 12, flexDirection: "row", alignItems: "center", gap: 4, padding: 4, borderRadius: radius.control, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.sheet, elevation: 8 },
+  zoomButton: { width: 36, height: 36, borderRadius: radius.small, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  zoomGlyph: { ...font.label, color: colors.textBright },
+  zoomValue: { ...font.mono, color: colors.textBright, width: 48, textAlign: "center" },
   // the toast (R11): 12 pt over the command line, which sits right under the terminal
   copiedBar: { position: "absolute", bottom: 12, left: 0, right: 0, alignItems: "center" },
-  unmeasured: { opacity: 0 },
-  // ↓ (newest output): a 40 pt round floating control, 12 pt from the right and the bottom, on the
-  // floating ground; flat (a soft shadow is only for sheets, toasts and menus), no rim
+  // ↓ (newest output)
   toEnd: {
     position: "absolute",
     right: 12,
     bottom: 12,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: TOUCH,
+    height: TOUCH,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderColor: colors.hairline,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: colors.floating,
+    backgroundColor: colors.sheet,
   },
-  // a note over the command line (the PaneAtPrompt board): 20 pt in, 6 under
-  bareError: { paddingHorizontal: 20, paddingBottom: 6 },
+  // a note over the command line, 20 pt in
+  bareError: { paddingHorizontal: 20, paddingVertical: 8 },
   disabled: { opacity: 0.45 },
   pressed: { opacity: 0.7 },
 }));

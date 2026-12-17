@@ -1,5 +1,6 @@
 package dev.botjaeger.rift.term
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -117,10 +118,13 @@ class RiftTermView(context: Context, appContext: AppContext) :
   private var lastFrame = 0L
   private var wasMoving = false
   private var lastStats = 0L
+  /** The last turn of a running block's ring: one round a second, 20 steps of it. */
+  private var lastSpin = 0L
   private var hitches = 0L
   private var ticks = 0L
   private var refresh = 60f
   private var firstRow = -1
+  private var firstTop = 0f
   /**
    * A full-screen program at its own size: drags and flings move [wheelY], a free runway, and
    * its movement is sent as wheel steps (JS sends them as `scroll`), not local scrolling.
@@ -623,10 +627,9 @@ class RiftTermView(context: Context, appContext: AppContext) :
     override fun getVirtualViewAt(x: Float, y: Float): Int {
       if (core == 0L) return INVALID_ID
       val (first, last) = shown()
-      val h = RiftCore.nativeRowHeight(core)
       for (r in first until last) {
-        val top = RiftCore.nativeRowTop(core, r)
-        if (y / density >= top && y / density < top + h) return r
+        // a block's header is several rows tall, a hidden row none: to the next one's top
+        if (y / density >= RiftCore.nativeRowTop(core, r) && y / density < RiftCore.nativeRowTop(core, r + 1)) return r
       }
       return INVALID_ID
     }
@@ -634,17 +637,17 @@ class RiftTermView(context: Context, appContext: AppContext) :
     override fun getVisibleVirtualViews(ids: MutableList<Int>) {
       if (core == 0L) return
       val (first, last) = shown()
-      for (r in first until last) ids.add(r)
+      for (r in first until last) if (RiftCore.nativeRowLabel(core, r) != null) ids.add(r)
     }
 
     override fun onPopulateNodeForVirtualView(id: Int, node: AccessibilityNodeInfoCompat) {
-      val text = if (core == 0L) "" else RiftCore.nativeRowText(core, id)?.trimEnd() ?: ""
+      val text = if (core == 0L) "" else RiftCore.nativeRowLabel(core, id)?.trimEnd() ?: ""
       node.text = text.ifEmpty { "blank" }
       val top = if (core == 0L) 0f else RiftCore.nativeRowTop(core, id)
-      val h = if (core == 0L) 1f else RiftCore.nativeRowHeight(core)
+      val bottom = if (core == 0L) 1f else RiftCore.nativeRowTop(core, id + 1)
       @Suppress("DEPRECATION")
       node.setBoundsInParent(
-        Rect(0, (top * density).toInt().coerceAtLeast(0), width, ((top + h) * density).toInt().coerceIn(1, height)),
+        Rect(0, (top * density).toInt().coerceAtLeast(0), width, (bottom * density).toInt().coerceIn(1, height)),
       )
       node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(R_COPY_SCREEN, "Copy the screen"))
     }
@@ -758,6 +761,10 @@ class RiftTermView(context: Context, appContext: AppContext) :
     }
     wasMoving = moving
     lastFrame = frameTimeNanos
+    if (frameTimeNanos - lastSpin >= 50_000_000L && ValueAnimator.areAnimatorsEnabled()) {
+      lastSpin = frameTimeNanos
+      if (RiftCore.nativeSpin(core, (frameTimeNanos % 1_000_000_000L) / 1e9f)) dirty = true
+    }
     if (dirty) {
       dirty = false
       RiftCore.nativeSetScroll(core, docScroll())
@@ -767,8 +774,11 @@ class RiftTermView(context: Context, appContext: AppContext) :
       if (EmojiRaster.answer(core)) dirty = true
       if (!moving && a11yOn()) {
         val first = shown().first
-        if (first != firstRow) {
+        // short output sits at the view's bottom: its rows move while the first one stays
+        val top = RiftCore.nativeRowTop(core, first)
+        if (first != firstRow || top != firstTop) {
           firstRow = first
+          firstTop = top
           rows.invalidateRoot()
         }
       }

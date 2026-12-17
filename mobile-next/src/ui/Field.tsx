@@ -1,15 +1,15 @@
 import { useState } from "react";
 import { Pressable, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
 import { Icon, type IconName } from "./Icon";
-import { CONTROL_FONT_SCALE, mono, radius, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 
-/** The field's height: the boards' `.field`, 46 pt with its 1 pt line. */
-export const FIELD_HEIGHT = 46;
+/** The field's height, with its 1 pt line. */
+export const FIELD_HEIGHT = TOUCH;
 
 /**
- * The one text field (the boards' `.field`): 46 pt, radius 10, on a card's ground with its line,
- * an optional leading icon (17 pt, muted), words in Geist 14.5 (JetBrains Mono for a link or a
- * command: `mono`), its line in the accent while it has focus, in the red while it holds an
+ * The one text field: 44 pt, on the page's ground with a hairline round it, an optional leading
+ * icon (18 pt, muted), words in Geist 16 (JetBrains Mono 13 for a link or a command: `mono`),
+ * its line in the accent while it has focus, in the red while it holds an
  * `error`, and a ✕ that clears it while it holds text. Search tabs, Search folders and the pairing
  * link use it; the command line is its own control. Every other TextInput prop
  * passes through.
@@ -42,8 +42,9 @@ export function Field({
   const [focused, setFocused] = useState(false);
   return (
     <View style={[styles.field, focused && styles.focused, error && styles.error, style]}>
-      {icon ? <Icon name={icon} size={17} color={colors.textMuted} /> : null}
+      {icon ? <Icon name={icon} size={18} color={colors.textMuted} /> : null}
       <TextInput
+        selectionColor={colors.accent}
         keyboardAppearance={colors.dark ? "dark" : "light"}
         placeholderTextColor={colors.placeholder}
         // the 44 pt box: its text grows as far as a control's, or the placeholder was cut in half
@@ -71,11 +72,9 @@ export function Field({
           accessibilityRole="button"
           accessibilityLabel="Clear"
           onPress={() => onChangeText("")}
-          // the 28 pt mark, 44 to the touch
-          hitSlop={8}
           style={({ pressed }) => [styles.clear, pressed && styles.pressed]}
         >
-          <Icon name="close" size={11} color={colors.textMuted} />
+          <Icon name="close" size={16} color={colors.textMuted} />
         </Pressable>
       ) : null}
     </View>
@@ -83,26 +82,22 @@ export function Field({
 }
 
 const useStyles = makeStyles((colors) => ({
-  // 12 pt in, 8 between, 8 after the clear mark
   field: {
     height: FIELD_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     paddingLeft: 12,
-    paddingRight: 8,
-    borderRadius: radius.field,
-    // flat at rest; the line shows only a state (focus, error)
+    borderRadius: radius.control,
     borderWidth: 1,
-    borderColor: "transparent",
-    backgroundColor: colors.surface,
+    borderColor: colors.hairline,
+    backgroundColor: colors.bg,
   },
-  // `.field.focus`, `.field.err`: the line alone changes
   focused: { borderColor: colors.accent },
   error: { borderColor: colors.error },
-  input: { flex: 1, minWidth: 0, height: FIELD_HEIGHT - 2, paddingVertical: 0, fontFamily: ui(400), color: colors.textBright, fontSize: 14.5 },
-  mono: { fontFamily: mono },
-  // the muted ✕ in a 28 pt button at the field's end
-  clear: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
+  // no line height: iOS sets a one-line field's text off its middle with one
+  input: { flex: 1, minWidth: 0, height: FIELD_HEIGHT - 2, paddingVertical: 0, paddingRight: 12, fontFamily: font.body.fontFamily, fontSize: font.body.fontSize, color: colors.textBright },
+  mono: { fontFamily: font.mono.fontFamily, fontSize: font.mono.fontSize },
+  clear: { width: FIELD_HEIGHT - 2, height: FIELD_HEIGHT - 2, marginLeft: -12, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.6 },
 }));

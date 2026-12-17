@@ -96,21 +96,19 @@ describe("the command line's order", () => {
     expect(pos("<TextInput")).toBeLessThan(pos('accessibilityLabel="Send"'));
     expect(pos('accessibilityLabel="Send"')).toBeLessThan(pos("<ControlRow"));
   });
-  it("draws the board's metrics: the 44 pt round + flat on the surface, the 44 pt pill field (radius 22), mono 14/20, the 34 pt round send button", () => {
-    expect(source).toMatch(/round: \{\s*width: TOUCH,\s*height: TOUCH,\s*borderRadius: TOUCH \/ 2,\s*backgroundColor: colors\.surface,/);
-    expect(source).not.toContain("roundOn");
-    expect(source).toMatch(/field: \{[\s\S]*?minHeight: TOUCH,[\s\S]*?paddingLeft: 16,\s*paddingRight: 4,\s*borderRadius: TOUCH \/ 2,[\s\S]*?backgroundColor: colors\.surface,/);
-    expect(source).toContain("fieldOn: { borderColor: colors.accent }");
-    expect(source).toContain("fontFamily: mono, fontSize: 14, lineHeight: 20");
-    // no › before the field any more (the boards' pill)
-    expect(view).not.toContain("styles.prompt}");
-    // dim on the raised ground while empty, the accent once there is something to send
-    expect(source).toContain("send: { width: 34, height: 34, marginBottom: 4, borderRadius: 17, backgroundColor: colors.raised,");
+  it("draws the board's metrics: the 44 pt + and field on the surface, the accent line on focus, Send in the field's end", () => {
+    expect(source).toContain("plus: { width: TOUCH, height: TOUCH, borderRadius: radius.control, backgroundColor: colors.surface,");
+    expect(source).toMatch(/field: \{[\s\S]*?minHeight: TOUCH,[\s\S]*?borderRadius: radius\.control,[\s\S]*?backgroundColor: colors\.surface,/);
+    // no accent outline on focus: the caret says it
+    expect(source).not.toContain("fieldOn");
+    // 44 pt to the touch, 34 drawn: the page's ground while empty, the accent once there is something to send
+    expect(source).toContain("sendTouch: { width: TOUCH, height: TOUCH,");
+    expect(source).toContain("send: { width: 34, height: 34, borderRadius: radius.inner, backgroundColor: colors.bg,");
     expect(source).toContain("sendOn: { backgroundColor: colors.accent },");
-    // a completion (the PaneCompletions board): the typed part bright, the rest muted; the first's rim in the accent
-    expect(source).toContain("<Text style={styles.chipRest} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{r.rest}</Text>");
-    expect(source).toContain("chipRest: { color: colors.textMuted },");
-    expect(source).toContain("firstSuggestion: { borderColor: colors.accent },");
+    // the completions: three 44 pt rows at most, the one Return takes on the surface
+    expect(source).toContain("const MAX_SUGGESTIONS = 3;");
+    expect(source).toContain("offer: { height: TOUCH,");
+    expect(source).toContain("firstOffer: { backgroundColor: colors.surface },");
   });
   it("the key row shows over the keyboard, or closed per its switch, never under the panel; the pane's set; a hardware keyboard hides it", () => {
     expect(source).toContain("const rowShown = keyRowShown({ keyboard: keyboardUp, closedRow: s.settings.keyRowClosed, panel });");
@@ -129,12 +127,12 @@ describe("the command line's order", () => {
     expect(view.match(/sendKeys\(\["ctrl\+c"\]\)/g)).toHaveLength(1);
     expect(pos('accessibilityLabel="Stop"')).toBeLessThan(pos('accessibilityLabel="Send"'));
   });
-  it("an empty field says Command, in the command's mono; an agent's in Geist", () => {
-    expect(source).toContain(': "Command"');
-    // one line tall when empty: the 44 pt pill (its 1 pt line inside) at the default size, the scaled line past it
-    expect(source).toContain("const oneLine = { height: Math.max(TOUCH - 2, 22 + Math.ceil(20 * textScale)) };");
-    expect(source).toContain('style={[styles.input, agent && styles.inputWords, lines, draft === "" && oneLine]}');
-    expect(source).toContain("inputWords: { fontFamily: ui(400), fontSize: 15 },");
+  it("an empty field says Run a command, its words in Geist; a typed command in mono", () => {
+    expect(source).toContain(': "Run a command"');
+    // one line tall when empty: the 44 pt field (its 1 pt line inside) at the default size, the scaled line past it
+    expect(source).toContain("const oneLine = { height: Math.max(TOUCH - 2, 20 + Math.ceil(22 * textScale)) };");
+    expect(source).toContain('style={[styles.input, running === null && draft !== "" && styles.inputMono, lines, draft === "" && oneLine]}');
+    expect(source).toContain("inputMono: { fontFamily: font.mono.fontFamily },");
     // under a question card the field says it takes an answer too (the PaneAsk board)
     expect(source).toContain('? fitPlaceholder(hint, "Type here", fitWidth)');
     // the text stops growing with the other controls

@@ -11,12 +11,11 @@ describe("the Find bar (Stitch top-bar-find)", () => {
     return { tree: render({ type: FindBar, props: { query: "build", found: { count: 12, current: 12 }, ...fns, ...p, children: [] } }) as Node, ...fns };
   };
   const byLabel = (tree: Node, label: string) => findAll(tree, (n) => n.props.accessibilityLabel === label)[0]!;
-  it("the field with its count, ↑ ↓ and Done: cyan words, no fill (R2)", () => {
+  it("the field with its count, ↑ ↓ and Done: accent words, no fill (R2)", () => {
     const { tree } = draw({});
     expect(findAll(tree, (n) => n.type === "TextInput")).toHaveLength(1);
-    // the field's glyph in the accent, as the Stitch render draws it
     const glass = findAll(tree, (n) => n.type === "Icon" && n.props.name === "search")[0]!;
-    expect(glass.props.color).toBe(stubColors.accent);
+    expect(glass.props.color).toBe(stubColors.textMuted);
     expect(textOf(tree)).toContain("12/12");
     expect(byLabel(tree, "12 of 12 matches")).toBeDefined();
     const done = byLabel(tree, "Done");

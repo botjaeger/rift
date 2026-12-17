@@ -8,9 +8,6 @@ import opencode16 from "../../assets/agents/opencode-16.png";
 import opencode20 from "../../assets/agents/opencode-20.png";
 import { useColors } from "./theme";
 
-/** The two sizes the boards draw a logo at: 16 pt in a sheet's 28 pt tile, 20 pt in a list's 36 pt one. */
-export type LogoSize = 16 | 20;
-
 const SOURCES = {
   claude: { 16: claude16, 20: claude20 },
   codex: { 16: codex16, 20: codex20 },
@@ -19,16 +16,17 @@ const SOURCES = {
 
 /**
  * A coding agent's logo (Lobe Icons 1.102.0, MIT: assets/agents/LICENSE), rendered to
- * PNG at 1x, 2x and 3x for each size: Claude Code and Codex in their own colours, OpenCode's
- * one-colour mark in the accent (`tint` overrides: a muted avatar). Decorative: the row
+ * PNG at 1x, 2x and 3x for 16 and 20 pt: Claude Code and Codex in their own colours, OpenCode's
+ * one-colour mark in the accent (`tint` overrides). Decorative: the row
  * around it is labelled.
  */
-export function AgentLogo({ logo, size, tint }: { logo: Logo; size: LogoSize; tint?: string }) {
+export function AgentLogo({ logo, size, tint }: { logo: Logo; size: number; tint?: string }) {
   const colors = useColors();
   const color = tint ?? (logo === "opencode" ? colors.accent : undefined);
   return (
     <Image
-      source={SOURCES[logo][size]}
+      source={SOURCES[logo][size <= 16 ? 16 : 20]}
+      resizeMode="contain"
       style={[{ width: size, height: size }, color ? { tintColor: color } : null]}
       accessibilityElementsHidden
       importantForAccessibility="no"

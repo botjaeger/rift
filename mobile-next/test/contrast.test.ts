@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { AVATAR_COLORS } from "../src/avatar";
 import { BUILTIN_THEMES } from "../src/themes.data";
+import { APP_THEMES, PHONE_DARK, PHONE_LIGHT } from "../src/themes.phone";
 import {
   CAMERA_TEXT,
-  MARK_CONTRAST,
-  avatarInk,
   DARK_DEFAULT,
   FLAT_SURFACE,
   LIGHT_DEFAULT,
@@ -32,20 +30,19 @@ describe("the app wears the theme's own colours (decision 1: no colour set of th
       chrome: "#050505",
       surface: "#1e1e1e",
       sheet: "#000000",
-      menu: "#1e1e1e",
+      // a menu sits on the sheet's ground
+      menu: "#000000",
       // border #262629 (the desktop spec's, opaque)
       hairline: "#262629",
       textBright: "#ffffff",
       text: "#e6e6e6",
-      textSoft: "#9b9b9b",
       accent: "#19aad8",
       error: "#ff8272",
       warning: "#e5a01a",
       fg: "#ffffff",
-      // the primary button: the accent filled, the page's ink on it; a toast: the bright text, the ink on it
+      // the primary button: the accent filled, the page's ink on it
       onAccent: "#050505",
       bone: "#ffffff",
-      onBone: "#050505",
     });
     // text_muted (4.3:1 on a card) and success (on its badge) fall short somewhere: lifted, a little
     for (const [name, token] of [["textMuted", "#828282"], ["textDim", "#828282"], ["success", "#1ca05a"]] as const) {
@@ -84,8 +81,40 @@ describe("the app wears the theme's own colours (decision 1: no colour set of th
   });
 });
 
-describe.each(BUILTIN_THEMES.map((t) => [t.name, t] as const))("text contrast in %s (WCAG AA, 4.5:1)", (_name, theme) => {
+describe("the phone's own Dark and Light (the Rift Paper design system)", () => {
+  const D = paletteFrom(PHONE_DARK);
+  const L = paletteFrom(PHONE_LIGHT);
+
+  it("Dark is the first theme offered; both lead the desktop's, no two share a name", () => {
+    expect(APP_THEMES.map((t) => t.name)).toEqual(["Dark", "Light", ...BUILTIN_THEMES.map((t) => t.name)]);
+    expect(new Set(APP_THEMES.map((t) => t.name)).size).toBe(APP_THEMES.length);
+  });
+
+  it("wears the design system's colours", () => {
+    expect(D).toMatchObject({ bg: "#1c1b18", sheet: "#262420", surface: "#35322b", hairline: "#3f3b33", accent: "#8db8dc", onAccent: "#14202b", success: "#8cc79b", warning: "#e3b566" });
+    expect(L).toMatchObject({ bg: "#f6f3ec", sheet: "#fcfbf7", surface: "#eae4d7", hairline: "#d6cfc0", textBright: "#1c1b18", accent: "#1e4b6e", onAccent: "#fcfbf7" });
+  });
+
+  it("keeps the terminal dark in both, on its own ground, its inks readable there", () => {
+    expect([D.terminal.ground, L.terminal.ground]).toEqual(["#0d0c0a", "#1c1b18"]);
+    for (const p of [D, L]) {
+      expect(contrast(p.terminal.ink, p.terminal.ground)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+      expect(contrast(p.terminal.dim, p.terminal.ground)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+      // red to cyan; black and its bright half are grounds
+      for (const i of [1, 2, 3, 4, 5, 6, 7, 8, 15]) expect(contrast(p.terminal.ansi[i]!, p.terminal.ground), `${p.name} ansi ${i}`).toBeGreaterThanOrEqual(MIN_CONTRAST);
+    }
+    // a desktop theme's terminal is the theme itself
+    expect(dark.terminal.ground).toBe(dark.bg);
+  });
+});
+
+describe.each(APP_THEMES.map((t) => [t.name, t] as const))("text contrast in %s (WCAG AA, 4.5:1)", (_name, theme) => {
   const colors = paletteFrom(theme);
+
+  it("what the app writes on the terminal's ground (Home's previews, a command to confirm)", () => {
+    const { ground, ink, dim, ansi } = colors.terminal;
+    for (const c of [ink, dim, ...ansi]) expect(contrast(c, ground), `${c} on ${ground}`).toBeGreaterThanOrEqual(MIN_CONTRAST);
+  });
   const pairs = Object.entries(TEXT_ON).flatMap(([ground, fgs]) => fgs.map((fg) => [fg, ground as Ground] as const));
 
   it.each(pairs)("%s on %s", (fg, ground) => {
@@ -149,37 +178,8 @@ describe("contrast lifting", () => {
   });
 });
 
-describe("avatars", () => {
-  it("keep their colour in Dark Default and show in every theme (3:1, a decorative mark)", () => {
-    for (const c of AVATAR_COLORS) expect(avatarInk(c, dark)).toBe(c);
-    for (const t of BUILTIN_THEMES) {
-      const p = paletteFrom(t);
-      for (const c of AVATAR_COLORS) {
-        const ink = avatarInk(c, p);
-        for (const under of [p.bg, p.surface])
-          expect(contrast(ink, over(`${c}2e`, under)), `${t.name} ${c}`).toBeGreaterThanOrEqual(MARK_CONTRAST);
-      }
-    }
-    // a pale yellow on Light Default is lifted
-    expect(avatarInk("#fefdc2", paletteFrom(LIGHT_DEFAULT))).not.toBe("#fefdc2");
-  });
-
-  it("a coding agent's logo keeps its own colours (a brand mark is never recoloured), on its tile's tint", () => {
-    // the logos are images (ui/AgentLogo.tsx): only OpenCode's one-colour mark takes a colour, the accent
-    const logo = readFileSync(new URL("../src/ui/AgentLogo.tsx", import.meta.url), "utf8");
-    expect(logo).toContain('logo === "opencode" ? colors.accent : undefined');
-    expect(logo).not.toContain("avatarInk");
-    const avatar = readFileSync(new URL("../src/ui/Avatar.tsx", import.meta.url), "utf8");
-    expect(avatar).toContain('logo === "claude" ? `${CLAUDE_COLOR}1f`');
-    const tabs = readFileSync(new URL("../src/ui/AllTabs.tsx", import.meta.url), "utf8");
-    expect(tabs).toContain("<Tile agent={r.agent} program={r.program}");
-    expect(readFileSync(new URL("../src/ui/NewSheet.tsx", import.meta.url), "utf8")).toContain('<Tile agent={program.id === "claude"} program={program.command}');
-    expect(tabs).not.toContain("CLAUDE_COLOR");
-  });
-});
-
 describe("other grounds", () => {
-  it("camera pages read on the camera's black (Dark Default, whatever the theme)", () => {
+  it("camera pages read on the camera's black, whatever the theme", () => {
     for (const fg of CAMERA_TEXT) expect(contrast(dark[fg], dark.camera), fg).toBeGreaterThanOrEqual(MIN_CONTRAST);
   });
 
@@ -187,20 +187,20 @@ describe("other grounds", () => {
     expect(over("#ffffff80", "#000000")).toBe("#808080");
   });
 
-  it("Find's marks read on the terminal in every theme: a match under the accent's tint, the current one the page's colour on the accent", () => {
+  it("Find's marks read on the terminal in every theme: a match under the yellow's tint, the current one the page's colour on the yellow", () => {
     // the core draws them (crates/rift-mobile/src/render.rs): the tint's alpha, the current match's ink
     const render = readFileSync(new URL("../../crates/rift-mobile/src/render.rs", import.meta.url), "utf8");
     const tint = Number(/pub const FIND_TINT: f32 = ([\d.]+);/.exec(render)?.[1]);
     expect(Number(/pub const FIND_CONTRAST: f32 = ([\d.]+);/.exec(render)?.[1])).toBe(MIN_CONTRAST);
     // the current match's ink: the page's colour, moved toward white or black until it reads
-    expect(render).toContain("pal.bg.with_min_contrast(pal.accent, FIND_CONTRAST)");
+    expect(render).toContain("pal.bg.with_min_contrast(find_ground(pal), FIND_CONTRAST)");
     expect(render).toContain(".map(|c| (c, current_ink));");
     // the tint thins in 0.02 steps until the text reads: every builtin theme keeps a visible one
     expect(render).toContain(".map(|step| FIND_TINT - step as f32 * 0.02)");
     const hex = (a: number) => Math.round(a * 255).toString(16).padStart(2, "0");
-    for (const t of BUILTIN_THEMES) {
-      const [fg, bg, accent] = [`#${t.fg}`, `#${t.bg}`, `#${t.accent}`];
-      const alpha = [...Array(11).keys()].map((s) => tint - s * 0.02).find((a) => contrast(fg, over(`${accent}${hex(a)}`, bg)) >= MIN_CONTRAST);
+    for (const t of [...BUILTIN_THEMES, PHONE_DARK.terminal!, PHONE_LIGHT.terminal!]) {
+      const [fg, bg, yellow] = [`#${t.fg}`, `#${t.bg}`, `#${t.ansi[3]}`];
+      const alpha = [...Array(11).keys()].map((s) => tint - s * 0.02).find((a) => contrast(fg, over(`${yellow}${hex(a)}`, bg)) >= MIN_CONTRAST);
       expect(alpha, `${t.name} match`).toBeGreaterThanOrEqual(0.12);
     }
   });

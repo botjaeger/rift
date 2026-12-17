@@ -69,7 +69,6 @@ describe("the class: a shadow sits on an opaque ground", () => {
     expect(reorder).toContain("lifted: p.drag.active === p.index,");
     const tabs = readFileSync(join(root, "ui/AllTabs.tsx"), "utf8");
     expect(tabs).toContain("lifted && styles.lifted");
-    expect(tabs).toContain("handle.lifted && styles.paneLifted");
   });
   it("every style with a shadow has an opaque ground", () => {
     const hits: string[] = [];
@@ -83,9 +82,9 @@ describe("the class: a shadow sits on an opaque ground", () => {
     }
     expect(hits).toEqual([]);
   });
-  it("the ↓ to the newest output is flat: no shadow, no rim", () => {
+  it("the ↓ to the newest output is flat: a hairline, no shadow", () => {
     const toEnd = /toEnd: \{[^}]*\}/.exec(src("ui/StreamTerminal.tsx"))![0];
     expect(toEnd).not.toContain("shadow");
-    expect(toEnd).not.toContain("borderWidth");
+    expect(toEnd).toContain("borderWidth: 1");
   });
 });

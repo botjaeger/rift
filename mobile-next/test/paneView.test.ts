@@ -24,6 +24,7 @@ import {
   screenView,
   boxImages,
   partSend,
+  queuePlaceholder,
 } from "../src/paneView";
 import type { Pane, Waiting } from "../src/protocol/types";
 
@@ -277,11 +278,11 @@ describe("the command line while a program runs", () => {
 describe("messagePlaceholder", () => {
   // the field after + and send (136 pt), 9 pt a mono character: 29 on the 402 pt phone, 26 on the 375
   it("names the program; a long name is cut in the middle, never the field's Waiting…", () => {
-    expect(messagePlaceholder("claude", 390)).toBe("Message for claude");
-    expect(messagePlaceholder("claude", 320)).toBe("Message for claude");
-    expect(messagePlaceholder("a-program-with-a-long-name", 402)).toBe("Message for a-progra…ong-name");
-    expect(messagePlaceholder("a-program-with-a-long-name", 375)).toBe("Message for a-progr…g-name");
-    for (const w of [320, 375, 393, 402]) expect(messagePlaceholder("a-program-with-a-very-long-name-indeed", w)).toMatch(/^Message for .+….+$/);
+    expect(messagePlaceholder("claude", 390)).toBe("Message Claude");
+    expect(messagePlaceholder("claude", 320)).toBe("Message Claude");
+    expect(messagePlaceholder("a-program-with-a-long-name", 402)).toBe("Message a-program-…-long-name");
+    expect(messagePlaceholder("a-program-with-a-long-name", 375)).toBe("Message a-program…ong-name");
+    for (const w of [320, 375, 393, 402]) expect(messagePlaceholder("a-program-with-a-very-long-name-indeed", w)).toMatch(/^Message .+….+$/);
   });
 });
 
@@ -375,5 +376,11 @@ describe("fitArea: the size a fit counts", () => {
     expect(src).toContain("if (counted !== area) setArea(counted);");
     expect(src).toContain('Keyboard.addListener("keyboardDidHide", () => setKeyboardUp(false))');
     expect(src).not.toMatch(/keyboardUp\.current/);
+  });
+
+  it("offline, the box always says that what is typed waits: a long name gives way to it", () => {
+    expect(queuePlaceholder("claude", 402)).toBe("Message Claude · sends later");
+    expect(queuePlaceholder("sleep", 375)).toBe("Sends when it is back");
+    expect(queuePlaceholder("a-long-program-name", 402)).toBe("Sends when it is back");
   });
 });

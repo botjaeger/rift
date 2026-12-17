@@ -112,7 +112,7 @@ describe("Agent question: the program named, Claude's own options, its field for
     expect(options.map((b) => b.props.accessibilityLabel)).toEqual(["1, Yes", "2, Yes, and don't ask again this session", "3, No, and tell Claude what to do differently"]);
     expect(options[2]!.props.accessibilityHint).toBe("Opens a field to tell Claude what to do instead");
   });
-  it("option 3 chosen: the field under it ('Tell Claude what to do differently…') and its round send, the question still there", () => {
+  it("option 3 chosen: the field under it ('Tell Claude what to do differently…') and its send, the question still there", () => {
     const tree = card(true);
     expect(textOf(tree)).toContain("Make this edit to notes.txt?");
     const field = findAll(tree, (n) => n.type === "TextInput");
@@ -120,7 +120,7 @@ describe("Agent question: the program named, Claude's own options, its field for
     expect(field[0]!.props.placeholder).toBe("Tell Claude what to do differently…");
     const send = findAll(tree, (n) => n.props.accessibilityRole === "button" && n.props.accessibilityLabel === "Send No, and tell Claude what to do differently");
     expect(send).toHaveLength(1);
-    expect(flat(send[0]!.props.style)).toMatchObject({ width: 44, height: 44, borderRadius: 22 });
+    expect(flat(send[0]!.props.style)).toMatchObject({ width: 44, height: 44 });
     // the field sits right under option 3, after it in the tree and before nothing else
     const labels = findAll(tree, (n) => n.props.accessibilityRole === "button").map((b) => b.props.accessibilityLabel);
     expect(labels.indexOf("Send No, and tell Claude what to do differently")).toBe(labels.indexOf("3, No, and tell Claude what to do differently") + 1);
@@ -132,17 +132,6 @@ describe("Computers: an unreachable computer's line", () => {
     const line = connStatus.hostLine(conn({ status: "failed", failure: "gave_up", attempt: 5, path: null }), NOW, null, NOW - 2 * 3_600_000);
     expect(line.text).toBe("Can’t reach it · last seen 2 h ago");
     expect(line.retry).toBe(true);
-  });
-});
-
-describe("Sheets say it in words", () => {
-  // sweep D 2026-12-11: "shell · interactive" beside "agent · MacBook Pro", two patterns on one row
-  it("the New tab sheet's tiles say what each one starts and where, in one pattern", async () => {
-    const { tileLine, PROGRAMS } = await import("../src/launch");
-    expect(PROGRAMS.map((p) => tileLine(p, "MacBook Pro"))).toEqual(["shell · MacBook Pro", "agent · MacBook Pro"]);
-    expect(PROGRAMS.map((p) => tileLine(p, "MacBook Pro", "pnpm dev"))).toEqual(["shell · runs pnpm dev", "agent · MacBook Pro"]);
-    // every tile, every case: "<kind> · <detail>"
-    for (const run of [null, "ls"]) for (const p of PROGRAMS) expect(tileLine(p, "MacBook Pro", run)).toMatch(/^(shell|agent) · \S/);
   });
 });
 

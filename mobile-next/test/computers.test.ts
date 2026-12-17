@@ -118,14 +118,14 @@ describe("Computers: each computer's line", () => {
 
   it("says how it is reached, the round trip once known, and its tabs", () => {
     const ok = (ms: number | null) => [{ path: { kind: "lan" }, state: "ok", latencyMs: ms, note: null, addr: "" }] as never;
-    expect(connectedLine({ path: { kind: "lan" } as never, paths: ok(3.4) }, 4)).toBe("This network · 3 ms · 4 tabs");
+    expect(connectedLine({ path: { kind: "lan" } as never, paths: ok(3.4) }, 4)).toBe("This network · 3ms · 4 tabs");
     expect(connectedLine({ path: { kind: "relay" } as never, paths: ok(null) }, 1)).toBe("Over the relay · 1 tab");
     expect(roundTrip({ paths: [] })).toBeNull();
   });
 
   it("writes the key in fours and the paired date in full", () => {
     expect(keyGroups("R45tcRB39vYhrDdExyz")).toBe("R45t cRB3 9vYh rDdE");
-    expect(pairedDate("2026-11-12T10:00:00Z")).toBe("12 Nov 2026");
+    expect(pairedDate("2026-11-12T10:00:00Z")).toBe("Nov 12, 2026");
     expect(pairedDate("nonsense")).toBe("");
   });
 });
@@ -269,7 +269,6 @@ describe("a caption over one card of its own (PageGroup bare)", () => {
   });
   it("a computer's Key and the local page's groups use it, so no box sits around a single card", () => {
     expect(src("app/computer.tsx")).toContain('<PageGroup title="Key" bare>');
-    expect(src("app/local-page.tsx")).toContain('<PageGroup title="In this pane" bare>');
     expect(src("app/local-page.tsx")).toContain('<PageGroup title="Port" bare footer=');
   });
 });

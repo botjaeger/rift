@@ -1395,6 +1395,34 @@ describe("Fleet Phase 3", () => {
     expect(await p).toEqual({ ok: true });
   });
 
+  it("holds an attachment, pastes it by name and deletes it, one upload at a time", async () => {
+    const t = await phase3([...ALL, "upload", "upload_hold"]);
+    const sentOf = (k: string) => t.last().sent.filter((m) => m.t === k) as { id: string }[];
+    expect(t.fleet.canHold(GW_KEY)).toBe(true);
+    expect(t.fleet.canHold(GW_KEY, "txt")).toBe(false);
+    const held = t.fleet.holdUpload(GW_KEY, 12, "iVBORw0KGgo=");
+    expect(sentOf("upload")).toMatchObject([{ hold: true }]);
+    // a second one waits: the connection carries one upload, and a new one would replace it
+    const next = t.fleet.uploadImage(GW_KEY, 12, "iVBORw0KGgo=");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sentOf("upload")).toHaveLength(1);
+    t.last().recv({ t: "ack", id: sentOf("upload")[0]!.id, ok: true, file: "f.png" });
+    expect(await held).toEqual({ ok: true, file: "f.png" });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(sentOf("upload")).toHaveLength(2);
+    expect(sentOf("upload")[1]).not.toHaveProperty("hold");
+    t.last().recv({ t: "ack", id: sentOf("upload")[1]!.id, ok: true });
+    expect(await next).toEqual({ ok: true });
+    const at = t.fleet.attachHeld(GW_KEY, 12, "f.png", "image");
+    expect(sentOf("attach")).toMatchObject([{ pane: 12, file: "f.png" }]);
+    t.last().recv({ t: "ack", id: sentOf("attach")[0]!.id, ok: false, error: "no_file", message: "gone" });
+    expect(await at).toMatchObject({ ok: false, code: "no_file" });
+    t.fleet.dropHeld(GW_KEY, "f.png");
+    expect(sentOf("drop")).toMatchObject([{ file: "f.png" }]);
+    const old = await phase3([...ALL, "upload"]);
+    expect(old.fleet.canHold(GW_KEY)).toBe(false);
+  });
+
   it("an image goes out in upload chunks under one id and resolves on its one ack", async () => {
     const t = await phase3([...ALL, "upload"]);
     const image = new Uint8Array(100_000);
@@ -1439,6 +1467,8 @@ describe("Fleet Phase 3", () => {
     ];
     for (const [i, [error, message, want]] of cases.entries()) {
       const p = t.fleet.uploadImage(GW_KEY, 12, "iVBORw0KGgo=");
+      // one started a second: the next waits its turn
+      await vi.advanceTimersByTimeAsync(1100);
       t.last().recv({ t: "ack", id: `u${i + 1}`, ok: false, error, message });
       expect(await p, message).toMatchObject({ ok: false, code: error, message: expect.stringMatching(want) });
     }

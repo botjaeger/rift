@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { Platform, Pressable, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "./Icon";
-import { CONTROL_FONT_SCALE, TOUCH, monoBold, monoSemibold, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, font, mono, radius, space, TOUCH, makeStyles, useColors } from "./theme";
 import { toggleA11y } from "./toggle";
 
 /**
@@ -12,30 +12,18 @@ import { toggleA11y } from "./toggle";
  * status-bar band on its side", test/sweep-C-landscape.test.ts).
  */
 export const statusBand = (inset: number, onSide: boolean, upright = 47) => (onSide ? Math.max(inset, 4) : Math.max(inset, upright));
-/** The mockups' top inset for a header (the large Portals title too): 54 pt on a 47 pt status bar. */
-export const headerTop = (inset: number, onSide: boolean) => statusBand(inset, onSide) + 7;
+/** A page header's top inset: 8 pt under the status bar. */
+export const headerTop = (inset: number, onSide: boolean) => statusBand(inset, onSide) + 8;
 /** Whether the phone is on its side (the window wider than tall). */
 export function useOnSide(): boolean {
   const { width, height } = useWindowDimensions();
   return width > height;
 }
 
-/**
- * An icon size from the boards: `material`, their Material Symbols size (Android and the web draw
- * those), `sf`, the SF Symbols size that matches it on iOS (SF draws larger at the same size).
- */
-export const glyph = (material: number, sf: number): number => (Platform.OS === "ios" ? sf : material);
+/** A filled header button's size (the pane's back, find and ⋯); 44 pt to the touch. */
+export const BOX = 36;
 
-/** A boxed header button's size (back, +, ⚙, ⌕, ⋯): the identity's `.ib`, 40 pt. */
-export const GLASS = 40;
-
-/**
- * The glyph sizes in a glass button that the boards draw smaller than the 18 pt default: their +
- * is about 9 pt across, the gear about 13 (measured on the planned frames); their ⋯ is 19.
- */
-export const GLASS_ICON: Partial<Record<IconName, number>> = { add: 12, settings: 16, more: 19 };
-
-/** A group's caption in sentence case, as written (R10: "Computers", "Pairing link"): Geist 500 13, muted. */
+/** A group's caption in sentence case, as written ("Computers", "Pairing link"): Geist 500 14, muted. */
 export function SectionTitle({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
   const styles = useStyles();
   return (
@@ -48,16 +36,9 @@ export function SectionTitle({ children, style }: { children: string; style?: St
 }
 
 /**
- * A sheet's or a list's title as the boards set it (`.sh h2`): Geist 600 17 in the bright text, one
- * line, read as a header. `head`: the title is a command or a path, set in JetBrains Mono and cut
- * at its start. (The name is the old identity's, whose titles a "›" led; the boards draw none.)
+ * A sheet's title: Geist 600 16 in the bright text, one line, read as a header. `head`: the title is
+ * a command or a path, set in JetBrains Mono and cut at its start.
  */
-/** A sheet title's line: SheetHeader centres its ‹ and Done on it. */
-export const SHEET_TITLE_LINE = 22;
-/** A page's round ‹ and its title's line (Geist 600 22). */
-const PAGE_BACK = 36;
-const PAGE_TITLE_LINE = 28;
-
 export function ChevronTitle({ title, head }: { title: string; head?: boolean }) {
   const styles = useStyles();
   return (
@@ -78,8 +59,7 @@ export function IconButton({
   pressed: pressedState,
   hint,
   disabled,
-  glass,
-  bare,
+  filled,
   badge,
   expanded,
 }: {
@@ -91,17 +71,15 @@ export function IconButton({
   pressed?: boolean;
   hint?: string;
   disabled?: boolean;
-  /** The identity's boxed `.ib` (40 pt, reaching 44 with its slop): back with a count, header actions. */
-  glass?: boolean;
-  /** The `.ib.bare` of a bar (40 pt, no box): Back without a count. */
-  bare?: boolean;
+  /** On a control's fill, 36 pt (44 to the touch): the pane's header. */
+  filled?: boolean;
   /** A count on the badge's corner (the panes that need you), in the caution colour. */
   badge?: number;
   /** It opens a menu: reported as expanded while that is open (the pane's ⋯). */
   expanded?: boolean;
 }) {
   const colors = useColors();
-  const color = colorProp ?? colors.textSoft;
+  const color = colorProp ?? (filled ? colors.textBright : colors.textMuted);
   const styles = useStyles();
   return (
     <Pressable
@@ -112,14 +90,14 @@ export function IconButton({
       accessibilityHint={hint}
       disabled={disabled}
       onPress={onPress}
-      hitSlop={glass || bare ? 2 : undefined}
+      hitSlop={filled ? (TOUCH - BOX) / 2 : undefined}
       style={({ pressed }) => [
-        glass ? styles.glassButton : bare ? styles.bareButton : styles.iconButton,
-        pressed && styles.pressed,
+        filled ? styles.filled : styles.iconButton,
+        pressed && (filled ? styles.dimmed : styles.pressed),
         disabled && styles.disabled,
       ]}
     >
-      <Icon name={icon} size={glass || bare ? GLASS_ICON[icon] : undefined} color={color} />
+      <Icon name={icon} size={filled ? 18 : 20} color={color} />
       {badge ? (
         <View style={styles.badge} importantForAccessibility="no">
           <Text style={styles.badgeText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{badge > 99 ? "99+" : badge}</Text>
@@ -130,10 +108,8 @@ export function IconButton({
 }
 
 /**
- * The one page header of a pushed page (consistency rule R1): the round 36 pt ‹ Back on the left,
- * then the title (Geist 600 22, left-aligned) with its context under it as a muted 13 pt subtitle
- * (a computer's name), never at the right; no Done. At most two actions on the right (Answer's
- * Open pane). On the page's ground with no rule under it.
+ * The one page header: ‹ Back on the left, then the title (Geist 600 28) with its context under it
+ * as a muted subtitle (a computer's name). At most two actions on the right. A hairline under it (`line`).
  */
 export function PageHeader({
   title,
@@ -145,6 +121,7 @@ export function PageHeader({
   backLabel,
   backBadge,
   right,
+  line = true,
 }: {
   title?: string;
   subtitle?: string;
@@ -157,8 +134,10 @@ export function PageHeader({
   backLabel?: string;
   /** A count on the back button (the panes elsewhere that need you). */
   backBadge?: number;
-  /** At most two actions (IconButton glass, or one Button). */
+  /** At most two actions (IconButton, or one Button). */
   right?: ReactNode;
+  /** The hairline under it; a settings page shows it only while scrolled. */
+  line?: boolean;
 }) {
   const colors = useColors();
   const subtitleColor = subtitleColorProp ?? colors.textMuted;
@@ -166,13 +145,10 @@ export function PageHeader({
   const insets = useSafeAreaInsets();
   const onSide = useOnSide();
   return (
-    // R1: ‹ stays centred on the title's line, a subtitle under the title or not (Connection's
-    // "MacBook Pro" pushed it 5 pt down from every other page's)
-    <View style={[styles.pageHeader, subtitle ? styles.pageHeaderSub : null, { paddingTop: headerTop(insets.top, onSide) }]}>
+    <View style={[styles.pageHeader, back ? styles.pageHeaderBack : null, !line && styles.pageHeaderOpen, { paddingTop: headerTop(insets.top, onSide) }]}>
       {back ? (
-        // R1: the round 36 pt ‹ (44 to the touch), the same as a drilled-down sheet's (SheetHeader)
-        <Pressable accessibilityRole="button" accessibilityLabel={backLabel ?? "Back"} onPress={back} hitSlop={4} style={({ pressed }) => [styles.back, pressed && styles.pressed]}>
-          <Icon name="back" size={15} color={colors.textBright} />
+        <Pressable accessibilityRole="button" accessibilityLabel={backLabel ?? "Back"} onPress={back} style={({ pressed }) => [styles.back, pressed && styles.pressed]}>
+          <Icon name="back" size={24} color={colors.textBright} />
           {backBadge ? (
             <View style={styles.badge} importantForAccessibility="no">
               <Text style={styles.badgeText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{backBadge > 99 ? "99+" : backBadge}</Text>
@@ -180,9 +156,9 @@ export function PageHeader({
           ) : null}
         </Pressable>
       ) : null}
-      <View style={[styles.headerText, subtitle ? styles.headerTextSub : null]}>
+      <View style={styles.headerText}>
         {title ? (
-          <Text style={styles.pageTitle} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header">
+          <Text style={styles.pageTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header">
             {title}
           </Text>
         ) : null}
@@ -195,73 +171,52 @@ export function PageHeader({
           </View>
         ) : null}
       </View>
-      {right ? <View style={[styles.headerActions, subtitle ? styles.headerActionsSub : null]}>{right}</View> : null}
+      {right ? <View style={styles.headerActions}>{right}</View> : null}
     </View>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
-  // R10: sentence case, as written; the Stitch pages' caption (Rows.tsx PageGroup): Geist 500 13, muted
-  sectionTitle: {
-    fontFamily: ui(500),
-    color: colors.textMuted,
-    fontSize: 13,
-    lineHeight: 17,
-    paddingHorizontal: 4,
-  },
-  iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, alignItems: "center", justifyContent: "center" },
-  // `.ib`: 40 pt, radius 10, the glass fill, no rim (flat 2026)
-  glassButton: {
-    width: GLASS,
-    height: GLASS,
-    borderRadius: 10,
-    backgroundColor: colors.glass,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  bareButton: { width: GLASS, height: GLASS, borderRadius: 10, alignItems: "center", justifyContent: "center" },
-  // `.badge`: 17 pt, amber, JetBrains Mono 700 10.5, 5 pt over the corner
+  sectionTitle: { ...font.labelSmall, color: colors.textMuted },
+  iconButton: { width: TOUCH, height: TOUCH, borderRadius: radius.control, alignItems: "center", justifyContent: "center" },
+  filled: { width: BOX, height: BOX, borderRadius: radius.control, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  // 16 pt (taller at a larger text size), round, over the button's corner
   badge: {
     position: "absolute",
-    top: -5,
-    right: -5,
-    minWidth: 17,
-    height: 17,
+    top: -4,
+    right: -4,
+    minWidth: 16,
+    minHeight: 16,
     paddingHorizontal: 4,
-    borderRadius: 9,
+    borderRadius: radius.round,
     backgroundColor: colors.warning,
     alignItems: "center",
     justifyContent: "center",
   },
-  badgeText: { fontFamily: monoBold, color: colors.onAccent, fontSize: 10.5 },
-  pressed: { opacity: 0.6 },
-  disabled: { opacity: 0.45 },
-  // R1: a 48 pt bar, 16 pt in (R13's margin), 12 between, on the page's ground, no rule
+  badgeText: { fontFamily: mono, color: colors.onAccent, fontSize: 12, lineHeight: 16 },
+  pressed: { backgroundColor: colors.surface },
+  dimmed: { opacity: 0.7 },
+  disabled: { opacity: 0.4 },
   pageHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    minHeight: 48,
-    paddingHorizontal: 16,
-    paddingBottom: 8,
+    gap: 8,
+    paddingHorizontal: space.lg,
+    paddingBottom: space.md,
     backgroundColor: colors.chrome,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.hairline,
   },
-  // R1: the round 36 pt ‹ on the neutral fill (SheetHeader's drilled-down ‹)
-  back: { width: PAGE_BACK, height: PAGE_BACK, borderRadius: PAGE_BACK / 2, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  pageHeaderOpen: { borderBottomColor: "transparent" },
+  pageHeaderBack: { gap: 0, paddingLeft: space.sm },
+  back: { width: TOUCH, height: TOUCH, borderRadius: radius.control, alignItems: "center", justifyContent: "center" },
   headerText: { flex: 1, minWidth: 0 },
-  headerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
-  // with a subtitle the row tops out: the title's line sits where it does without one, centred on ‹
-  pageHeaderSub: { alignItems: "flex-start" },
-  headerTextSub: { marginTop: (PAGE_BACK - PAGE_TITLE_LINE) / 2 },
-  headerActionsSub: { minHeight: PAGE_BACK },
-  // R1: the title, Geist 600 22 in the bright text, left-aligned
-  pageTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 22, lineHeight: PAGE_TITLE_LINE, letterSpacing: -0.2 },
-  // `.sh h2`: Geist 600 17 in the bright text
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 4 },
+  pageTitle: { ...font.title, color: colors.textBright },
   chevronTitle: { flexDirection: "row", alignItems: "center", minWidth: 0 },
-  title: { flexShrink: 1, fontFamily: ui(600), color: colors.textBright, fontSize: 17, lineHeight: SHEET_TITLE_LINE },
-  titleMono: { fontFamily: monoSemibold, fontSize: 16 },
+  title: { flexShrink: 1, ...font.name, color: colors.textBright },
+  titleMono: { ...font.monoStrong },
   subtitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  dot: { width: 7, height: 7, borderRadius: 4 },
-  // R1: the context under the title, Geist 13, muted
-  headerSubtitle: { fontFamily: ui(400), fontSize: 13, lineHeight: 17, flexShrink: 1 },
+  dot: { width: 8, height: 8, borderRadius: radius.round },
+  headerSubtitle: { ...font.bodySmall, flexShrink: 1 },
 }));

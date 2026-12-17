@@ -8,6 +8,7 @@ vi.mock("../src/ui/Icon", () => ({ Icon: "Icon" }));
 vi.mock("../src/ui/theme", () => ({ CONTROL_FONT_SCALE: 1.35, TOUCH: 44, monoBold: () => "", monoSemibold: () => "", ui: () => "", makeStyles: () => () => ({}), useColors: () => ({}) }));
 vi.mock("../src/ui/toggle", () => ({ toggleA11y: () => ({}) }));
 import { headerTop, statusBand } from "../src/ui/Screen";
+import { findAll, load, render, uiDeps, type Node } from "./helpers/render";
 
 // The class "board's status-bar band on its side": the boards draw a 47 pt status bar over an
 // upright phone, and a page kept that band on its side too, where iOS hides the status bar (inset 0):
@@ -19,8 +20,8 @@ describe("the class: a status-bar band kept on its side", () => {
     expect(statusBand(62, false)).toBe(62);
     expect(statusBand(0, true)).toBe(4);
     expect(statusBand(0, false, 54)).toBe(54);
-    expect(headerTop(0, false)).toBe(54);
-    expect(headerTop(0, true)).toBe(11);
+    expect(headerTop(0, false)).toBe(55);
+    expect(headerTop(0, true)).toBe(12);
   });
 
   it("no page spells its own band: every top inset goes through statusBand / headerTop with the phone's side", () => {
@@ -56,5 +57,42 @@ describe("the class: content under the island on its side", () => {
     // the stack of pages sits inside it
     expect(text).toMatch(/<SideSafe ground=\{colors\.bg\}>\s*<Stack\b/);
     expect(text).toMatch(/<\/Stack>\s*<\/SideSafe>/);
+  });
+});
+
+// A menu hangs in a Modal, outside the root layout's padding: on its side the pane's ⋯ menu ran
+// past its button into the housing, and its last rows (This pane, Settings) off the screen.
+describe("the class: a tile menu on its side", () => {
+  it("hangs inside the safe area's sides and scrolls when it is taller than the room there", () => {
+    const menu = (at: object, window: object, insets: object, items = 0) => {
+      const deps = uiDeps("ios");
+      const { TileMenu } = load("ui/TileMenu.tsx", { ...deps, react: { ...(deps.react as object), useState: () => [items, () => {}] }, "react-native": { ...(deps["react-native"] as object), Modal: "Modal", ScrollView: "ScrollView", useWindowDimensions: () => window }, "react-native-safe-area-context": { useSafeAreaInsets: () => insets } }) as { TileMenu: (p: object) => unknown };
+      const tree = render({ type: TileMenu, props: { label: "Pane actions", at, tiles: [{ icon: "add", label: "New tab" }], onDismiss: () => {}, children: [] } }) as Node;
+      const box = findAll(tree, (n) => n.props.accessibilityRole === "menu")[0]!;
+      expect(findAll(box, (n) => n.type === "ScrollView")).toHaveLength(1);
+      return Object.assign({}, ...([box.props.style].flat(3).filter(Boolean) as object[])) as Record<string, number>;
+    };
+    const side = { top: 0, bottom: 20, left: 62, right: 62 };
+    expect(menu({ top: 52, right: 4 }, { width: 874, height: 402 }, side)).toMatchObject({ top: 52, right: 66, maxHeight: 322 });
+    expect(menu({ bottom: 120, left: 12 }, { width: 874, height: 402 }, side)).toMatchObject({ bottom: 120, left: 74, maxHeight: 274 });
+    expect(menu({ top: 110, right: 4 }, { width: 402, height: 874 }, { top: 62, bottom: 34, left: 0, right: 0 })).toMatchObject({ right: 4, maxHeight: 722 });
+    // over the + with the key panel open: 44 pt were left above it, so it comes down over the button
+    expect(menu({ bottom: 350, left: 12 }, { width: 874, height: 402 }, side, 172)).toMatchObject({ bottom: 222, maxHeight: 172 });
+  });
+});
+
+// A Modal that names no orientation is portrait only: the confirm sheet turned a phone on its side upright.
+describe("the class: a Modal that turns the phone upright", () => {
+  it("every Modal opens on its side too", () => {
+    const misses: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (p.endsWith(".tsx")) for (const m of readFileSync(p, "utf8").matchAll(/<Modal\b.*/g)) if (!m[0].includes('supportedOrientations={["portrait", "landscape"]}')) misses.push(`${name}: ${m[0]}`);
+      }
+    };
+    walk(new URL("../src", import.meta.url).pathname);
+    expect(misses).toEqual([]);
   });
 });

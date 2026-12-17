@@ -19,7 +19,7 @@ import { isNtfyTopic, normalizeNtfyServer, NTFY_SERVER } from "./notify";
 import { clampZoom } from "./paneView";
 import { isAddress, normalizeRelayUrl } from "./pairing";
 import { isTheme, type Permission, type Theme } from "./protocol/types";
-import { BUILTIN_THEMES } from "./themes.data";
+import { themeNamed } from "./themes.phone";
 
 export interface KeyValueStore {
   /** null when absent; throws when the store cannot be read (e.g. a locked keychain). */
@@ -259,7 +259,7 @@ export interface Settings {
   authBeforeRun: boolean;
   /** The key row's three sets (Shell, Claude, Full screen), each its keys in order (ids from CONTROL_KEYS). */
   keySets: KeySets;
-  /** "Key row with the keyboard closed" (the Edit row sheet): over the keyboard it always shows. */
+  /** "Key row with the keyboard closed" (the Keys page): over the keyboard it always shows. */
   keyRowClosed: boolean;
   /** The ntfy server alerts go through (`https://<host>[:port]`; NTFY_SERVER unless self-hosted). */
   ntfyServer: string;
@@ -278,26 +278,36 @@ export interface Settings {
   textZoom: number;
   /** Settings › Haptics: the app's own small vibrations (haptics.ts); the system's settings still apply. */
   haptics: boolean;
+  /** How Home shows the tabs: a list, or a grid of small screens. */
+  tabsView: "list" | "grid";
 }
 
 export type NotifyPolicy = "off" | "failures" | "all";
 
 /**
- * Settings › Appearance: the paired computer's theme (`computer`, the default), the phone's light
- * or dark (`phone`: Light Default / Dark Default), or one of the builtin themes by name (`theme`).
+ * Settings › Appearance: the paired computer's theme (`computer`), the phone's light or dark
+ * (`phone`: Light / Dark), or one of the app's themes by name (`theme`; Dark is the default).
  * It stays on the phone and never changes a computer.
  */
 export type Appearance = { mode: "computer" } | { mode: "phone" } | { mode: "theme"; theme: string };
 
-export const DEFAULT_APPEARANCE: Appearance = { mode: "computer" };
+export const DEFAULT_APPEARANCE: Appearance = { mode: "theme", theme: "Dark" };
 
-/** A stored appearance as it can be used: `theme` only with a builtin theme's name, else the default. */
-export function validAppearance(v: unknown): Appearance {
+/** Saved with the settings since the phone has its own Dark and Light: a choice saved before it moves once. */
+const APPEARANCE_VERSION = 2;
+const MOVED_THEMES: Readonly<Record<string, string>> = { "Dark Default": "Dark", "Light Default": "Light" };
+
+/** A stored appearance as it can be used: `theme` only with the name of a theme the app has,
+ * else the default. `version`: the settings' (1 before the phone's own themes: Dark Default and
+ * Light Default, the old defaults, are Dark and Light now; chosen again since, they stay). */
+export function validAppearance(v: unknown, version: unknown = APPEARANCE_VERSION): Appearance {
   if (typeof v !== "object" || v === null) return DEFAULT_APPEARANCE;
   const a = v as Record<string, unknown>;
-  if (a.mode === "phone") return { mode: "phone" };
-  if (a.mode === "theme" && typeof a.theme === "string" && BUILTIN_THEMES.some((t) => t.name === a.theme))
-    return { mode: "theme", theme: a.theme };
+  if (a.mode === "phone" || a.mode === "computer") return { mode: a.mode };
+  if (a.mode === "theme" && typeof a.theme === "string") {
+    const theme = (version !== APPEARANCE_VERSION && MOVED_THEMES[a.theme]) || a.theme;
+    if (themeNamed(theme)) return { mode: "theme", theme };
+  }
   return DEFAULT_APPEARANCE;
 }
 
@@ -323,6 +333,7 @@ export const DEFAULT_SETTINGS: Settings = {
   appearance: DEFAULT_APPEARANCE,
   textZoom: 1,
   haptics: true,
+  tabsView: "list",
 };
 
 const SETTINGS_KEY = "rift.settings";
@@ -377,12 +388,13 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
       ntfyTopic: typeof v.ntfyTopic === "string" && isNtfyTopic(v.ntfyTopic) ? v.ntfyTopic : null,
       // absent before the switch: on, as updates always were
       autoUpdate: bool("autoUpdate"),
-      // absent before Appearance: the computer's theme
-      appearance: validAppearance(v.appearance),
+      // absent before Appearance: the default
+      appearance: validAppearance(v.appearance, v.appearanceVersion ?? 1),
       // absent before Settings › Text size (the zoom was kept for one run): 100%
       textZoom: typeof v.textZoom === "number" ? clampZoom(v.textZoom) : DEFAULT_SETTINGS.textZoom,
       // absent before Settings › Haptics: on, as they always were
       haptics: bool("haptics"),
+      tabsView: v.tabsView === "grid" ? "grid" : "list",
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -390,7 +402,7 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
 }
 
 export async function saveSettings(kv: KeyValueStore, settings: Settings): Promise<void> {
-  await kv.set(SETTINGS_KEY, JSON.stringify(settings));
+  await kv.set(SETTINGS_KEY, JSON.stringify({ ...settings, appearanceVersion: APPEARANCE_VERSION }));
 }
 
 // --- themes ----------------------------------------------------------------------------------

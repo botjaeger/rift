@@ -43,13 +43,15 @@ describe("parseChangelog", () => {
     const all = parseChangelog(notes);
     expect(all.map((r) => r.version)).toEqual(["0.1.0"]);
     expect(all[0]!.groups.map((g) => g.items.map((i) => i.title))).toEqual([["Pairing"]]);
+    // asked for: the first one, over the releases
+    expect(parseChangelog(notes, true).map((r) => [r.version, r.groups[0]!.items[0]!.title])).toEqual([["Next version", "Soon"], ["0.1.0", "Pairing"]]);
   });
 
   it("reads releases, summaries, groups and wrapped items", () => {
     const all = parseChangelog(md);
     expect(all.map((r) => releaseName(r))).toEqual(["0.2.0", "0.1.0 · update 2", "0.1.0"]);
     expect(all[0]).toMatchObject({ date: "2026-11-01", summary: "A new build." });
-    expect(all[0]!.groups[0]!.items[0]).toEqual({ title: "Big thing", text: "does a lot, over two lines." });
+    expect(all[0]!.groups[0]!.items[0]).toEqual({ title: "Big thing", text: "Does a lot, over two lines." });
     expect(all[1]!.groups.map((g) => g.title)).toEqual(["Improved", "Fixed"]);
     expect(all[2]!.summary).toBeNull();
   });

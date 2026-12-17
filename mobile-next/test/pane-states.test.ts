@@ -13,8 +13,8 @@ const pane = src("app/host/[key]/pane/[id].tsx");
 const composer = src("ui/Composer.tsx");
 
 describe("Find (phone plan §5, the Stitch Find render)", () => {
-  it("keeps both rows of the top bar (row 1 only goes with the keyboard) and the terminal: its bar takes the command line's place, the key row goes with it", () => {
-    expect(pane).toContain("const rowOne = rowOneShown({ keyboard, keyPanel });");
+  it("keeps both rows of the top bar (its keyboard does not take row 2) and the terminal: its bar takes the command line's place, the key row goes with it", () => {
+    expect(pane).toContain("finding: find !== null");
     // the terminal always shows, its matches marked on it: no list of blocks over it
     expect(pane).toContain("const screenShown = !!host && !closed;");
     expect(pane).not.toContain("FlashList");
@@ -40,40 +40,42 @@ describe("a pane whose computer is not paired (PaneNotPaired)", () => {
   });
 });
 
+it("dims the last screen over the terminal's own ground, never over a light page", () => {
+  expect(pane).toContain("<View style={[styles.fill, load?.held && styles.heldGround]}>");
+  expect(pane).toContain("heldGround: { backgroundColor: colors.terminal.ground }");
+});
+
 describe("the view-only line (PaneViewOnly)", () => {
-  it("sits in the command line's pill; the chips are in the top bar as for any pane", () => {
-    expect(pane).toMatch(/viewOnly: \{\s*marginHorizontal: 12,\s*marginTop: 2,\s*paddingVertical: 12,\s*paddingHorizontal: 14,\s*borderRadius: 22,/);
+  it("sits in the command line's place, in its box; the chips are in the top bar as for any pane", () => {
+    expect(pane).toMatch(/viewOnly: \{\s*\.\.\.font\.bodySmall,\s*marginHorizontal: 12,\s*marginTop: 8,\s*padding: 12,\s*borderRadius: radius\.control,/);
     expect(pane).not.toContain("chipRow");
   });
 });
 
-describe("the selection bar (Stitch: top-bar-selection)", () => {
+describe("the selection bar", () => {
   const { SelectionBar } = load("ui/SelectionBar.tsx", uiDeps("ios")) as { SelectionBar: (p: object) => unknown };
-  it("floats as one pill on the floating ground with a soft shadow; 32 pt keys, Copy on the accent", () => {
+  it("lies over the pane's foot, edge to edge on the page's ground", () => {
     const tree = render({ type: SelectionBar, props: { onCopy: vi.fn(), onInsert: vi.fn(), onFind: vi.fn(), onAll: vi.fn(), onCancel: vi.fn(), children: [] } }) as Node;
-    expect(flat(tree.props.style)).toMatchObject({ position: "absolute", borderRadius: 999, padding: 4, gap: 4, backgroundColor: stubColors.menu });
-    expect(flat(tree.props.style).borderWidth).toBeUndefined();
-    const keys = findAll(tree, (n) => n.type === "Pressable");
-    expect(flat(keys[0]!.props.style)).toMatchObject({ height: 32, paddingHorizontal: 10, borderRadius: 999, backgroundColor: stubColors.accent });
-    expect(flat(findAll(keys[0]!, (n) => n.type === "Text")[0]!.props.style)).toMatchObject({ color: stubColors.onAccent, fontSize: 12 });
-    expect(flat(keys[1]!.props.style)).toMatchObject({ height: 32, backgroundColor: stubColors.raised });
+    expect(flat(tree.props.style)).toMatchObject({ flexDirection: "row", backgroundColor: stubColors.bg });
+    expect(flat(tree.props.style).position).toBeUndefined();
     expect(textOf(tree)).toBe("CopyInsertFindAll");
   });
 });
 
 describe("the command line's states", () => {
-  it("what waits to send is a card over the completions (PaneOutbox): 44 pt rows, the amber cursor, ✕ to take it back", () => {
+  it("what waits to send is rows over the completions (PaneOutbox): 52 pt, the amber clock, ✕ to take it back", () => {
     expect(composer.indexOf("{waitingOut.length > 0 ? (")).toBeLessThan(composer.indexOf("{completions}"));
-    expect(composer).toContain("outRow: { flexDirection: \"row\", alignItems: \"center\", gap: 12, minHeight: 44, paddingVertical: 8, paddingHorizontal: 14 },");
-    expect(composer).toContain("outCursor: { width: 8, height: 15, borderRadius: 1, backgroundColor: colors.warning },");
+    expect(composer).toContain('outRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52,');
+    expect(composer).toContain('<Icon name="clock" size={16} color={colors.warning} />');
   });
-  it("a note between the chips and the line, 20 pt in: errors red, one line amber, sending dim with the line dimmed", () => {
+  it("a note between the completions and the line, 20 pt in: errors red, one line amber, sending dim with the line dimmed", () => {
     const at = (s: string) => composer.indexOf(s);
-    expect(at("{completions ?? (chips ?")).toBeLessThan(at("{shownError ? <ErrorText style={styles.note}>"));
+    expect(at("{completions}")).toBeGreaterThan(-1);
+    expect(at("{completions}")).toBeLessThan(at("{shownError ? <ErrorText style={styles.note}>"));
     expect(composer).toContain('<Note tone="amber" style={styles.note}>');
     expect(composer).toContain("{queued.walking ? <Note style={styles.note}>Sending to the computer…</Note> : null}");
     expect(composer).toContain("((waiting && !offlineBox) || queued.walking) && styles.waiting");
-    expect(composer).toContain("note: { paddingHorizontal: 8 },");
+    expect(composer).toContain("note: { paddingHorizontal: 20, paddingTop: 8 },");
   });
   it("connected but the pane not sent yet, the line waits too; only out of reach does a message queue (PaneTakingLonger, PaneOutbox)", () => {
     expect(pane).toContain("waiting={waitingForPane}");
@@ -84,7 +86,7 @@ describe("the command line's states", () => {
   });
   it("a token stands out in the line (PaneAttachToken): mono in the accent on its tint", () => {
     expect(composer).toContain("value={tokenParts ? undefined : draft}");
-    expect(composer).toContain("token: { fontFamily: mono, color: colors.accent, backgroundColor: colors.tints.accentBadge },");
+    expect(composer).toContain("token: { fontFamily: font.mono.fontFamily, color: colors.accent, backgroundColor: colors.tints.accentBadge },");
   });
 });
 
@@ -94,26 +96,24 @@ describe("the header on its side (PaneLandscape)", () => {
     uiDeps("ios", {
       "react-native-gesture-handler": { Directions: {}, useFlingGesture: () => ({}), useCompetingGestures: () => ({}), GestureDetector: "GestureDetector" },
       "@/haptics": { tabEdge: () => {} },
-      "@/paneView": { programMark: () => ({ logo: null }) },
-      "@/topBar": { chipWords: () => [] },
-      "./AgentLogo": { AgentLogo: "AgentLogo" },
-      "./StatusMark": { WaitCursor: "WaitCursor" },
+      "@/topBar": { BRANCH_MIN: 64, chipWords: () => [] },
+      "./ProgramMark": { ProgramMark: "ProgramMark" },
     }),
   ) as { PaneHeader: (p: object) => unknown };
-  it("one 28 pt line, 54 pt in: the computer and the tab, then Search and ⋯, no Back and no switcher", () => {
+  it("one 28 pt line, 12 pt in: the tab, then Search and ⋯, no Back and no switcher", () => {
     const tree = render({
       type: PaneHeader,
-      props: { host: "MacBook Pro", hostDot: "success", conn: { live: true, label: "MacBook Pro", trying: false }, need: 0, onBack: vi.fn(), onHost: vi.fn(), onSearch: vi.fn(), searching: false, onMore: vi.fn(), moreExpanded: false, rowOne: true, pill: "PILL", chips: "CHIPS", compact: "vim export.rs", children: [] },
+      props: { conn: { live: true, label: "MacBook Pro" }, refused: false, connecting: false, need: 0, onBack: vi.fn(), onTabs: vi.fn(), onRetry: vi.fn(), onRefused: vi.fn(), onSearch: vi.fn(), searching: false, onMore: vi.fn(), moreExpanded: false, pill: "PILL", chips: "CHIPS", compact: "vim export.rs", children: [] },
     }) as Node;
-    expect(flat(tree.props.style)).toMatchObject({ height: 28, paddingHorizontal: 54 });
-    expect(textOf(tree)).toBe("MacBook Pro · vim export.rs");
-    expect(findAll(tree, (n) => n.type === "Pressable").map((n) => n.props.accessibilityLabel)).toEqual(["MacBook Pro, switch computer", "Find", "More"]);
+    expect(flat(tree.props.style)).toMatchObject({ height: 28, paddingHorizontal: 12 });
+    expect(textOf(tree)).toBe("vim export.rs");
+    expect(findAll(tree, (n) => n.type === "Pressable").map((n) => n.props.accessibilityLabel)).toEqual(["Tab vim export.rs", "Find", "More"]);
     expect(pane).toContain('compact={compact ? (rowLoc ? tabTitle(rowLoc.tab) : "") : undefined}');
     // Find open: its glyph in the accent, as the round one of the upright bar
     const glass = (searching: boolean) => {
       const t = render({
         type: PaneHeader,
-        props: { host: "MacBook Pro", hostDot: "success", conn: { live: true, label: "MacBook Pro", trying: false }, need: 0, onBack: vi.fn(), onHost: vi.fn(), onSearch: vi.fn(), searching, onMore: vi.fn(), moreExpanded: false, rowOne: true, pill: "PILL", chips: "CHIPS", compact: "vim export.rs", children: [] },
+        props: { conn: { live: true, label: "MacBook Pro" }, refused: false, connecting: false, need: 0, onBack: vi.fn(), onTabs: vi.fn(), onRetry: vi.fn(), onRefused: vi.fn(), onSearch: vi.fn(), searching, onMore: vi.fn(), moreExpanded: false, pill: "PILL", chips: "CHIPS", compact: "vim export.rs", children: [] },
       }) as Node;
       return findAll(t, (n) => n.type === "Icon" && n.props.name === "search")[0]!.props.color;
     };
@@ -122,22 +122,22 @@ describe("the header on its side (PaneLandscape)", () => {
   it("keyboard up (PaneLandscapeKb): the line alone, no Search or ⋯; under the screen only the key row, 54 pt in", () => {
     const tree = render({
       type: PaneHeader,
-      props: { host: "MacBook Pro", hostDot: "success", conn: { live: true, label: "MacBook Pro", trying: false }, need: 0, onBack: vi.fn(), onHost: vi.fn(), onSearch: vi.fn(), searching: false, onMore: vi.fn(), moreExpanded: false, rowOne: false, pill: null, chips: null, compact: "vim export.rs", compactBare: true, children: [] },
+      props: { conn: { live: true, label: "MacBook Pro" }, refused: false, connecting: false, need: 0, onBack: vi.fn(), onTabs: vi.fn(), onRetry: vi.fn(), onRefused: vi.fn(), onSearch: vi.fn(), searching: false, onMore: vi.fn(), moreExpanded: false, pill: null, chips: null, compact: "vim export.rs", compactBare: true, children: [] },
     }) as Node;
-    expect(findAll(tree, (n) => n.type === "Pressable").map((n) => n.props.accessibilityLabel)).toEqual(["MacBook Pro, switch computer"]);
+    expect(findAll(tree, (n) => n.type === "Pressable").map((n) => n.props.accessibilityLabel)).toEqual(["Tab vim export.rs"]);
     expect(pane).toContain("compactBare={compact && keyboard}");
     expect(pane).toContain("keysOnly={compact}");
     // only while the screen holds the keyboard: a tap into the message box brings the box back
     expect(composer).toContain("const bareKeys = keysOnly && keyboardUp && !focused && !hardware;");
     expect(composer).toMatch(/\{bareKeys \|\| fieldHidden \? null : \(\s*<>\s*\{\/\* a flick down/);
-    expect(composer).toContain("keysBare: { marginTop: 4, marginBottom: -4, paddingHorizontal: 42 },");
+    expect(composer).toContain("keysBare: { paddingTop: 4, paddingBottom: 4 },");
   });
 
   it("keyboard down (PaneLandscape): the screen takes it all, 52 pt in; a tap the program refuses as a click brings the keyboard", () => {
     expect(composer).toContain("const screenOnly = keysOnly && !keyboardUp && !focused && !hardware && !panel;");
     expect(composer).toContain("style={[styles.wrap, screenOnly && styles.gone]}");
-    expect(pane).toContain("compact && styles.sides]");
-    expect(pane).toContain("sides: { paddingHorizontal: 44 },");
+    // the root layout keeps it clear of the housing (SideSafe): no second inset
+    expect(pane).not.toContain("styles.sides");
     expect(pane).toContain("tapKeys={compact}");
     const stream = src("ui/StreamTerminal.tsx");
     expect(stream).toContain('const action = (tapKeys || typing) && own === "click" ? "click-or-keyboard" : own;');

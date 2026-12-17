@@ -41,6 +41,8 @@ uint64_t rift_view_generation(RiftView *view);
    with rift_string_free. */
 char *rift_view_digest(RiftView *view);
 void rift_view_render(RiftView *view);
+// Turn a running block's ring (0..1); true while one shows: draw again then.
+bool rift_view_spin(RiftView *view, float turn);
 RiftFrameStats rift_view_stats(RiftView *view);
 
 /* Strings the core returns (NULL for none); free each with rift_string_free. */
@@ -62,8 +64,9 @@ void rift_view_set_font_size(RiftView *view, float size);
 void rift_view_set_preview(RiftView *view, float k);
 float rift_view_font_size(RiftView *view);
 
-/* The desktop theme: "fg bg accent text_dim selection ansi0 … ansi15 [cursor]"
-   as hex (without cursor the cursor is the accent). Returns whether the
+/* The desktop theme: "fg bg accent text_dim selection ansi0 … ansi15
+   [cursor [text_muted success error]]" as hex (without cursor the cursor is
+   the accent, without the last three Dark Default's). Returns whether the
    tokens parsed. */
 bool rift_view_set_palette(RiftView *view, const char *tokens);
 
@@ -109,8 +112,11 @@ uint32_t rift_view_cursor_row(RiftView *view);
 char *rift_view_link_at(RiftView *view, float x, float y);
 void rift_view_screen_cell_at(RiftView *view, float x, float y, int32_t *row, int32_t *col);
 
-/* Screen readers: the rows the view shows, each row's text and frame. */
+/* Screen readers: the rows the view shows, each row's text and frame. A row's
+   label is what is drawn for it (a command block's header: its command and
+   result), NULL for a row that is not drawn; free with rift_string_free. */
 void rift_view_visible_rows(RiftView *view, uint32_t *first, uint32_t *last);
+char *rift_view_row_label(RiftView *view, uint32_t row);
 char *rift_view_row_text(RiftView *view, uint32_t row);
 float rift_view_row_top(RiftView *view, uint32_t row);
 float rift_view_row_height(RiftView *view);
@@ -126,8 +132,9 @@ bool rift_view_restore(RiftView *view, const uint8_t *data, size_t len);
 /* The terminal shows a stored snapshot, nothing from the computer yet. */
 bool rift_view_restored(RiftView *view);
 /* Where the view rests while it follows the newest output (points from the
-   document's top): the rows in use at the bottom, or the screen's top while
-   they fit; never the blank rows under a shell's prompt. */
+   document's top): the last row in use at the view's bottom. The document
+   leaves out a shell's blank rows under its prompt, and is as tall as the
+   view when its output is shorter. */
 float rift_view_follow_offset(RiftView *view);
 
 /* Find: every match of `query` (NULL or empty: none, Find closed), ignoring

@@ -1,12 +1,14 @@
 import type { HostView } from "./fleet";
-import type { Tab } from "./protocol/types";
+import type { Pane, Tab, Waiting } from "./protocol/types";
 import { tildePath } from "./chips";
+import { folderName } from "./launch";
 import { focusPane, isAgentPane, paneKind, paneName, programName, sheetCounts, tabRow, type RowContext, type SheetFilter, type TabKind, type TabRow } from "./now";
+import { programTitle } from "./paneView";
 
-// --- the Tabs sheet and Home (the Stitch "Top bar" Tab list and Home renders) ---------------------
+// --- the Tabs sheet and Home --------------------------------------------------------------------
 // One computer's tabs: the Tabs sheet lists them in the computer's order (a split tab's panes
-// indented under it, a search past five tabs); Home shows them as live cards under a state filter,
-// what asks for you first as its own cards.
+// indented under it, a search past five tabs); Home shows them as a list or a grid under a state
+// filter, what waits for you first.
 
 const firstLine = (s: string) => s.split("\n")[0]!.trim();
 
@@ -57,7 +59,9 @@ export interface Band {
 export interface TabListItem {
   key: string;
   row: TabRow;
-  /** It holds the pane under the sheet: tinted, with a ✓. */
+  /** Another tab has its name: its row says its folder. */
+  twin: boolean;
+  /** It holds the pane under the sheet. */
   current: boolean;
   /** A split tab's panes, its indented rows (none for a tab of one pane, or past `TAB_LIST_SEARCH_FROM` tabs). */
   panes: PaneLine[];
@@ -66,21 +70,21 @@ export interface TabListItem {
   band: Band | null;
 }
 
-/** From this many tabs the Tabs sheet has its search and its "Showing 1–9 of 40" count, and a split tab says "2 panes" instead of listing them. */
+/** From this many tabs the Tabs sheet has its search, and a split tab says "2 panes" instead of listing them. */
 export const TAB_LIST_SEARCH_FROM = 6;
 
 export interface TabListModel {
-  /** Every tab of the computer (the title's count). */
+  /** Every tab of the computer. */
   total: number;
-  /** The search field and the count show. */
+  /** The search field shows. */
   search: boolean;
   items: TabListItem[];
 }
 
 /**
- * The Tabs sheet (the Stitch "Top bar · Tab list" renders): one computer's tabs in its own order
- * (the desktop's), the current one tinted with a ✓, a split tab's panes indented under it; past
- * five tabs a search narrows them and a split tab says its pane count instead.
+ * The Tabs sheet: one computer's tabs in its own order (the desktop's), a split tab's panes
+ * indented under it; past five tabs a search narrows them and a split tab says its pane count
+ * instead. Two tabs of one name say their folders (`twin`).
  */
 export function tabList(host: HostView, ctx: RowContext, o: { query: string; current: Current | null }): TabListModel {
   const key = host.record.key;
@@ -97,6 +101,7 @@ export function tabList(host: HostView, ctx: RowContext, o: { query: string; cur
     return {
       key: `tab:${r.key}`,
       row: r,
+      twin: rows.some((o) => o !== r && o.title === r.title),
       current: here,
       panes: !search && r.tab.panes.length > 1 ? paneLines(r.tab) : [],
       onScreen: here ? o.current!.pane : null,
@@ -106,146 +111,136 @@ export function tabList(host: HostView, ctx: RowContext, o: { query: string; cur
   return { total: rows.length, search, items };
 }
 
-/** The Tabs sheet's title: "Tabs · 4 on MacBook Pro". */
-export const tabListTitle = (total: number, computer: string): string => `Tabs · ${total} on ${computer}`;
+// --- Home -------------------------------------------------------------------------------------------
 
-/** "Showing 1–9 of 40" (the Tab list 40 render's foot), for the rows `first`..`last` (0-based) in view. */
-export function showingText(first: number, last: number, total: number): string {
-  if (total === 0) return "Showing 0 of 0";
-  const a = Math.min(Math.max(0, first), total - 1) + 1;
-  const b = Math.min(Math.max(last, first), total - 1) + 1;
-  return `Showing ${a}–${b} of ${total}`;
-}
-
-/** A state's badge on a Tabs row (the renders' pill): idle, working, needs you, failed. */
-export const BADGE: Record<TabKind, string> = { idle: "idle", working: "working", needs: "needs you", failed: "failed" };
-
-// --- Home (the Stitch "Top bar · Home" renders) -----------------------------------------------------
-
-/** Home's filter (R7: the one segmented control): All, Needs you, Working, Failed. */
-export type HomeFilter = Exclude<SheetFilter, "idle">;
+/** Home's filter: every tab, or the ones in one state. */
+export type HomeFilter = SheetFilter;
 
 export const HOME_FILTERS: readonly { filter: HomeFilter; text: string }[] = [
   { filter: "all", text: "All" },
-  { filter: "needs", text: "Needs you" },
-  { filter: "working", text: "Working" },
+  { filter: "needs", text: "Waiting" },
+  { filter: "working", text: "Running" },
   { filter: "failed", text: "Failed" },
+  { filter: "idle", text: "Idle" },
 ];
 
-/**
- * Needs-you cards shown at once over the grid: one (the Stitch top-bar-home render; two pushed the
- * grid off a small phone at 100 tabs); the rest are one tap away ("3 more need you ›").
- */
-export const NEEDS_SHOWN = 1;
+/** From this many tabs Home's rows are the one-line ones. */
+export const HOME_COMPACT_FROM = 9;
+/** Up to this many tabs a row has room for its last output. */
+export const HOME_PEEK_TO = 4;
 
 export interface HomeModel {
   /** Every tab by state (the filter's counts; All is their sum). */
-  counts: Record<SheetFilter, number>;
-  /** The questions over the grid (All, no search): what asks, in the computer's order. */
-  needs: TabRow[];
-  /** Questions beyond `needs`. */
-  moreNeeds: number;
-  /** The live cards: the tabs the filter and the search leave, in the computer's order. */
-  cards: TabRow[];
+  counts: Record<HomeFilter, number>;
+  /** The tabs the filter and the search leave: what waits for you, then what failed, then the rest, each in the computer's order. */
+  rows: TabRow[];
+  /** One line a row. */
+  compact: boolean;
+  /** Room for each tab's last output. */
+  roomy: boolean;
 }
 
-/**
- * Home: one computer's tabs as live cards, narrowed by the filter and the search; the tabs whose
- * question this device can answer get a Needs-you card over the grid (on All, not while
- * searching; the first `NEEDS_SHOWN`, then "3 more need you", which is the Needs you filter).
- */
+const RANK: Record<TabKind, number> = { needs: 0, failed: 1, working: 2, idle: 2 };
+
+/** Home: one computer's tabs, narrowed by the filter and the search. */
 export function homeModel(host: HostView | null, ctx: RowContext, o: { filter: HomeFilter; query: string }): HomeModel {
-  const rows = host && host.conn.status === "open" ? host.windows.flatMap((w) => w.tabs.map((t) => tabRow(host, t, ctx))) : [];
-  const cards = rows.filter((r) => (o.filter === "all" || r.kind === o.filter) && matchesSearch(r, o.query));
-  // on All only: Needs you shows those tabs as the grid itself
-  const asking = o.query.trim() === "" && o.filter === "all" ? rows.filter((r) => r.kind === "needs" && r.ask !== null && r.operate) : [];
-  return { counts: sheetCounts(rows), needs: asking.slice(0, NEEDS_SHOWN), moreNeeds: Math.max(0, asking.length - NEEDS_SHOWN), cards };
+  const all = host && host.conn.status === "open" ? host.windows.flatMap((w) => w.tabs.map((t) => tabRow(host, t, ctx))) : [];
+  const rows = all.filter((r) => (o.filter === "all" || r.kind === o.filter) && matchesSearch(r, o.query)).sort((a, b) => RANK[a.kind] - RANK[b.kind]);
+  return { counts: sheetCounts(all), rows, compact: all.length >= HOME_COMPACT_FROM, roomy: all.length <= HOME_PEEK_TO };
+}
+
+const speaker = (r: Pick<TabRow, "tab" | "pane">) => r.tab.panes.find((q) => q.id === r.pane) ?? focusPane(r.tab);
+
+/** The pane whose command failed, in a tab that says so. */
+const failedPane = (r: Pick<TabRow, "tab" | "kind">) => (r.kind === "failed" ? r.tab.panes.find((q) => paneKind(q) === "failed") : undefined);
+
+/** What a row says under its tab's name. */
+export interface RowDetail {
+  /** Its folder when another tab has the same name, and its pane count when it is split ("~/a/api", "2 panes"). */
+  place: string | null;
+  /** The question it asks, what failed, an agent's session, the command that runs or ran last. */
+  text: string;
+  /** Words (a question, a session's name), not a command: set in the interface font. */
+  words: boolean;
+}
+
+export function rowDetail(r: TabRow, rows: readonly TabRow[], home: string | null): RowDetail {
+  const p = focusPane(r.tab);
+  const cwd = speaker(r)?.cwd ?? null;
+  const twin = cwd !== null && rows.some((o) => o !== r && o.title === r.title && (speaker(o)?.cwd ?? null) !== cwd);
+  const place = [twin ? tildePath(cwd, home) : null, r.tab.panes.length > 1 ? `${r.tab.panes.length} panes` : null].filter(Boolean).join(" · ") || null;
+  const failed = failedPane(r);
+  if (r.kind === "needs" && p?.waiting) return { place, text: question(p.waiting), words: true };
+  if (failed) return { place, text: `${firstLine(failed.last_command ?? "shell")} · exit ${failed.last_exit ?? 1}`, words: false };
+  if (r.agent) return { place, text: firstLine(p?.running?.title ?? "") || programTitle(r.program ?? "claude"), words: true };
+  return { place, text: firstLine(p?.last_command ?? "") || p?.job || "shell", words: false };
+}
+
+const question = (w: Waiting) => firstLine(w.prompt) || (w.kind === "password" ? "Password:" : "Waiting for you");
+
+/**
+ * The running command's last line, unless it says nothing: the computer reads it at the cursor, where
+ * an agent's is its own input ("❯ ", a box's edge).
+ */
+const lastLine = (p: Pane | undefined): string => {
+  const line = firstLine(p?.running?.line ?? "");
+  return /^[❯›>│┃|⏵╭╰╮╯─━]/.test(line) || !/[\p{L}\p{N}]/u.test(line) ? "" : line;
+};
+
+/** One run of a preview line, in a tone the terminal colours. */
+export interface PreviewRun {
+  text: string;
+  tone: "ink" | "dim" | "red" | "green" | "yellow" | "blue" | "cyan";
 }
 
 /**
- * Whether Home's filter shows icons and numbers instead of words (R7, "when tight"): each of the
- * four equal segments must hold its words, the number and a dot, at the window's width.
+ * What a tab's pane shows, from what the computer reports of it (at most `max` lines, newest last):
+ * a question and its answers, a failed command and its exit code, a running command's last line,
+ * or the last command. Never an empty prompt: a shell that ran nothing says its folder.
  */
-export function compactFilter(counts: Record<SheetFilter, number>, width: number, fontScale = 1): boolean {
-  // the track: 16 pt screen margins, 4 pt in, 4 between; a segment's words in Geist 12 (≈ 6.4 pt a character), 8 pt for the dot, 12 pt in
-  const segment = (width - 32 - 8 - 12) / 4;
-  return HOME_FILTERS.some((f) => {
-    const words = `${f.text} ${counts[f.filter]}`.length * 6.4 * fontScale + (f.filter === "all" ? 0 : 12);
-    return words + 16 > segment;
-  });
-}
-
-/** One run of a card's preview line, in a tone the card colours. */
-export interface CardRun {
-  text: string;
-  tone: "dir" | "accent" | "text" | "muted" | "success" | "warning" | "error";
-}
-
-/** What a tab's live card shows of it (at most three lines, newest last), from what its pane reports. */
-export function cardLines(r: Pick<TabRow, "tab" | "kind" | "agent" | "program">, home: string | null = null): CardRun[][] {
-  const p = focusPane(r.tab);
-  if (!p) return [];
-  const folder = p.cwd ? tildePath(p.cwd, home) : null;
-  const command = p.running ? (p.job ?? p.last_command) : (p.last_command ?? p.job);
-  const lines: CardRun[][] = [];
-  if (r.agent) lines.push([{ text: "◆ ", tone: "warning" }, { text: agentTitle(r.program), tone: "text" }]);
-  else if (folder || command) lines.push([...(folder ? [{ text: folder, tone: "dir" as const }] : []), { text: folder ? " ❯ " : "❯ ", tone: "accent" }, { text: command ?? "", tone: "text" }]);
-  switch (r.kind) {
-    case "needs": {
-      const w = p.waiting;
-      if (w) lines.push([{ text: firstLine(w.prompt), tone: "text" }]);
-      lines.push([{ text: "awaiting approval", tone: "warning" }]);
-      break;
-    }
-    case "working": {
-      const line = p.running?.line || p.running?.title || "";
-      lines.push([{ text: "● ", tone: "accent" }, { text: line || "running…", tone: "muted" }]);
-      break;
-    }
-    case "failed": {
-      const f = r.tab.panes.find((q) => paneKind(q) === "failed") ?? p;
-      lines.push([{ text: "✕ ", tone: "error" }, { text: `exit code ${f.last_exit ?? 1}`, tone: "error" }]);
-      break;
-    }
-    case "idle":
-      if (p.last_command && p.last_exit === 0) lines.push([{ text: "✓ ", tone: "success" }, { text: "done", tone: "muted" }]);
-      else if (folder && !command) lines.push([{ text: "idle", tone: "muted" }]);
-      break;
+export function previewLines(r: Pick<TabRow, "tab" | "kind" | "agent" | "program">, max: number, home: string | null = null): PreviewRun[][] {
+  const failed = failedPane(r);
+  const p = failed ?? focusPane(r.tab);
+  if (!p || max <= 0) return [];
+  const run = (text: string, tone: PreviewRun["tone"] = "ink"): PreviewRun => ({ text, tone });
+  const prompt = (command: string) => [...(p.cwd ? [run(`${folderName(tildePath(p.cwd, home))} `, "blue")] : []), run(`❯ ${firstLine(command)}`)];
+  const w = r.kind === "needs" ? p.waiting : undefined;
+  if (w) {
+    const choices = w.choices.map((c, i) => run(`${i === w.selected ? "❯ " : "  "}${w.numbered ? `${i + 1}. ` : ""}${firstLine(c)}`, i === w.selected ? "cyan" : "ink"));
+    const asked = [[run(question(w), "yellow")], ...(choices.length ? [choices] : [])].slice(0, max);
+    const before = max > 3 ? w.context.filter((l) => l.trim() && firstLine(l) !== firstLine(w.prompt)).slice(asked.length - max) : [];
+    return [...before.map((l) => [run(l)]), ...asked];
   }
-  return lines.slice(-3);
+  if (failed) {
+    const exit = run(`exit code ${p.last_exit ?? 1}`, "red");
+    return max === 1 ? [[run(`${firstLine(p.last_command ?? "")}  `), exit]] : [prompt(p.last_command ?? ""), [exit]].slice(0, max);
+  }
+  if (r.agent) {
+    const said = lastLine(p) || p.running?.title;
+    return said ? [[run("● "), run(firstLine(said))]] : [];
+  }
+  const command = firstLine(p.last_command ?? "") || p.job;
+  const line = p.running || p.job ? lastLine(p) : "";
+  if (command) return [prompt(command), ...(line ? [[run(line)]] : [])].slice(-max);
+  return p.cwd ? [[run(tildePath(p.cwd, home), "blue")]] : [];
 }
 
-const agentTitle = (program: string | null) => (program === "claude" || program === null ? "Claude" : program === "codex" ? "Codex" : program === "opencode" ? "OpenCode" : program);
+/**
+ * A roomy row's last output, at most two lines (`HOME_PEEK_TO`): what led to a question and its
+ * answers, or a running program's last line. Its second line says the rest.
+ */
+export function peekLines(r: Pick<TabRow, "tab" | "kind" | "agent" | "program">): PreviewRun[][] {
+  if (r.kind === "failed") return [];
+  const p = focusPane(r.tab);
+  if (r.kind === "needs" && p?.waiting) {
+    const asked = question(p.waiting);
+    return previewLines(r, 5).filter((l) => l[0]?.text !== asked).slice(-2);
+  }
+  const line = lastLine(p);
+  return line && line !== p?.running?.title ? [[...(r.agent ? [{ text: "● ", tone: "ink" as const }] : []), { text: line, tone: "ink" }]] : [];
+}
 
 /** The computer Home shows: the one whose pane was open last, else the first one reached, else the first paired. */
 export function homeHost<T extends { record: { key: string }; conn: { status: string } }>(hosts: readonly T[], last: string | null): T | null {
   return hosts.find((h) => h.record.key === last) ?? hosts.find((h) => h.conn.status === "open") ?? hosts[0] ?? null;
-}
-
-/** "+1 other computer", "+2 other computers" (Home's computer card); "" with none. */
-export const otherComputers = (n: number): string => (n <= 0 ? "" : `+${n} other ${n === 1 ? "computer" : "computers"}`);
-
-/** From this many cards Home's title says which are in view. */
-export const HOME_RANGE_FROM = 9;
-
-/** Home's count of the cards in view when there are many ("12–19 of 100"); null when they all fit. */
-export function rangeText(first: number, last: number, total: number, from = HOME_RANGE_FROM): string | null {
-  if (total < from) return null;
-  const a = Math.min(Math.max(0, first), total - 1) + 1;
-  const b = Math.min(Math.max(last, first), total - 1) + 1;
-  return `${a}–${b} of ${total}`;
-}
-
-/**
- * Home's cards in view, two to a row (a card counts once half of it shows): `y` the scroll offset,
- * `seen` the height of the list not under the dock, `top` where the first row starts, `row` a row's
- * height with its gap. Null when no card is half in view (the header fills the screen) or nothing is measured yet.
- */
-export function cardsInView(y: number, seen: number, top: number, row: number, total: number): { first: number; last: number } | null {
-  if (![y, seen, top, row].every(Number.isFinite) || row <= 0 || seen <= 0 || total <= 0) return null;
-  const rows = Math.ceil(total / 2);
-  const firstRow = Math.max(0, Math.ceil((y - top - row / 2) / row));
-  const lastRow = Math.min(rows - 1, Math.floor((y + seen - top - row / 2) / row));
-  if (lastRow < firstRow) return null;
-  return { first: firstRow * 2, last: Math.min(total - 1, lastRow * 2 + 1) };
 }

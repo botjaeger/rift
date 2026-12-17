@@ -6,6 +6,34 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.12.0 — 2026-12-17
+
+### New
+
+- **A new look** — Warm, quiet pages in two themes, Dark and Light, with its
+  own icons and no lines between settings.
+- **Tabs as a list or a grid** — Switch between rows and live previews, and
+  filter by what needs you, is working or failed.
+- **Agent logos** — Claude Code, Codex and OpenCode tabs show their own mark.
+- **Attach menu** — *Photo*, *Camera*, *File* and *Paste* open from the +
+  beside the message.
+
+### Improved
+
+- **Faster attachments** — A photo or file travels to the computer while you
+  type, so *Send* only pastes it. Needs Rift 0.45.0 on the computer.
+- **Smaller photos** — Large photos are scaled down first. Screenshots stay
+  as they are.
+- **Prompt chips** — The row fills the width before it shows *+1*.
+- **Terminal and previews** — Short output sits at the bottom, beside the
+  message box.
+
+### Fixed
+
+- **Working spinner** — It turns again.
+- **OpenCode** — No more long black gap in the middle of the screen.
+- **Sheets** — The dimmed background fades in place instead of sliding up.
+
 ## 0.11.1 — 2026-12-13
 
 ### Improved

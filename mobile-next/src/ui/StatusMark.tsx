@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
-import { Animated, useWindowDimensions, View, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 import type { TabKind } from "@/now";
+import { Icon, type IconName } from "./Icon";
 import type { ColorName } from "./palette";
 import { useColors } from "./theme";
 import { useReduceMotion } from "./useReduceMotion";
 
-/** A state's colour, as the desktop's tab marks: needs you warning, failed error, working accent, idle success. */
+/** A state's colour: waiting for you warning, at work success, failed error, at rest muted. */
 export const KIND_COLOR: Record<TabKind, ColorName> = {
   needs: "warning",
-  working: "accent",
+  working: "success",
   failed: "error",
-  idle: "success",
+  idle: "textMuted",
 };
 
 /** How long the waiting cursor stays at each of its two tones. */
@@ -48,18 +49,40 @@ export function WaitCursor({ size = 15, color, maxScale, style }: { size?: numbe
   );
 }
 
-/**
- * A tab's or pane's status on a list row: a plain 7 pt dot in its state's colour, working too
- * (the UxTabs board draws no ring, newer than the identity's `.st`; not a spinner). Decorative:
- * rows say the state in words.
- */
-export function StatusMark({ kind, size = 7 }: { kind: TabKind; size?: number }) {
-  const colors = useColors();
+/** A state's drawn mark: each a different shape, so colour is never the only sign. */
+export const KIND_ICON: Record<TabKind, IconName> = { needs: "waiting", working: "running", failed: "failed", idle: "idle" };
+
+/** One round of the ring at work. */
+export const TURN_MS = 1000;
+
+/** The open ring of something at work, turning; still under Reduce Motion. */
+function WorkingRing({ size, color }: { size: number; color: string }) {
+  const [turn] = useState(() => new Animated.Value(0));
+  const still = useReduceMotion();
+  useEffect(() => {
+    turn.setValue(0);
+    if (still) return;
+    const loop = Animated.loop(
+      Animated.timing(turn, { toValue: 1, duration: TURN_MS, easing: Easing.linear, useNativeDriver: true, isInteraction: false }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [still, turn]);
+  const rotate = turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors[KIND_COLOR[kind]] }}
-    />
+    <Animated.View style={{ width: size, height: size, transform: [{ rotate }] }}>
+      <Icon name={KIND_ICON.working} size={size} color={color} />
+    </Animated.View>
   );
+}
+
+/**
+ * A tab's or pane's status: a speech mark while it waits for you, an open ring turning at work, a
+ * cross failed, a circle at rest, each in its state's colour. `still`: a legend, where nothing is
+ * at work. Decorative: the row says the state.
+ */
+export function StatusMark({ kind, size = 16, still = false }: { kind: TabKind; size?: number; still?: boolean }) {
+  const colors = useColors();
+  if (kind === "working" && !still) return <WorkingRing size={size} color={colors[KIND_COLOR.working]} />;
+  return <Icon name={KIND_ICON[kind]} size={size} color={colors[KIND_COLOR[kind]]} />;
 }

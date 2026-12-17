@@ -50,7 +50,7 @@ const byText = (tree: unknown, text: string) => findAll(tree, (n) => n.type === 
 
 // First run: test/start-boards.test.ts
 
-describe("Connection page (R1, the Stitch Connection render): one card per path, the one in use ticked, Run a speed test at the foot", () => {
+describe("Connection page: a row per path, the one in use ticked, Run a speed test at the foot", () => {
   const status = (p: PathStatus["path"], extra: Partial<PathStatus>): PathStatus => ({ path: p, state: "idle", error: null, latencyMs: null, reached: false, waitedMs: null, ...extra }) as PathStatus;
   const lan = { kind: "lan" as const, address: "192.168.1.15:7878" };
   const relay = { kind: "relay" as const, url: "wss://relay.example.com" };
@@ -79,24 +79,24 @@ describe("Connection page (R1, the Stitch Connection render): one card per path,
     expect(push).toHaveBeenCalledWith({ pathname: "/speed", params: { key: "A" } });
   });
 
-  it("R1: Connection with the computer under it; Connected over its paths, then the round trip", () => {
+  it("Connection with the computer under it; Connected over its paths, then the round trip", () => {
     const headers = findAll(tree, (n) => n.props.accessibilityRole === "header").map(textOf);
     expect(headers.slice(0, 2)).toEqual(["Connection", "Connected"]);
     expect(textOf(tree)).toContain("studio-mac");
-    expect(textOf(tree)).toContain("Round trip2 ms");
+    expect(textOf(tree)).toContain("Round trip2ms");
   });
   it("Test again: every path again, this network first", () => {
     const test = findAll(tree, (n) => n.props.accessibilityLabel === "Test again" && typeof n.props.onPress === "function")[0]!;
     (test.props.onPress as () => void)();
     expect(retry).toHaveBeenCalledWith("A", { lanFirst: true });
   });
-  it("a path per card: 52 pt, title 15, the address in JetBrains Mono then why, a green ✓ on the one in use", () => {
+  it("a row per path: 52 pt, the name, the address in JetBrains Mono then why, a green ✓ on the one in use", () => {
     const rows = findAll(tree, (n) => style(n).minHeight === 52 && n.props.accessible === true && String(n.props.accessibilityLabel).includes(", "));
     const paths = rows.filter((r) => /^(This network|Relay),/.test(String(r.props.accessibilityLabel)));
-    expect(paths.map((r) => textOf(r))).toEqual(["This network192.168.1.15 · in use · 2 ms", "Relayrelay.example.com · Not needed on the same network"]);
+    expect(paths.map((r) => textOf(r))).toEqual(["This network192.168.1.15 · in use · 2ms", "Relayrelay.example.com · Not needed here"]);
     expect(paths.map((r) => findAll(r, (n) => n.type === "Icon" && n.props.name === "check").map((i) => i.props.color))).toEqual([[stubColors.success], []]);
-    expect(style(byText(paths[0], "This network"))).toMatchObject({ fontSize: 15, lineHeight: 20, color: stubColors.textBright });
-    expect(style(byText(paths[0], "192.168.1.15"))).toMatchObject({ fontSize: 12.5 });
+    expect(style(byText(paths[0], "This network"))).toMatchObject({ fontSize: 16, lineHeight: 22, color: stubColors.textBright });
+    expect(style(byText(paths[0], "192.168.1.15"))).toMatchObject({ fontSize: 13 });
     expect(style(byText(paths[0], "192.168.1.15")).fontFamily).not.toBe("ui");
   });
   it("a path that failed keeps the muted line on one line (the ConnectionGaveUp board): the subtitle carries the red", () => {
@@ -138,7 +138,7 @@ describe("Connection page (R1, the Stitch Connection render): one card per path,
     const waiting = sheet(followed({}), "blocks");
     expect(findAll(waiting, (n) => n.props.accessibilityRole === "header").map(textOf)).toContain("This pane");
     expect(seen).toEqual([false]);
-    // a full-screen program whose stream the computer refused: the pane waits (Try now), so do the steps
+    // a full-screen program whose stream the computer refused: the pane waits (Try again), so do the steps
     sheet(followed({ streamEnd: "denied" }), "screen");
     expect(seen).toEqual([false, false]);
     // the blocks came: no steps
@@ -169,7 +169,7 @@ describe("Connection page (R1, the Stitch Connection render): one card per path,
     // the pane, This pane, and the ones without a pane: a computer's page, and a refusal's red pill
     // on Settings, Computers, Home and a computer's tab list (sweep C2)
     expect(opens).toHaveLength(7);
-    expect(opens.filter((x) => !x.params.includes("pane:")).map((x) => x.f).sort()).toEqual(["app/computer.tsx", "app/computers.tsx", "app/settings.tsx", "ui/AllTabs.tsx", "ui/Home.tsx"]);
+    expect(opens.filter((x) => !x.params.includes("pane:")).map((x) => x.f).sort()).toEqual(["app/computer.tsx", "app/computers.tsx", "ui/AllTabs.tsx", "ui/Home.tsx", "ui/HostRow.tsx"]);
     const flag = (f: string) => (f === "app/this-pane.tsx" ? "fullScreen" : "screenShown");
     for (const o of opens.filter((x) => x.params.includes("pane:"))) expect([o.f, o.params]).toEqual([o.f, expect.stringContaining(`view: ${flag(o.f)} ? "screen" : "blocks"`)]);
     expect(opens.filter((x) => x.params.includes("pane:")).map((x) => x.f).sort()).toEqual(["app/host/[key]/pane/[id].tsx", "app/this-pane.tsx"]);
@@ -190,7 +190,7 @@ describe("Connection page (R1, the Stitch Connection render): one card per path,
   });
 });
 
-describe("Computer page (R1, the Stitch Computer render): name, system, paired, key, Connection, Speed test, Remove", () => {
+describe("Computer page: name, Connection, Speed test, alerts, Details, Key, Remove", () => {
   const unpair = vi.fn(() => Promise.resolve());
   const renameHost = vi.fn(() => Promise.resolve(true));
   const push = vi.fn();
@@ -221,10 +221,10 @@ describe("Computer page (R1, the Stitch Computer render): name, system, paired, 
   const tree = render({ type: Computer, props: { children: [] } });
   const nav = (label: string) => findAll(tree, (n) => n.type === "NavRow" && n.props.label === label)[0]!;
 
-  it("its name as the title; System, Paired in mono; the key in fours", () => {
+  it("its name as the title; System and Paired; the key in fours", () => {
     expect(findAll(tree, (n) => n.type === "SettingsPage")[0]!.props.title).toBe("studio-mac");
-    expect(nav("System").props).toMatchObject({ value: "macOS · Rift 0.42.0", monoValue: true });
-    expect(nav("Paired").props).toMatchObject({ value: "3 Nov 2026", monoValue: true });
+    expect(nav("System").props).toMatchObject({ value: "macOS · Rift 0.42.0" });
+    expect(nav("Paired").props).toMatchObject({ value: "Nov 3, 2026" });
     expect(byText(tree, computers.keyGroups("A"))).toBeDefined();
   });
   it("the name edits in place and saves through renameHost", async () => {
@@ -240,9 +240,8 @@ describe("Computer page (R1, the Stitch Computer render): name, system, paired, 
     (nav("Speed test").props.onPress as () => void)();
     expect(push).toHaveBeenCalledWith({ pathname: "/speed", params: { key: "A" } });
   });
-  it("R5: Remove this computer in red words on the neutral fill; R3: it asks first, then unpairs and goes back", async () => {
-    const remove = findAll(tree, (n) => n.type === "Button")[0]!;
-    expect([remove.props.variant, remove.props.label]).toEqual(["destructive", "Remove this computer"]);
+  it("Remove this computer is a red row; it asks first, then unpairs and goes back", async () => {
+    expect(nav("Remove this computer").props).toMatchObject({ destructive: true, disabled: false });
     const sheet = findAll(tree, (n) => n.type === "ConfirmSheet")[0]!;
     expect(sheet.props).toMatchObject({ visible: false, title: "Remove studio-mac?", action: "Remove", variant: "destructive" });
     expect(unpair).not.toHaveBeenCalled();
@@ -256,7 +255,7 @@ describe("Computer page (R1, the Stitch Computer render): name, system, paired, 
     const { default: C } = load("app/computer.tsx", d) as { default: () => unknown };
     const t = render({ type: C, props: { children: [] } });
     const words = byText(t, "This computer is not paired.")!;
-    expect(style(words)).toMatchObject({ fontSize: 16, lineHeight: 21, color: stubColors.textBright, textAlign: "center" });
+    expect(style(words)).toMatchObject({ fontSize: 16, lineHeight: 22, color: stubColors.textBright, textAlign: "center" });
     expect(words.props.accessibilityRole).toBe("header");
   });
   it("at the largest text, a long name shows whole at rest, as wrapped text that keeps its label (sweep C2)", () => {

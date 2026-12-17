@@ -1,28 +1,27 @@
 import { describe, expect, it, vi } from "vitest";
 import * as controlKeys from "../src/controlKeys";
-import { themeStub } from "./helpers/themeStub";
+import * as settingsText from "../src/ui/settingsText";
+import { stubColors, themeStub } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps } from "./helpers/render";
 
-// The Edit row sheet (phone plan §4, the Stitch Edit row render), run as the app's own sheet: the
-// slots (the arrow key, six, fn), "6 of 6 · Row is full" and Reset, the switch "Key row with the
-// keyboard closed", the palette with the row's keys tinted; a tap adds or takes out, a seventh is
-// refused with a message. Each change is saved at once, to the chosen set only.
+// Settings › Keys (the SettingsKeys boards), run as the app's own page: the three rows' control, the
+// slots (the arrow key, six, fn), what a tap does now and Reset, the switch, the palette. A tap adds
+// or takes out, a seventh is refused with a message. Each change is saved at once, to the chosen set only.
 
 function draw(ids: string[], set?: string, opts: { keyRowClosed?: boolean } = {}) {
   const sets = { ...controlKeys.defaultKeySets(), [set ?? "shell"]: ids };
   const updateSettings = vi.fn();
   const announce = vi.fn();
   const deps = uiDeps("ios", {
-    "expo-router": { useRouter: () => ({ back: vi.fn(), replace: vi.fn(), canGoBack: () => true }), useLocalSearchParams: () => ({ set }) },
+    "expo-router": { useLocalSearchParams: () => ({ set }) },
     "@/controlKeys": controlKeys,
     "@/runtime": { fleet: { updateSettings }, useApp: () => ({ settings: { keySets: sets, keyRowClosed: opts.keyRowClosed ?? true } }) },
     "@/ui/Button": { Button: "Button" },
     "@/ui/ControlRow": { KeyCap: "KeyCap" },
     "@/ui/Icon": { Icon: "Icon" },
-    "@/ui/Rows": { RowCard: "RowCard", Segmented: "Segmented", SwitchRow: "SwitchRow" },
+    "@/ui/Rows": { PageGroup: "PageGroup", RowCard: "RowCard", Segmented: "Segmented", SettingsPage: "SettingsPage", SwitchRow: "SwitchRow" },
     "@/ui/SaveError": { SaveError: "SaveError" },
-    "@/ui/Screen": { SectionTitle: "SectionTitle" },
-    "@/ui/SheetFrame": { SheetFrame: "SheetFrame" },
+    "@/ui/settingsText": settingsText,
     "@/ui/useToast": { Toast: "Toast" },
     "@/ui/theme": themeStub,
   });
@@ -35,21 +34,17 @@ const all = (tree: unknown, type: string) => findAll(tree, (n) => n.type === typ
 const pressable = (tree: unknown, label: string) => findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityLabel === label)[0]!;
 const slots = (tree: unknown) => findAll(tree, (n) => n.props.accessibilityRole === "list")[0]!;
 
-describe("the Edit row sheet", () => {
-  it("Key row · Shell and Done (R2); from a pane no set picker, from Settings the sets' segmented control", () => {
-    const fromPane = draw([...controlKeys.DEFAULT_KEY_SETS.shell], "shell").tree;
-    const frame = all(fromPane, "SheetFrame")[0]!;
-    expect(frame.props.title).toBe("Key row · Shell");
-    expect(frame.props.done).toBeUndefined();
-    expect(all(fromPane, "Segmented")).toHaveLength(0);
-    expect(all(draw([...controlKeys.DEFAULT_KEY_SETS.agent], "agent").tree, "SheetFrame")[0]!.props.title).toBe("Key row · Claude");
-    const fromSettings = draw([...controlKeys.DEFAULT_KEY_SETS.shell]).tree;
-    const seg = all(fromSettings, "Segmented")[0]!;
+describe("Settings › Keys", () => {
+  it("is a page with the three rows' control; a pane opens it on its own row", () => {
+    const { tree } = draw([...controlKeys.DEFAULT_KEY_SETS.shell]);
+    expect(all(tree, "SettingsPage")[0]!.props.title).toBe("Keys");
+    const seg = all(tree, "Segmented")[0]!;
     expect((seg.props.options as { label: string }[]).map((o) => o.label)).toEqual(["Shell", "Claude", "Full screen"]);
     expect(seg.props.value).toBe("shell");
+    expect(all(draw([...controlKeys.DEFAULT_KEY_SETS.agent], "agent").tree, "Segmented")[0]!.props.value).toBe("agent");
   });
 
-  it("the slots: the arrow key first, six slots, fn fixed last; a full row says 6 of 6 · Row is full", () => {
+  it("the slots: the arrow key first, six places, fn last; a full row says so", () => {
     const { tree } = draw([...controlKeys.DEFAULT_KEY_SETS.shell], "shell");
     const cells = (slots(tree).props.children as { props: { accessibilityLabel?: string } }[]).flat();
     expect(cells.map((c) => c.props.accessibilityLabel)).toEqual([
@@ -62,16 +57,18 @@ describe("the Edit row sheet", () => {
       "Tilde, 6 of 6",
       "fn, always last",
     ]);
-    expect(textOf(tree)).toContain("6 of 6 · Row is full");
-    // every slot's key carries its ✕
-    expect(findAll(slots(tree), (n) => n.type === "Icon" && n.props.name === "close")).toHaveLength(6);
-    // a shorter set: empty slots, the room said
+    expect(textOf(tree)).toContain("Row is full. Tap a key to take it out.");
+    // a tap takes a key out: no ✕ of its own
+    expect(findAll(slots(tree), (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["arrows"]);
     const short = draw(["esc", "tab"], "shell").tree;
-    expect((slots(short).props.children as unknown[]).flat()).toHaveLength(8);
-    expect(textOf(short)).toContain("2 of 6 · Room for 4 more");
+    const places = (slots(short).props.children as { props: { accessibilityLabel?: string; style?: unknown } }[]).flat();
+    expect(places).toHaveLength(8);
+    expect(places.slice(3, 7).map((c) => c.props.accessibilityLabel)).toEqual(["Place 3, empty", "Place 4, empty", "Place 5, empty", "Place 6, empty"]);
+    expect(flat(places[3]!.props.style).backgroundColor).toBe(stubColors.sheet);
+    expect(textOf(short)).toContain("Room for 4 more. Tap a key below.");
   });
 
-  it("a tap on a slot takes its key out; a palette key goes in at the end; the row's own are tinted", () => {
+  it("a tap on a slot takes its key out; a palette key goes in at the end; the row's own are in the accent", () => {
     const { tree, updateSettings, sets } = draw(["esc", "tab"], "shell");
     (pressable(tree, "Tab, 2 of 6").props.onPress as () => void)();
     expect(updateSettings).toHaveBeenLastCalledWith(saved(sets, "shell", ["esc"]));
@@ -79,17 +76,15 @@ describe("the Edit row sheet", () => {
     expect(updateSettings).toHaveBeenLastCalledWith(saved(sets, "shell", ["esc", "tab", "|"]));
     (pressable(tree, "Escape, in the row").props.onPress as () => void)();
     expect(updateSettings).toHaveBeenLastCalledWith(saved(sets, "shell", ["tab"]));
-    const inRow = findAll(pressable(tree, "Tab, in the row"), (n) => n.type === "KeyCap")[0]!;
-    expect(inRow.props.ground).toBe(themeStub.useColors().tints.accentBadge);
-    const out = findAll(pressable(tree, "Pipe"), (n) => n.type === "KeyCap")[0]!;
-    expect(out.props.ground).toBe(themeStub.useColors().surface);
+    const inRow = all(pressable(tree, "Tab, in the row"), "KeyCap")[0]!;
+    expect(inRow.props).toMatchObject({ ground: stubColors.surface, color: stubColors.accent });
+    const out = all(pressable(tree, "Pipe"), "KeyCap")[0]!;
+    expect(out.props).toMatchObject({ ground: stubColors.sheet, color: stubColors.textBright });
   });
 
-  it("a seventh key is refused with a message, nothing saved; the keys not in a full row are dimmed (4.5)", () => {
+  it("a seventh key is refused with a message, nothing saved", () => {
     const { tree, updateSettings, announce } = draw([...controlKeys.DEFAULT_KEY_SETS.shell], "shell");
-    const f5 = pressable(tree, "F5");
-    expect(flat(f5.props.style)).toMatchObject({ opacity: 0.4 });
-    (f5.props.onPress as () => void)();
+    (pressable(tree, "F5").props.onPress as () => void)();
     expect(updateSettings).not.toHaveBeenCalled();
     expect(announce).toHaveBeenCalledWith(controlKeys.ROW_FULL);
   });
@@ -99,23 +94,24 @@ describe("the Edit row sheet", () => {
     expect(all(draw([...shell], "shell").tree, "Button")[0]!.props.disabled).toBe(true);
     const { tree, updateSettings, sets } = draw(["q"], "shell");
     const reset = all(tree, "Button")[0]!;
-    expect(reset.props.label).toBe("Reset");
-    expect(reset.props.disabled).toBe(false);
+    expect(reset.props).toMatchObject({ label: "Reset", variant: "text", disabled: false });
     (reset.props.onPress as () => void)();
     expect(updateSettings).toHaveBeenLastCalledWith(saved(sets, "shell", [...shell]));
   });
 
-  it("the switch Key row with the keyboard closed saves to settings", () => {
+  it("Show with keyboard closed saves to settings", () => {
     const { tree, updateSettings } = draw([...controlKeys.DEFAULT_KEY_SETS.shell], "shell", { keyRowClosed: true });
     const sw = all(tree, "SwitchRow")[0]!;
-    expect(sw.props.label).toBe("Key row with the keyboard closed");
-    expect(sw.props.value).toBe(true);
+    expect(sw.props).toMatchObject({ label: "Show with keyboard closed", value: true });
     (sw.props.onChange as (on: boolean) => void)(false);
     expect(updateSettings).toHaveBeenLastCalledWith({ keyRowClosed: false });
   });
 
   it("the palette holds every key a row can hold, once, grouped", () => {
     const { tree } = draw([], "shell");
-    expect(all(tree, "SectionTitle").map((n) => textOf(n))).toEqual(controlKeys.ROW_PALETTE.map((g) => g.title));
+    expect(all(tree, "PageGroup").map((n) => n.props.title).filter(Boolean)).toEqual(controlKeys.ROW_PALETTE.map((g) => g.title));
+    const ids = controlKeys.ROW_PALETTE.flatMap((g) => [...g.ids]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(all(tree, "KeyCap")).toHaveLength(ids.length);
   });
 });

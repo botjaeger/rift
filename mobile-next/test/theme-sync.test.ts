@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { appearanceLabel, computerDetail, resolveTheme } from "../src/appearance";
+import { appearanceLabel, resolveTheme } from "../src/appearance";
 import { Fleet } from "../src/fleet";
 import { toBase64Url } from "../src/noise/bytes";
 import type { Theme } from "../src/protocol/types";
@@ -16,7 +16,8 @@ import {
   type HostRecord,
 } from "../src/stores";
 import { BUILTIN_THEMES } from "../src/themes.data";
-import { DARK_DEFAULT, LIGHT_DEFAULT } from "../src/ui/palette";
+import { PHONE_DARK } from "../src/themes.phone";
+import { LIGHT_DEFAULT } from "../src/ui/palette";
 import { fakeCores } from "./helpers/core";
 import { gatewayKey, rng } from "./helpers/gateway";
 
@@ -120,30 +121,27 @@ describe("the computer's theme on the phone", () => {
 describe("which theme the app shows", () => {
   const sources = { computer: DRACULA, last: LIGHT_DEFAULT, scheme: "light" };
 
-  it("Same as the computer: the one in view, else the last shown, else Dark Default", () => {
+  it("Same as the computer: the one in view, else the last shown, else Dark", () => {
     expect(resolveTheme({ mode: "computer" }, sources)).toBe(DRACULA);
     expect(resolveTheme({ mode: "computer" }, { ...sources, computer: undefined })).toBe(LIGHT_DEFAULT);
-    expect(resolveTheme({ mode: "computer" }, { computer: null, last: null, scheme: "light" })).toBe(DARK_DEFAULT);
+    expect(resolveTheme({ mode: "computer" }, { computer: null, last: null, scheme: "light" })).toBe(PHONE_DARK);
   });
 
-  it("Match this phone: Light Default in light mode, Dark Default otherwise", () => {
-    expect(resolveTheme({ mode: "phone" }, sources).name).toBe("Light Default");
-    expect(resolveTheme({ mode: "phone" }, { ...sources, scheme: "dark" }).name).toBe("Dark Default");
-    expect(resolveTheme({ mode: "phone" }, { ...sources, scheme: null }).name).toBe("Dark Default");
+  it("Match this phone: Light in light mode, Dark otherwise", () => {
+    expect(resolveTheme({ mode: "phone" }, sources).name).toBe("Light");
+    expect(resolveTheme({ mode: "phone" }, { ...sources, scheme: "dark" }).name).toBe("Dark");
+    expect(resolveTheme({ mode: "phone" }, { ...sources, scheme: null }).name).toBe("Dark");
   });
 
-  it("Choose a theme: that builtin one, whatever the computer uses", () => {
+  it("Choose a theme: that one, whatever the computer uses", () => {
     expect(resolveTheme({ mode: "theme", theme: "Nord" }, sources).name).toBe("Nord");
-    expect(resolveTheme({ mode: "theme", theme: "Gone" }, sources).name).toBe("Dark Default");
+    expect(resolveTheme({ mode: "theme", theme: "Gone" }, sources).name).toBe("Dark");
   });
 
   it("says what each choice shows", () => {
     expect(appearanceLabel({ mode: "computer" })).toBe("Same as the computer");
     expect(appearanceLabel({ mode: "phone" })).toBe("Match this phone");
     expect(appearanceLabel({ mode: "theme", theme: "Nord" })).toBe("Nord");
-    expect(computerDetail({ name: "studio-mac", theme: DRACULA }, null)).toBe("studio-mac uses Dracula now");
-    expect(computerDetail({ name: "old-box" }, DRACULA)).toBe("old-box sends no theme (update Rift there): Dracula");
-    expect(computerDetail(null, null)).toBe("Dark Default until a computer sends its theme");
   });
 
   it("the builtin themes include both defaults, each whole", () => {
@@ -154,9 +152,9 @@ describe("which theme the app shows", () => {
 });
 
 describe("the Appearance setting", () => {
-  it("defaults to the computer's theme and survives a save", async () => {
+  it("defaults to the phone's Dark and survives a save", async () => {
     const kv = new MemoryStore();
-    expect((await loadSettings(kv)).appearance).toEqual({ mode: "computer" });
+    expect((await loadSettings(kv)).appearance).toEqual({ mode: "theme", theme: "Dark" });
     await saveSettings(kv, { ...DEFAULT_SETTINGS, appearance: { mode: "theme", theme: "Dracula" } });
     expect((await loadSettings(kv)).appearance).toEqual({ mode: "theme", theme: "Dracula" });
     await saveSettings(kv, { ...DEFAULT_SETTINGS, appearance: { mode: "phone" } });
@@ -165,6 +163,22 @@ describe("the Appearance setting", () => {
 
   it("a stored value it cannot use is the default", () => {
     for (const bad of [undefined, null, "dark", { mode: "theme" }, { mode: "theme", theme: "Not A Theme" }, { mode: "system" }])
-      expect(validAppearance(bad)).toEqual({ mode: "computer" });
+      expect(validAppearance(bad)).toEqual({ mode: "theme", theme: "Dark" });
+  });
+
+  it("a choice saved before the phone had its own themes: Dark Default and Light Default move once, every other stays", async () => {
+    const saved = async (appearance: unknown) => {
+      const kv = new MemoryStore();
+      // as the released app wrote it: no appearanceVersion
+      await kv.set("rift.settings", JSON.stringify({ ...DEFAULT_SETTINGS, appearance }));
+      return { kv, first: (await loadSettings(kv)).appearance };
+    };
+    expect((await saved({ mode: "theme", theme: "Dark Default" })).first).toEqual({ mode: "theme", theme: "Dark" });
+    expect((await saved({ mode: "theme", theme: "Light Default" })).first).toEqual({ mode: "theme", theme: "Light" });
+    for (const kept of [{ mode: "computer" }, { mode: "phone" }, { mode: "theme", theme: "Nord" }]) expect((await saved(kept)).first).toEqual(kept);
+    // chosen again since, it stays chosen
+    const { kv } = await saved({ mode: "theme", theme: "Dark Default" });
+    await saveSettings(kv, { ...DEFAULT_SETTINGS, appearance: { mode: "theme", theme: "Dark Default" } });
+    expect((await loadSettings(kv)).appearance).toEqual({ mode: "theme", theme: "Dark Default" });
   });
 });

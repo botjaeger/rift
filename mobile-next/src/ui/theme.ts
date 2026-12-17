@@ -9,15 +9,16 @@
 // as `const styles = useStyles()` (made once per palette).
 import { createContext, createElement, useContext, type ReactNode } from "react";
 import { Platform, StyleSheet, useWindowDimensions, type ImageStyle, type TextStyle, type ViewStyle } from "react-native";
-import type { Theme } from "../protocol/types";
-import { DARK_DEFAULT, paletteFrom, withAlpha, type Palette } from "./palette";
+import { PHONE_DARK, type AppTheme } from "../themes.phone";
+import { paletteFrom, withAlpha, type Palette } from "./palette";
+import { typeScale } from "./scale";
 
 export type { Palette } from "./palette";
 
 const palettes = new Map<string, Palette>();
 
 /** The palette of `theme`, made once per theme (the same object while the theme is the same). */
-export function paletteOf(theme: Theme): Palette {
+export function paletteOf(theme: AppTheme): Palette {
   const key = JSON.stringify(theme);
   let p = palettes.get(key);
   if (!p) {
@@ -29,9 +30,9 @@ export function paletteOf(theme: Theme): Palette {
   return p;
 }
 
-const PaletteContext = createContext<Palette>(paletteOf(DARK_DEFAULT));
+const PaletteContext = createContext<Palette>(paletteOf(PHONE_DARK));
 
-/** Gives `palette` to everything under it (the root layout; a camera page's Dark Default). */
+/** Gives `palette` to everything under it (the root layout; a camera page's Dark). */
 export function PaletteProvider({ palette, children }: { palette: Palette; children?: ReactNode }) {
   return createElement(PaletteContext.Provider, { value: palette }, children);
 }
@@ -129,12 +130,10 @@ export function useStacked(): boolean {
 }
 /** Minimum touch target (Apple HIG 44 pt). */
 export const TOUCH = 44;
-/**
- * One radius per role (the redesign boards' CSS): keys 8 (`.key`), small chips 8 (`.chip`), buttons
- * and fields 10 (`.btn`, `.field`; a small button 8), lists and cards 8 (`.list`, `.card`), sheets
- * 14 (`.sheet`); filter chips are 32 pt pills (16); icon buttons 10 (`.ib`).
- */
-export const radius = { control: 8, small: 8, button: 14, field: 10, chip: 16, card: 8, sheet: 14 } as const;
+export { radius, space } from "./scale";
+
+/** The type scale (scale.ts) in the app's faces. */
+export const font = typeScale(ui, mono, monoMedium);
 
 /** `#rrggbb` with an alpha byte (`tint(colors.accent, 0x22)`): the mockups' tinted grounds. */
 export const tint = withAlpha;

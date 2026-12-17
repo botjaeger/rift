@@ -6,7 +6,7 @@
       "rift",
       "rift-remote"
     ],
-    "version": "0.11.1",
+    "version": "0.12.0",
     "runtimeVersion": {
       "policy": "fingerprint"
     },
@@ -19,7 +19,7 @@
     },
     "orientation": "default",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#050505",
+    "backgroundColor": "#1c1b18",
     "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "dev.botjaeger.rift",
@@ -100,7 +100,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#050505",
+          "backgroundColor": "#1c1b18",
           "image": "./assets/splash-blank.png",
           "imageWidth": 1
         }

@@ -1,89 +1,82 @@
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useFocusEffect, useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type StyleProp, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { cardLines, cardsInView, compactFilter, HOME_FILTERS, homeHost, homeModel, otherComputers, rangeText, type CardRun, type HomeFilter } from "@/allTabs";
-import type { Pick as AnswerPick } from "@/answer";
-import { hostHome, tildePath } from "@/chips";
-import { connectedLine } from "@/computers";
-import { canOperate, type HostView } from "@/fleet";
-import { answerReason, needsAuthBeforeRun } from "@/lock";
-import { idleSince, seenWorking, tabKey, tabKind, trackIdle, type RowContext, type TabRow } from "@/now";
-import { answerLabel, askApproval, shortAsker } from "@/paneView";
-import { authenticate, fleet, useApp } from "@/runtime";
+import { homeHost, homeModel, peekLines, previewLines, rowDetail, type HomeFilter, type PreviewRun, type RowDetail } from "@/allTabs";
+import { hostHome } from "@/chips";
+import { roundTrip } from "@/computers";
+import { canClose, canOperate, hasFeature, type HostView } from "@/fleet";
+import { idleSince, seenIdle, seenWorking, tabKey, tabKind, trackIdle, workingSince, type RowContext, type TabRow } from "@/now";
+import { programTitle } from "@/paneView";
+import { fleet, useApp } from "@/runtime";
 import { replacedPairing } from "@/stores";
 import { dismissKeyboard } from "../../modules/rift-keys";
-import { AskChoices } from "@/ui/AskOptions";
 import { Button } from "@/ui/Button";
-import { CloseX } from "@/ui/CloseX";
-import { hostLine, lastSeenAt, refusal, updating } from "@/ui/connStatus";
-import { RefusedPill } from "@/ui/RefusedPill";
+import { useConfirm } from "@/ui/ConfirmSheet";
+import { agoText, awayTitle, hostLine, lastSeenAt, refusal } from "@/ui/connStatus";
 import { Field } from "@/ui/Field";
+import { FilterMenu } from "@/ui/FilterMenu";
 import { spokenLabel } from "@/ui/format";
 import { hostDot } from "@/ui/hostDot";
 import { Icon } from "@/ui/Icon";
 import { canNewTab } from "@/ui/newTab";
 import { ErrorText } from "@/ui/Notice";
-import { Segmented } from "@/ui/Rows";
-import { headerTop, useOnSide } from "@/ui/Screen";
+import type { Palette } from "@/ui/palette";
+import { ProgramMark, ProgramTile } from "@/ui/ProgramMark";
+import { headerTop, IconButton, useOnSide } from "@/ui/Screen";
 import { TitleMark } from "@/ui/Splash";
-import type { ColorName } from "@/ui/palette";
 import { KIND_COLOR, StatusMark } from "@/ui/StatusMark";
-import { CONTROL_FONT_SCALE, mono, monoMedium, ui, makeStyles, useColors, useStacked } from "@/ui/theme";
+import { SwipeRow, type SwipeHandle } from "@/ui/SwipeRow";
+import { CONTROL_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors, useStacked } from "@/ui/theme";
 import { useClose } from "@/ui/useClose";
 import { useNow } from "@/ui/useNow";
 import { Toast, TOAST_MS } from "@/ui/useToast";
 
-/** The list's space over its header. */
-const LIST_TOP = 16;
 const paneRoute = (key: string, id: number) => ({ pathname: "/host/[key]/pane/[id]", params: { key, id: String(id) } }) as const;
 
-/** What Home says when the filter or the search leaves no card. */
-const EMPTY: Record<HomeFilter, { title: string; line: string }> = {
-  all: { title: "No tabs yet", line: "Open one with the + below." },
-  needs: { title: "Nothing needs you", line: "Questions from Claude and password prompts land here." },
-  working: { title: "Nothing is working", line: "Long commands and agents at work show here." },
-  failed: { title: "Nothing failed", line: "Commands that exit with an error show here." },
-};
+/** The bottom bar over its safe area: the search and + (44 pt), 8 over and under, its hairline. */
+const BAR = TOUCH + 2 * 8 + 1;
 
 /**
- * Home (the Stitch "Top bar · Home" and "Home 100" renders): no top bar; the "Tabs" title with
- * Rift's mark (the splash glides into it, ui/Splash.tsx TitleMark) and the Settings gear; the
- * computer's card (its state, round trip and tabs; "+1 other computer"; a tap opens Computers);
- * the All / Needs you / Working / Failed filter (R7, icons and numbers when tight); what asks for
- * you as its own cards (R8's options, Open in the header); then a 2-column grid of live cards, the
- * current one outlined in the accent, each with its × (R6). The search ("Find a tab or run a
- * command": Return opens the first match, else runs it in a new tab) and the round + docked at
- * the foot, over the keyboard while it is up.
+ * Home: Rift's mark (the splash glides into it, ui/Splash.tsx TitleMark), "Tabs", the computer with
+ * its round trip (a tap opens Computers) and Settings; the state filter and the list or grid; then
+ * the tabs, what waits for you and what failed first, each with what it is doing. A row
+ * slides left to Close; a long press asks to close too. The search ("Find a tab or run a command":
+ * Return opens the first match, else runs it in a new tab) and + stay at the foot, over the
+ * keyboard while it is up.
  */
 export function Home() {
-  const colors = useColors();
   const styles = useStyles();
+  const colors = useColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const onSide = useOnSide();
-  const { width, fontScale } = useWindowDimensions();
   const s = useApp();
   const records = s.hosts.map((h) => h.record);
   // never an old pairing of a computer paired again: it does not connect on its own
   const paired = s.hosts.filter((h) => !replacedPairing(h.record, records));
   const host = homeHost(paired, s.lastView?.host ?? null);
   const key = host?.record.key ?? "";
+  const name = host?.record.name ?? "";
 
   const [filter, setFilter] = useState<HomeFilter>("all");
   const [query, setQuery] = useState("");
+  // the one row showing Close
+  const [swiped, setSwiped] = useState<string | null>(null);
+  const view = s.settings.tabsView;
   useFocusEffect(
     useCallback(
       () => () => {
         setQuery("");
+        setSwiped(null);
         dismissKeyboard();
       },
-      [setQuery],
+      [setQuery, setSwiped],
     ),
   );
 
-  // the dock rides above the keyboard the search raises
+  // the bar rides above the keyboard the search raises
   const [keyboard, setKeyboard] = useState(0);
   useEffect(() => {
     const ios = Platform.OS === "ios";
@@ -95,12 +88,12 @@ export function Home() {
     };
   }, []);
 
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; done: boolean } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
-  const say = (text: string) => {
+  const say = (text: string, done = true) => {
     clearTimeout(toastTimer.current);
-    setToast(text);
+    setToast({ text, done });
     AccessibilityInfo.announceForAccessibility(text);
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   };
@@ -109,500 +102,490 @@ export function Home() {
   const ticking = (online && host.windows.some((w) => w.tabs.some((t) => tabKind(t) === "working"))) || (host?.conn.status === "closed" && host.conn.retryAt !== null);
   const now = useNow(ticking ? 1000 : 30_000);
   const kinds = online ? host.windows.flatMap((w) => w.tabs.map((t) => ({ key: tabKey(key, t), kind: tabKind(t) }))) : [];
-  trackIdle(idleSince, seenWorking, kinds.filter((k) => k.kind === "working"), kinds.filter((k) => k.kind === "idle"), now);
+  const working = kinds.filter((k) => k.kind === "working");
+  const resting = kinds.filter((k) => k.kind !== "working");
+  trackIdle(idleSince, seenWorking, working, kinds.filter((k) => k.kind === "idle"), now);
+  trackIdle(workingSince, seenIdle, resting, working, now);
 
-  // a new search or filter shows what it found from its top
+  // a new search, filter or view shows what it found from its top
   const list = useRef<FlashListRef<TabRow>>(null);
   useEffect(() => {
     list.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [filter, query]);
+  }, [filter, query, view]);
 
   const ctx: RowContext = { now, multi: false, waitingSince: (h, p, w) => fleet.waitingSince(h, p, w), asked: s.asked };
   const model = homeModel(host, ctx, { filter, query });
-  const compact = compactFilter(model.counts, width, fontScale);
+  const { rows, compact, roomy } = model;
   const home = hostHome(host?.windows);
-  // the card of the pane open last
+  // the tab open last
   const currentPane = s.lastView && s.lastView.host === key ? s.lastView.pane : null;
 
-  // the cards in view, from the scroll offset and the laid-out heights: FlashList's own viewability
-  // counted the cards under the dock; none while the header fills the screen: then no range
-  const geo = useRef({ header: 0, row: 0, list: 0, y: 0 });
-  const [seen, setSeen] = useState<{ first: number; last: number } | null>(null);
-  const dockH = (keyboard > 0 ? keyboard + 8 : Math.max(8, insets.bottom - 4)) + 56;
-  const measure = () => {
-    const g = geo.current;
-    setSeen(cardsInView(g.y, g.list - dockH, LIST_TOP + g.header, g.row, model.cards.length));
-  };
-  const range = seen ? rangeText(seen.first, seen.last, model.cards.length) : null;
-
   const [error, setError] = useState<string | null>(null);
-  const closeShell = useClose(key, -1, setError, say);
+  const confirm = useConfirm();
+  const closeShell = useClose(key, -1, setError, say, undefined, confirm.ask);
   const operate = !!host && canOperate(host);
+  const closable = canClose(host ?? undefined);
+  const canNew = online && operate && canNewTab(host);
   const open = (r: TabRow) => r.pane !== null && router.push(paneRoute(r.host, r.pane));
-  const newTab = (run?: string) => router.push({ pathname: "/new", params: { key, from: "home", ...(run ? { run } : null) } });
+  const newTab = (run?: string) => {
+    if (!host) return;
+    if (!online) return say(`${name} is offline`, false);
+    if (!operate) return say("This device can only view", false);
+    if (!canNew) return say(hasFeature(host, "open") ? `${name} has no tab to open one beside` : `Update Rift on ${name} to open tabs`, false);
+    router.push({ pathname: "/new", params: { key, from: "home", ...(run ? { run } : null) } });
+  };
+  // a view-only phone runs nothing
+  const finds = host && !operate ? "Find a tab" : "Find a tab or run a command";
+  const typed = query.trim();
   const submit = () => {
-    const q = query.trim();
-    if (!q) return;
-    const first = model.cards[0];
+    if (!typed) return;
+    const first = rows[0];
     if (first) return void open(first);
-    if (online && operate && canNewTab(host)) newTab(q);
+    newTab(typed);
   };
 
-  // the rows' actions, read when used (the memoized cards keep their first callbacks)
-  const acts = useRef<CardActs>(null!);
+  // the rows' actions, read when used (the memoized rows keep their first callbacks)
+  const acts = useRef<RowActs>(null!);
   useEffect(() => {
-    acts.current = { open, close: (r) => r.pane !== null && closeShell(r.pane, "tab") };
+    acts.current = {
+      open,
+      close: (r, held) => {
+        setSwiped(null);
+        if (r.pane !== null) closeShell(r.pane, "tab", held);
+      },
+      swipe: (r, on) => setSwiped(on ? r.key : null),
+    };
   });
+
+  const titleBar = (actions: boolean) => (
+    <View style={[styles.header, { paddingTop: headerTop(insets.top, onSide) }]}>
+      <TitleMark />
+      <Text style={styles.title} accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        Tabs
+      </Text>
+      <View style={styles.actions}>
+        {actions && host ? <Computer host={host} others={paired.length - 1} /> : null}
+        {actions ? <IconButton icon="settings" label="Settings" onPress={() => router.push("/settings")} /> : null}
+      </View>
+    </View>
+  );
 
   // the keychain could not be read (locked, say): the title, then what went wrong and Try again
   if (s.loadError) {
     return (
-      <View style={[styles.page, styles.grow]}>
-        <View style={[styles.head, { paddingTop: headerTop(insets.top, onSide) }]}>
-          <Text style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            Tabs
-          </Text>
-        </View>
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyTitle} accessibilityRole="header">
-            Could not read this device’s keys
-          </Text>
-          <Text style={styles.emptyLine}>{`Could not read this device’s keys: ${s.loadError}. Unlock the device, then try again.`}</Text>
-          <Button label="Try again" variant="primary" size="small" onPress={() => void fleet.retryInit()} style={styles.emptyAction} />
-        </View>
+      <View style={styles.page}>
+        {titleBar(false)}
+        <Message title="Could not read this device’s keys" text={`${s.loadError}. Unlock the device, then try again.`} action="Try again" onPress={() => void fleet.retryInit()} />
       </View>
     );
   }
 
-  const narrowed = filter !== "all" || query.trim() !== "";
-  const empty = !host
-    ? null
-    : !online
-      ? null
-      : query.trim()
-        ? { title: "No tab matches", line: operate && canNewTab(host) ? `Press Return to run “${query.trim()}” in a new tab.` : `Nothing named “${query.trim()}”.` }
-        : EMPTY[filter];
-
-  // the title, pinned over the list: Rift's mark (the splash's handoff target), "Tabs", the range in view, the gear
-  const titleBar = (
-    <View style={[styles.titleBar, { paddingTop: headerTop(insets.top, onSide) }]}>
-      <View style={styles.titleRow}>
-        <View style={styles.titleMark}>
-          <TitleMark />
-          <Text style={styles.title} accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            Tabs
-          </Text>
-        </View>
-        {range ? (
-          <Text style={styles.range} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityLabel={`Showing ${range}`}>
-            {range}
-          </Text>
-        ) : null}
-        <Pressable accessibilityRole="button" accessibilityLabel="Settings" hitSlop={4} onPress={() => router.push("/settings")} style={({ pressed }) => [styles.round, pressed && styles.pressed]}>
-          <Icon name="settings" size={17} color={colors.textSoft} />
-        </Pressable>
-      </View>
-    </View>
-  );
-
-  const header = (
-    <View
-      style={styles.header}
-      onLayout={(e) => {
-        geo.current.header = e.nativeEvent.layout.height;
-        measure();
-      }}
-    >
-      {host ? <ComputerCard host={host} now={now} others={paired.length - 1} replaced={false} /> : null}
-      {online ? (
-        <Segmented
-          label="Show"
-          value={filter}
-          onChange={setFilter}
-          options={HOME_FILTERS.map((f) => {
-            const n = model.counts[f.filter];
-            const mark = f.filter === "all" ? null : <FilterMark filter={f.filter} />;
-            return { value: f.filter, label: f.filter === "all" || !compact ? `${f.text} ${n}` : String(n), icon: mark, spoken: `${f.text}, ${n}` };
-          })}
-        />
-      ) : null}
-      {error ? <ErrorText>{error}</ErrorText> : null}
-      {model.needs.map((r) => (
-        <NeedsCard key={r.key} row={r} folder={folderOf(r, home)} onOpen={() => open(r)} onSay={say} />
-      ))}
-      {model.moreNeeds > 0 ? (
-        <Pressable accessibilityRole="button" onPress={() => setFilter("needs")} hitSlop={8} style={({ pressed }) => [styles.more, pressed && styles.pressed]}>
-          <Text style={styles.moreText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            {`${model.moreNeeds} more ${model.moreNeeds === 1 ? "needs" : "need"} you ›`}
-          </Text>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-
-  // the dock: 8 over the screen's end (the home indicator's room), 8 over the keyboard
-  const dockBottom = dockH - 56;
-
+  const foot = keyboard > 0 ? 0 : insets.bottom;
   return (
-    <View style={[styles.page, styles.grow]}>
-      {titleBar}
-      <FlashList
-        ref={list}
-        data={model.cards}
-        numColumns={2}
-        keyExtractor={(r: TabRow) => r.key}
-        renderItem={({ item, index }: { item: TabRow; index: number }) => (
-          <View
-            style={index % 2 === 0 ? styles.cellLeft : styles.cellRight}
-            onLayout={
-              index === 0
-                ? (e) => {
-                    geo.current.row = e.nativeEvent.layout.height;
-                    measure();
-                  }
-                : undefined
-            }
-          >
-            <LiveCard r={item} folder={folderOf(item, home)} current={currentPane !== null && item.tab.panes.some((p) => p.id === currentPane)} closable={operate} acts={acts} home={home} />
+    <View style={[styles.page, { paddingBottom: keyboard }]}>
+      {titleBar(true)}
+      {model.counts.all > 0 ? (
+        <View style={styles.tools}>
+          <FilterMenu value={filter} counts={model.counts} onChange={setFilter} />
+          <View style={styles.views} accessibilityRole="radiogroup" accessibilityLabel="View">
+            {(["list", "grid"] as const).map((v) => (
+              <Pressable
+                key={v}
+                accessibilityRole="radio"
+                accessibilityLabel={v === "list" ? "List view" : "Grid view"}
+                accessibilityState={{ checked: view === v }}
+                onPress={() => {
+                  setSwiped(null);
+                  void fleet.updateSettings({ tabsView: v });
+                }}
+                style={({ pressed }) => [styles.view, view === v && styles.viewOn, pressed && styles.pressed]}
+              >
+                <Icon name={v} size={18} color={view === v ? colors.accent : colors.textMuted} />
+              </Pressable>
+            ))}
           </View>
-        )}
-        extraData={[now, currentPane, operate, home]}
-        ListHeaderComponent={header}
-        ListEmptyComponent={
-          empty && (narrowed || model.counts.all === 0) ? (
-            <View style={styles.emptyBox}>
-              <Text style={styles.emptyTitle} accessibilityRole="header">
-                {empty.title}
-              </Text>
-              <Text style={styles.emptyLine}>{empty.line}</Text>
-              {filter !== "all" ? <Button label="Show all tabs" size="small" onPress={() => setFilter("all")} style={styles.emptyAction} /> : null}
-            </View>
-          ) : null
-        }
-        onScroll={(e) => {
-          geo.current.y = e.nativeEvent.contentOffset.y;
-          measure();
-        }}
-        scrollEventThrottle={100}
-        onLayout={(e) => {
-          geo.current.list = e.nativeEvent.layout.height;
-          measure();
-        }}
-        keyboardDismissMode="on-drag"
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingTop: LIST_TOP, paddingHorizontal: 16, paddingBottom: dockBottom + 64 }}
-      />
-      {toast ? (
-        <View style={[styles.toast, { bottom: dockBottom + 56 }]} pointerEvents="none">
-          <Toast text={toast} icon="check" />
         </View>
       ) : null}
-      {/* the dock: the search and the round +, over the page's ground */}
-      <View style={[styles.dock, { paddingBottom: dockBottom }]}>
+      {host?.notice ? <ErrorText style={styles.notice}>{host.notice}</ErrorText> : null}
+      {error ? <ErrorText style={styles.notice}>{error}</ErrorText> : null}
+      {host && !online ? (
+        <Away host={host} now={now} />
+      ) : (
+        <FlashList
+          // the list and the grid are two lists: the columns cannot change under one
+          key={view}
+          ref={list}
+          data={rows}
+          numColumns={view === "grid" ? 2 : 1}
+          keyExtractor={(r: TabRow) => r.key}
+          getItemType={(r: TabRow) => (view === "grid" ? "tile" : roomy && peekLines(r).length > 0 ? "peek" : "row")}
+          renderItem={({ item }: { item: TabRow }) => {
+            const current = currentPane !== null && item.tab.panes.some((p) => p.id === currentPane);
+            const detail = rowDetail(item, rows, home);
+            return view === "grid" ? (
+              <Tile r={item} detail={detail} current={current} closable={closable} acts={acts} home={home} />
+            ) : (
+              <Row r={item} detail={detail} current={current} compact={compact} roomy={roomy} closable={closable} open={swiped === item.key} acts={acts} home={home} />
+            );
+          }}
+          extraData={[now, currentPane, closable, home, swiped, compact, roomy]}
+          ListHeaderComponent={
+            typed && canNew ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Run ${typed} in a new tab`} onPress={() => newTab(typed)} style={({ pressed }) => [styles.run, pressed && styles.pressed]}>
+                <Icon name="shell" size={20} color={colors.textBright} />
+                <View style={styles.grow}>
+                  <Text style={styles.runText} numberOfLines={1}>
+                    {typed}
+                  </Text>
+                  <Text style={styles.quiet}>Run in a new tab</Text>
+                </View>
+              </Pressable>
+            ) : null
+          }
+          ListEmptyComponent={
+            !host ? null : model.counts.all === 0 ? (
+              typed ? null : <Message title="No tabs open" text={canNew ? `Type a command below to run it on ${name}, or tap + for a new tab.` : "Tabs opened on the computer show here."} />
+            ) : (
+              <Text style={styles.none}>{typed ? "No open tab matches." : "No tabs here now."}</Text>
+            )
+          }
+          onScrollBeginDrag={() => setSwiped(null)}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={view === "grid" ? styles.grid : undefined}
+        />
+      )}
+      {toast ? (
+        <View style={[styles.toast, { bottom: keyboard + foot + BAR + 12 }]} pointerEvents="none">
+          <Toast text={toast.text} icon={toast.done ? "check" : undefined} />
+        </View>
+      ) : null}
+      <View style={[styles.bar, { paddingBottom: 8 + foot }]}>
         <Field
           icon="search"
-          label="Find a tab or run a command"
-          placeholder="Find a tab or run a command"
+          label={finds}
+          placeholder={finds}
           value={query}
           onChangeText={setQuery}
           onSubmitEditing={submit}
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="go"
-          style={styles.search}
+          style={styles.grow}
         />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="New tab"
-          accessibilityState={{ disabled: !(online && operate && canNewTab(host)) }}
-          disabled={!(online && operate && canNewTab(host))}
+          accessibilityState={{ disabled: !canNew }}
           onPress={() => newTab()}
-          style={({ pressed }) => [styles.plus, pressed && styles.pressed, !(online && operate && canNewTab(host)) && styles.disabled]}
+          style={({ pressed }) => [styles.plus, pressed && styles.plusPressed, !canNew && styles.plusOff]}
         >
           <Icon name="add" size={20} color={colors.onAccent} />
         </Pressable>
       </View>
+      {confirm.sheet}
     </View>
   );
 }
 
-/** A tab's folder as its card says it: the folder of the pane that speaks for it. */
-const folderOf = (r: TabRow, home: string | null): string => {
-  const p = r.tab.panes.find((q) => q.id === r.pane) ?? r.tab.panes[0];
-  return p?.cwd ? tildePath(p.cwd, home) : "";
-};
-
-/** A filter segment's mark: Needs you's amber dot, Working's ring, Failed's ✕ (the Home renders). */
-function FilterMark({ filter }: { filter: Exclude<HomeFilter, "all"> }) {
+/** The computer in the header: its state's colour on its icon, its name, its round trip or what it is doing. A tap opens Computers. */
+function Computer({ host, others }: { host: HostView; others: number }) {
   const colors = useColors();
   const styles = useStyles();
-  if (filter === "needs") return <View style={[styles.filterDot, { backgroundColor: colors.warning }]} />;
-  return <Icon name={filter === "working" ? "rerun" : "close"} size={11} color={colors[KIND_COLOR[filter]]} />;
-}
-
-/**
- * The computer's card: its state's dot, its name, its line ("This network · 3 ms · 4 tabs", or
- * why it cannot be reached), and at its right "+1 other computer" or its fix (Try again, or a
- * refusal's red pill, which opens Connection). A tap opens Computers.
- */
-function ComputerCard({ host, now, others, replaced }: { host: HostView; now: number; others: number; replaced: boolean }) {
-  const colors = useColors();
-  const styles = useStyles();
-  const stacked = useStacked();
   const router = useRouter();
-  const key = host.record.key;
-  const name = host.record.name;
+  const { key, name } = host.record;
   const online = host.conn.status === "open";
-  const tabs = online ? host.windows.reduce((n, w) => n + w.tabs.length, 0) : null;
-  const reached = online && tabs !== null ? { text: connectedLine(host.conn, tabs), retry: false, hint: null } : hostLine(host.conn, now, tabs, lastSeenAt(host), replaced);
-  // a computer that refused this phone's key says so; its sentence (Pair it again…) in red under it
-  const line = host.conn.status === "failed" && host.conn.failure === "auth" ? { ...reached, text: "This computer no longer accepts this device" } : reached;
-  const unreachable = !online && !updating(host.conn);
-  // a refusal: its name in the red pill, whose tap opens Connection (why, and Pair again or Try again
-  // there), as the pane's top bar and every list of computers draw it; its sentence in red under it
-  const word = refusal(host.conn);
-  const refused = word !== null ? line.hint : null;
-  const fix = unreachable && word === null && line.retry ? { label: "Try again", spoken: `Try again to reach ${name}`, run: () => fleet.retry(key) } : null;
-  const more = otherComputers(others);
-  return (
-    <View style={styles.computerBox}>
-      <View style={styles.computer}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={spokenLabel(name, line.text, more || null)}
-          accessibilityHint="Opens Computers"
-          onPress={() => router.push({ pathname: "/computers", params: { key } })}
-          style={({ pressed }) => [styles.computerMain, pressed && styles.pressed]}
-        >
-          <View style={[styles.computerDot, { backgroundColor: colors[hostDot(host)] }]} />
-          <View style={styles.computerText}>
-            <Text style={styles.computerName} numberOfLines={stacked ? undefined : 1}>
-              {name}
-            </Text>
-            <Text style={styles.computerLine} numberOfLines={2}>
-              {line.text}
-            </Text>
-          </View>
-          {!fix && !word && more ? (
-            <View style={styles.pill}>
-              <Text style={styles.pillText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                {more}
-              </Text>
-            </View>
-          ) : null}
-        </Pressable>
-        {fix ? <Button label={fix.label} size="small" accessibilityLabel={fix.spoken} onPress={fix.run} style={styles.fix} /> : null}
-        {word ? (
-          <View style={styles.fix}>
-            <RefusedPill word={word} name={name} onPress={() => router.push({ pathname: "/connection", params: { key } })} />
-          </View>
-        ) : null}
-      </View>
-      {host.notice ? <ErrorText style={styles.notice}>{host.notice}</ErrorText> : refused ? <ErrorText style={styles.notice}>{refused}</ErrorText> : null}
-    </View>
-  );
-}
-
-/**
- * A question on Home (R8: the one question card): "Needs you", the tab's folder, Open on the
- * right; what is asked ("Claude asks to run git push origin main"), then Claude's numbered
- * options, the first on the accent. Answers go as the pane's question card sends them.
- */
-function NeedsCard({ row, folder, onOpen, onSay }: { row: TabRow; folder: string; onOpen: () => void; onSay: (text: string) => void }) {
-  const styles = useStyles();
-  const s = useApp();
-  const ask = row.ask!;
-  const w = ask.waiting;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const sending = useRef(false);
-  const approval = askApproval(w);
-  const who = shortAsker(ask.program);
-  const send = async (pick: AnswerPick): Promise<boolean> => {
-    if (sending.current || !("choice" in pick)) return false;
-    sending.current = true;
-    setError(null);
-    try {
-      if (needsAuthBeforeRun(s.settings)) {
-        const auth = await authenticate(answerReason(ask.program, row.hostName, w.kind === "choice"));
-        if (!auth.ok) {
-          if (auth.message !== "Cancelled.") setError(auth.message);
-          return false;
-        }
-      }
-      setBusy(true);
-      const r = await fleet.answer(row.host, ask.pane, w, pick);
-      if (!r.ok) {
-        setError(r.message);
-        return false;
-      }
-      dismissKeyboard();
-      onSay(`Sent: ${answerLabel(w.choices[pick.choice]!)}`);
-      return true;
-    } finally {
-      sending.current = false;
-      setBusy(false);
-    }
-  };
-  return (
-    <View style={styles.needs} accessibilityLabel={`Needs you: ${row.title}`}>
-      <View style={styles.needsHead}>
-        <View style={[styles.filterDot, styles.needsDot]} />
-        <Text style={styles.needsWord} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-          Needs you
-        </Text>
-        <Text style={styles.needsWhere} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-          {[row.title, folder].filter(Boolean).join(" · ")}
-        </Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Open ${row.title}`} hitSlop={12} onPress={onOpen} style={({ pressed }) => pressed && styles.pressed}>
-          <Text style={styles.open} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            Open
-          </Text>
-        </Pressable>
-      </View>
-      {approval ? (
-        <Text style={styles.question} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-          {`${who} asks to run `}
-          <Text style={styles.questionMono}>{approval.detail}</Text>
-        </Text>
-      ) : (
-        <Text style={styles.question} numberOfLines={3} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-          {w.prompt.trim()}
-        </Text>
-      )}
-      {error ? <ErrorText>{error}</ErrorText> : null}
-      <AskChoices w={w} name={who} busy={busy} onPick={send} />
-    </View>
-  );
-}
-
-interface CardActs {
-  open: (r: TabRow) => void;
-  close: (r: TabRow) => void;
-}
-
-/** A run's colour on a live card's preview. */
-const RUN_TONE: Record<CardRun["tone"], ColorName> = {
-  dir: "text",
-  accent: "accent",
-  text: "textBright",
-  muted: "textMuted",
-  success: "success",
-  warning: "warning",
-  error: "error",
-};
-
-/**
- * A tab's live card (the Home renders): what its pane shows of late in a well on the page's ground
- * (three lines of JetBrains Mono), then its state's dot, its name and its folder, and its × (R6).
- * The tab open last is on the accent's tint, outlined in the accent.
- */
-const LiveCard = memo(function LiveCard({ r, folder, current, closable, acts, home }: { r: TabRow; folder: string; current: boolean; closable: boolean; acts: { current: CardActs }; home: string | null }) {
-  const colors = useColors();
-  const styles = useStyles();
-  const lines = cardLines(r, home);
+  const ms = online ? roundTrip(host.conn) : null;
+  const trying = hostDot(host) === "accent";
+  const word = online ? (ms === null ? "" : `${ms}ms`) : (refusal(host.conn) ?? (trying ? "Connecting" : "Offline"));
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={spokenLabel(r.title, current ? "current tab" : null, folder, r.state)}
+      accessibilityLabel={spokenLabel(name, online ? "connected" : null, online && ms !== null ? `${ms} ms` : word, others > 0 ? `${others} other ${others === 1 ? "computer" : "computers"}` : null)}
+      accessibilityHint="Opens Computers"
+      onPress={() => router.push({ pathname: "/computers", params: { key, from: "home" } })}
+      style={({ pressed }) => [styles.computer, pressed && styles.pressed]}
+    >
+      <Icon name="computer" size={16} color={colors[hostDot(host)]} />
+      <Text style={styles.computerName} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        {name}
+      </Text>
+      {word ? (
+        <Text style={[styles.computerWord, refusal(host.conn) !== null && styles.red]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          {word}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+}
+
+/** A computer that is not connected: why, what becomes of its tabs, and the way back. */
+function Away({ host, now }: { host: HostView; now: number }) {
+  const router = useRouter();
+  const { key, name } = host.record;
+  const line = hostLine(host.conn, now, null, lastSeenAt(host), false);
+  if (refusal(host.conn) !== null)
+    return <Message title={awayTitle(host.conn, name)} text={line.hint ?? line.text} action="Open Connection" onPress={() => router.push({ pathname: "/connection", params: { key } })} />;
+  if (host.conn.status === "connecting") return <Message title={`Connecting to ${name}`} text={line.text} />;
+  const seen = lastSeenAt(host);
+  const text =
+    host.conn.status === "failed" && host.conn.failure === "gave_up"
+      ? `${seen === null ? "" : `Last seen ${agoText(now - seen)}. `}Your tabs keep running there and come back when it connects.`
+      : [line.text.endsWith(".") ? line.text : `${line.text}.`, line.hint].filter(Boolean).join(" ");
+  return (
+    <Message
+      title={host.conn.status === "failed" && host.conn.failure !== "gave_up" && host.conn.failure !== "unreachable" ? awayTitle(host.conn, name) : `${name} is offline`}
+      text={text}
+      action={line.retry ? "Try again" : undefined}
+      onPress={() => void fleet.retry(key)}
+    />
+  );
+}
+
+/** What the page says in place of tabs. */
+function Message({ title, text, action, onPress }: { title: string; text: string; action?: string; onPress?: () => void }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.message}>
+      <Text style={styles.messageTitle} accessibilityRole="header">
+        {title}
+      </Text>
+      <Text style={styles.quiet}>{text}</Text>
+      {action ? <Button label={action} variant="secondaryAccent" onPress={onPress!} style={styles.messageAction} /> : null}
+    </View>
+  );
+}
+
+interface RowActs {
+  open: (r: TabRow) => void;
+  /** `held`: by a hold, which always asks first. */
+  close: (r: TabRow, held?: boolean) => void;
+  swipe: (r: TabRow, open: boolean) => void;
+}
+
+interface RowProps {
+  r: TabRow;
+  detail: RowDetail;
+  current: boolean;
+  closable: boolean;
+  acts: { current: RowActs };
+  home: string | null;
+}
+
+/** A preview run's colour: the terminal's own. */
+const inkOf = (tone: PreviewRun["tone"], t: Palette["terminal"]): string =>
+  ({ ink: t.ink, dim: t.dim, red: t.ansi[1], green: t.ansi[2], yellow: t.ansi[3], blue: t.ansi[4], cyan: t.ansi[6] })[tone] ?? t.ink;
+
+/** Lines of a pane on the terminal's ground. */
+function Lines({ lines }: { lines: PreviewRun[][] }) {
+  const colors = useColors();
+  const styles = useStyles();
+  return lines.map((runs, i) => (
+    <Text key={i} style={styles.lineSmall} numberOfLines={1} ellipsizeMode="clip" maxFontSizeMultiplier={1}>
+      {runs.map((x, j) => (
+        <Text key={j} style={{ color: inkOf(x.tone, colors.terminal) }}>
+          {x.text}
+        </Text>
+      ))}
+    </Text>
+  ));
+}
+
+/** "Waiting" or "Failed" at the end of a row; the quiet states are their mark alone. */
+function Word({ r }: { r: TabRow }) {
+  const colors = useColors();
+  const styles = useStyles();
+  if (r.kind !== "needs" && r.kind !== "failed") return null;
+  return (
+    <Text style={[styles.word, { color: colors[KIND_COLOR[r.kind]] }]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+      {r.kind === "needs" ? "Waiting" : "Failed"}
+    </Text>
+  );
+}
+
+const spoken = (r: TabRow, detail: RowDetail, current: boolean) => spokenLabel(r.title, current ? "current tab" : null, r.agent ? programTitle(r.program ?? "claude") : null, detail.place, detail.text, r.state);
+
+/** A row's second line: where it is (only when that tells it apart), then what it is doing. */
+function Detail({ detail, asks, style }: { detail: RowDetail; asks?: boolean; style?: StyleProp<TextStyle> }) {
+  const styles = useStyles();
+  return (
+    <Text style={[detail.words ? styles.words : styles.command, asks && styles.asked, style]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+      {detail.place ? <Text style={styles.command}>{`${detail.place} · `}</Text> : null}
+      {detail.text}
+    </Text>
+  );
+}
+
+/** The end of a row: "Waiting" or "Failed" and its mark, how long it runs, "Idle 18m". A one-line row drops the words. */
+function State({ r, small }: { r: TabRow; small: boolean }) {
+  const styles = useStyles();
+  const age = r.kind === "working" ? r.age : r.kind !== "idle" ? "" : small ? r.age : r.age ? `Idle ${r.age}` : "Idle";
+  return (
+    <View style={styles.state}>
+      {small ? null : <Word r={r} />}
+      {age ? (
+        <Text style={styles.age} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          {age}
+        </Text>
+      ) : null}
+      {r.kind === "idle" ? null : <StatusMark kind={r.kind} size={16} />}
+    </View>
+  );
+}
+
+/**
+ * A tab in the list: its program's mark, its name and state, what it is doing under it, and with
+ * few tabs its last output. One line from `HOME_COMPACT_FROM` tabs on.
+ */
+const Row = memo(function Row({ r, detail, current, compact, roomy, closable, open, acts }: RowProps & { compact: boolean; roomy: boolean; open: boolean }) {
+  const styles = useStyles();
+  // at the accessibility sizes the name keeps the line to itself
+  const inline = !useStacked() && compact;
+  const asks = r.kind === "needs";
+  const peek = roomy ? peekLines(r) : [];
+  const name = (
+    <Text style={[compact ? styles.nameSmall : styles.name, inline ? styles.nameInline : styles.grow]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+      {r.title}
+    </Text>
+  );
+  const face = (handle: SwipeHandle) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={spoken(r, detail, current)}
       accessibilityHint="Opens it"
+      {...handle}
       disabled={r.pane === null}
       onPress={() => acts.current.open(r)}
-      style={({ pressed }) => [styles.card, current && styles.cardCurrent, pressed && styles.pressed]}
+      onLongPress={closable ? () => acts.current.close(r, true) : undefined}
+      style={({ pressed }) => [styles.entry, compact && styles.entryCompact, current && styles.entryCurrent, pressed && styles.pressed]}
     >
-      <View style={styles.well} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-        {[0, 1, 2].map((i) => (
-          <Text key={i} style={styles.wellLine} numberOfLines={1} maxFontSizeMultiplier={1}>
-            {(lines[i] ?? []).map((run, j) => (
-              <Text key={j} style={{ color: colors[RUN_TONE[run.tone]] }}>
-                {run.text}
-              </Text>
-            ))}
-          </Text>
-        ))}
-      </View>
-      <View style={styles.cardFoot}>
-        <View style={styles.cardText}>
-          <View style={styles.cardName}>
-            <StatusMark kind={r.kind} size={8} />
-            <Text style={[styles.name, current && styles.nameCurrent]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-              {r.title}
-            </Text>
-          </View>
-          {folder ? (
-            <Text style={[styles.folder, current && styles.folderCurrent]} numberOfLines={1} ellipsizeMode="head" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-              {folder}
-            </Text>
-          ) : null}
+      {inline ? (
+        <View style={styles.top}>
+          <ProgramMark program={r.program} agent={r.agent} size={18} />
+          {name}
+          <Detail detail={detail} asks={asks} style={styles.grow} />
+          <State r={r} small />
         </View>
-        {closable && r.pane !== null ? <CloseX label={`Close ${r.title}`} onPress={() => acts.current.close(r)} /> : null}
+      ) : (
+        <View style={styles.lead}>
+          <View style={styles.tile}>
+            <ProgramTile program={r.program} agent={r.agent} onFill />
+          </View>
+          <View style={styles.grow}>
+            <View style={styles.top}>
+              {name}
+              <State r={r} small={false} />
+            </View>
+            <Detail detail={detail} asks={asks} />
+            {peek.length > 0 ? (
+              <View style={styles.screen} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <Lines lines={peek} />
+              </View>
+            ) : null}
+          </View>
+        </View>
+      )}
+    </Pressable>
+  );
+  return (
+    <SwipeRow name={r.title} open={open} onOpenChange={(on) => acts.current.swipe(r, on)} onClose={() => acts.current.close(r)} enabled={closable && r.pane !== null}>
+      {face}
+    </SwipeRow>
+  );
+});
+
+/** A tab in the grid: its small screen, its mark and name, what runs in it. */
+const Tile = memo(function Tile({ r, detail, current, closable, acts, home }: RowProps) {
+  const styles = useStyles();
+  const closes = closable && r.pane !== null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={spoken(r, detail, current)}
+      accessibilityHint="Opens it"
+      accessibilityActions={closes ? [{ name: "close", label: `Close ${r.title}` }] : []}
+      onAccessibilityAction={(e) => e.nativeEvent.actionName === "close" && acts.current.close(r)}
+      disabled={r.pane === null}
+      onPress={() => acts.current.open(r)}
+      onLongPress={closes ? () => acts.current.close(r, true) : undefined}
+      style={({ pressed }) => [styles.cell, current && styles.cellCurrent, pressed && styles.dimmed]}
+    >
+      <View style={[styles.screen, styles.tileScreen]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Lines lines={previewLines(r, 5, home)} />
+      </View>
+      <View style={styles.caption}>
+        <StatusMark kind={r.kind} size={14} />
+        <Text style={[styles.nameSmall, styles.grow]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          {r.title}
+        </Text>
+        <Word r={r} />
+      </View>
+      <View style={styles.caption}>
+        <ProgramMark program={r.program} agent={r.agent} size={14} />
+        <Detail detail={detail} style={styles.shrink} />
       </View>
     </Pressable>
   );
 });
 
 const useStyles = makeStyles((colors) => ({
-  page: { backgroundColor: colors.bg },
-  grow: { flex: 1 },
-  pressed: { opacity: 0.75 },
-  disabled: { opacity: 0.4 },
-  head: { paddingHorizontal: 20, paddingBottom: 10 },
-  // the list's head: 16 between its parts (R13's groups)
-  header: { gap: 16, paddingBottom: 16 },
-  titleBar: { paddingHorizontal: 16, backgroundColor: colors.bg },
-  titleRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 },
-  titleMark: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 },
-  title: { fontFamily: ui(600), color: colors.textBright, fontSize: 22, lineHeight: 28, letterSpacing: -0.22 },
-  range: { fontFamily: mono, color: colors.textMuted, fontSize: 13, fontVariant: ["tabular-nums"] },
-  // R1's round 36 pt button on the surface
-  round: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
-  // the computer's card: R13's flat card, 12 in
-  computerBox: { gap: 6 },
-  computer: { flexDirection: "row", alignItems: "center", borderRadius: 14, backgroundColor: colors.surface, paddingRight: 12 },
-  computerMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, paddingLeft: 12, paddingRight: 4 },
-  computerDot: { width: 10, height: 10, borderRadius: 5 },
-  computerText: { flex: 1, minWidth: 0, gap: 2 },
-  computerName: { fontFamily: ui(500), color: colors.textBright, fontSize: 15, lineHeight: 20 },
-  computerLine: { fontFamily: mono, color: colors.textMuted, fontSize: 11.5, lineHeight: 15, fontVariant: ["tabular-nums"] },
-  pill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, backgroundColor: colors.raised },
-  pillText: { fontFamily: ui(600), color: colors.textSoft, fontSize: 12 },
-  fix: {},
-  notice: { paddingHorizontal: 4 },
-  filterDot: { width: 7, height: 7, borderRadius: 4 },
-  more: { alignSelf: "flex-start", paddingHorizontal: 4 },
-  moreText: { fontFamily: ui(500), color: colors.warning, fontSize: 14 },
-  // the Needs-you card: the caution's ground (askGround), radius 14, 12 in, 8 between
-  needs: { borderRadius: 14, backgroundColor: colors.askGround, padding: 12, gap: 10 },
-  needsHead: { flexDirection: "row", alignItems: "center", gap: 6 },
-  needsDot: { backgroundColor: colors.warning },
-  needsWord: { fontFamily: ui(600), color: colors.warning, fontSize: 12 },
-  needsWhere: { flex: 1, minWidth: 0, fontFamily: mono, color: colors.warning, fontSize: 11, opacity: 0.8 },
-  open: { fontFamily: ui(600), color: colors.accent, fontSize: 13 },
-  question: { fontFamily: ui(500), color: colors.textBright, fontSize: 14, lineHeight: 19 },
-  questionMono: { fontFamily: mono, fontSize: 13 },
-  // the grid: two columns, 8 apart (each cell 4 in on its inner side), 8 between rows
-  cellLeft: { paddingRight: 4, paddingBottom: 8 },
-  cellRight: { paddingLeft: 4, paddingBottom: 8 },
-  card: { borderRadius: 14, backgroundColor: colors.surface, padding: 8, gap: 8, borderWidth: 2, borderColor: "transparent" },
-  cardCurrent: { backgroundColor: colors.tints.selected, borderColor: colors.accent },
-  // the preview well: the page's ground, radius 8, 8 in, three lines of mono 11
-  well: { borderRadius: 8, backgroundColor: colors.bg, paddingHorizontal: 8, paddingVertical: 7, gap: 2 },
-  wellLine: { fontFamily: mono, color: colors.textMuted, fontSize: 11, lineHeight: 14 },
-  cardFoot: { flexDirection: "row", alignItems: "flex-start", gap: 4 },
-  cardText: { flex: 1, minWidth: 0, gap: 1 },
-  cardName: { flexDirection: "row", alignItems: "center", gap: 5 },
-  name: { flexShrink: 1, fontFamily: monoMedium, color: colors.textBright, fontSize: 13, lineHeight: 17 },
-  nameCurrent: { color: colors.accent },
-  folder: { fontFamily: mono, color: colors.textMuted, fontSize: 11, lineHeight: 14 },
-  folderCurrent: { color: colors.accent },
-  emptyBox: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 24, paddingVertical: 40 },
-  emptyAction: { marginTop: 6 },
-  emptyTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 21, textAlign: "center" },
-  emptyLine: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 20, textAlign: "center" },
-  toast: { position: "absolute", left: 16, right: 16, alignItems: "center" },
-  // the dock: the search pill and the round +, 16 in, on the page's ground
-  dock: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 8, paddingHorizontal: 16, backgroundColor: colors.bg },
-  search: { flex: 1, borderRadius: 23 },
-  // the one primary on Home (R4): the round + on the accent, 46 pt
-  plus: { width: 46, height: 46, borderRadius: 23, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
+  page: { flex: 1, backgroundColor: colors.bg },
+  grow: { flex: 1, minWidth: 0 },
+  pressed: { backgroundColor: colors.surface },
+  dimmed: { opacity: 0.85 },
+  red: { color: colors.error },
+  quiet: { ...font.bodySmall, color: colors.textMuted },
+  header: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.hairline },
+  title: { ...font.title, color: colors.textBright, flexShrink: 0 },
+  actions: { flex: 1, minWidth: 0, minHeight: TOUCH, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 4 },
+  computer: { flexShrink: 1, minWidth: 0, height: TOUCH, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, borderRadius: radius.small },
+  computerName: { ...font.labelSmall, color: colors.textBright, flexShrink: 1 },
+  computerWord: { ...font.mono, color: colors.textMuted, fontVariant: ["tabular-nums"] },
+  tools: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 4, paddingLeft: 12, paddingRight: space.lg, borderBottomWidth: 1, borderBottomColor: colors.hairline },
+  views: { flexDirection: "row", gap: 4 },
+  view: { width: TOUCH, height: TOUCH, borderRadius: radius.small, borderWidth: 1, borderColor: "transparent", alignItems: "center", justifyContent: "center" },
+  viewOn: { backgroundColor: colors.segmentOn, borderColor: colors.hairline },
+  notice: { paddingHorizontal: space.lg, paddingVertical: 8 },
+  entry: { gap: 4, paddingVertical: 12, paddingHorizontal: space.lg, borderBottomWidth: 1, borderBottomColor: colors.hairline, backgroundColor: colors.bg },
+  entryCompact: { minHeight: TOUCH, paddingVertical: 8, justifyContent: "center" },
+  // the tab open last
+  entryCurrent: { backgroundColor: colors.sheet },
+  top: { flexDirection: "row", alignItems: "center", gap: 8 },
+  lead: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  // the 36 pt tile beside the name and the line under it
+  tile: { paddingTop: 3 },
+  state: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
+  age: { ...font.mono, color: colors.textMuted, fontVariant: ["tabular-nums"] },
+  shrink: { flexShrink: 1, minWidth: 0 },
+  name: { ...font.name, color: colors.textBright },
+  nameSmall: { ...font.nameSmall, color: colors.textBright },
+  // the name first: what it does gives way
+  nameInline: { flexShrink: 1, maxWidth: "65%" },
+  word: { ...font.labelSmall },
+  words: { ...font.bodySmall, color: colors.textMuted },
+  command: { ...font.mono, color: colors.textMuted },
+  asked: { color: colors.textBright },
+  screen: { marginTop: 4, paddingVertical: 8, paddingHorizontal: 12, borderRadius: radius.small, backgroundColor: colors.terminal.ground, overflow: "hidden" },
+  lineSmall: { ...font.monoSmall, color: colors.terminal.ink },
+  // with a cell's own 6: 16 at the sides, 12 between the screens
+  grid: { paddingHorizontal: space.lg - 6, paddingTop: 6, paddingBottom: space.lg - 6 },
+  cell: { padding: 6, borderRadius: radius.small },
+  // the tab open last, on the list's lighter ground
+  cellCurrent: { backgroundColor: colors.sheet },
+  // five small lines
+  // its lines end at the bottom, as the terminal's do; what does not fit is cut at the top
+  tileScreen: { height: 101, marginTop: 0, paddingHorizontal: 8, justifyContent: "flex-end" },
+  caption: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
+  run: { minHeight: 60, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8, paddingHorizontal: space.lg, borderBottomWidth: 1, borderBottomColor: colors.hairline, backgroundColor: colors.sheet },
+  runText: { ...font.mono, color: colors.textBright },
+  none: { ...font.bodySmall, color: colors.textMuted, padding: space.lg },
+  message: { flex: 1, alignItems: "flex-start", gap: 8, paddingVertical: space.xl, paddingHorizontal: space.lg },
+  messageTitle: { ...font.name, color: colors.textBright },
+  messageAction: { marginTop: 8 },
+  toast: { position: "absolute", left: space.lg, right: space.lg, alignItems: "center" },
+  bar: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 8, paddingHorizontal: space.lg, borderTopWidth: 1, borderTopColor: colors.hairline, backgroundColor: colors.sheet },
+  plus: { width: TOUCH, height: TOUCH, borderRadius: radius.control, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
+  plusPressed: { opacity: 0.8 },
+  // still tapped: it says why
+  plusOff: { opacity: 0.4 },
 }));

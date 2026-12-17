@@ -1,6 +1,6 @@
-//! The pane's command blocks, as the phone draws them (the Stitch "Top bar ·
-//! Blocks" screen, option 1): where each command's prompt, output and end
-//! sit among the terminal's rows, its command, exit status and duration.
+//! The pane's command blocks, as the phone draws them (chrome.rs): where each
+//! command's prompt, output and end sit among the terminal's rows, its
+//! command, exit status and duration.
 //!
 //! Two sources, both in the byte stream:
 //!
@@ -76,9 +76,10 @@ pub struct Block {
 }
 
 impl Block {
-    /// Failed or interrupted: drawn with the error mark and wash.
+    /// Failed: drawn with the error mark and its exit code (an interrupted
+    /// command is not a failure).
     pub fn failed(&self) -> bool {
-        self.state == State::Done && self.exit.is_some_and(|e| e != 0)
+        self.state == State::Done && self.exit.is_some_and(|e| e != 0) && !self.interrupted()
     }
 
     pub fn interrupted(&self) -> bool {
@@ -93,22 +94,13 @@ impl Block {
         }
     }
 
-    /// The right column's text: `20ms`, `exit 1 · 26ms`, `^C 130 · 1.74s`,
-    /// the elapsed time while running; none at the prompt.
-    pub fn status(&self, now: Instant) -> Option<String> {
-        let d = format_duration(self.elapsed(now));
-        match self.state {
-            State::Prompt => None,
-            State::Running => Some(d),
-            State::Done if self.interrupted() => Some(format!("^C {EXIT_INTERRUPTED} · {d}")),
-            State::Done if self.failed() => Some(format!("exit {} · {d}", self.exit.unwrap_or(0))),
-            State::Done => Some(d),
-        }
+    /// The duration its header ends with, once done.
+    pub fn took(&self) -> Option<String> {
+        (self.state == State::Done).then(|| format_duration(self.duration))
     }
 }
 
-/// `20ms`, `1.74s`, `12.3s`, `2m 05s`, `1h 02m` (tabular: the digits keep
-/// their width as they tick).
+/// `20ms`, `1.74s`, `12.3s`, `2m 05s`, `1h 02m`.
 pub fn format_duration(d: Duration) -> String {
     let ms = d.as_millis();
     if ms < 1000 {
@@ -154,6 +146,8 @@ pub enum Event {
     /// `CSI 3 J` (`clear`): the desktop drops its blocks with the history
     /// (Rift's soft clear), and so does the phone.
     Clear,
+    /// `CSI 2 J` (⌃L): the screen starts afresh, its old rows now history.
+    Erase,
     /// A private mode set or reset (`CSI ? … h` / `l`): the alternate screen
     /// may have come or gone; the rows pushed before it are counted first.
     Screen,
@@ -237,6 +231,8 @@ impl Scanner {
                     if (0x40..=0x7e).contains(&b) {
                         if b == b'J' && self.buf == b"3" {
                             out.push((i + 1, Event::Clear));
+                        } else if b == b'J' && self.buf == b"2" {
+                            out.push((i + 1, Event::Erase));
                         } else if (b == b'h' || b == b'l') && self.buf.first() == Some(&b'?') {
                             out.push((i + 1, Event::Screen));
                         }
@@ -507,6 +503,19 @@ impl Marks {
         self.push(b);
     }
 
+    /// `CSI 2 J` with the screen's first row now at `abs`: the shell draws
+    /// its open prompt again there, with no 133;A (zsh and bash send it once,
+    /// before the prompt). Left on its old row, the next command's header
+    /// stood in the history, out of sight.
+    pub fn on_erase(&mut self, abs: u64) {
+        if let Some(last) = self.list.back_mut()
+            && last.state == State::Prompt
+        {
+            last.prompt = abs;
+            last.input = None;
+        }
+    }
+
     /// 133;B at row `abs`, column `col`.
     pub fn on_input(&mut self, abs: u64, col: usize) {
         if let Some(last) = self.list.back_mut()
@@ -612,11 +621,6 @@ impl Marks {
             b.output = b.output.map(|o| f(o, 0).0);
             b.end = b.end.map(|e| f(e, 0).0);
         }
-    }
-
-    /// Whether any block is running (its clock is drawn).
-    pub fn running(&self) -> bool {
-        self.list.back().is_some_and(|b| b.state == State::Running)
     }
 
     /// Select or unselect block `id`; whether it is selected now.
@@ -769,8 +773,9 @@ mod tests {
         }
         assert_eq!(split, whole);
         // others are not marks
-        assert!(events(b"\x1b]133;Z\x07\x1b]1330;A\x07\x1b]0;title\x07\x1b[2J\x1b[4h").is_empty());
+        assert!(events(b"\x1b]133;Z\x07\x1b]1330;A\x07\x1b]0;title\x07\x1b[J\x1b[4h").is_empty());
         assert_eq!(events(b"\x1b[3J"), vec![Event::Clear]);
+        assert_eq!(events(b"\x1b[H\x1b[2J"), vec![Event::Erase]);
         assert_eq!(events(b"\x1b[?1049h"), vec![Event::Screen]);
     }
 
@@ -823,7 +828,7 @@ mod tests {
     }
 
     #[test]
-    fn states_and_their_status_column() {
+    fn states_and_what_their_headers_end_with() {
         let t0 = Instant::now();
         let mut m = Marks::default();
         // ok
@@ -841,15 +846,14 @@ mod tests {
         // running
         m.on_prompt(6, t0);
         m.on_output(7, Some("cargo test".into()), t0, |_, _| String::new());
-        let now = t0 + Duration::from_millis(1540);
-        let st: Vec<_> = m.list.iter().map(|b| b.status(now)).collect();
+        let took: Vec<_> = m.list.iter().map(|b| b.took()).collect();
         assert_eq!(
-            st,
+            took,
             vec![
                 Some("20ms".into()),
-                Some("exit 1 · 26ms".into()),
-                Some("^C 130 · 1.74s".into()),
-                Some("1.54s".into()),
+                Some("26ms".into()),
+                Some("1.74s".into()),
+                None,
             ]
         );
         let kinds: Vec<_> = m
@@ -862,11 +866,10 @@ mod tests {
             vec![
                 (State::Done, false, false),
                 (State::Done, true, false),
-                (State::Done, true, true),
+                (State::Done, false, true),
                 (State::Running, false, false),
             ]
         );
-        assert!(m.running());
         // selected: two at once, each its own
         let (a, b) = (m.list[0].id, m.list[2].id);
         assert!(m.toggle(a) && m.toggle(b));

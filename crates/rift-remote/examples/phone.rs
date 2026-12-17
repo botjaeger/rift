@@ -20,6 +20,7 @@
 //! before TOUCH_FILE; `LAST` in a line stands for the last pane of the
 //! first window's topology (`{"t":"close","id":"c1","pane":LAST,"kind":"pane"}`)
 //! and `FIRST` for its first pane (the one the phone follows and runs in).
+//! `HELD` stands for the file the last `upload` with `hold` was saved as.
 //! A refused one exits 3 as well.
 
 use rift_remote::protocol::ClientHello;
@@ -154,16 +155,21 @@ fn main() {
             .and_then(|t| t.last())
             .and_then(|t| t["panes"].as_array()?.last()?["id"].as_u64())
             .expect("a last pane in the topology");
+        let mut held = String::new();
         for line in extra.lines().filter(|l| !l.trim().is_empty()) {
             let line = line
                 .replace("LAST", &last.to_string())
-                .replace("FIRST", &pane.to_string());
+                .replace("FIRST", &pane.to_string())
+                .replace("HELD", &held);
             let msg: Value = serde_json::from_str(&line).expect("JSON");
             send(&mut ch, msg);
             let until = soon();
             while let Some(v) = recv(&mut ch, until) {
                 if v["t"] == "ack" || v["t"] == "error" {
                     refused |= v["ok"] != true;
+                    if let Some(f) = v["file"].as_str() {
+                        held = f.to_string();
+                    }
                     break;
                 }
             }

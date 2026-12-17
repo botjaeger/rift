@@ -1,20 +1,29 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { chipWords, moreChipCount, paneMark, rowOneShown } from "../src/topBar";
+import { awayText, chipWords, paneMark, rowTwoShown } from "../src/topBar";
 import { computerLine } from "../src/ui/connLabel";
 import type { ConnState } from "../src/protocol/client";
 import { stubColors } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
-// The pane's top bar (docs/audit/phone-plan.md, Top bar): when row 1 shows, what row 2's chips say,
+// The pane's top bar: row 1 always, when row 2 shows, what row 2's chips say,
 // what the computer reads while it is not connected, and the ⋯ menu.
 
-describe("row 1 shows only while nothing is typed in", () => {
+describe("row 2 goes while something is typed in", () => {
+  const at = { keyboard: false, keyPanel: false, finding: false, away: false };
   it("hides for the keyboard or the key panel; shows with both closed", () => {
-    expect(rowOneShown({ keyboard: false, keyPanel: false })).toBe(true);
-    expect(rowOneShown({ keyboard: true, keyPanel: false })).toBe(false);
-    expect(rowOneShown({ keyboard: false, keyPanel: true })).toBe(false);
-    expect(rowOneShown({ keyboard: true, keyPanel: true })).toBe(false);
+    expect(rowTwoShown(at)).toBe(true);
+    expect(rowTwoShown({ ...at, keyboard: true })).toBe(false);
+    expect(rowTwoShown({ ...at, keyPanel: true })).toBe(false);
+  });
+  it("stays through Find, and for what is wrong while the computer is away", () => {
+    expect(rowTwoShown({ ...at, keyboard: true, finding: true })).toBe(true);
+    expect(rowTwoShown({ ...at, keyboard: true, away: true })).toBe(true);
+  });
+  it("what it says while the computer is away: offline in words, any other reason after the name", () => {
+    expect(awayText("MacBook Pro", "Offline")).toBe("MacBook Pro is offline");
+    expect(awayText("MacBook Pro", "Reconnecting…")).toBe("MacBook Pro is offline");
+    expect(awayText("MacBook Pro", "Pair again")).toBe("MacBook Pro · Pair again");
   });
 });
 
@@ -24,12 +33,6 @@ describe("row 2's chips", () => {
     expect(chipWords({ id: "cwd", short: short(["~/code/api", "text"]) })).toEqual([]);
     expect(chipWords({ id: "git_diff", short: short(["3", "text"], ["+23", "success"], ["−2", "error"]) }).map((p) => p.text)).toEqual(["+23", "−2"]);
     expect(chipWords({ id: "git_branch", short: short(["main", "text"], ["•", "textDim"]) }).map((p) => p.text)).toEqual(["main", "•"]);
-  });
-  it("+N counts every chip the row does not show; none when it shows them all", () => {
-    const all = [{ id: "cwd" }, { id: "git_branch" }, { id: "git_diff" }, { id: "docker" }, { id: "user" }];
-    expect(moreChipCount(all, all.slice(0, 3))).toBe(2);
-    expect(moreChipCount(all.slice(0, 3), all.slice(0, 3))).toBe(0);
-    expect(moreChipCount([], [])).toBe(0);
   });
   it("the pill's pane mark: 1/2 for the first of two panes, none for a tab of one", () => {
     expect(paneMark(0, 2)).toBe("1/2");
@@ -79,18 +82,18 @@ describe("the ⋯ menu (Top bar · ⋯ menu)", () => {
     }),
   ) as { MoreMenu: (p: object) => unknown };
   const all = () => ({ onNewTab: vi.fn(), onSplit: vi.fn(), onClosePane: vi.fn(), onCloseTab: vi.fn(), onFind: vi.fn(), onSelectAll: vi.fn(), onSettings: vi.fn(), onThisPane: vi.fn() });
-  const draw = (p: object) => render({ type: MoreMenu, props: { top: 100, onDismiss: vi.fn(), children: [], ...p } }) as Node;
+  const draw = (p: object) => render({ type: MoreMenu, props: { top: 100, visible: true, onDismiss: vi.fn(), children: [], ...p } }) as Node;
   const item = (tree: Node, label: string) => findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityRole === "menuitem" && String(n.props.accessibilityLabel).startsWith(label))[0]!;
   it("a 2×2 grid (New tab, Split pane, Close pane, Close tab in red words on the neutral tile), then Find, Select all output, Text size with its value, This pane, Settings", () => {
     const tree = draw(all());
     const items = findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityRole === "menuitem").map((n) => n.props.accessibilityLabel);
     expect(items).toEqual(["New tab", "Split pane", "Close pane", "Close tab", "Find", "Select all output", "Text size, 100%", "This pane", "Settings"]);
     const menu = findAll(tree, (n) => n.props.accessibilityRole === "menu")[0]!;
-    expect(flat(menu.props.style)).toMatchObject({ top: 100, right: 10, width: 268, borderRadius: 28, backgroundColor: stubColors.menu });
+    expect(flat(menu.props.style)).toMatchObject({ top: 100, right: 4, width: 268, borderRadius: 12, backgroundColor: stubColors.menu });
     const red = item(tree, "Close tab");
     // destructive (R5): red words and icon on the same neutral tile as the others, never a red fill
-    expect(flat(red.props.style).backgroundColor).toBe(stubColors.raised);
-    expect(flat(item(tree, "New tab").props.style).backgroundColor).toBe(stubColors.raised);
+    expect(flat(red.props.style).backgroundColor).toBe(stubColors.surface);
+    expect(flat(item(tree, "New tab").props.style).backgroundColor).toBe(stubColors.surface);
     expect(flat(findAll(red, (n) => n.type === "Text")[0]!.props.style).color).toBe(stubColors.error);
     expect(findAll(red, (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.error);
     expect(textOf(item(tree, "Text size"))).toContain("100%");
@@ -102,9 +105,19 @@ describe("the ⋯ menu (Top bar · ⋯ menu)", () => {
     for (const [label, fn] of [["New tab", fns.onNewTab], ["Split pane", fns.onSplit], ["Close pane", fns.onClosePane], ["Close tab", fns.onCloseTab], ["Find", fns.onFind], ["Select all output", fns.onSelectAll], ["This pane", fns.onThisPane], ["Settings", fns.onSettings]] as const) {
       onDismiss.mockClear();
       (item(tree, label).props.onPress as () => void)();
+      // a close may ask in a sheet of its own: iOS drops a Modal presented while the menu still goes
+      const waits = label.startsWith("Close");
+      expect(fn, label).toHaveBeenCalledTimes(waits ? 0 : 1);
+      (tree.props.onDismiss as () => void)();
       expect(fn, label).toHaveBeenCalledOnce();
       expect(onDismiss, label).toHaveBeenCalledOnce();
     }
+  });
+  it("the menu stays mounted while it goes (its going is told to it), so the close's question is asked", () => {
+    const pane = readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8");
+    expect(pane).toMatch(/<MoreMenu\s[^>]*?visible=\{moreUp\}/);
+    expect(pane).not.toMatch(/moreUp \? \(/);
+    expect(draw({ ...all(), visible: false }).props.visible).toBe(false);
   });
   it("closes on a tap outside it and on VoiceOver's escape (the menu is modal to it, so the backdrop is out of reach)", () => {
     const onDismiss = vi.fn();

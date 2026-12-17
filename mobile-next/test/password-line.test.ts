@@ -52,7 +52,6 @@ describe("the password line", () => {
       autoCorrect: false,
       spellCheck: false,
       autoFocus: true,
-      placeholder: "Password",
       accessibilityLabel: "[sudo] password for dev:",
     });
     expect(findAll(tree, (n) => n.type === "Icon" && n.props.name === "lock")).toHaveLength(1);
@@ -61,11 +60,11 @@ describe("the password line", () => {
     expect(findAll(tree, (n) => n.type === "ControlRow")).toHaveLength(0);
   });
 
-  it("Send waits for something typed, then is solid cyan", () => {
+  it("Send waits for something typed, then is in the accent", () => {
     expect(line().send.props.disabled).toBe(true);
     const on = line({ text: "hunter2" }).send;
     expect(on.props.disabled).toBe(false);
-    expect(flat(on.props.style).backgroundColor).toBe(stubColors.accent);
+    expect(flat(findAll(on, (n) => n.type === "View")[0]!.props.style).backgroundColor).toBe(stubColors.accent);
   });
 
   it("types it into the program with Return (fleet.answer), then empties the field and says so", async () => {
@@ -93,12 +92,12 @@ describe("the password line", () => {
     expect(a.authenticate).toHaveBeenCalledWith("Answer sudo on MacBook Pro");
   });
 
-  it("Cancel, in neutral text after the field, sends ⌃C: the program stops asking (no key row to send it from)", async () => {
+  it("Cancel, a text button after the field, sends ⌃C: the program stops asking (no key row to send it from)", async () => {
     const l = line({ text: "hunt" });
     expect(l.cancel, "a Cancel on the password line").toBeDefined();
     expect(findAll(l.cancel!, (n) => n.type === "Text").flatMap((n) => n.props.children)).toEqual(["Cancel"]);
-    // neutral: never the accent, never a fill (R4)
-    expect(flat(findAll(l.cancel!, (n) => n.type === "Text")[0]!.props.style).color).not.toBe(stubColors.accent);
+    // as Find's Done: the accent's words, never a fill
+    expect(flat(findAll(l.cancel!, (n) => n.type === "Text")[0]!.props.style).color).toBe(stubColors.accent);
     expect(flat(l.cancel!.props.style).backgroundColor).toBeUndefined();
     (l.cancel!.props.onPress as () => void)();
     await settle();

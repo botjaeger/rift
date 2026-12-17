@@ -9,7 +9,7 @@ import { paletteOf, type Palette } from "./theme";
 /**
  * The app's palette now: with "Same as the computer", the theme of the computer in view
  * (computerInView: the one in view, else the only one paired), else the last one shown; with
- * "Match this phone", Light or Dark Default as the phone is; else the chosen builtin theme.
+ * "Match this phone", Light or Dark as the phone is; else the chosen theme.
  */
 export function useAppPalette(): Palette {
   const s = useApp();

@@ -135,11 +135,7 @@ pub extern "C" fn rift_view_content_height(view: *mut View) -> f32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_generation(view: *mut View) -> u64 {
     let mut g = 0;
-    with(view, |v| {
-        // a running block's clock is drawn: it moves the generation
-        v.tick();
-        g = v.pane().generation
-    });
+    with(view, |v| g = v.pane().generation);
     g
 }
 
@@ -247,8 +243,9 @@ pub extern "C" fn rift_view_font_size(view: *mut View) -> f32 {
 }
 
 /// The desktop theme's tokens: `fg bg accent text_dim selection`, the 16
-/// ANSI colours, then `cursor` (optional: the accent without it), hex,
-/// separated by spaces. Returns whether they parsed.
+/// ANSI colours, then `cursor` (optional: the accent without it) and
+/// `text_muted success error` (optional: Dark Default's), hex, separated by
+/// spaces. Returns whether they parsed.
 ///
 /// # Safety
 /// `tokens` must be a NUL-terminated string.
@@ -404,6 +401,15 @@ pub unsafe extern "C" fn rift_view_selection_bounds(view: *mut View, out: *mut f
     true
 }
 
+/// Turn a running block's ring to `turn` (0..1). True while one shows: the
+/// host draws the next frame then.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_spin(view: *mut View, turn: f32) -> bool {
+    let mut on = false;
+    with(view, |v| on = v.spin(turn));
+    on
+}
+
 /// The platform draws the loupe over a dragged handle itself (iOS: the
 /// system's UITextLoupeSession): the core draws none.
 #[unsafe(no_mangle)]
@@ -467,7 +473,17 @@ pub unsafe extern "C" fn rift_view_visible_rows(view: *mut View, first: *mut u32
     });
 }
 
-/// A document row's text (for its screen-reader element).
+/// What a screen reader says of a document row as it is drawn (a command
+/// block's header: its command and result); NULL for a row that is not drawn.
+/// Free with rift_string_free.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_row_label(view: *mut View, row: u32) -> *mut std::ffi::c_char {
+    let mut t = None;
+    with(view, |v| t = v.row_label(row as usize));
+    c_string(t)
+}
+
+/// A document row's text (for "Copy the screen").
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_row_text(view: *mut View, row: u32) -> *mut std::ffi::c_char {
     let mut t = None;
@@ -546,7 +562,7 @@ pub extern "C" fn rift_view_row_height(view: *mut View) -> f32 {
 }
 
 /// Where the view rests while it follows the newest output (points from
-/// the document's top): the rows in use, not the blank rows under them.
+/// the document's top): the last row in use at the view's bottom.
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_follow_offset(view: *mut View) -> f32 {
     let mut y = 0.0;

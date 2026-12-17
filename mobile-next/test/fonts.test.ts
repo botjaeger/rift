@@ -49,7 +49,7 @@ describe("fonts (the identity's Geist and JetBrains Mono, embedded)", () => {
     const missing: string[] = [];
     for (const f of sources(src))
       for (const [name, body] of styleEntries(readFileSync(f, "utf8")))
-        if (/\bfontSize\s*:/.test(body) && !/\bfontFamily\s*:/.test(body)) missing.push(`${f.slice(src.length)}: ${name}`);
+        if (/\bfontSize\s*:/.test(body) && !/\bfontFamily\s*:|\.\.\.font\.\w+/.test(body)) missing.push(`${f.slice(src.length)}: ${name}`);
     expect(missing).toEqual([]);
   });
 
@@ -100,7 +100,8 @@ describe("fonts (the identity's Geist and JetBrains Mono, embedded)", () => {
           }
         }
         const named = [...style.matchAll(/styles\.(\w+)/g)].map((s) => entries.get(s[1]!) ?? "");
-        const ok = /fontFamily/.test(style) || named.some((b) => /fontFamily/.test(b));
+        // a step of the type scale (`...font.name`, ui/scale.ts) names its family
+        const ok = [style, ...named].some((b) => /fontFamily|\.\.\.font\.\w+/.test(b));
         if (!ok) missing.push(`${f.slice(src.length)}:${text.slice(0, m.index).split("\n").length} <${tag}>`);
       }
     }

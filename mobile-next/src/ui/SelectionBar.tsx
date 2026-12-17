@@ -1,32 +1,24 @@
 import { useEffect } from "react";
-import { BackHandler, Pressable, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
-import { CONTROL_FONT_SCALE, ui, makeStyles } from "./theme";
+import { BackHandler, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { CONTROL_FONT_SCALE, font, TOUCH, makeStyles } from "./theme";
 
-/**
- * The floating bar over a selection on the terminal (Stitch "Top bar · Selection"): one pill of
- * Copy (the solid accent: the bar's primary action), Insert, Find and All. The caller places it
- * over the selection (selection.ts `selectionBarSpot`). Insert puts the selection in the command
- * line and is left out where this device cannot type; Find opens the pane's search with it; All
- * selects the whole output. Android's Back ends the selection, not the pane.
- */
-export function SelectionBar({
-  onCopy,
-  onInsert,
-  onFind,
-  onAll,
-  onCancel,
-  onLayout,
-  style,
-}: {
+/** What can be done with the terminal's selection (ui/StreamTerminal.tsx makes it, the pane shows the bar). */
+export interface SelectionActions {
   onCopy: () => void;
   /** Omitted: this device cannot type here, and Insert is not shown. */
   onInsert?: () => void;
   onFind?: () => void;
   onAll: () => void;
   onCancel: () => void;
-  onLayout?: (e: LayoutChangeEvent) => void;
-  style?: StyleProp<ViewStyle>;
-}) {
+}
+
+/**
+ * While text is selected on the terminal: Copy, Insert, Find and All at the screen's foot, over the
+ * command line and its keys, so no output is covered and the terminal keeps its height under the
+ * finger. Insert puts the selection in the command line; Find opens the pane's search with it; All
+ * selects the whole output. Android's Back ends the selection, not the pane.
+ */
+export function SelectionBar({ onCopy, onInsert, onFind, onAll, onCancel, style }: SelectionActions & { style?: StyleProp<ViewStyle> }) {
   const styles = useStyles();
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -35,24 +27,16 @@ export function SelectionBar({
     });
     return () => sub.remove();
   }, [onCancel]);
-  const key = (label: string, hint: string, onPress: () => void, primary = false) => (
-    <Pressable
-      key={label}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={hint}
-      onPress={onPress}
-      hitSlop={{ top: 6, bottom: 6 }}
-      style={({ pressed }) => [styles.key, primary && styles.primary, pressed && styles.pressed]}
-    >
-      <Text style={[styles.keyText, primary && styles.primaryLabel]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+  const key = (label: string, hint: string, onPress: () => void) => (
+    <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} onPress={onPress} style={({ pressed }) => [styles.key, pressed && styles.pressed]}>
+      <Text style={styles.keyText} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
         {label}
       </Text>
     </Pressable>
   );
   return (
-    <View style={[styles.bar, style]} accessibilityRole="toolbar" accessibilityLabel="Selection actions" onLayout={onLayout}>
-      {key("Copy", "Copies the selection", onCopy, true)}
+    <View style={[styles.bar, style]} accessibilityRole="toolbar" accessibilityLabel="Selection actions">
+      {key("Copy", "Copies the selection", onCopy)}
       {onInsert ? key("Insert", "Puts the selection in the command line", onInsert) : null}
       {onFind ? key("Find", "Finds the selection in this pane", onFind) : null}
       {key("All", "Selects all of the output", onAll)}
@@ -60,27 +44,12 @@ export function SelectionBar({
   );
 }
 
-// The Stitch bar: a full pill on the menu's opaque ground (the surface) with a soft shadow (an opaque ground: Fabric draws its shadow fast), 4 pt in
-// and apart; each button 32 pt high, 10 in, a full pill on the raised ground, Geist 12/600; Copy
-// on the solid accent.
+/** The bar's height: what the pane's foot keeps at least while it shows. */
+export const SELECTION_BAR_H = TOUCH + 16;
+
 const useStyles = makeStyles((colors) => ({
-  bar: {
-    position: "absolute",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    padding: 4,
-    borderRadius: 999,
-    backgroundColor: colors.menu,
-    shadowColor: "#000",
-    shadowOpacity: 0.45,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 12,
-  },
-  key: { height: 32, paddingHorizontal: 10, borderRadius: 999, alignItems: "center", justifyContent: "center", backgroundColor: colors.raised },
-  primary: { backgroundColor: colors.accent },
-  keyText: { fontFamily: ui(600), color: colors.textBright, fontSize: 12, lineHeight: 16 },
-  primaryLabel: { color: colors.onAccent },
-  pressed: { opacity: 0.85 },
+  bar: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 8, paddingHorizontal: 12, backgroundColor: colors.bg },
+  key: { minWidth: TOUCH, height: TOUCH, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
+  keyText: { ...font.labelSmall, color: colors.accent },
+  pressed: { opacity: 0.7 },
 }));

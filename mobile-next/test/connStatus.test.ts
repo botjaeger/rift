@@ -192,8 +192,8 @@ describe("pathRows: the Connection sheet", () => {
 
   it("Same Wi-Fi: this network in use with its latency, the relay not needed", () => {
     expect(rows(onLan)).toEqual([
-      ["This network", "192.168.0.149:7878", "ok", "In use · 6 ms"],
-      ["Relay", "rift-relay.playhaws.com", "off", "Not needed on the same network"],
+      ["This network", "192.168.0.149:7878", "ok", "In use · 6ms"],
+      ["Relay", "rift-relay.playhaws.com", "off", "Not needed here"],
     ]);
   });
   it("Finding it: no answer on this network (with the wait), the relay connecting", () => {
@@ -205,7 +205,7 @@ describe("pathRows: the Connection sheet", () => {
   it("Away (relay): this network not used, the relay in use with its latency", () => {
     expect(rows(viaRelay)).toEqual([
       ["This network", "192.168.0.149:7878", "off", "Not on the same network"],
-      ["Relay", "rift-relay.playhaws.com", "ok", "In use · 84 ms"],
+      ["Relay", "rift-relay.playhaws.com", "ok", "In use · 84ms"],
     ]);
   });
   it("Relay down: the relay refusing an unregistered gateway", () => {

@@ -14,18 +14,20 @@ export function runningCount(tab: Tab, paneId: number, kind: CloseKind): number 
 }
 
 /**
- * The question asked before closing something with a running command (none: close at once).
+ * The question asked before closing something with a running command (none: close at once, unless
+ * `always`: a hold, which one slip of the finger can make).
  * `title` is the pane's or tab's name.
  */
 export function closeConfirm(
   kind: CloseKind,
   title: string,
   running: number,
+  always = false,
 ): { title: string; message: string; action: string } | null {
-  if (running <= 0) return null;
+  if (running <= 0 && !always) return null;
   return {
     title: `Close “${title}”?`,
-    message: `${running} running ${running === 1 ? "command ends" : "commands end"} on your computer.`,
+    message: running <= 0 ? "It closes on your computer too." : `${running} running ${running === 1 ? "command ends" : "commands end"} on your computer.`,
     action: kind === "tab" ? "Close tab" : "Close pane",
   };
 }

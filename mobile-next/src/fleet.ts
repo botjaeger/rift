@@ -24,7 +24,7 @@ import {
 import { MAX_HOST_NAME, type PairLink } from "./pairing";
 import { BatchedStore, FRAME_MS } from "./protocol/batch";
 import { MAX_TEXT_BYTES, MAX_UPLOAD_BYTES, textProblem } from "./protocol/types";
-import { UPLOAD_TIMEOUT_MS, uploadChunks, uploadRefusal } from "./upload";
+import { UPLOAD_GAP_MS, UPLOAD_TIMEOUT_MS, uploadChunks, uploadRefusal } from "./upload";
 import { RiftClient, type ConnState, type CoreFactory, type Failure, type SocketFactory, type TunnelTarget } from "./protocol/client";
 import type { SpeedSnapshot } from "./protocol/speed";
 import { reducePane, type PaneState } from "./protocol/store";
@@ -274,7 +274,7 @@ function pushChanged(a: Settings, b: Settings): boolean {
 export type PushStatus = { state: "on" } | { state: "off" } | { state: "unavailable"; reason: string };
 
 /** `pane`: the new pane of an `open`. */
-export type ActionResult = { ok: true; pane?: number } | { ok: false; code: string; message: string };
+export type ActionResult = { ok: true; pane?: number; file?: string } | { ok: false; code: string; message: string };
 
 /** `storage`: paired, but this device could not save the host (keychain / keystore refused). */
 export type PairFailure = Failure | "invalid" | "storage";
@@ -1598,7 +1598,63 @@ export class Fleet {
    * `upload_files`), into the program running in the pane (feature `upload`, operate only): the
    * computer saves it and pastes its path, as a dropped file's.
    */
-  async uploadImage(host: string, pane: number, b64: string, ext?: string): Promise<ActionResult> {
+  uploadImage(host: string, pane: number, b64: string, ext?: string): Promise<ActionResult> {
+    return this.upload(host, pane, b64, ext, false);
+  }
+
+  /** Whether the computer takes an attachment ahead of Send now (feature `upload_hold`, operate, connected). */
+  canHold(host: string, ext?: string): boolean {
+    const h = this.host(host);
+    return !!h && h.conn.status === "open" && hasFeature(h, "upload_hold") && hasFeature(h, ext ? "upload_files" : "upload") && canOperate(h);
+  }
+
+  /** `uploadImage` without the paste: the result's `file` names what the computer saved, for `attachHeld`. */
+  holdUpload(host: string, pane: number, b64: string, ext?: string): Promise<ActionResult> {
+    return this.upload(host, pane, b64, ext, true);
+  }
+
+  /** Pastes what `holdUpload` sent; `no_file` when the computer no longer has it. */
+  async attachHeld(host: string, pane: number, file: string, what: "image" | "file"): Promise<ActionResult> {
+    const refused = this.operating(host);
+    if (refused) return refused;
+    const r = await this.request(host, (c) => c.attachHeld(pane, file), ACK_TIMEOUT_MS, true);
+    if (r.ok) return r;
+    return { ...r, message: uploadRefusal(r.code, r.message, undefined, what) ?? describeCode(r.code, this.host(host)?.record.name ?? "the computer", r.message) };
+  }
+
+  /** Deletes what `holdUpload` sent and nothing attached. Out of reach, the computer deletes it itself within a day. */
+  dropHeld(host: string, file: string): void {
+    void this.request(host, (c) => c.dropHeld(file));
+  }
+
+  /** Runs `send` once `host`'s upload before it is answered and the gateway's rate allows another: at once when nothing is in the way. */
+  private uploadTurn(host: string, send: () => Promise<ActionResult>): Promise<ActionResult> {
+    const last = this.uploads.get(host);
+    const start = () => {
+      this.uploadAt.set(host, this.now());
+      return send();
+    };
+    const wait = () => (this.uploadAt.get(host) ?? -UPLOAD_GAP_MS) + UPLOAD_GAP_MS - this.now();
+    const turn =
+      !last && wait() <= 0
+        ? start()
+        : (last ?? Promise.resolve()).then(async () => {
+            const ms = wait();
+            if (ms > 0) await new Promise<void>((done) => setTimeout(done, Math.min(ms, UPLOAD_GAP_MS)));
+            return start();
+          });
+    const ended = turn.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.uploads.set(host, ended);
+    void ended.then(() => {
+      if (this.uploads.get(host) === ended) this.uploads.delete(host);
+    });
+    return turn;
+  }
+
+  private async upload(host: string, pane: number, b64: string, ext: string | undefined, hold: boolean): Promise<ActionResult> {
     const h = this.host(host);
     const name = h?.record.name ?? "the computer";
     const what = ext ? "file" : "image";
@@ -1607,16 +1663,18 @@ export class Fleet {
     const refused = this.operating(host);
     if (refused) return refused;
     // built once: the client gives the id, which only replaces the placeholder
-    const built = uploadChunks("", pane, b64, ext);
+    const built = uploadChunks("", pane, b64, ext, hold);
     if (!built.ok)
       return built.code === "too_large"
         ? { ok: false, code: "too_large", message: `The ${what} is larger than ${MAX_UPLOAD_BYTES >> 20} MB.` }
         : { ok: false, code: "bad_request", message: ext ? "The file is empty." : "The clipboard's image is empty." };
-    const r = await this.request(
-      host,
-      (c) => c.upload((id) => built.msgs.map((m) => ({ ...m, id }))),
-      UPLOAD_TIMEOUT_MS,
-      true,
+    const r = await this.uploadTurn(host, () =>
+      this.request(
+        host,
+        (c) => c.upload((id) => built.msgs.map((m) => ({ ...m, id }))),
+        UPLOAD_TIMEOUT_MS,
+        true,
+      ),
     );
     if (r.ok) return r;
     // worded by the gateway's reason, not only its code (a pane at its prompt, a slow link, …)
@@ -1727,6 +1785,10 @@ export class Fleet {
     });
   }
 
+  /** The last upload to each computer until it is answered, and when it started (`uploadTurn`). */
+  private uploads = new Map<string, Promise<void>>();
+  private uploadAt = new Map<string, number>();
+
   private pendingKey = (host: string, id: string) => `${host}\n${id}`;
 
   private onAck(host: string, msg: AckMsg): void {
@@ -1740,9 +1802,7 @@ export class Fleet {
     const code = msg.error ?? "error";
     p.resolve(
       msg.ok
-        ? msg.pane !== undefined
-          ? { ok: true, pane: msg.pane }
-          : { ok: true }
+        ? { ok: true, ...(msg.pane !== undefined ? { pane: msg.pane } : {}), ...(msg.file !== undefined ? { file: msg.file } : {}) }
         : {
             ok: false,
             code,

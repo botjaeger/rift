@@ -1,6 +1,6 @@
 // The key row under the message box (phone plan §4): the arrow key, six keys, fn. Its three key
 // sets (Shell, Claude, Full screen), picked from what the pane runs, which keys each holds (the
-// Edit row sheet, app/control-keys.tsx), the key panel fn opens, the latched modifiers and the
+// Keys page, app/control-keys.tsx), the key panel fn opens, the latched modifiers and the
 // arrow key's drive. Pure; the sets are stored in settings.
 
 import type { OpenKind } from "./protocol/types";
@@ -120,7 +120,7 @@ export const CONTROL_KEYS: readonly ControlKey[] = [
 
 /**
  * A key's one name ("Interrupt", "History", "Escape"), on every surface: the row key and the key
- * panel's (what a screen reader says; the tip says which key it sends), the Edit row sheet's slots
+ * panel's (what a screen reader says; the tip says which key it sends), the Keys page's slots
  * and palette, Reset's hint, the modifier announcements.
  */
 export const keyName = (k: ControlKey) => k.name ?? k.short ?? k.spoken;
@@ -140,7 +140,7 @@ const isArrow = (id: string) => ARROW_KEYS.includes(id);
 /** The row's sets: a shell at its prompt, a coding agent, a full-screen program (htop, vim, less). */
 export type KeySetName = "shell" | "agent" | "screen";
 export const KEY_SET_NAMES: readonly KeySetName[] = ["shell", "agent", "screen"];
-/** What the Edit row sheet calls each set ("Key row · Shell"). */
+/** What the Keys page calls each set ("Key row · Shell"). */
 export const KEY_SET_TITLES: Record<KeySetName, string> = { shell: "Shell", agent: "Claude", screen: "Full screen" };
 export type KeySets = Record<KeySetName, string[]>;
 
@@ -167,21 +167,15 @@ export function keySetFor(p: { agent: boolean; alt: boolean }): KeySetName {
 /**
  * Whether the key row shows under the message box (phone plan §4, the prototype's `drawComposer`):
  * one set of keys at a time. Over the keyboard it always shows; with the keyboard closed only while
- * Settings' "Key row with the keyboard closed" is on (`closedRow`); never while the key panel (fn)
- * stands in the keyboard's place.
+ * Settings' "Key row with the keyboard closed" is on (`closedRow`); over the key panel always: its
+ * fn puts the panel away again.
  */
 export function keyRowShown(p: { keyboard: boolean; closedRow: boolean; panel: boolean }): boolean {
-  return !p.panel && (p.keyboard || p.closedRow);
+  return p.panel || p.keyboard || p.closedRow;
 }
 
-/** Keys a set holds at most (the Edit row sheet's six slots); the arrow key and fn come on top. */
+/** Keys a set holds at most (the Keys page's six slots); the arrow key and fn come on top. */
 export const MAX_ROW_KEYS = 6;
-
-/** The Edit row sheet's count line: "6 of 6 · Row is full", "4 of 6 · Room for 2 more". */
-export function keysSubtitle(count: number): string {
-  const room = Math.max(0, MAX_ROW_KEYS - count);
-  return `${count} of ${MAX_ROW_KEYS} · ${room === 0 ? "Row is full" : `Room for ${room} more`}`;
-}
 
 /** What a tap on a full row's key that is not in it says (the prototype's toast). */
 export const ROW_FULL = "Row is full: remove a key first";
@@ -246,7 +240,7 @@ export function validKeySets(v: unknown, legacy?: unknown): KeySets {
 }
 
 /**
- * The Edit row sheet's tap on a key: one in the row goes, one not in it goes to the end. Refused
+ * The Keys page's tap on a key: one in the row goes, one not in it goes to the end. Refused
  * (`full`) when the row has no room; unknown ids and arrows change nothing.
  */
 export function toggleRowKey(ids: readonly string[], id: string): { ids: string[]; full: boolean } {
@@ -256,51 +250,28 @@ export function toggleRowKey(ids: readonly string[], id: string): { ids: string[
   return { ids: [...ids, id], full: false };
 }
 
-// --- the key panel (fn) and the Edit row sheet's palette ----------------------------------------
+// --- the key panel (fn) and the Keys page's palette ----------------------------------------
 
 /** The key panel's tabs (the Stitch key panel: Control / Move / Fn / Symbols). */
 export type PanelTab = "Control" | "Move" | "Fn" | "Symbols";
 export const PANEL_TABS: readonly PanelTab[] = ["Control", "Move", "Fn", "Symbols"];
 
-/**
- * A key of the panel: the key's id; `named`: its name under the label (Control's "interrupt",
- * "end input"), the same name the row key, the Edit row and a screen reader give it (keyName).
- */
+/** A key of the panel: the key's id. */
 export interface PanelKey {
   id: string;
-  named?: boolean;
 }
-
-/** The word under a panel key: its one name, in lower case (none for a key that is its name). */
-export const panelCaption = (p: PanelKey): string | undefined => {
-  const k = controlKey(p.id);
-  return p.named && k ? keyName(k).toLowerCase() : undefined;
-};
 
 const SYMBOLS = [..."|~/\\-_=+*&$#!?`'\";:<>{}[]()%^@"];
 
 /** Each tab's keys, in the panel's order (the prototype's DECK). */
 export const KEY_PANEL: Readonly<Record<PanelTab, readonly PanelKey[]>> = {
-  Control: [
-    { id: "ctrl+c", named: true },
-    { id: "ctrl+d", named: true },
-    { id: "ctrl+z", named: true },
-    { id: "ctrl+r", named: true },
-    { id: "ctrl+l", named: true },
-    { id: "ctrl+a", named: true },
-    { id: "ctrl+e", named: true },
-    { id: "ctrl+u", named: true },
-    { id: "ctrl+w", named: true },
-    { id: "ctrl+k", named: true },
-    { id: "esc" },
-    { id: "tab" },
-  ],
+  Control: ["esc", "tab", "ctrl+c", "ctrl+d", "ctrl+z", "ctrl+r", "ctrl+l", "ctrl+a", "ctrl+e", "ctrl+u", "ctrl+w", "ctrl+k"].map((id) => ({ id })),
   Move: ["up", "down", "left", "right", "home", "end", "pageup", "pagedown", "shift+tab", "enter"].map((id) => ({ id })),
   Fn: fkeys.map((k) => ({ id: k.id })),
   Symbols: SYMBOLS.map((id) => ({ id })),
 };
 
-/** The Edit row sheet's palette groups: every key a row can hold, once (the prototype's KPAL). */
+/** The Keys page's palette groups: every key a row can hold, once (the prototype's KPAL). */
 export const ROW_PALETTE: readonly { title: string; ids: readonly string[] }[] = [
   { title: "Control", ids: ["esc", "tab", "ctrl", "alt", "shift", "ctrl+c", "ctrl+d", "ctrl+z", "ctrl+r", "ctrl+l", "ctrl+a", "ctrl+e", "ctrl+u", "ctrl+w", "ctrl+k", "shift+tab"] },
   { title: "Move", ids: ["enter", "home", "end", "pageup", "pagedown", "backspace", "delete", "insert"] },
@@ -310,10 +281,10 @@ export const ROW_PALETTE: readonly { title: string; ids: readonly string[] }[] =
 ];
 
 /**
- * One touch on a key: a press that lasted long enough to open the Edit row sheet is not a tap.
+ * One touch on a key: a press that lasted long enough to open the Keys page is not a tap.
  * The row calls `begin` when the finger goes down, `longPress` when the hold is taken, `release`
  * when a tap ends and `lift` whenever the finger lifts. `release` says whether the key is sent (a
- * short press) or not; `lift` says, once, whether the hold asked for the Edit row sheet: the sheet
+ * short press) or not; `lift` says, once, whether the hold asked for the Keys page: the sheet
  * opens when the finger is up, since a sheet pushed under a finger still down lost the next tap
  * on it (the touch the key held was still live).
  */
@@ -334,7 +305,7 @@ export class PressGate {
     this.long = false;
     return sent;
   }
-  /** The finger lifted: true once after a hold (open the Edit row sheet now). */
+  /** The finger lifted: true once after a hold (open the Keys page now). */
   lift(): boolean {
     const edit = this.edit;
     this.edit = false;

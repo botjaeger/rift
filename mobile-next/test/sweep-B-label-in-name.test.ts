@@ -136,13 +136,14 @@ describe("the class: one spoken name for every item's control", () => {
     };
     walk(src);
     const OUTSIDE = new Set([
-      "app/appearance.tsx: Theme",
+      "app/appearance.tsx: Follow",
       "app/control-keys.tsx: Arrows, always first",
+      "app/control-keys.tsx: fn, always last",
       "app/index.tsx: Loading",
       "ui/ArrowNub.tsx: Arrows",
       "ui/Composer.tsx: Send",
       "ui/Composer.tsx: Stop",
-      "ui/KeyPanel.tsx: Hide keys",
+      "ui/KeyPanel.tsx: Show the keyboard",
       "ui/NewSheet.tsx: Browse…",
     ]);
     const hits = new Set<string>();

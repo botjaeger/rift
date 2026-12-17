@@ -59,7 +59,7 @@ describe("server fixtures", () => {
       "update",
       "welcome",
     ]);
-    expect(server).toHaveLength(45);
+    expect(server).toHaveLength(46);
   });
 
   it.each(server.map((f) => [f.name, f.json] as const))("decodes %s", (_name, json) => {
@@ -73,6 +73,7 @@ describe("client fixtures", () => {
   it("covers every client message type", () => {
     const types = new Set(client.map((f) => (f.json as { t: string }).t));
     expect([...types].sort()).toEqual([
+      "attach",
       "branches",
       "changes",
       "chip",
@@ -80,6 +81,7 @@ describe("client fixtures", () => {
       "complete",
       "diff",
       "dirs",
+      "drop",
       "fit",
       "forget",
       "history",
@@ -108,7 +110,7 @@ describe("client fixtures", () => {
       "upload",
       "visible",
     ]);
-    expect(client).toHaveLength(50);
+    expect(client).toHaveLength(53);
   });
 
   it.each(client.map((f) => [f.name, f.json] as const))("%s is a ClientMsg", (_name, json) => {

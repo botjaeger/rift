@@ -29,44 +29,30 @@ const pageDeps = (extra: Record<string, unknown>) =>
 // Pair a computer, Paste a pairing link, Pair and the lock: test/start-boards.test.ts
 
 describe("Diagnostics", () => {
-  const deps = pageDeps({
-    "expo-router": { useRouter: router },
-    "@/bench": { runCryptoBench: vi.fn() },
-    "@/runtime": { randomBytes: vi.fn() },
-    "@/ui/Rows": { CardBox: "CardBox", Group: "Group", NavRow: "NavRow", Row: "Row" },
-  });
-  const { default: Diagnostics } = load("app/diagnostics.tsx", deps) as { default: () => unknown };
-  const tree = render({ type: Diagnostics, props: { children: [] } });
-
-  it("says what it measures in the board's words, 13/17 under a 15/20 label in the bright text", () => {
-    const lead = byText(tree, "One handshake, then 1 MiB in 65 000-byte chunks")!;
-    expect(style(lead)).toMatchObject({ fontSize: 13, lineHeight: 17 });
-    expect(style(byText(tree, "Crypto benchmark"))).toMatchObject({ fontSize: 15, lineHeight: 20, color: stubColors.textBright });
-  });
-  it("puts the caption 18 under the header, and Run, the primary button, 12 under the card and 16 in", () => {
-    const scroll = findAll(tree, (n) => n.type === "ScrollView")[0]!;
-    expect(flat(scroll.props.contentContainerStyle)).toMatchObject({ paddingTop: 18, paddingHorizontal: 12 });
-    const run = findAll(tree, (n) => n.type === "Button")[0]!;
-    expect(run.props).toMatchObject({ variant: "primary", label: "Run" });
-  });
-  it("a run's results: label and value rows, the numbers in mono, as the board writes them", () => {
-    const bench = { engine: "Rust", handshakeMs: 1.94, sealMs: 2.44, openMs: 2.61, mibPerSecond: 402.4 };
-    const ran = pageDeps({
-      "expo-router": { useRouter: router },
+  const bench = { engine: "Rust", handshakeMs: 1.94, sealMs: 2.44, openMs: 2.61, mibPerSecond: 402.4 };
+  const page = (runs: object[]) => {
+    const deps = pageDeps({
       "@/bench": { runCryptoBench: vi.fn() },
       "@/runtime": { randomBytes: vi.fn() },
-      "@/ui/Rows": { CardBox: "CardBox", Group: "Group", NavRow: "NavRow", Row: "Row" },
-      // the page as it stands after one run
-      react: { ...react, useState: (init: unknown) => [Array.isArray(init) ? [bench] : init, vi.fn()] },
+      "@/ui/Rows": { NavRow: "NavRow", PageGroup: "PageGroup", RowCard: "RowCard", SettingsPage: "SettingsPage" },
+      react: { ...react, useState: (init: unknown) => [Array.isArray(init) ? runs : init, vi.fn()] },
     });
-    const { default: Page } = load("app/diagnostics.tsx", ran) as { default: () => unknown };
-    const page = render({ type: Page, props: { children: [] } });
-    expect(findAll(page, (n) => n.type === "Group").map((g) => g.props.title)).toEqual(["Encryption", "Run 1 · Rust"]);
-    const rows = findAll(page, (n) => n.type === "NavRow");
-    expect(rows.map((r) => [r.props.label, r.props.value, r.props.monoValue])).toEqual([
-      ["Handshake", "1.9 ms", true],
-      ["Seal 1 MiB", "2.4 ms", true],
-      ["Open 1 MiB", "2.6 ms", true],
+    const { default: Diagnostics } = load("app/diagnostics.tsx", deps) as { default: () => unknown };
+    return render({ type: Diagnostics, props: { children: [] } });
+  };
+  it("says what it measures, Run the one primary at the foot", () => {
+    const tree = page([]);
+    expect(findAll(tree, (n) => n.type === "NavRow").map((n) => [n.props.label, n.props.detail])).toEqual([["Crypto benchmark", "One handshake, then 1 MiB in 65 000-byte chunks"]]);
+    const foot = findAll(tree, (n) => n.type === "SettingsPage")[0]!.props.footer as Node;
+    expect(foot.props).toMatchObject({ variant: "primary", label: "Run" });
+  });
+  it("a run's results: label and value rows, the numbers in mono", () => {
+    const tree = page([bench]);
+    expect(findAll(tree, (n) => n.type === "PageGroup").map((g) => g.props.title)).toEqual(["Encryption", "Run 1 · Rust"]);
+    expect(findAll(tree, (n) => n.type === "NavRow").slice(1).map((r) => [r.props.label, r.props.value, r.props.monoValue])).toEqual([
+      ["Handshake", "1.9ms", true],
+      ["Seal 1 MiB", "2.4ms", true],
+      ["Open 1 MiB", "2.6ms", true],
       ["Throughput", "402 MiB/s", true],
     ]);
   });
@@ -99,10 +85,9 @@ describe("A change in full", () => {
   it("draws the hunk header strip, then every line edge to edge, kept ones too", () => {
     const lines = findAll(tree, (n) => n.type === "Text").map(textOf);
     expect(lines).toEqual(["@@ -1,3 +1,4 @@", "# Notes", "− TODO: ship it", "+ Done: shipped 6 Nov", "+ ", "## Ideas"]);
-    // the Change board: the hunk header in the accent on a raised strip, the `.out` lines 12 in at 12 × 1.55
-    expect(style(byText(tree, "@@ -1,3 +1,4 @@"))).toMatchObject({ color: stubColors.accent, backgroundColor: stubColors.surface, paddingHorizontal: 12, lineHeight: 18.6 });
-    expect(style(byText(tree, "− TODO: ship it"))).toMatchObject({ backgroundColor: `${stubColors.error.slice(0, 7)}26` });
-    expect(style(byText(tree, "+ Done: shipped 6 Nov"))).toMatchObject({ backgroundColor: `${stubColors.success.slice(0, 7)}1f` });
+    expect(style(byText(tree, "@@ -1,3 +1,4 @@"))).toMatchObject({ color: stubColors.accent, backgroundColor: stubColors.surface, paddingHorizontal: 12, lineHeight: 19 });
+    expect(style(byText(tree, "− TODO: ship it"))).toMatchObject({ backgroundColor: stubColors.tints.diffRemoved });
+    expect(style(byText(tree, "+ Done: shipped 6 Nov"))).toMatchObject({ backgroundColor: stubColors.tints.diffAdded });
     expect(style(byText(tree, "# Notes")).backgroundColor).toBeUndefined();
   });
 });

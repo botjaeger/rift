@@ -163,6 +163,9 @@ pub const UPLOAD_RATE: usize = 1;
 /// Images being received at once across the gateway (each holds up to
 /// [`MAX_UPLOAD_BYTES`] until it is pasted); another one is `busy`.
 pub const MAX_UPLOADS: usize = 2;
+/// Uploads a device may have held at once (`upload` with `hold`, not yet
+/// attached); one more drops its oldest.
+pub const MAX_HELD_UPLOADS: usize = 8;
 /// How long one `upload` may take from its first chunk to its last; past
 /// it what arrived is dropped and the upload answered `busy`.
 pub const UPLOAD_DEADLINE: Duration = Duration::from_secs(60);
@@ -1102,6 +1105,8 @@ pub enum InputError {
     /// `scroll`: what the wheel does there sends the program input (a
     /// wheel report, arrow keys), which a `view` device may not.
     ViewOnly,
+    /// `attach`: the held upload is gone.
+    NoFile,
     /// The window did not answer, or cannot take input now.
     Unavailable(String),
 }
@@ -1329,6 +1334,26 @@ pub trait Source: Send + Sync + 'static {
         Err(InputError::Unavailable(
             "this computer cannot take files from the phone".into(),
         ))
+    }
+    /// Save an upload without pasting it (`upload` with `hold`; `bytes` and
+    /// `ext` validated as for [`Source::upload_file`]) and return the name
+    /// made for it. Defaults to `Unavailable`.
+    fn hold_upload(&self, ext: &str, bytes: &[u8]) -> Result<String, InputError> {
+        let _ = (ext, bytes);
+        Err(InputError::Unavailable(
+            "this computer cannot keep files from the phone".into(),
+        ))
+    }
+    /// Paste the path of `file`, a name [`Source::hold_upload`] returned, as
+    /// [`Source::upload`] does. A refused paste keeps the file; `NoFile` when
+    /// it is gone. Defaults to `NoFile`.
+    fn attach_upload(&self, pane: u64, device: &str, file: &str) -> Result<(), InputError> {
+        let _ = (pane, device, file);
+        Err(InputError::NoFile)
+    }
+    /// Delete `file`, a name [`Source::hold_upload`] returned, not pasted.
+    fn drop_upload(&self, file: &str) {
+        let _ = file;
     }
     /// Whether `pane` would take an image or file now ([`Source::upload`]'s
     /// errors, without one), asked at an `upload`'s first chunk so a pane

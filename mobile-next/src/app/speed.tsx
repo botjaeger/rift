@@ -7,14 +7,14 @@ import { Button } from "@/ui/Button";
 import { spokenLabel } from "@/ui/format";
 import { Note } from "@/ui/Notice";
 import { PageGroup, RowCard, SettingsPage } from "@/ui/Rows";
-import { mono, ui, makeStyles, useColors } from "@/ui/theme";
+import { font, makeStyles, useColors } from "@/ui/theme";
 
-const ms = (v: number) => `${Math.round(v)} ms`;
+const ms = (v: number) => `${Math.round(v)}ms`;
 
 /** How full a measure's bar is: 1 at no delay, down to a sliver at `slow` ms or more (the render's bars). */
 export const barFill = (v: number, slow: number) => Math.max(0.04, Math.min(1, 1 - v / slow));
 
-/** One measure in its row card (R9: the label, the number in JetBrains Mono, muted). Read as one. */
+/** One measure in its row card (the label, the number in JetBrains Mono, muted). Read as one. */
 function Stat({ label, value }: { label: string; value: string }) {
   const styles = useStyles();
   return (
@@ -50,7 +50,7 @@ function Meter({ label, sum, slow, empty }: { label: string; sum: Summary | null
 }
 
 /**
- * "Speed test" (the Stitch "Top bar · Speed test" render, R1 page; the Speed boards): what the
+ * "Speed test": what the
  * connection to one computer measures, live (opened from Connection and a computer's page).
  * While it is open the app pings every second; the delays from typing and scrolling to the next
  * screen update are timed as you use the pane. The headline measures with their bars (round
@@ -143,9 +143,9 @@ export default function SpeedScreen() {
       footer={<Button label="Run again" variant="primary" disabled={!live} accessibilityHint="Starts the counts over" onPress={again} />}
     >
       {!live ? (
-        <Note style={styles.lead}>Not connected to this computer. The numbers start when it connects.</Note>
+        <Note>Not connected to this computer. The numbers start when it connects.</Note>
       ) : (
-        <View style={styles.verdict} accessible accessibilityLabel={rtt ? `Round trip ${ms(rtt.median)}, ${judged!.word}` : "Measuring the round trip"}>
+        <View accessible accessibilityLabel={rtt ? `Round trip ${ms(rtt.median)}, ${judged!.word}` : "Measuring the round trip"}>
           <Text style={[styles.verdictText, { color: judged ? toneColor[judged.tone] : colors.textMuted }]}>
             {judged ? `${judged.word} · median round trip ${ms(rtt!.median)}` : "Measuring the round trip…"}
           </Text>
@@ -177,18 +177,15 @@ export default function SpeedScreen() {
   );
 }
 
-// The render: rows 52 pt in their cards, the label 15 in the bright text, the value JetBrains
-// Mono 14 in the muted grey; a headline's 4 pt bar under its label, on the raised ground.
+// The settings rows' label and mono value; a headline's 4 pt bar under its label.
 const useStyles = makeStyles((colors) => ({
-  lead: { paddingHorizontal: 4 },
-  verdict: { paddingHorizontal: 4, marginBottom: -12 },
-  verdictText: { fontFamily: ui(500), fontSize: 14, lineHeight: 19 },
-  stat: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 8 },
-  statLabel: { flex: 1, fontFamily: ui(400), color: colors.textBright, fontSize: 15, lineHeight: 20 },
-  statValue: { fontFamily: mono, color: colors.textMuted, fontSize: 14, lineHeight: 19, fontVariant: ["tabular-nums"] },
-  meter: { paddingHorizontal: 14, paddingVertical: 10, gap: 8 },
+  verdictText: { ...font.labelSmall },
+  stat: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20, paddingVertical: 8 },
+  statLabel: { ...font.label, flex: 1, color: colors.textBright },
+  statValue: { ...font.mono, color: colors.textMuted, fontVariant: ["tabular-nums"] },
+  meter: { paddingHorizontal: 20, paddingVertical: 12, gap: 8 },
   meterTop: { flexDirection: "row", alignItems: "center", gap: 12 },
-  track: { height: 4, borderRadius: 2, backgroundColor: colors.raised, overflow: "hidden" },
+  track: { height: 4, borderRadius: 2, backgroundColor: colors.surface, overflow: "hidden" },
   bar: { height: 4, borderRadius: 2 },
-  empty: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 17 },
+  empty: { ...font.bodySmall, color: colors.textMuted },
 }));

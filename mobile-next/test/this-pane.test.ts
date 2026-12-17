@@ -96,8 +96,7 @@ describe("This pane: the header and the pane's context on top", () => {
     // the folder's value cut at its start (a long path keeps its last folders); every value in JetBrains Mono
     expect(t.rows.slice(0, 3).map((n) => !!n.props.path)).toEqual([true, false, false]);
     expect(t.rows.slice(0, 3).map((n) => !!n.props.monoValue)).toEqual([true, true, true]);
-    // each row its own card (R13): every row `first`, inside a RowCard
-    expect(t.rows.every((n) => n.props.first === true)).toBe(true);
+    // each row its own card (R13)
     expect(findAll(t.tree, (n) => n.type === "RowCard").length).toBe(t.rows.length + t.switches.length);
     // the computer's row: its state's dot before the ›
     const dot = t.nav("MacBook Pro")!.props.trailing as Node;
@@ -148,7 +147,7 @@ describe("This pane: search, settings and actions", () => {
 
   it("over the terminal: Text size (pinch stays), no Wrap long lines", () => {
     const t = sheet({ screen: "1", notifications: false });
-    expect(t.switches.map((n) => [n.props.label, n.props.value, n.props.first])).toEqual([["Notifications", false, true]]);
+    expect(t.switches.map((n) => [n.props.label, n.props.value])).toEqual([["Notifications", false]]);
     expect(findAll(t.tree, (n) => n.type === "TextSizeMenu")).toHaveLength(1);
   });
 
@@ -217,19 +216,17 @@ describe("the top bar's ⋯ is More, the pane's menu", () => {
   const deps = uiDeps("ios", {
     "react-native-gesture-handler": { Directions: {}, useFlingGesture: () => ({}), useCompetingGestures: () => ({}), GestureDetector: "GestureDetector" },
     "@/haptics": { tabEdge: () => {} },
-    "@/paneView": { programMark: () => ({ logo: null }) },
-    "@/topBar": { chipWords: () => [] },
-    "./AgentLogo": { AgentLogo: "AgentLogo" },
-    "./StatusMark": { WaitCursor: "WaitCursor" },
+    "@/topBar": { BRANCH_MIN: 64, chipWords: () => [] },
+    "./ProgramMark": { ProgramMark: "ProgramMark" },
   });
   const { PaneHeader } = load("ui/TabBar.tsx", deps) as { PaneHeader: (p: object) => unknown };
   const draw = (p: object = {}) =>
-    render({ type: PaneHeader, props: { host: "MacBook Pro", hostDot: "success", conn: { live: true, label: "MacBook Pro", trying: false }, need: 0, onBack: vi.fn(), onHost: vi.fn(), onSearch: vi.fn(), searching: false, onMore: vi.fn(), moreExpanded: false, rowOne: true, pill: null, chips: null, children: [], ...p } }) as Node;
+    render({ type: PaneHeader, props: { conn: { live: true, label: "MacBook Pro" }, refused: false, connecting: false, need: 0, onBack: vi.fn(), onTabs: vi.fn(), onRetry: vi.fn(), onRefused: vi.fn(), onSearch: vi.fn(), searching: false, onMore: vi.fn(), moreExpanded: false, pill: null, chips: null, children: [], ...p } }) as Node;
   it("⋯ is labelled More and opens the pane's menu, expanded while it is up", () => {
     const onMore = vi.fn();
     const more = findAll(draw({ onMore, moreExpanded: true }), (n) => n.props.accessibilityLabel === "More");
     expect(more).toHaveLength(1);
-    expect(more[0]!.props.accessibilityState).toEqual({ expanded: true });
+    expect(more[0]!.props.accessibilityState).toMatchObject({ expanded: true });
     (more[0]!.props.onPress as () => void)();
     expect(onMore).toHaveBeenCalledOnce();
   });

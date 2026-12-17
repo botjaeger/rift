@@ -8,17 +8,17 @@ import { ReleaseList } from "@/ui/ReleaseNotes";
 import { PageHeader } from "@/ui/Screen";
 import { makeStyles } from "@/ui/theme";
 
-/** Settings › About › What’s new (the WhatsNewPage board): every release's notes, newest first, each named. */
+/** Settings › About Rift › Earlier versions (and rift://changelog): every release's notes, newest first, each named. */
 export default function ChangelogScreen() {
   const styles = useStyles();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const releases = useMemo(() => parseChangelog(CHANGELOG), []);
+  const releases = useMemo(() => parseChangelog(CHANGELOG, true), []);
   return (
     <>
       <PageHeader
         title="What’s new"
-        back={() => (router.canGoBack() ? router.back() : router.replace("/settings"))}
+        back={() => (router.canGoBack() ? router.back() : router.replace("/about"))}
         backLabel="Back"
       />
       <ScrollView style={styles.fill} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
@@ -30,6 +30,5 @@ export default function ChangelogScreen() {
 
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
-  // the WhatsNewPage board: 12 pt over the first release, 20 pt in
-  content: { paddingHorizontal: 20, paddingTop: 12, maxWidth: 720, width: "100%", alignSelf: "center" },
+  content: { paddingHorizontal: 20, paddingTop: 4 },
 }));

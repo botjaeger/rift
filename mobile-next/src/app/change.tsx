@@ -6,9 +6,9 @@ import { askContext, askerName, diffRowText, hunkHeader, type DiffRow } from "@/
 import { useApp } from "@/runtime";
 import { findPane } from "@/topology";
 import { PageHeader } from "@/ui/Screen";
-import { mono, tint, makeStyles } from "@/ui/theme";
+import { font, makeStyles } from "@/ui/theme";
 
-/** One line of the change, edge to edge on its tint (the board's 20 pt rows). */
+/** One line of the change, edge to edge on its tint. */
 function Line({ row }: { row: DiffRow }) {
   const styles = useStyles();
   return (
@@ -19,7 +19,7 @@ function Line({ row }: { row: DiffRow }) {
 }
 
 /**
- * "A change in full" (the New Screen board), from a question card's Full diff: the file the agent
+ * "A change in full", from a question card's Full diff: the file the agent
  * asks to change, "+3 −1 · from Claude Code", the hunk header strip, then every line of the change
  * (kept ones too) edge to edge. It shows the question as it was opened: answered meanwhile, the
  * change stays readable until Back.
@@ -58,11 +58,11 @@ export default function ChangeScreen() {
 }
 
 const useStyles = makeStyles((colors) => ({
-  // the program's black, as the screen the change came from
+  // the page's ground, as the screen the change came from
   fill: { flex: 1, backgroundColor: colors.chrome },
-  // the Change board's `.out`: 12 in, JetBrains Mono 12 at 1.55; the hunk header in the accent on a raised strip
-  line: { fontFamily: mono, color: colors.fg, fontSize: 12, lineHeight: 18.6, paddingHorizontal: 12 },
-  hunk: { color: colors.accent, backgroundColor: colors.surface, paddingVertical: 3 },
-  added: { backgroundColor: tint(colors.success, 0x1f) },
-  removed: { backgroundColor: tint(colors.error, 0x26) },
+  // 12 in; the hunk header in the accent on a raised strip
+  line: { ...font.mono, color: colors.fg, paddingHorizontal: 12 },
+  hunk: { color: colors.accent, backgroundColor: colors.surface, paddingVertical: 4 },
+  added: { backgroundColor: colors.tints.diffAdded },
+  removed: { backgroundColor: colors.tints.diffRemoved },
 }));

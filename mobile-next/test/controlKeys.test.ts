@@ -15,7 +15,6 @@ import {
   NubDrive,
   PAD_TAP_MS,
   PANEL_TABS,
-  panelCaption,
   PressGate,
   ROW_PALETTE,
   anyHeld,
@@ -25,7 +24,6 @@ import {
   heldMods,
   keyName,
   keySetFor,
-  keysSubtitle,
   latchTap,
   nubDirection,
   nubInterval,
@@ -63,27 +61,13 @@ describe("control keys", () => {
     expect(ROW_PALETTE.map((g) => g.title)).toEqual(["Control", "Move", "Fn", "Symbols", "More"]);
   });
 
-  it("the key panel: Control / Move / Fn / Symbols, each key a known one; Control's say what they do", () => {
+  it("the key panel: Control / Move / Fn / Symbols, each key a known one", () => {
     expect(PANEL_TABS).toEqual(["Control", "Move", "Fn", "Symbols"]);
     for (const t of PANEL_TABS) for (const p of KEY_PANEL[t]) expect(controlKey(p.id), p.id).toBeDefined();
-    // the word under each is the key's one name (keyName), as the row key and the Edit row say it
-    expect(KEY_PANEL.Control.map((p) => `${controlKey(p.id)!.label} ${panelCaption(p) ?? ""}`.trim())).toEqual([
-      "⌃C interrupt",
-      "⌃D end input",
-      "⌃Z suspend",
-      "⌃R history",
-      "⌃L redraw",
-      "⌃A line start",
-      "⌃E line end",
-      "⌃U clear line",
-      "⌃W delete word",
-      "⌃K delete to end",
-      "esc",
-      "tab",
-    ]);
-    for (const p of KEY_PANEL.Control) if (panelCaption(p)) expect(panelCaption(p)).toBe(keyName(controlKey(p.id)!).toLowerCase());
+    // two whole lines of six
+    expect(KEY_PANEL.Control.map((p) => p.id)).toEqual(["esc", "tab", "ctrl+c", "ctrl+d", "ctrl+z", "ctrl+r", "ctrl+l", "ctrl+a", "ctrl+e", "ctrl+u", "ctrl+w", "ctrl+k"]);
     // the panel sends: ⌃C is the protocol's ctrl+c (it stops `sleep 9`)
-    expect(isKeyName(KEY_PANEL.Control[0]!.id)).toBe(true);
+    expect(isKeyName(KEY_PANEL.Control[2]!.id)).toBe(true);
     expect(KEY_PANEL.Move.map((p) => p.id)).toEqual(["up", "down", "left", "right", "home", "end", "pageup", "pagedown", "shift+tab", "enter"]);
     expect(KEY_PANEL.Fn).toHaveLength(12);
     expect(KEY_PANEL.Symbols.every((p) => controlKey(p.id)!.char === p.id)).toBe(true);
@@ -109,9 +93,6 @@ describe("control keys", () => {
     const full = ["esc", "tab", "ctrl", "alt", "|", "~"];
     expect(canAddKey(full)).toBe(false);
     expect(canAddKey(full.slice(0, 5))).toBe(true);
-    expect(keysSubtitle(6)).toBe("6 of 6 · Row is full");
-    expect(keysSubtitle(4)).toBe("4 of 6 · Room for 2 more");
-    expect(keysSubtitle(0)).toBe("0 of 6 · Room for 6 more");
   });
 
   it("the Edit row sheet's tap: a key in the row goes, one not in it goes to the end, a seventh is refused (4.5)", () => {

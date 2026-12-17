@@ -21,9 +21,9 @@ describe("the app's name and icon are Rift's", () => {
     expect(gen).toContain('"accent": (0x5A, 0xA2, 0xE0)');
     expect(gen).toContain('"cursor": (0xEB, 0xE6, 0xDA)');
     expect(gen).toContain('("mobile-next", PHONE_COLORS)');
-    // Android's adaptive ground is the icon's ink; the launch ground is Dark Default's page (#050505),
+    // Android's adaptive ground is the icon's ink; the launch ground is the Dark theme's page (#1c1b18),
     // so launch → app shows no colour jump
     const config = JSON.parse(file("app.json").toString()) as { expo: { backgroundColor: string; android: { adaptiveIcon: { backgroundColor: string } } } };
-    expect([config.expo.backgroundColor, config.expo.android.adaptiveIcon.backgroundColor]).toEqual(["#050505", "#0c0d10"]);
+    expect([config.expo.backgroundColor, config.expo.android.adaptiveIcon.backgroundColor]).toEqual(["#1c1b18", "#0c0d10"]);
   });
 });

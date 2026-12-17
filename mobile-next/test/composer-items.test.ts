@@ -3,12 +3,13 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { outHead, outParts, PendingStore, sendParts, plainDraft } from "../src/pending";
+import { Holds } from "../src/holds";
 import { partSend, programSend } from "../src/paneView";
 import { keysReason } from "../src/lock";
 
 // Executes the screen's own Send-with-tokens callback against the real store: the draft goes in order,
 // then Return as its own request; a failure keeps the failed part and what follows. Rendering is a device check.
-function harness(opts: { failAt?: string; auth?: boolean; authFail?: boolean; canPaste?: boolean; leaveAt?: string; onAct?: (what: string, type: (t: string) => void) => void } = {}) {
+function harness(opts: { failAt?: string; auth?: boolean; authFail?: boolean; canPaste?: boolean; leaveAt?: string; ahead?: boolean; onAct?: (what: string, type: (t: string) => void) => void } = {}) {
   const source = readFileSync(new URL("../src/ui/Composer.tsx", import.meta.url), "utf8");
   const start = source.indexOf("const sendWithItems = async (enter = true) => {");
   const end = source.indexOf("\n  const stickyName", start);
@@ -41,6 +42,15 @@ function harness(opts: { failAt?: string; auth?: boolean; authFail?: boolean; ca
     sendKeys: vi.fn(async (_h: string, _p: number, keys: string[]) => act(`keys ${keys}`)),
     setDraft: (_h: string, _p: number, text: string) => { draft = text; },
   };
+  const holds = new Holds({
+    canHold: () => opts.ahead ?? false,
+    holdUpload: async (_h, _p, b64) => ({ ok: true, file: b64 }),
+    attachHeld: async (_h, _p, name) => ({ code: "busy", ...act(`attach ${name}`) }),
+    uploadImage: async (h, p, b64, ext) => ({ code: "busy", ...(await fleet.uploadImage(h, p, b64, ext)) }),
+    dropHeld: () => {},
+  });
+  pending.subscribe(() => holds.sync(pending.boxes()));
+  const gaps: number[] = [];
   const sendWhole = vi.fn(async (p: { paste?: string; lines?: string[] }) => (p.paste !== undefined ? act(`paste ${JSON.stringify(p.paste)}`) : act(`lines ${JSON.stringify(p.lines)}`)));
   const setError = vi.fn();
   const authenticate = vi.fn(async () => (opts.authFail ? { ok: false as const, message: "Cancelled." } : { ok: true as const }));
@@ -48,14 +58,14 @@ function harness(opts: { failAt?: string; auth?: boolean; authFail?: boolean; ca
   const sending = { current: false };
   const run = () => {
     runInNewContext(compiled, {
-      exports: out.exports, program: "claude", isImageItem: () => false, UPLOAD_GAP_MS: 0, waitForImage: async () => {}, boxImages: () => 0, setTimeout, Promise, scope: { capture: () => () => live }, programSend, partSend, draft, canType: true, canPaste: opts.canPaste ?? true,
+      exports: out.exports, program: "claude", isImageItem: () => false, holds, ATTACH_GAP_MS: 1, UPLOAD_GAP_MS: 2, waitForImage: async () => {}, boxImages: () => 0, setTimeout: (f: () => void, ms: number) => { gaps.push(ms); f(); }, Promise, scope: { capture: () => () => live }, programSend, partSend, draft, canType: true, canPaste: opts.canPaste ?? true,
       sending, setError, liveDraft: () => draft, keysNeedAuth: () => opts.auth ?? false, keysReason, s: { settings: {} }, authenticate,
-      sendParts: (parts: never, send: never, sent: never) => sendParts(parts, send, sent, async () => {}), outParts, outHead, plainDraft, queued: pending.view(pk), pk, hostKey: "host", paneId: 12, fleet, pending, sendWhole, Map,
+      sendParts, outParts, outHead, plainDraft, queued: pending.view(pk), pk, hostKey: "host", paneId: 12, fleet, pending, sendWhole, Map,
       AccessibilityInfo: { announceForAccessibility: (t: string) => log.push(`announce ${t}`) },
     });
     return out.exports.send();
   };
-  return { run, add, log, draft: () => draft, pending, pk, setError, authenticate, sending, type: (t: string) => { draft += t; pending.edit(pk, draft); } };
+  return { run, add, log, gaps, draft: () => draft, pending, pk, setError, authenticate, sending, type: (t: string) => { draft += t; pending.edit(pk, draft); } };
 }
 
 const image = { kind: "image" as const, b64: "IMG" };
@@ -63,6 +73,14 @@ const file = { kind: "file" as const, name: "note.pdf", ext: "pdf", b64: "FILE" 
 const text = { kind: "text" as const, text: "1\n2\n3\n4" };
 
 describe("Composer Send with tokens in the draft", () => {
+  it("what went ahead is only pasted, in place, with the short wait after it", async () => {
+    const h = harness({ ahead: true });
+    h.add(image, "see ");
+    h.add(file, " and ");
+    await h.run();
+    expect(h.log.filter((l) => !l.startsWith("announce"))).toEqual(['text "see "', "attach IMG", 'text " and "', "attach FILE", "keys enter"]);
+    expect(h.gaps).toEqual([1, 1]);
+  });
   it("sends the draft in place order, then Return", async () => {
     const h = harness();
     h.add(image, "see ");

@@ -22,7 +22,7 @@ import { makeStyles, useColors } from "@/ui/theme";
  * Time on tab…), its name on the left and its value at the end (R9), each opening its sheet; then
  * the computer (Connection, a local page, All tabs) and Find; then the view's settings
  * (Notifications: the whole computer's, Text size). New tab, Split and Close live in the ⋯ menu
- * (one action, one control). Each row its own card (R13), Done at the top right (R2). params:
+ * (one action, one control). Rows from edge to edge (Rows.tsx), ✕ at the top right (R2). params:
  * `key`, `pane`; `screen` "1" while the pane shows its terminal.
  */
 export default function ThisPaneScreen() {
@@ -62,7 +62,7 @@ export default function ThisPaneScreen() {
   // All tabs takes this one's place: it leads to a tab (or back to the pane), not back here
   const to = (pathname: string, params: Record<string, string>) => router.replace({ pathname, params } as never);
   // every other sheet opens over this one: a chip's sheet (Folder, Branch, Changes, Time on tab),
-  // Connection, Open a local page. Done, a swipe or its action (cd, a checkout) lead back to This pane
+  // Connection, Open a local page. ✕, a swipe or its action (cd, a checkout) lead back to This pane
   const over = (pathname: string, params: Record<string, string>) => router.push({ pathname, params } as never);
 
   return (
@@ -74,7 +74,6 @@ export default function ThisPaneScreen() {
             return (
               <RowCard key={c.id}>
                 <NavRow
-                  first
                   leading={<RowGlyph name={c.icon} />}
                   // Stitch top-bar-this-pane: the chip's name, its value at the end in JetBrains Mono (R9)
                   label={c.name}
@@ -94,7 +93,6 @@ export default function ThisPaneScreen() {
         {host ? (
           <RowCard>
             <NavRow
-              first
               leading={<RowGlyph name="wifi" />}
               label={hostName}
               detail="Connection · how it is reached"
@@ -106,17 +104,16 @@ export default function ThisPaneScreen() {
         ) : null}
         {host && canTunnel(host) && tunnelAvailable ? (
           <RowCard>
-            <NavRow first leading={<RowGlyph name="globe" />} label="Open a local page" detail="A localhost port, in the browser" onPress={() => over("/local-page", { key })} />
+            <NavRow leading={<RowGlyph name="globe" />} label="Open a local page" detail="A localhost port, in the browser" onPress={() => over("/local-page", { key })} />
           </RowCard>
         ) : null}
         <RowCard>
-          <NavRow first leading={<RowGlyph name="grid" />} label="Tabs" detail="Every tab on this computer" onPress={() => to("/tabs", { key, pane: String(paneId) })} />
+          <NavRow leading={<RowGlyph name="grid" />} label="Tabs" detail="Every tab on this computer" onPress={() => to("/tabs", { key, pane: String(paneId) })} />
         </RowCard>
         {loc ? (
           <RowCard>
             {/* opens Find on the pane, as the top bar's Find does */}
             <NavRow
-              first
               leading={<RowGlyph name="search" />}
               label="Find"
               hint="Finds words in this pane's output"
@@ -130,11 +127,11 @@ export default function ThisPaneScreen() {
       </RowStack>
       <RowStack>
         <RowCard>
-          <SwitchRow first label="Notifications" detail={`For all of ${hostName}`} value={notifOn} disabled={alerts.saving || !host} onChange={(on) => alerts.change(on)} />
+          <SwitchRow label="Notifications" detail={`For all of ${hostName}`} value={notifOn} disabled={alerts.saving || !host} onChange={(on) => alerts.change(on)} />
         </RowCard>
         {loc && fullScreen ? (
           <RowCard>
-            <TextSizeMenu first />
+            <TextSizeMenu />
           </RowCard>
         ) : null}
       </RowStack>
@@ -143,9 +140,8 @@ export default function ThisPaneScreen() {
   );
 }
 
-// R13: 16 pt margins, rows 8 apart, groups 24 apart
 const useStyles = makeStyles(() => ({
-  body: { paddingHorizontal: 16, gap: 24 },
+  body: { gap: 20 },
   // the computer's 8 pt status dot
   dot: { width: 8, height: 8, borderRadius: 4 },
 }));

@@ -39,7 +39,7 @@ object RiftCore {
   @JvmStatic external fun nativeFontSize(handle: Long): Float
   /** A pinch under way: draw the laid-out cells [k] times larger (1 ends it). */
   @JvmStatic external fun nativeSetPreview(handle: Long, k: Float)
-  /** "fg bg accent text_dim selection ansi0 … ansi15 [cursor]" as hex; false when they did not parse. */
+  /** "fg bg accent text_dim selection ansi0 … ansi15 [cursor [text_muted success error]]" as hex; false when they did not parse. */
   @JvmStatic external fun nativeSetPalette(handle: Long, tokens: String): Boolean
   /** The selection handle within reach of a point: 0 start, 1 end, -1 none. */
   @JvmStatic external fun nativeHandleAt(handle: Long, x: Float, y: Float): Int
@@ -57,6 +57,9 @@ object RiftCore {
   /** A full-screen program at its own size: drags and flings are wheel steps for it. */
   @JvmStatic external fun nativeWheelMode(handle: Long): Boolean
   @JvmStatic external fun nativeAltScreen(handle: Long): Boolean
+
+  /** Turn a running block's ring (0..1); true while one shows: draw again then. */
+  @JvmStatic external fun nativeSpin(handle: Long, turn: Float): Boolean
   @JvmStatic external fun nativeCursorRow(handle: Long): Int
   /** The link at a point (OSC 8 or an http(s) URL), or null. */
   @JvmStatic external fun nativeLinkAt(handle: Long, x: Float, y: Float): String?
@@ -65,6 +68,8 @@ object RiftCore {
   /** The document rows on screen: `first shl 32 or last` (last exclusive). */
   @JvmStatic external fun nativeVisibleRows(handle: Long): Long
   @JvmStatic external fun nativeRowText(handle: Long, row: Int): String?
+  /** What a screen reader says of a row as it is drawn (a block's header: its command and result); null when it is not drawn. */
+  @JvmStatic external fun nativeRowLabel(handle: Long, row: Int): String?
 
   /** The selection grown to whole words (`lines` false) or rows; its text. */
   @JvmStatic external fun nativeWidenSelection(handle: Long, lines: Boolean): String?

@@ -13,13 +13,12 @@ import { ErrorText, Note, WarningText } from "@/ui/Notice";
 import { needsNewCode } from "@/ui/pairFailure";
 import { PageHeader } from "@/ui/Screen";
 import { WaitCursor } from "@/ui/StatusMark";
-import { CONTROL_FONT_SCALE, mono, monoSemibold, ui, makeStyles } from "@/ui/theme";
+import { CONTROL_FONT_SCALE, font, monoSemibold, radius, makeStyles } from "@/ui/theme";
 
 type Phase = { t: "ready" } | { t: "pairing" } | { t: "failed"; message: string; rescan: boolean };
 
 /**
- * "Pair" (the Stitch "Top bar · Pair" render, R1 page with R3's stacked actions; the Pair,
- * PairViewOnly, PairAlready, Pairing and PairFailed boards), for a link from the scanner, a paste
+ * "Pair", for a link from the scanner, a paste
  * or a deep link: the computer, then its key to compare with the one on the computer's screen;
  * Pair (the one primary) over Cancel at the foot. Nothing is sent until Pair.
  */
@@ -66,7 +65,7 @@ export default function PairScreen() {
     return (
       <View style={styles.fill}>
         <PageHeader title="Not a pairing code" back={cancel} />
-        {/* the PairInvalid board: one line in the body's text, 16 under the header, 20 in */}
+        {/* one line in the body's text */}
         <View style={styles.flex}>
           <Text style={styles.invalid}>This link is not a valid Rift pairing link. Create a new code on your computer and try again.</Text>
         </View>
@@ -88,8 +87,9 @@ export default function PairScreen() {
     if (!current()) return;
     cancelRef.current = null;
     if (r.ok) {
-      // the root (All tabs): the new computer's group, its tabs in the redesigned rows (a deep link can make
-      // this the only screen, so dismiss to the root rather than go back)
+      // Home, with the new computer's tabs (a deep link can make this the only screen, so dismiss
+      // to the root rather than go back)
+      void fleet.setLastView({ host: link.key, pane: null });
       router.dismissTo("/");
     } else if (r.message !== "Cancelled.") {
       setPhase({ t: "failed", message: r.message, rescan: needsNewCode(r.failure) });
@@ -133,7 +133,7 @@ export default function PairScreen() {
           ) : null}
         </View>
       </ScrollView>
-      {/* R3: the action full width, Cancel under it, both 48 pt, pinned at the foot */}
+      {/* the action full width, Cancel under it, pinned at the foot */}
       <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
         <Button
           label={phase.t === "failed" ? (phase.rescan ? "Scan again" : "Try again") : "Pair"}
@@ -151,18 +151,18 @@ export default function PairScreen() {
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
   flex: { flex: 1 },
-  // the render: the cards centred in the room over the foot, 16 in (R13), 8 apart
-  body: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 16, paddingVertical: 16, gap: 8, maxWidth: 560, width: "100%", alignSelf: "center" },
-  // R13: a flat card, radius 14, no line
-  card: { backgroundColor: colors.surface, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, gap: 4 },
-  cardLabel: { fontFamily: ui(500), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
-  name: { fontFamily: ui(600), color: colors.textBright, fontSize: 20, lineHeight: 26 },
-  meta: { fontFamily: mono, color: colors.textMuted, fontSize: 12, lineHeight: 16 },
+  // the cards centred in the room over the foot, 8 apart
+  body: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 20, paddingVertical: 16, gap: 8, maxWidth: 560, width: "100%", alignSelf: "center" },
+  card: { backgroundColor: colors.sheet, borderRadius: radius.control, padding: 12, gap: 4 },
+  cardLabel: { ...font.labelSmall, color: colors.textMuted },
+  name: { ...font.name, color: colors.textBright },
+  meta: { ...font.mono, color: colors.textMuted },
+  // read off and compared with the computer's screen, so larger than any other mono
   key: { fontFamily: monoSemibold, color: colors.textBright, fontSize: 20, lineHeight: 28, letterSpacing: 0.5 },
-  invalid: { fontFamily: ui(400), color: colors.text, fontSize: 15, lineHeight: 22, paddingVertical: 16, paddingHorizontal: 20 },
-  notes: { paddingTop: 8, paddingHorizontal: 4, gap: 12 },
+  invalid: { ...font.body, color: colors.text, paddingVertical: 16, paddingHorizontal: 20 },
+  notes: { paddingTop: 12, gap: 12 },
   progress: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
-  connecting: { fontFamily: ui(400), color: colors.text, fontSize: 14, lineHeight: 20 },
-  // R3: stacked, 8 apart, 16 in, no rule over them (flat)
-  actions: { gap: 8, paddingTop: 10, paddingHorizontal: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
+  connecting: { ...font.bodySmall, color: colors.text },
+  // stacked, 8 apart, no rule over them
+  actions: { gap: 8, paddingTop: 12, paddingHorizontal: 20, maxWidth: 560, width: "100%", alignSelf: "center" },
 }));

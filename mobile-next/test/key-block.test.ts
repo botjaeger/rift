@@ -57,7 +57,7 @@ describe("the key row", () => {
 
   it("every cell takes the same share: equal widths at any screen width, never scrolling sideways (4.2)", () => {
     const { tree } = draw({ ids: controlKeys.DEFAULT_KEY_SETS.screen });
-    expect(flat(row(tree).props.style)).toMatchObject({ flexDirection: "row", gap: 5, height: 36 });
+    expect(flat(row(tree).props.style)).toMatchObject({ flexDirection: "row", gap: 3, height: 44 });
     const shares = cells(tree).map((n) => {
       const s = flat(typeof n.props.style === "function" ? (n.props.style as (p: object) => unknown)({ pressed: false }) : n.props.style);
       return [s.flexGrow, s.flexShrink, s.flexBasis];
@@ -67,10 +67,10 @@ describe("the key row", () => {
     expect(findAll(tree, (n) => n.type === "ScrollView")).toHaveLength(0);
   });
 
-  it("keys are flat (no rim), 10 pt corners, the label in mono", () => {
+  it("keys are flat (no rim), the controls' corners, the label in mono", () => {
     const { tree } = draw({});
     const face = findAll(byLabel(tree, "Escape"), (n) => n.type === "View")[0]!;
-    expect(flat(face.props.style)).toMatchObject({ borderRadius: 10, backgroundColor: stubColors.surface });
+    expect(flat(face.props.style)).toMatchObject({ borderRadius: 8, backgroundColor: stubColors.surface });
     expect(flat(face.props.style).borderWidth ?? 0).toBe(0);
   });
 
@@ -92,7 +92,7 @@ describe("the key row", () => {
     const { tree } = draw({});
     expect(labels(tree)).not.toContain("Show keyboard");
     expect(labels(tree)).not.toContain("Hide keyboard");
-    expect(findAll(tree, (n) => n.type === "Icon" && (n.props.name === "keyboard" || n.props.name === "hideKeyboard"))).toHaveLength(0);
+    expect(findAll(tree, (n) => n.type === "Icon" && n.props.name === "keyboard")).toHaveLength(0);
   });
 
   it("a tap latches a modifier with a tick: filled with the accent, its ink dark (PaneKeysLatched), announced; a locked one is underlined", () => {

@@ -1,4 +1,4 @@
-// Picking a file for an `upload` (the Attach sheet's File): the system's document picker, read
+// Picking a file for an `upload` (the Attach menu's File): the system's document picker, read
 // only after its name and stated size pass (upload.ts `pickedAttachment`).
 
 import * as DocumentPicker from "expo-document-picker";

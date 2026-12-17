@@ -35,6 +35,8 @@ describe("asking before a close", () => {
     });
     expect(closeConfirm("tab", "rift", 2)!.message).toBe("2 running commands end on your computer.");
     expect(closeConfirm("pane", "rift · pane 2", 1)!.action).toBe("Close pane");
+    // a hold asks with nothing running too
+    expect(closeConfirm("tab", "rift", 0, true)).toEqual({ title: "Close “rift”?", message: "It closes on your computer too.", action: "Close tab" });
   });
 
   it("the toast", () => {

@@ -19,7 +19,7 @@ import { Field } from "@/ui/Field";
 import { ErrorText, Note } from "@/ui/Notice";
 import { PromptText } from "@/ui/PromptText";
 import { PageHeader } from "@/ui/Screen";
-import { mono, ui, makeStyles } from "@/ui/theme";
+import { font, radius, space, makeStyles } from "@/ui/theme";
 
 /** The agent's lines above its question, a diff drawn as the desktop's review panel draws one. */
 function Context({ lines }: { lines: string[] }) {
@@ -174,8 +174,8 @@ export default function AnswerScreen() {
         {/* under the note that names it, as Full diff sits: the header keeps its whole title (R1) */}
         <Button label="Open pane" variant="text" size="small" onPress={openPane} style={styles.fullDiff} />
       {w && !gone ? (
-        <View style={[styles.answer, !operate && styles.answerViewOnly, { paddingBottom: Math.max(16, insets.bottom + 0) }]}>
-          {error ? <ErrorText>{error}</ErrorText> : null}
+        <View style={[styles.answer, operate && w.kind === "choice" && styles.answerRows, { paddingBottom: Math.max(16, insets.bottom + 0) }]}>
+          {error ? <ErrorText style={operate && w.kind === "choice" ? styles.rowsError : undefined}>{error}</ErrorText> : null}
           {!operate ? (
             <Text style={styles.viewOnly}>View only: this device cannot answer here.</Text>
           ) : w.kind === "choice" ? (
@@ -217,38 +217,29 @@ export default function AnswerScreen() {
   );
 }
 
-// The Answer boards: the question 20 pt in (Geist 17 at 1.45), the lines box and Full diff 12 in,
-// the note 20 in (12.5); the answers' panel 12 in on the chrome, 6 between.
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
-  body: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 24, gap: 8 },
+  body: { paddingHorizontal: space.lg, paddingTop: 8, paddingBottom: 24, gap: 8 },
   // with answers: the body fills the page and the answers sit at its foot (`answer`'s marginTop)
   bodyAnswers: { flexGrow: 1, paddingBottom: 0 },
-  prompt: { fontFamily: ui(400), color: colors.textBright, fontSize: 17, lineHeight: 24.6, paddingHorizontal: 4, paddingBottom: 6 },
-  // R13: a flat card, radius 14, no line
-  context: { borderRadius: 14, backgroundColor: colors.surface, overflow: "hidden", paddingVertical: 4 },
-  ctxLine: { fontFamily: mono, fontSize: 12, lineHeight: 19.2, color: colors.fg, paddingHorizontal: 12 },
-  ctxFirst: { paddingTop: 6 },
-  ctxLast: { paddingBottom: 6 },
-  ctxMeta: { fontFamily: mono, fontSize: 11, color: colors.textMuted },
-  ctxAdded: { backgroundColor: colors.tints.answerAdded, color: colors.textBright },
-  ctxRemoved: { backgroundColor: colors.tints.answerRemoved, color: colors.textBright },
-  // `note(..., size=12.5)`: 20 in
-  note: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 4, paddingVertical: 8 },
-  noteBox: { paddingHorizontal: 4, paddingVertical: 8 },
-  noteSize: { fontFamily: ui(400), fontSize: 12.5, lineHeight: 18 },
+  prompt: { ...font.body, color: colors.textBright, paddingBottom: 8 },
+  context: { borderRadius: radius.control, backgroundColor: colors.surface, overflow: "hidden" },
+  ctxLine: { ...font.mono, color: colors.textBright, paddingHorizontal: 12 },
+  ctxFirst: { paddingTop: 8 },
+  ctxLast: { paddingBottom: 8 },
+  ctxMeta: { color: colors.textMuted },
+  ctxAdded: { backgroundColor: colors.tints.answerAdded },
+  ctxRemoved: { backgroundColor: colors.tints.answerRemoved },
+  note: { ...font.bodySmall, color: colors.textMuted, paddingVertical: 8 },
+  noteBox: { paddingVertical: 8 },
+  noteSize: { ...font.bodySmall },
   fullDiff: { alignSelf: "flex-start" },
-  // the answers at the foot, 16 in (R13), on the page's ground with no rule (flat)
-  answer: {
-    marginTop: "auto",
-    marginHorizontal: -16,
-    paddingTop: 12,
-    paddingHorizontal: 16,
-    gap: 8,
-  },
-  // View only: 14 over, 20 in, the words centred
-  answerViewOnly: { paddingTop: 14, paddingHorizontal: 20 },
-  viewOnly: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13.5, lineHeight: 19, textAlign: "center" },
+  // the answers at the foot, on the page's ground
+  answer: { marginTop: "auto", marginHorizontal: -space.lg, paddingTop: 12, paddingHorizontal: space.lg, gap: 8 },
+  // numbered options: rows edge to edge
+  answerRows: { paddingHorizontal: 0 },
+  rowsError: { paddingHorizontal: space.lg },
+  viewOnly: { ...font.bodySmall, color: colors.textMuted, textAlign: "center" },
   replyRow: { flexDirection: "row", gap: 8, alignItems: "center" },
   replyField: { flex: 1 },
 }));

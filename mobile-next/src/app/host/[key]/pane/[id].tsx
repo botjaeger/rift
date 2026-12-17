@@ -13,11 +13,11 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { askingTitle, questionKey } from "@/answer";
-import { chipItems, rowChips, type ChipItem } from "@/promptChips";
+import { chipItems, rowChips, sheetChips, type ChipItem } from "@/promptChips";
 import { canOperate, draftKey, hasFeature, nextWaiting } from "@/fleet";
 import type { FindCount } from "@/find";
-import { focusPane, needTabs, paneKind, programName, runningProgram, switcherDot, switcherLine, switcherStep, tabPane } from "@/now";
-import { chipWords, moreChipCount, paneMark, rowOneShown, rowTwoFit } from "@/topBar";
+import { focusPane, needTabs, paneKind, programName, runningProgram, switcherLine, switcherStep, tabPane } from "@/now";
+import { awayText, chipWords, paneMark, rowTwoFit, rowTwoShown } from "@/topBar";
 import { keySetFor, NO_MODS, type Mods } from "@/controlKeys";
 import { bareScreen as screenIsBare, runsAgent, screenView, takePaneSearch } from "@/paneView";
 import { fleet, useApp } from "@/runtime";
@@ -30,10 +30,11 @@ import { PasswordLine } from "@/ui/PasswordLine";
 import { closeArrowPads } from "@/ui/ArrowNub";
 import { Composer } from "@/ui/Composer";
 import { FindBar } from "@/ui/FindBar";
-import { PaneHeader, TabPill, TopChips } from "@/ui/TabBar";
+import { HEADER_ROW, PaneHeader, TabPill, TopChips } from "@/ui/TabBar";
 import { MoreMenu } from "@/ui/MoreMenu";
 import { computerLine } from "@/ui/connLabel";
 import { hostDot } from "@/ui/hostDot";
+import { useConfirm } from "@/ui/ConfirmSheet";
 import { useClose } from "@/ui/useClose";
 import { canClose } from "@/fleet";
 import { canNewPane } from "@/ui/newTab";
@@ -44,17 +45,21 @@ import { pageLoaded, paneLoad, storedScreenView } from "@/ui/paneLoad";
 import { lastScreens, useLastScreen } from "@/ui/useLastScreen";
 import { canNewTab } from "@/ui/newTab";
 import { Toast } from "@/ui/useToast";
+import { SelectionBar, SELECTION_BAR_H, type SelectionActions } from "@/ui/SelectionBar";
 import { StreamTerminal } from "@/ui/StreamTerminal";
+import { StatusMark } from "@/ui/StatusMark";
 import { useBlockHold } from "@/ui/useBlockHold";
 import { useNow } from "@/ui/useNow";
 import { Icon, type IconName } from "@/ui/Icon";
-import { glyph, statusBand } from "@/ui/Screen";
-import { CONTROL_FONT_SCALE, mono, radius, ui, makeStyles, useColors } from "@/ui/theme";
+import { statusBand } from "@/ui/Screen";
+import { CONTROL_FONT_SCALE, font, radius, makeStyles, useColors } from "@/ui/theme";
 
 /** In the top bar while the pane shows at the desktop's width (its window is in use): why the screen shows zoomed out. */
 const DESK_WIDE_NOTE = "Desktop is active";
-/** The top bar's row 1 (36 pt and the 6 between the rows): where the ⋯ menu hangs. */
-const ROW_ONE = 36 + 6;
+/** What that note takes of row 2, at the usual text size. */
+const NOTE_WIDTH = 130;
+/** Where the ⋯ menu hangs: 4 pt under the header's first row. */
+const MENU_TOP = HEADER_ROW + 4;
 /** The wall clock, for effects (reads of it in render are flagged as impure). */
 const wallClock = () => Date.now();
 
@@ -62,8 +67,8 @@ const noStep = () => false;
 
 /**
  * A pane (the Main, PaneTyping, PaneAgent, PaneAsk, PaneProgram and PaneEmpty boards). On top
- * (ui/TabBar.tsx): Back with the count of tabs that need you, the computer (a tap: Computers),
- * Find and ⋯ (This pane); under it the tab switcher, ‹ the tab's card › (a tap: All tabs).
+ * (ui/TabBar.tsx): Back with the count of tabs that need you, the tab switcher (a tap: Tabs), Find
+ * and ⋯ (its menu); under it the pane's chips, or what is wrong while its computer is not connected.
  * In the middle: the pane's terminal, whatever runs in it (a shell's prompt and output, a
  * full-screen program, an agent), opened at the newest output (ui/StreamTerminal.tsx). At the
  * bottom: an agent's question (PaneAsk) and Next waiting, then the command line and its key row
@@ -96,9 +101,9 @@ export default function PaneScreen() {
   const [keyboardAsk, setKeyboardAsk] = useState(0);
   // All tabs is up (from the switcher's card): its ⌄ points up until this screen has focus again
   const [tabsUp, setTabsUp] = useState(false);
-  // text is selected on the terminal (its floating bar is up): no Back swipe meanwhile
-  const [selecting, setSelecting] = useState(false);
-  // the key panel (fn) in the keyboard's place: row 1 folds as for the keyboard; a tap on the screen puts it away
+  // text is selected on the terminal (its bar is over the command line): no Back swipe meanwhile
+  const [selecting, setSelecting] = useState<SelectionActions | null>(null);
+  // the key panel (fn) in the keyboard's place: the chips go as for the keyboard; a tap on the screen puts it away
   const [keyPanel, setKeyPanel] = useState(false);
   // a touch on the screen: the panel goes, and an arrow pad left open by a tap
   const onScreenTouch = useCallback(() => {
@@ -237,7 +242,7 @@ export default function PaneScreen() {
   const keySet = keySetFor({ agent, alt: !!screen?.alt });
 
   // While the pane is not live (the UxReconnect board): the last screen stays, dimmed, with one
-  // line under it; the steps are in Connection. The wait starts when the page opens, when Try now
+  // line under it; the steps are in Connection. The wait starts when the page opens, when Try again
   // is pressed, and when the terminal comes back (a closed pane's tab reopened)
   const [waitingSince, setWaitingSince] = useState(() => Date.now());
   const shownScreen = useRef(screenShown);
@@ -310,8 +315,10 @@ export default function PaneScreen() {
   const { width: winWidth, height: winHeight, fontScale } = useWindowDimensions();
   const onSide = winWidth > winHeight;
   const compact = fullScreen && onSide;
-  // The key panel (fn) is open: row 1 hides for it as for the keyboard
-  const rowOne = rowOneShown({ keyboard, keyPanel });
+  const conn = host ? computerLine(host.conn, hostName) : { live: true, label: hostName, trying: false, state: null };
+  // row 2 goes while something is typed in (on its side always then: under it the key row went
+  // behind the keyboard on a 375 pt phone)
+  const rowTwo = rowTwoShown({ keyboard, keyPanel, finding: find !== null, away: !conn.live }) && !(onSide && keyboard);
   // the header sits right under the status bar (the boards' 54 pt safe area); on its side there is
   // none, and the band left a shell's output one line at the largest text size on a 375 pt phone
   const topPad = statusBand(insets.top, onSide, 50);
@@ -321,7 +328,7 @@ export default function PaneScreen() {
   // a password the program reads (sudo): the command line becomes its secure field, the key row
   // hides with the rest of the command line (the Stitch password prompt render)
   const passwordAsk = !!waiting && waiting.kind === "password" && status === "open" && operate && !closed;
-  // the key panel goes with the key row: row 1 comes back over the password
+  // the key panel goes with the key row
   if (passwordAsk && keyPanel) setKeyPanel(false);
   // Every screen has the command line under it (and over it an agent's question), but a program
   // with its own keys (vim, htop): it types from its screen (a tap on it brings the keyboard) and
@@ -398,8 +405,6 @@ export default function PaneScreen() {
   const askPane = rowLoc?.tab.panes.find((p) => p.waiting);
   const askClock = useNow(30_000, focused && !!askPane);
   const askSince = askPane?.waiting ? fleet.waitingSince(key, askPane.id, askPane.waiting) : null;
-  // the pill's state: needs you, working, failed (none idle)
-  const tabDot = rowLoc ? switcherDot(rowLoc.tab) : null;
   // the desktop's window is in use, so the pane shows at its width: the top bar says so while it lasts
   const onWide = setDeskWide;
   const allChips = chipItems(loc?.pane ?? null, state, {
@@ -407,28 +412,27 @@ export default function PaneScreen() {
     menus: hasFeature(host, "chips"),
     promptChips: hasFeature(host, "prompt_chips"),
   });
-  // the folder, branch and changes in the top bar's second row, as many as fit beside the pill's
-  // whole name (topBar.ts rowTwoFit); the rest behind its +N (This pane)
-  const rowCandidates = rowChips(allChips);
+  // the header's second row: the folder, branch and changes, then the pane's other chips, as many
+  // as fit (topBar.ts rowTwoFit); the rest behind its +N (This pane)
+  const rowOrder = sheetChips(allChips);
+  const ownCount = rowChips(allChips).length;
+  const rowWords = rowOrder.map((c) => ({ id: c.id, words: chipWords(c).map((t) => t.text).join(" ") }));
   const pillPane = rowLoc ? paneMark(rowLoc.tab.panes.findIndex((p) => p.id === paneId), rowLoc.tab.panes.length) : null;
+  const textScale = Math.min(fontScale, CONTROL_FONT_SCALE);
+  const deskNote = deskWide && !closed ? DESK_WIDE_NOTE : null;
   const rowFit = rowTwoFit({
-    width: winWidth - 20,
-    scale: Math.min(fontScale, CONTROL_FONT_SCALE),
-    name: rowLoc ? tabTitle(rowLoc.tab) : "—",
-    pane: pillPane,
-    state: !!tabDot,
-    chips: rowCandidates.map((c) => ({ id: c.id, words: chipWords(c).map((t) => t.text).join(" ") })),
-    more: moreChipCount(allChips, rowCandidates),
+    width: winWidth - 12 - (deskNote ? NOTE_WIDTH * textScale : 0),
+    scale: textScale,
+    chips: rowWords.slice(0, ownCount),
+    others: rowWords.slice(ownCount),
   });
-  const chips = rowCandidates.filter((c) => rowFit.shown.includes(c.id));
+  const chips = rowOrder.filter((c) => rowFit.shown.includes(c.id));
   const pill = rowLoc ? (
     <TabPill
       title={tabTitle(rowLoc.tab)}
       program={switcherFocus ? runningProgram(switcherFocus) : null}
       agent={!!switcherFocus && runsAgent(switcherFocus)}
-      state={tabDot}
       pane={pillPane}
-      fixed={rowFit.pillFixed}
       line={switcherLine(rowLoc.tab, tabIndex + 1, tabCount, ownKeys ? program : null, askSince === null ? null : askClock - askSince)}
       onStep={onStepTab}
       hasPrev={switcherStep(tabIndex, tabCount, -1) !== null}
@@ -443,7 +447,6 @@ export default function PaneScreen() {
       title="—"
       program={null}
       agent={false}
-      state={null}
       pane={null}
       line=""
       onStep={noStep}
@@ -462,11 +465,6 @@ export default function PaneScreen() {
     dismissKeyboard();
     setSheetUp(true);
     router.push({ pathname: "/this-pane", params: { key, pane: String(paneId), screen: screenShown ? "1" : "0" } });
-  };
-  // the computer's name: Computers, to switch to another one (or this one's connection)
-  const openComputers = () => {
-    dismissKeyboard();
-    router.push({ pathname: "/computers", params: { key } });
   };
   const goBack = () => {
     dismissKeyboard();
@@ -494,8 +492,9 @@ export default function PaneScreen() {
   // program's tab too, where their sheets browse but hold cd and checkout (chips.ts chipBlocked)
   const rowChipsShown = !closed && !!host;
   const topChips = rowChipsShown ? <TopChips chips={chips} more={rowFit.more} onOpen={openChip} onMore={openThisPane} /> : null;
+  const confirm = useConfirm();
   // the ⋯ menu's actions (Top bar · ⋯ menu): each one where this computer and pane allow it
-  const onClose = useClose(key, paneId, setError, say);
+  const onClose = useClose(key, paneId, setError, say, undefined, confirm.ask);
   const closeable = canClose(host) && !!loc;
   const menuNewTab = canOpenTab ? openNewTab : undefined;
   const menuSplit = !!host && !!loc && canNewPane(host, paneId) ? () => router.push({ pathname: "/new", params: { key, pane: String(paneId), mode: "split" } }) : undefined;
@@ -565,70 +564,71 @@ export default function PaneScreen() {
   // the toast (R11): centred 12 pt over the command line, or over the bottom of the screen without one
   const toastShown = toast ? <Toast text={toast} icon={toastIcon} /> : null;
   const footer = (
-    <View style={styles.footer}>
+    <View style={[styles.footer, selecting && styles.footerSelecting]}>
       {toastShown ? (
         <View pointerEvents="none" style={styles.toastOver}>
           {toastShown}
         </View>
       ) : null}
       {asking && waiting && !askStepsAside({ onSide, keyboard, replying }) ? (
-        <View style={styles.askCard}>
-          <AskCard key={questionKey(waiting)} hostKey={key} paneId={paneId} waiting={waiting} program={program} onSay={sayAnswer} onReplying={setReplying} />
+        <AskCard key={questionKey(waiting)} hostKey={key} paneId={paneId} waiting={waiting} program={program} onSay={sayAnswer} onReplying={setReplying} />
+      ) : null}
+      {nextRow}
+      {shownComposer}
+      {selecting ? (
+        // over the foot, which keeps its height: the output never moves under a selection
+        <View style={styles.selection} accessibilityViewIsModal>
+          <SelectionBar {...selecting} />
         </View>
       ) : null}
-      {nextRow ? <View style={styles.next}>{nextRow}</View> : null}
-      {shownComposer}
     </View>
   );
   // the one line under the screen while it is not live (the UxReconnect board): a tap, Connection
-  // the card says only what row 1 cannot: a connected computer that is slow to send the pane. Not
-  // connected, row 1's amber label says so and a tap on it tries again (Top bar · Offline)
+  // the card says only what the header cannot: a connected computer that is slow to send the pane. Not
+  // connected, row 2 says so beside its Try again (Top bar · Offline)
   const banner = load?.banner && status === "open" ? <ReconnectBanner banner={load.banner} onPress={details} onTry={tryAgain} /> : null;
 
   return (
     <KeyboardAvoidingView style={styles.fill} behavior="padding">
       {/* No Back swipe while text is selected: dragging a handle sideways would take the pane
           away (iOS starts its Back pan over any touch the app handles itself) */}
-      <Stack.Screen options={{ headerShown: false, gestureEnabled: !selecting }} />
-      {/* on top (Top bar): row 1 (‹, the computer, search, ⋯) while nothing is typed in, row 2 (the
-          tab pill, the chips) always; on its side one line instead */}
+      <Stack.Screen options={{ headerShown: false, gestureEnabled: selecting === null }} />
+      {/* on top: row 1 (‹, the tab switcher, search, ⋯) always, row 2 (the chips) while nothing is
+          typed in, or what is wrong while the computer is not connected; on its side one line instead */}
       <View style={{ paddingTop: topPad }}>
         <PaneHeader
-          host={hostName}
-          hostDot={host ? hostDot(host) : "textMuted"}
-          conn={host ? computerLine(host.conn, hostName) : { live: true, label: hostName, trying: false, state: null }}
+          conn={{ live: conn.live || (!rowTwo && !compact), label: awayText(hostName, conn.state) }}
+          refused={!!host && !conn.live && hostDot(host) === "error"}
+          connecting={status === "connecting"}
           need={need}
           onBack={goBack}
-          onHost={openComputers}
+          onTabs={openAllTabs}
           onRetry={tryAgain}
           onRefused={details}
           onSearch={() => (find === null ? openFind("") : closeFind())}
           searching={find !== null}
           onMore={openMore}
           moreExpanded={moreUp}
-          note={deskWide && !closed ? DESK_WIDE_NOTE : null}
-          rowOne={rowOne}
-          // on its side with the keyboard up row 2 goes too: under it the key row went behind the keyboard (375 pt)
-          pill={onSide && keyboard ? null : pill}
-          chips={onSide && keyboard ? null : topChips}
+          note={deskNote}
+          pill={pill}
+          chips={rowTwo ? topChips : null}
           compact={compact ? (rowLoc ? tabTitle(rowLoc.tab) : "") : undefined}
           compactBare={compact && keyboard}
         />
       </View>
-      {moreUp ? (
-        <MoreMenu
-          top={topPad + ROW_ONE}
-          onDismiss={() => setMoreUp(false)}
-          onNewTab={menuNewTab}
-          onSplit={menuSplit}
-          onClosePane={menuClosePane}
-          onCloseTab={menuCloseTab}
-          onFind={menuFind}
-          onSelectAll={menuSelectAll}
-          onSettings={() => router.push("/settings")}
-          onThisPane={host ? openThisPane : undefined}
-        />
-      ) : null}
+      <MoreMenu
+        top={topPad + (compact ? 28 : MENU_TOP)}
+        visible={moreUp}
+        onDismiss={() => setMoreUp(false)}
+        onNewTab={menuNewTab}
+        onSplit={menuSplit}
+        onClosePane={menuClosePane}
+        onCloseTab={menuCloseTab}
+        onFind={menuFind}
+        onSelectAll={menuSelectAll}
+        onSettings={() => router.push("/settings")}
+        onThisPane={host ? openThisPane : undefined}
+      />
       {waiting && status === "open" && !asking && !passwordAsk ? (
         <Pressable
           accessibilityRole="button"
@@ -637,7 +637,7 @@ export default function PaneScreen() {
           onPress={() => router.push({ pathname: "/answer", params: { key, pane: String(paneId), from: "pane" } })}
           style={({ pressed }) => [styles.asking, pressed && styles.pressed]}
         >
-          <View style={styles.askingDot} />
+          <StatusMark kind="needs" />
           {/* the board wraps the prompt to a second line rather than cut it */}
           <Text style={styles.askingText} numberOfLines={2}>
             {askingTitle(waiting, program)}: <Text style={styles.askingPrompt}>{waiting.prompt}</Text>
@@ -647,7 +647,8 @@ export default function PaneScreen() {
       ) : null}
       {host?.notice ? <ErrorText style={styles.notice}>{host.notice}</ErrorText> : null}
       {error ? <ErrorText style={styles.notice}>{error}</ErrorText> : null}
-      <View style={styles.fill}>
+      {/* the terminal's own ground behind it: dimmed over a light page it would wash out to grey */}
+      <View style={[styles.fill, load?.held && styles.heldGround]}>
       {/* The pane's terminal, in one place whatever runs; Find marks its matches on it. Black
           under the key block (the New Screen board). */}
       {/* a computer not heard from this run may stream: the terminal paints the stored screen meanwhile */}
@@ -656,7 +657,7 @@ export default function PaneScreen() {
           // never flattened: a background coming or going with the switch would make the native
           // tree reparent the terminal, whose Android surface then starts over empty
           collapsable={false}
-          style={[styles.fill, styles.card, load?.held && styles.held, compact && styles.sides]}
+          style={[styles.fill, styles.card, load?.held && styles.held]}
         >
           <StreamTerminal
             onWide={onWide}
@@ -743,7 +744,7 @@ export default function PaneScreen() {
               label="Add a computer"
               variant="primary"
               size="small"
-              icon={<Icon name="add" size={glyph(14, 12)} color={colors.onAccent} />}
+              icon={<Icon name="add" size={16} color={colors.onAccent} />}
               accessibilityHint="Opens the camera to scan the code on your computer"
               onPress={() => router.push("/scan")}
               style={styles.pairButton}
@@ -759,72 +760,59 @@ export default function PaneScreen() {
           {toastShown}
         </View>
       ) : null}
+      {confirm.sheet}
     </KeyboardAvoidingView>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
-  // a computer whose Rift sends no byte stream, where the screen would be (the PaneOldRift board's `empty`)
-  update: { alignItems: "center", justifyContent: "center", paddingHorizontal: 40, gap: 6 },
-  updateTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 22, textAlign: "center" },
-  updateText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 20, textAlign: "center" },
+  // a computer whose Rift sends no byte stream, where the screen would be
+  update: { alignItems: "center", justifyContent: "center", paddingHorizontal: 40, gap: 4 },
+  updateTitle: { ...font.name, color: colors.textBright, textAlign: "center" },
+  updateText: { ...font.bodySmall, color: colors.textMuted, textAlign: "center" },
   pressed: { opacity: 0.7 },
-  // blocks held in memory while the pane reconnects (PaneLoading board)
+  // the last screen while the pane reconnects
   held: { opacity: 0.55 },
-  // on its side: the screen's text 52 pt in, past the camera, under the line's 54 (the PaneLandscape board; the terminal pads 8 itself)
-  sides: { paddingHorizontal: 44 },
+  heldGround: { backgroundColor: colors.terminal.ground },
   toastWrap: { position: "absolute", left: 0, right: 0, alignItems: "center" },
   toastOver: { position: "absolute", left: 0, right: 0, bottom: "100%", marginBottom: 12, alignItems: "center", zIndex: 1 },
-  // the bottom: the question card 12 pt in, 8 pt over the command line (the PaneAsk board)
   footer: { backgroundColor: colors.bg },
-  askCard: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },
-  next: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 2 },
-  // a line centred in the page (PaneNotPaired)
-  blank: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center", gap: 6, padding: 24 },
-  // a question the card does not answer (a password, input, a view-only device): one tap to the answer page
-  // the PaneAskingPassword board's strip: 8 pt under the header, 12 in, a 10 pt card on the
-  // question's amber ground and rim; the dot, the words (the prompt in mono), Answer in amber
+  footerSelecting: { minHeight: SELECTION_BAR_H },
+  selection: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, zIndex: 5, elevation: 5, backgroundColor: colors.bg },
+  // a line centred in the page (a computer not paired)
+  blank: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center", gap: 4, padding: 24 },
+  // a question the pane does not answer (input, a view-only device): a row under the header, one tap to the answer page
   asking: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    minHeight: 44,
-    marginHorizontal: 12,
-    marginTop: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: radius.field,
-    borderWidth: 1,
-    borderColor: `${colors.warning}55`,
-    backgroundColor: colors.askGround,
+    minHeight: 52,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.hairline,
   },
-  askingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.warning },
-  askingText: { flex: 1, minWidth: 0, fontFamily: ui(400), color: colors.textBright, fontSize: 13.5 },
-  askingPrompt: { fontFamily: mono },
-  askingLink: { fontFamily: ui(600), color: colors.warning, fontSize: 13.5 },
-  // a pane that closed (the PaneClosed board's `empty`): centred in the page, 6 pt apart, 40 pt in
-  closed: { flex: 1, backgroundColor: colors.bg, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 40 },
-  closedTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 22, textAlign: "center" },
-  closedText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 20, textAlign: "center" },
-  // two small buttons side by side, 16 pt under the words
-  closedActions: { flexDirection: "row", gap: 8, marginTop: 10 },
-  // Add a computer, 14 pt under the line (the PaneNotPaired board)
-  pairButton: { marginTop: 8 },
-  notice: { paddingHorizontal: 16, paddingVertical: 6 },
-  // the pane's place under the header: edge to edge on the page (the Main and PaneProgram boards)
+  askingText: { ...font.bodySmall, flex: 1, minWidth: 0, color: colors.textBright },
+  askingPrompt: { fontFamily: font.mono.fontFamily },
+  askingLink: { ...font.labelSmall, color: colors.warning },
+  // a pane that closed: centred in the page
+  closed: { flex: 1, backgroundColor: colors.bg, alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: 40 },
+  closedTitle: { ...font.name, color: colors.textBright, textAlign: "center" },
+  closedText: { ...font.bodySmall, color: colors.textMuted, textAlign: "center" },
+  closedActions: { flexDirection: "row", gap: 8, marginTop: 12 },
+  pairButton: { marginTop: 12 },
+  notice: { paddingHorizontal: 20, paddingVertical: 8 },
+  // the pane's place under the header: edge to edge on the page
   card: { backgroundColor: colors.bg, overflow: "hidden" },
   viewOnly: {
+    ...font.bodySmall,
     marginHorizontal: 12,
-    marginTop: 2,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 22,
+    marginTop: 8,
+    padding: 12,
+    borderRadius: radius.control,
     backgroundColor: colors.surface,
-    fontFamily: ui(400),
     color: colors.textMuted,
-    fontSize: 13.5,
-    lineHeight: 19,
     textAlign: "center",
   },
 }));

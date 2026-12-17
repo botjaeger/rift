@@ -3,16 +3,15 @@ import { Text, View, type AccessibilityActionEvent } from "react-native";
 import { keptZoom, onKeptZoom, setKeptZoom, ZOOM_MAX, ZOOM_MIN, zoomPercent, zoomStep } from "@/paneView";
 import { Button } from "./Button";
 import { NavRow } from "./Rows";
-import { CONTROL_FONT_SCALE, makeStyles, mono } from "./theme";
+import { CONTROL_FONT_SCALE, font, space, makeStyles } from "./theme";
 
 /**
- * This pane's Text size over a full-screen program (the ThisPaneScreen board: "Text size", "Pinch
- * the screen, or here", the size and a ›; pinch stays): tapping the row shows a row under it, − the
+ * This pane's Text size over a full-screen program (a pinch does it too): tapping the row shows a row under it, − the
  * size + and Reset, centred. They change the zoom a pinch changes, within its bounds, kept for the
  * app's run the same way (`setKeptZoom`), so the screen behind the sheet follows at once. For a
  * screen reader the size is one adjustable control (swipe up or down); Reset is its own button.
  */
-export function TextSizeMenu({ first }: { first?: boolean }) {
+export function TextSizeMenu() {
   const styles = useStyles();
   const [open, setOpen] = useState(false);
   const [zoom, setZoom] = useState(keptZoom.value);
@@ -27,21 +26,19 @@ export function TextSizeMenu({ first }: { first?: boolean }) {
   return (
     <View>
       <NavRow
-        first={first}
         label="Text size"
         detail="Pinch the screen, or here"
         value={percent}
-        // the board's `.v.mono`
         monoValue
         expanded={open}
-        // the board's › only while it is closed
+        // › only while it is closed
         chevron={!open}
         accessibilityLabel={`Text size, ${percent}`}
         hint="Pinch the screen, or here"
         onPress={() => setOpen((o) => !o)}
       />
       {open ? (
-        // the board's second row: a hairline over it, − (52) the size (60, mono) + (52) and Reset, 10 apart, centred
+        // under it: − the size + and Reset, centred
         <View style={styles.controls}>
           <View
             accessible
@@ -58,7 +55,6 @@ export function TextSizeMenu({ first }: { first?: boolean }) {
             </Text>
             <Button size="small" label="+" accessibilityLabel="Larger text" disabled={zoom >= ZOOM_MAX} onPress={() => change(zoomStep(zoom, 1))} style={styles.step} />
           </View>
-          {/* the board's Reset: the quiet button with the accent's words */}
           <Button size="small" variant="secondaryAccent" label="Reset" accessibilityLabel="Reset text size" accessibilityHint="Back to 100%" disabled={zoom === 1} onPress={() => change(1)} />
         </View>
       ) : null}
@@ -72,14 +68,12 @@ const useStyles = makeStyles((colors) => ({
     flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "center",
-    gap: 10,
+    gap: space.md,
     minHeight: 52,
     paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderTopWidth: 1,
-    borderTopColor: colors.soft,
+    paddingHorizontal: space.lg,
   },
-  stepper: { flexDirection: "row", alignItems: "center", gap: 10 },
+  stepper: { flexDirection: "row", alignItems: "center", gap: space.md },
   step: { width: 52 },
-  size: { fontFamily: mono, color: colors.textBright, fontSize: 14, width: 60, textAlign: "center" },
+  size: { ...font.mono, color: colors.textBright, width: 60, textAlign: "center" },
 }));

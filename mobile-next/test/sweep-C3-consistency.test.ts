@@ -14,12 +14,12 @@ const files = (dir: string): string[] =>
 const screens = [...files(join(root, "app")), ...files(join(root, "ui"))].map((p) => ({ name: p.slice(root.length), src: readFileSync(p, "utf8") }));
 
 describe("the class: one action worded two ways (R10)", () => {
-  it("retrying is “Try again” exactly: no “Try again now”, “Retry” or “Reconnect” on a control", () => {
+  it("retrying is “Try again” exactly: no “Try now”, “Try again now”, “Retry” or “Reconnect” on a control", () => {
     const off: string[] = [];
     for (const { name, src } of screens)
-      for (const m of src.matchAll(/\blabel=(?:\{\s*)?["'`]([^"'`]*)["'`]/g)) {
+      for (const m of src.matchAll(/\b(?:label=|action: |action=)(?:\{\s*)?["'`]([^"'`]*)["'`]/g)) {
         const label = m[1]!;
-        if ((/^Try again/.test(label) && label !== "Try again") || /^(Retry|Reconnect)\b/.test(label)) off.push(`${name}: ${label}`);
+        if ((/^Try again/.test(label) && label !== "Try again") || /^(Retry|Reconnect|Try now)\b/.test(label)) off.push(`${name}: ${label}`);
       }
     expect(off).toEqual([]);
   });

@@ -1,54 +1,58 @@
-//! Command blocks drawn over the pane's rows (the Stitch "Top bar · Blocks"
-//! screen, option 1, the desktop's block anatomy): a gutter mark (success
-//! `❯`, error `✕` for failed and interrupted, an accent spinner while
-//! running), the command with its program in the accent, the output below,
-//! a tabular status column on the right (`20ms`, `exit 1 · 26ms`,
-//! `^C 130 · 1.74s`, the elapsed time while running), a 1 pt hairline
-//! between blocks, an error wash behind failed and interrupted blocks only,
-//! and a selected block a shade lighter with an accent "Selected". No side
-//! stripe, outline or ring. A full-screen program's own screen draws no
-//! block chrome.
+//! Command blocks drawn over the pane's rows (the "Rift Paper" Terminal
+//! boards, `.rp-cmdblock`): a dim `❯ ` and the whole command, wrapped to the
+//! view; at the first row's right end what it came to (a green ring while it
+//! runs, a red ✕ and the exit code when it failed, then its duration, dim);
+//! the output below on the same left edge; a 1 pt hairline between blocks. A
+//! selected block is a shade lighter with an accent "Selected". A
+//! full-screen program's own screen draws no block chrome.
 //!
-//! [`layout`] places the rows: a block's prompt rows give way to one
-//! header row (the shell's prompt is not drawn, as on the desktop), its
-//! output follows; [`Chrome::row_y`] / [`Chrome::row_at`] map document rows
-//! to points and back, so selection, find and scrolling follow the layout.
+//! [`layout`] places the rows: a block's prompt rows give way to its header
+//! (the shell's prompt is not drawn, as on the desktop), its output follows;
+//! [`Chrome::row_y`] / [`Chrome::row_at`] map document rows to points and
+//! back, so selection, find and scrolling follow the layout. Within a
+//! header, [`Chrome::spot`] / [`Chrome::cell_at`] map the command as drawn
+//! to the cells the shell echoed it in.
 
 use std::hash::{Hash, Hasher};
-use std::time::Instant;
+use std::ops::Range;
 
+use alacritty_terminal::index::Column;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::width::char_width;
 use rift_color::Color;
 use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, Weight};
 use rift_renderer::{FONT_SANS, Scene, TextEngine, mono_family, text_color};
 
 use crate::blocks::State;
-use crate::render::{Cells, Palette};
+use crate::render::{Cells, Marked, PAD_X, Palette};
+use crate::select::Cell;
 use crate::term::Pane;
 
-/// Points from the view's left edge to the text (the screen's `px-2xl`
-/// 16, the gutter's 16, its gap 6).
-pub const TEXT_X: f32 = 38.0;
-/// The gutter mark's column: 16 pt from the edge, 16 pt wide.
-pub const GUTTER_X: f32 = 16.0;
-pub const GUTTER_W: f32 = 16.0;
-/// Space above and below a block's rows (`py-md`).
-pub const PAD_Y: f32 = 8.0;
-/// Between the header and the output (`gap-xs`).
-pub const GAP: f32 = 4.0;
-/// The status column's distance from the view's right edge.
-pub const RIGHT: f32 = 16.0;
-/// Between the command and the status column (`gap-x-md`).
-pub const STATUS_GAP: f32 = 8.0;
-/// The status column's text size against the terminal's (11 / 12.5).
-pub const STATUS_SCALE: f32 = 0.88;
-/// The error wash's strength (the error colour at 10 %).
-pub const WASH: f32 = 0.10;
-/// The selected block's lift and the hairline: the ground moved this far
-/// toward the text (Dark Default: `#1A1A1D`, `#1C1C1F`).
+/// Space above a block's header (`--sm`) and under its output (`--md`).
+pub const PAD_TOP: f32 = 8.0;
+pub const PAD_BOTTOM: f32 = 12.0;
+/// Between the command and the end column (`--md`), and between the end
+/// column's parts.
+pub const END_GAP: f32 = 12.0;
+pub const PART_GAP: f32 = 6.0;
+/// What stands before the command, and the cells it takes.
+const LEAD: &str = "❯ ";
+const LEAD_CELLS: usize = 2;
+/// A command keeps at least this many cells beside the end column; with
+/// less room the end column goes on a row of its own under it.
+const MIN_COMMAND: usize = 10;
+/// The ring's and the ✕'s box against the text size (14 at 13).
+const MARK: f32 = 14.0 / 13.0;
+/// "Selected"'s text size against the terminal's.
+const SELECTED_SCALE: f32 = 0.88;
+/// The hairline: the dim colour at 28 %.
+pub const HAIRLINE: f32 = 0.28;
+/// The selected block's lift: the ground moved this far toward the text.
 pub const LIFT: f32 = 0.07;
-pub const HAIRLINE: f32 = 0.085;
-/// "Selected", beside the status.
+/// "Selected", before the rest of the end column.
 pub const SELECTED: &str = "Selected";
+/// Prompt rows looked through for a command's echo, at most.
+const ECHO_ROWS: usize = 64;
 
 /// A run of document rows of one height, from `y`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,31 +63,249 @@ struct Seg {
     n: usize,
 }
 
+/// One row of a header: the command's bytes on it and the column they start
+/// at (after the `❯ ` on the first).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    pub bytes: Range<usize>,
+    pub col: usize,
+}
+
 /// How a placed block is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
     pub id: u64,
     pub state: State,
-    pub failed: bool,
     pub selected: bool,
-    /// The hairline above it (none above the document's first block).
+    /// The hairline above it (none above the document's first block, nor
+    /// over the space above a fresh screen).
     pub hairline: bool,
     /// Its top (the hairline's) and bottom, in document points.
     pub top: f32,
     pub bottom: f32,
-    /// The header's document row (none at a prompt: its rows show as
-    /// they are) and its top and height.
-    pub header: Option<usize>,
+    /// Its prompt's and its output's first document rows.
+    pub row: usize,
+    pub out: usize,
+    /// Where the shell said the command begins (133;B), if it did.
+    input: Option<Cell>,
+    /// A header stands for its prompt rows (at a prompt they show as they
+    /// are).
+    pub header: bool,
     /// The header stands above its row instead of in place of it: the
     /// desktop's block starts its output on its prompt's row (a command it
     /// split from its echo), so no row is the prompt's.
     pub inserted: bool,
     pub header_y: f32,
     pub header_h: f32,
-    /// The status column sits under the command (a narrow view).
-    pub wrapped: bool,
+    /// The command's rows; the end column is beside the first, or (`below`,
+    /// a narrow view) on a row of its own under the last.
+    pub lines: Vec<Line>,
+    pub below: bool,
     pub command: String,
-    pub status: Option<String>,
+    /// The exit code of a failed command, and the duration of a done one.
+    pub code: Option<i32>,
+    pub took: Option<String>,
+}
+
+/// What the end column is made of, left to right.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Part<'a> {
+    Selected,
+    Ring,
+    Cross,
+    Code(i32),
+    Took(&'a str),
+}
+
+/// The end column's parts and their widths.
+fn parts<'a>(
+    selected: bool,
+    state: State,
+    code: Option<i32>,
+    took: Option<&'a str>,
+    cells: &Cells,
+) -> [Option<(Part<'a>, f32)>; 4] {
+    let mark = cells.font_size * MARK;
+    let digits = |n: i32| {
+        let sign = usize::from(n < 0);
+        (sign + n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1) as f32 * cells.width
+    };
+    [
+        // "Selected" in Geist, at most 0.55 em a letter
+        selected.then(|| {
+            let em = cells.font_size * SELECTED_SCALE;
+            (Part::Selected, SELECTED.len() as f32 * em * 0.55)
+        }),
+        if state == State::Running {
+            Some((Part::Ring, mark))
+        } else {
+            code.map(|_| (Part::Cross, mark))
+        },
+        code.map(|c| (Part::Code(c), digits(c))),
+        took.map(|t| (Part::Took(t), t.chars().count() as f32 * cells.width)),
+    ]
+}
+
+impl Placed {
+    /// The end column's parts with their left edges and widths, at the right
+    /// edge of a view `view_w` points wide.
+    pub fn end(&self, cells: &Cells, view_w: f32) -> Vec<(Part<'_>, f32, f32)> {
+        let mut x = view_w - PAD_X;
+        let mut out = Vec::new();
+        let all = parts(
+            self.selected,
+            self.state,
+            self.code,
+            self.took.as_deref(),
+            cells,
+        );
+        for (part, w) in all.into_iter().rev().flatten() {
+            x -= w;
+            out.push((part, x, w));
+            x -= PART_GAP;
+        }
+        out.reverse();
+        out
+    }
+
+    /// What a screen reader says of the header: the command, then what it
+    /// came to.
+    pub fn label(&self) -> String {
+        let mut said = vec![self.command.clone()];
+        if self.selected {
+            said.push(SELECTED.to_lowercase());
+        }
+        if self.state == State::Running {
+            said.push("running".into());
+        }
+        if let Some(code) = self.code {
+            said.push(format!("failed, exit code {code}"));
+        }
+        said.extend(self.took.clone());
+        said.retain(|s| !s.is_empty());
+        said.join(", ")
+    }
+
+    /// The row the end column is on, from the header's top.
+    fn end_line(&self) -> usize {
+        if self.below { self.lines.len() } else { 0 }
+    }
+
+    /// The command's characters as drawn, each with the cell the shell
+    /// echoed it in; None when the prompt rows do not hold the command.
+    fn glyphs(&self, pane: &Pane) -> Option<Vec<Glyph>> {
+        if !self.header || self.inserted || self.command.is_empty() {
+            return None;
+        }
+        let mut echo: Vec<(char, Cell)> = Vec::new();
+        let cols = pane.cols();
+        for row in self.row..self.out.min(self.row + ECHO_ROWS).min(pane.total_rows()) {
+            let cells = &pane.term.grid()[pane.line(row)];
+            for col in 0..cols {
+                let c = &cells[Column(col)];
+                if !c
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    echo.push((c.c, Cell { row, col }));
+                }
+            }
+        }
+        // a mark drawn over its base character has no cell of its own
+        let typed: Vec<(usize, char)> = self
+            .command
+            .char_indices()
+            .filter(|(_, c)| cells_of(*c) > 0)
+            .collect();
+        if typed.is_empty() {
+            return None;
+        }
+        let same = |at: usize| {
+            echo.get(at..at + typed.len())
+                .is_some_and(|e| e.iter().zip(&typed).all(|(e, t)| e.0 == t.1))
+        };
+        let input = self
+            .input
+            .map(|i| echo.partition_point(|(_, c)| *c < i))
+            .filter(|&at| same(at));
+        let at = input.or_else(|| {
+            let last = echo.len().checked_sub(typed.len())?;
+            (0..=last).rev().find(|&at| same(at))
+        })?;
+        let mut out = Vec::with_capacity(typed.len());
+        for (line, l) in self.lines.iter().enumerate() {
+            let mut col = l.col;
+            while let Some(&(byte, c)) = typed.get(out.len())
+                && byte < l.bytes.end
+            {
+                let w = cells_of(c);
+                out.push(Glyph {
+                    byte,
+                    cell: echo[at + out.len()].1,
+                    line,
+                    col,
+                    w,
+                });
+                col += w;
+            }
+        }
+        Some(out)
+    }
+}
+
+/// One character of a command: where it starts in it, the document cell it
+/// was echoed in, and its row and columns in the header.
+#[derive(Debug, Clone, Copy)]
+struct Glyph {
+    byte: usize,
+    cell: Cell,
+    line: usize,
+    col: usize,
+    w: usize,
+}
+
+fn cells_of(c: char) -> usize {
+    char_width(c).unwrap_or(0)
+}
+
+/// `command` after the `❯ ` in rows `cols` cells wide: broken after a space,
+/// or within a word longer than a row; a space at a row's end hangs.
+fn wrap(command: &str, cols: usize) -> Vec<Line> {
+    let whole = |col| Line {
+        bytes: 0..command.len(),
+        col,
+    };
+    let mut lines = vec![whole(LEAD_CELLS)];
+    if command.is_ascii() && command.len() + LEAD_CELLS <= cols {
+        return lines;
+    }
+    // the column reached, and the last space passed: the byte after it and
+    // the column there
+    let mut x = LEAD_CELLS;
+    let mut space: Option<(usize, usize)> = None;
+    for (i, c) in command.char_indices() {
+        let w = cells_of(c);
+        if c == ' ' {
+            x += 1;
+            space = Some((i + 1, x));
+            continue;
+        }
+        while w > 0 && x + w > cols {
+            let line = lines.last_mut().expect("one line");
+            let (at, from) = space.take().unwrap_or((i, x));
+            if at == line.bytes.start {
+                break;
+            }
+            line.bytes.end = at;
+            lines.push(Line {
+                bytes: at..command.len(),
+                col: 0,
+            });
+            x -= from;
+        }
+        x += w;
+    }
+    lines
 }
 
 /// The block layout of a pane's primary screen.
@@ -91,8 +313,12 @@ pub struct Placed {
 pub struct Chrome {
     segs: Vec<Seg>,
     pub blocks: Vec<Placed>,
-    /// The document's last row's bottom.
+    /// The document's last row's bottom, and the space under it too.
     end: f32,
+    foot: f32,
+    /// The space above output shorter than the view: its top, its height and
+    /// the row under it.
+    gap: (f32, f32, usize),
     rows: usize,
     height: f32,
 }
@@ -108,13 +334,28 @@ impl Chrome {
         s.y + (row - s.row) as f32 * s.h
     }
 
-    /// The row at `y` points (a block's padding belongs to its nearest row).
-    pub fn row_at(&self, y: f32, pad: f32) -> usize {
+    /// How tall row `row` is drawn: a header's rows, 0 for a hidden one.
+    pub fn row_h(&self, row: usize) -> f32 {
+        if row >= self.rows {
+            return self.height;
+        }
+        self.segs[self.segs.partition_point(|s| s.row <= row) - 1].h
+    }
+
+    /// Whether `y` is in the space above output shorter than the view.
+    pub fn blank_at(&self, y: f32) -> bool {
+        let (top, gap, _) = self.gap;
+        y >= top && y < top + gap
+    }
+
+    /// The row at `y` points (a block's padding belongs to its nearest row,
+    /// the space above short output to the row under it).
+    pub fn row_at(&self, y: f32) -> usize {
+        if self.blank_at(y) {
+            return self.gap.2;
+        }
         if y >= self.end {
             return self.rows + ((y - self.end) / self.height).floor() as usize;
-        }
-        if y < pad {
-            return 0;
         }
         // the last run starting at or above y with rows of a height
         let i = self.segs.partition_point(|s| s.y <= y);
@@ -133,31 +374,155 @@ impl Chrome {
         self.segs[i].h == 0.0
     }
 
-    pub fn header_at(&self, row: usize) -> Option<&Placed> {
-        self.blocks.iter().find(|b| b.header == Some(row))
+    /// The last block that begins at or above document row `row`.
+    fn block_at(&self, row: usize) -> Option<&Placed> {
+        let i = self.blocks.partition_point(|b| b.row <= row);
+        self.blocks[..i].last()
     }
 
-    /// The bottom of the document's last row.
-    pub fn end(&self) -> f32 {
-        self.end
+    /// The block whose header stands at document row `row`.
+    pub fn header_at(&self, row: usize) -> Option<&Placed> {
+        self.block_at(row).filter(|b| b.header && b.row == row)
+    }
+
+    /// The document's rows: to the last one in use.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// The document's height.
+    pub fn doc_height(&self) -> f32 {
+        self.foot
+    }
+
+    /// Whether a running block's ring is drawn between `top` and `bottom`
+    /// (document points).
+    pub fn ring_shows(&self, top: f32, bottom: f32) -> bool {
+        let shows = |b: &Placed| b.header_y < bottom && b.header_y + b.header_h > top;
+        let last = self.blocks.last();
+        last.is_some_and(|b| b.header && b.state == State::Running && shows(b))
     }
 
     /// The block whose header is under document point `y`.
     pub fn header_under(&self, y: f32) -> Option<&Placed> {
-        self.blocks
-            .iter()
-            .find(|b| b.header.is_some() && y >= b.top && y < b.header_y + b.header_h + GAP)
+        let i = self.blocks.partition_point(|b| b.top <= y);
+        self.blocks[..i]
+            .last()
+            .filter(|b| b.header && y < b.header_y + b.header_h)
+    }
+
+    /// Where a header draws cell `cell` (its left edge, or `after` it), in
+    /// points from the view's left and the document's top: a header wraps to
+    /// the view and never scrolls sideways. A cell of the shell's own prompt
+    /// is at the command's start, one past the command at its end. None for
+    /// a cell that is not under a header.
+    pub fn spot(&self, pane: &Pane, cells: &Cells, cell: Cell, after: bool) -> Option<[f32; 2]> {
+        let b = self
+            .block_at(cell.row)
+            .filter(|b| b.header && !b.inserted && cell.row < b.out)?;
+        let glyphs = b.glyphs(pane).unwrap_or_default();
+        let i = glyphs.partition_point(|g| g.cell <= cell);
+        let (line, col) = match glyphs.get(i.saturating_sub(1)) {
+            None => (0, LEAD_CELLS),
+            Some(g) if i == 0 => (g.line, g.col),
+            // past the command
+            Some(g) if i == glyphs.len() && cell.col + 1 > g.cell.col + g.w => {
+                (g.line, g.col + g.w)
+            }
+            Some(g) if i == glyphs.len() && cell.row > g.cell.row => (g.line, g.col + g.w),
+            Some(g) => (g.line, g.col + if after { g.w } else { 0 }),
+        };
+        Some([
+            PAD_X + col as f32 * cells.width,
+            b.header_y + line as f32 * cells.height,
+        ])
+    }
+
+    /// The cell a header draws at `x` points from the view's left and `y`
+    /// from the document's top; None off the headers.
+    pub fn cell_at(&self, pane: &Pane, cells: &Cells, x: f32, y: f32) -> Option<Cell> {
+        let b = self.header_under(y).filter(|b| y >= b.header_y)?;
+        let glyphs = b.glyphs(pane)?;
+        let line = ((y - b.header_y) / cells.height).floor() as usize;
+        let line = line.min(b.lines.len() - 1);
+        let col = ((x - PAD_X) / cells.width).floor().max(0.0) as usize;
+        let from = glyphs.partition_point(|g| g.line < line);
+        let to = glyphs.partition_point(|g| g.line <= line);
+        let i = from + glyphs[from..to].partition_point(|g| g.col <= col);
+        let g = glyphs[i.saturating_sub(1).max(from).min(glyphs.len() - 1)];
+        let past = col.saturating_sub(g.col);
+        Some(if past >= g.w && to == glyphs.len() {
+            // right of the command: the cells after it
+            Cell {
+                row: g.cell.row,
+                col: (g.cell.col + past).min(pane.cols().saturating_sub(1)),
+            }
+        } else {
+            g.cell
+        })
+    }
+
+    /// Output shorter than the view sits at the view's bottom: the space
+    /// left goes above the rows from `fresh` on (0: above the document; the
+    /// first row of a screen that started afresh: its history stays out of
+    /// sight above it).
+    fn rest(&mut self, fresh: usize, view_h: f32) {
+        let fresh = if fresh < self.rows { fresh } else { 0 };
+        let first = self.blocks.partition_point(|b| b.row < fresh);
+        let top = match self.blocks.get(first) {
+            _ if fresh == 0 => 0.0,
+            Some(b) if b.row == fresh => b.top,
+            _ => self.row_y(fresh),
+        };
+        let gap = view_h - (self.foot - top);
+        if gap <= 0.0 {
+            return;
+        }
+        let i = self.segs.partition_point(|s| s.row < fresh);
+        if let Some(s) = i.checked_sub(1).map(|i| self.segs[i])
+            && s.row + s.n > fresh
+        {
+            // the run of rows parts there
+            let n = fresh - s.row;
+            self.segs[i - 1].n = n;
+            self.segs.insert(
+                i,
+                Seg {
+                    row: fresh,
+                    y: s.y + n as f32 * s.h,
+                    h: s.h,
+                    n: s.n - n,
+                },
+            );
+        }
+        for s in &mut self.segs[i..] {
+            s.y += gap;
+        }
+        for b in &mut self.blocks[..first] {
+            if b.bottom > top {
+                b.bottom += gap;
+            }
+        }
+        for b in &mut self.blocks[first..] {
+            b.top += gap;
+            b.bottom += gap;
+            b.header_y += gap;
+            b.hairline &= b.row != fresh;
+        }
+        self.end += gap;
+        self.foot += gap;
+        self.gap = (top, gap, fresh);
     }
 }
 
-/// The block layout for `pane` in a view `view_w` points wide; none on the
-/// alternate screen or with no blocks (a shell without integration draws
-/// as before).
-pub fn layout(pane: &Pane, cells: &Cells, view_w: f32, now: Instant) -> Option<Chrome> {
+/// The block layout for `pane` in a view `view_w` by `view_h` points; none
+/// on the alternate screen or with no blocks (a shell without integration
+/// draws as before).
+pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<Chrome> {
     if pane.alt_screen() || pane.marks.list.is_empty() {
         return None;
     }
-    let total = pane.total_rows();
+    let total = crate::render::used_rows(pane);
     let oldest = pane.oldest_abs();
     let doc = |abs: u64| abs.checked_sub(oldest).map(|r| (r as usize).min(total));
     let h = cells.height;
@@ -166,10 +531,14 @@ pub fn layout(pane: &Pane, cells: &Cells, view_w: f32, now: Instant) -> Option<C
         height: h,
         ..Chrome::default()
     };
-    let mut y = cells.pad;
+    let mut y = 0.0;
     let mut row = 0usize;
     let raw = |c: &mut Chrome, y: &mut f32, from: usize, to: usize| {
         if to > from {
+            if *y == 0.0 {
+                // rows before any block: the plain output's inset
+                *y = cells.pad;
+            }
             c.segs.push(Seg {
                 row: from,
                 y: *y,
@@ -179,16 +548,15 @@ pub fn layout(pane: &Pane, cells: &Cells, view_w: f32, now: Instant) -> Option<C
             *y += (to - from) as f32 * h;
         }
     };
-    let avail = view_w - TEXT_X - RIGHT;
-    let list: Vec<_> = pane.marks.list.iter().collect();
+    let list = &pane.marks.list;
     for (i, b) in list.iter().enumerate() {
         let Some(p) = doc(b.prompt) else { continue };
         if p < row || p >= total {
             continue;
         }
         // where the next block starts bounds this one's rows
-        let next = list[i + 1..]
-            .iter()
+        let next = list
+            .range(i + 1..)
             .find_map(|n| doc(n.prompt))
             .unwrap_or(total)
             .max(p);
@@ -198,27 +566,33 @@ pub fn layout(pane: &Pane, cells: &Cells, view_w: f32, now: Instant) -> Option<C
         if hairline {
             y += 1.0;
         }
-        y += PAD_Y;
+        y += PAD_TOP;
         let output = b.output.and_then(doc).filter(|_| b.state != State::Prompt);
         let Some(o) = output else {
             // the shell's prompt, as it is
+            let header_y = y;
+            raw(&mut c, &mut y, p, next);
+            y += PAD_BOTTOM;
             c.blocks.push(Placed {
                 id: b.id,
                 state: b.state,
-                failed: false,
                 selected: false,
                 hairline,
                 top,
-                bottom: y + (next - p) as f32 * h,
-                header: None,
+                bottom: y,
+                row: p,
+                out: p,
+                input: None,
+                header: false,
                 inserted: false,
-                header_y: y,
+                header_y,
                 header_h: 0.0,
-                wrapped: false,
+                lines: Vec::new(),
+                below: false,
                 command: String::new(),
-                status: None,
+                code: None,
+                took: None,
             });
-            raw(&mut c, &mut y, p, next);
             row = next;
             continue;
         };
@@ -234,19 +608,20 @@ pub fn layout(pane: &Pane, cells: &Cells, view_w: f32, now: Instant) -> Option<C
             _ => next,
         }
         .clamp(o, next.max(o));
-        let status = b.status(now);
-        let status_w = status.as_ref().map_or(0.0, |s| {
-            s.chars().count() as f32 * cells.width * STATUS_SCALE
-                + if b.selected {
-                    // "Selected" in Geist, about 0.55 em a letter, then a gap
-                    SELECTED.len() as f32 * cells.font_size * STATUS_SCALE * 0.55 + 6.0
-                } else {
-                    0.0
-                }
-        });
-        let command_w = b.command.chars().count() as f32 * cells.width;
-        let wrapped = command_w + STATUS_GAP + status_w > avail;
-        let header_h = if wrapped { h * 2.0 + GAP } else { h };
+        let code = b.exit.filter(|_| b.failed());
+        let took = b.took();
+        let end_w: f32 = parts(b.selected, b.state, code, took.as_deref(), cells)
+            .iter()
+            .flatten()
+            .map(|(_, w)| w + PART_GAP)
+            .sum::<f32>()
+            - PART_GAP;
+        let fits = |w: f32| ((w / cells.width + 0.001).floor().max(1.0)) as usize;
+        let avail = view_w - 2.0 * PAD_X;
+        let beside = fits(avail - end_w - END_GAP);
+        let below = beside < MIN_COMMAND;
+        let lines = wrap(&b.command, if below { fits(avail) } else { beside });
+        let header_h = (lines.len() + usize::from(below)) as f32 * h;
         if !inserted {
             c.segs.push(Seg {
                 row: p,
@@ -265,42 +640,37 @@ pub fn layout(pane: &Pane, cells: &Cells, view_w: f32, now: Instant) -> Option<C
                 n: o - p - 1,
             });
         }
-        if end > o {
-            y += GAP;
-        }
         raw(&mut c, &mut y, o, end);
-        y += PAD_Y;
+        y += PAD_BOTTOM;
         c.blocks.push(Placed {
             id: b.id,
             state: b.state,
-            failed: b.failed(),
             selected: b.selected,
             hairline,
             top,
             bottom: y,
-            header: Some(p),
+            row: p,
+            out: o,
+            input: b
+                .input
+                .and_then(|(abs, col)| doc(abs).map(|row| Cell { row, col })),
+            header: true,
             inserted,
             header_y,
             header_h,
-            wrapped,
+            lines,
+            below,
             command: b.command.clone(),
-            status,
+            code,
+            took,
         });
         row = end;
     }
+    let tail = row < total;
     raw(&mut c, &mut y, row, total);
-    if c.segs.is_empty() || c.segs[0].row != 0 {
-        c.segs.insert(
-            0,
-            Seg {
-                row: 0,
-                y: cells.pad,
-                h: 0.0,
-                n: c.segs.first().map_or(total, |s| s.row),
-            },
-        );
-    }
     c.end = y;
+    c.foot = if tail { y + cells.pad } else { y };
+    c.rest(pane.fresh_row(), view_h);
     Some(c)
 }
 
@@ -308,20 +678,17 @@ pub fn layout(pane: &Pane, cells: &Cells, view_w: f32, now: Instant) -> Option<C
 pub struct Ink {
     pub hairline: Color,
     pub lift: Color,
-    pub wash: Color,
 }
 
 pub fn ink(pal: &Palette) -> Ink {
     Ink {
-        // translucent ink: the same line over the page as over a wash
-        hairline: pal.fg.with_alpha(HAIRLINE),
+        hairline: pal.dim.with_alpha(HAIRLINE),
         lift: pal.bg.mix(pal.fg, LIFT),
-        wash: pal.error.with_alpha(WASH),
     }
 }
 
-/// Grounds behind the blocks in view: the wash, the selected lift, the
-/// hairlines (full width, under the text).
+/// Grounds behind the blocks in view: the selected lift, the hairlines
+/// (full width, under the text).
 pub fn draw_grounds(
     chrome: &Chrome,
     pal: &Palette,
@@ -338,15 +705,8 @@ pub fn draw_grounds(
         .filter(|b| b.bottom > scroll_y && b.top < scroll_y + view_h)
     {
         let (top, bottom) = (b.top - scroll_y, b.bottom - scroll_y);
-        let ground = if b.selected {
-            Some(ink.lift)
-        } else if b.failed {
-            Some(ink.wash)
-        } else {
-            None
-        };
-        if let Some(g) = ground {
-            layer.rect([0.0, top], [view_w, bottom - top], g, 0.0);
+        if b.selected {
+            layer.rect([0.0, top], [view_w, bottom - top], ink.lift, 0.0);
         }
         if b.hairline {
             layer.rect([0.0, top], [view_w, 1.0], ink.hairline, 0.0);
@@ -386,142 +746,203 @@ fn shaped_text(
     })
 }
 
-fn width_of(buf: &Buffer) -> f32 {
-    buf.layout_runs().map(|r| r.line_w).fold(0.0, f32::max)
-}
-
-/// The command with its program (the first word) in the accent.
-pub fn command_runs<'a>(command: &'a str, pal: &Palette) -> Vec<(&'a str, Color)> {
-    let lead = command.len() - command.trim_start().len();
-    let word_end = command[lead..]
-        .find(char::is_whitespace)
-        .map_or(command.len(), |i| lead + i);
-    let mut runs = vec![(&command[..word_end], pal.accent)];
-    if word_end < command.len() {
-        runs.push((&command[word_end..], pal.fg));
+/// The text of a header's row `line`: a dim `❯ `, then the command in the
+/// text colour, or (`marked`, by byte) in a mark's ink.
+fn line_runs<'a>(
+    b: &'a Placed,
+    line: usize,
+    pal: &Palette,
+    marked: &[(usize, Color)],
+) -> Vec<(&'a str, Color)> {
+    let l = &b.lines[line];
+    let mut runs = Vec::new();
+    if line == 0 {
+        runs.push((LEAD, pal.dim));
+    }
+    let mut from = l.bytes.start;
+    let on_line = |m: &&(usize, Color)| l.bytes.contains(&m.0);
+    for &(at, ink) in marked.iter().filter(on_line) {
+        let next = b.command[at..].chars().next().map_or(0, char::len_utf8);
+        if from < at {
+            runs.push((&b.command[from..at], pal.fg));
+        }
+        runs.push((&b.command[at..at + next], ink));
+        from = at + next;
+    }
+    if from < l.bytes.end {
+        runs.push((&b.command[from..l.bytes.end], pal.fg));
     }
     runs
 }
 
-/// A header: the gutter mark, the command, the status column.
+/// `runs` as pieces, each with the column it starts at: a wide character, or
+/// one the terminal font lacks (`alone`), is a piece of its own, so a glyph
+/// from a fallback font never shifts the text after it off its cells.
+fn pieces<'a>(
+    runs: &[(&'a str, Color)],
+    mut alone: impl FnMut(char) -> bool,
+) -> Vec<(usize, Vec<(&'a str, Color)>)> {
+    let mut out = vec![(0, Vec::new())];
+    let (mut col, mut closed) = (0, false);
+    for &(text, color) in runs {
+        let mut from = 0;
+        for (i, c) in text.char_indices() {
+            let w = cells_of(c);
+            if w == 0 {
+                // a mark stays with the character it is drawn over
+                continue;
+            }
+            let own = w > 1 || alone(c);
+            if own || closed {
+                if from < i {
+                    out.last_mut()
+                        .expect("one piece")
+                        .1
+                        .push((&text[from..i], color));
+                }
+                out.push((col, Vec::new()));
+                from = i;
+            }
+            closed = own;
+            col += w;
+        }
+        if from < text.len() {
+            out.last_mut()
+                .expect("one piece")
+                .1
+                .push((&text[from..], color));
+        }
+    }
+    out.retain(|(_, runs)| !runs.is_empty());
+    out
+}
+
+/// A header: the command's rows with find's and the selection's marks, and
+/// the end column. `turn`: how far round a running block's ring is (0..1).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_header(
     b: &Placed,
+    pane: &Pane,
     pal: &Palette,
     engine: &mut TextEngine,
     cells: &Cells,
-    scroll_x: f32,
+    marks: &Marked<'_>,
     scroll_y: f32,
     view_w: f32,
+    turn: f32,
     scene: &mut Scene,
 ) {
     let y = b.header_y - scroll_y;
     let h = cells.height;
-    let mid = y + h / 2.0;
-    let layer = scene.layer(0);
-    // the gutter mark: 16 pt wide, centred; geometry, so every font draws it
-    let cx = GUTTER_X + GUTTER_W / 2.0;
-    let s = (cells.font_size * 0.32).clamp(3.0, 5.5);
-    let stroke = (cells.font_size * 0.12).clamp(1.2, 1.8);
-    match b.state {
-        State::Running => {
-            // a 10 pt arc, three quarters round (the screen's spinner)
-            let r = 4.0;
-            let steps = 18;
-            let a0 = -std::f32::consts::FRAC_PI_2;
-            for i in 0..steps {
-                let t0 = a0 + i as f32 / steps as f32 * 1.5 * std::f32::consts::PI;
-                let t1 = a0 + (i + 1) as f32 / steps as f32 * 1.5 * std::f32::consts::PI;
-                layer.line(
-                    [cx + r * t0.cos(), mid + r * t0.sin()],
-                    [cx + r * t1.cos(), mid + r * t1.sin()],
-                    1.25,
-                    pal.accent,
-                );
+    let size = cells.font_size;
+    // what is found or selected in the command, where the header draws it
+    let mut inks = Vec::new();
+    if marks.any() {
+        // each as runs (row, first column, columns, colour): a translucent
+        // ground has no seams between its characters
+        let mut runs: [Vec<(usize, usize, usize, Color)>; 2] = Default::default();
+        for g in b.glyphs(pane).unwrap_or_default() {
+            for (runs, ground) in runs.iter_mut().zip(marks.grounds(pane, pal, g.cell)) {
+                let Some(ground) = ground else { continue };
+                match runs.last_mut() {
+                    Some((line, col, n, c))
+                        if *line == g.line && *col + *n == g.col && *c == ground =>
+                    {
+                        *n += g.w
+                    }
+                    _ => runs.push((g.line, g.col, g.w, ground)),
+                }
+            }
+            if let Some(ink) = marks.ink(pane, pal, g.cell) {
+                inks.push((g.byte, ink));
             }
         }
-        _ if b.failed => {
-            let d = s * 0.8;
-            layer.line([cx - d, mid - d], [cx + d, mid + d], stroke, pal.error);
-            layer.line([cx - d, mid + d], [cx + d, mid - d], stroke, pal.error);
-        }
-        _ => {
-            let w = s * 0.7;
-            layer.line(
-                [cx - w / 2.0, mid - s],
-                [cx + w / 2.0, mid],
-                stroke,
-                pal.success,
-            );
-            layer.line(
-                [cx + w / 2.0, mid],
-                [cx - w / 2.0, mid + s],
-                stroke,
-                pal.success,
-            );
+        for (line, col, n, ground) in runs.into_iter().flatten() {
+            let at = [PAD_X + col as f32 * cells.width, y + line as f32 * h];
+            let size = [n as f32 * cells.width, h];
+            scene.layer(0).rect(at, size, ground, 0.0);
         }
     }
-    // the command, clipped to the view with an ellipsis when it runs past
-    let avail = view_w - TEXT_X - RIGHT;
-    let max_chars = ((avail / cells.width).floor() as usize).max(1);
-    let shown: String = if b.command.chars().count() > max_chars {
-        let mut s: String = b
-            .command
-            .chars()
-            .take(max_chars.saturating_sub(1))
-            .collect();
-        s.push('…');
-        s
-    } else {
-        b.command.clone()
-    };
-    let runs = command_runs(&shown, pal);
-    let buf = shaped_text(engine, &runs, cells.font_size, h, mono_family(), 400);
-    scene.layer(0).text(buf, TEXT_X - scroll_x, y, pal.fg);
-    // the status column, at the view's right edge (also when the pane
-    // scrolls sideways); under the command when narrow
-    let Some(status) = &b.status else { return };
-    let size = cells.font_size * STATUS_SCALE;
-    let color = match b.state {
-        State::Running => pal.accent,
-        _ if b.failed => pal.error,
-        _ => pal.muted,
-    };
-    let sbuf = shaped_text(engine, &[(status, color)], size, h, mono_family(), 500);
-    let sw = width_of(&sbuf);
-    let sy = if b.wrapped { y + h + GAP } else { y };
-    let sx = if b.wrapped {
-        TEXT_X
-    } else {
-        view_w - RIGHT - sw
-    };
-    scene.layer(0).text(sbuf, sx, sy, color);
-    if b.selected {
-        // beside the status: before it at the right edge, after it below
-        let lbuf = shaped_text(engine, &[(SELECTED, pal.accent)], size, h, FONT_SANS, 500);
-        let lx = if b.wrapped {
-            sx + sw + 6.0
-        } else {
-            sx - width_of(&lbuf) - 6.0
+    for line in 0..b.lines.len() {
+        let runs = line_runs(b, line, pal, &inks);
+        let alone = |c: char| !c.is_ascii() && !engine.family_covers(mono_family(), c);
+        for (col, runs) in pieces(&runs, alone) {
+            let buf = shaped_text(engine, &runs, size, h, mono_family(), 500);
+            let x = PAD_X + col as f32 * cells.width;
+            scene.layer(0).text(buf, x, y + line as f32 * h, pal.fg);
+        }
+    }
+    let y = y + b.end_line() as f32 * h;
+    let mid = y + h / 2.0;
+    let k = size * MARK / 14.0;
+    for (part, x, w) in b.end(cells, view_w) {
+        let layer = scene.layer(0);
+        let cx = x + w / 2.0;
+        let (text, color) = match part {
+            Part::Selected => {
+                let size = size * SELECTED_SCALE;
+                let buf = shaped_text(engine, &[(SELECTED, pal.accent)], size, h, FONT_SANS, 500);
+                layer.text(buf, x, y, pal.accent);
+                continue;
+            }
+            // geometry, so every font draws them
+            Part::Ring => {
+                // three quarters round
+                let r = 5.0 * k;
+                let steps = 24;
+                let at = |i: usize| {
+                    let a =
+                        (i as f32 / steps as f32 * 1.5 - 0.5 + turn * 2.0) * std::f32::consts::PI;
+                    [cx + r * a.cos(), mid + r * a.sin()]
+                };
+                for i in 0..steps {
+                    layer.line(at(i), at(i + 1), 1.2 * k, pal.success);
+                }
+                continue;
+            }
+            Part::Cross => {
+                let d = 3.5 * k;
+                let stroke = 1.2 * k;
+                layer.line([cx - d, mid - d], [cx + d, mid + d], stroke, pal.error);
+                layer.line([cx - d, mid + d], [cx + d, mid - d], stroke, pal.error);
+                continue;
+            }
+            Part::Code(c) => (c.to_string(), pal.error),
+            Part::Took(t) => (t.to_string(), pal.dim),
         };
-        scene.layer(0).text(lbuf, lx, sy, pal.accent);
+        let buf = shaped_text(engine, &[(&text, color)], size, h, mono_family(), 400);
+        layer.text(buf, x, y, color);
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::render::Fold;
+    use crate::render::{Fold, PAD_Y};
 
     fn cells() -> Cells {
         Cells {
             font_size: 12.5,
             width: 7.5,
             height: 18.0,
-            pad: 8.0,
+            pad: PAD_Y,
             fold: Fold::NONE,
             chrome: None,
         }
+    }
+
+    /// A view short enough that every document here is taller.
+    const SHORT: [f32; 2] = [390.0, 40.0];
+
+    /// One done command.
+    fn ran(p: &mut Pane, prompt: &str, command: &str, out: &str, exit: i32) {
+        let url: String = command.bytes().map(|b| format!("%{b:02X}")).collect();
+        p.feed(
+            format!(
+                "\x1b]133;A\x07{prompt}\x1b]133;B\x07{command}\r\n\x1b]133;C;cmdline_url={url}\x07{out}\x1b]133;D;{exit}\x07"
+            )
+            .as_bytes(),
+        );
     }
 
     /// The screen's eight blocks, fed as a shell with Rift's hooks sends
@@ -555,78 +976,253 @@ mod tests {
         p
     }
 
+    fn kinds(b: &Placed) -> Vec<Part<'_>> {
+        b.end(&cells(), 390.0).into_iter().map(|p| p.0).collect()
+    }
+
     #[test]
-    fn every_state_gets_its_mark_status_and_ground() {
+    fn every_state_ends_its_header_as_on_the_board() {
         let p = fed(7, true);
-        let now = Instant::now();
-        let c = layout(&p, &cells(), 390.0, now).expect("blocks");
+        let c = layout(&p, &cells(), SHORT).expect("blocks");
         assert_eq!(c.blocks.len(), 8);
         let b = &c.blocks;
-        // ok, failed, selected, interrupted, running
-        assert!(b[0].status.as_deref().unwrap().ends_with("ms"));
-        assert!(!b[0].failed && b[0].state == State::Done);
-        assert!(b[3].failed);
-        assert!(b[3].status.as_deref().unwrap().starts_with("exit 1 · "));
-        assert!(b[4].selected && !b[4].failed);
-        assert!(b[6].failed);
-        assert!(b[6].status.as_deref().unwrap().starts_with("^C 130 · "));
-        assert_eq!(b[7].state, State::Running);
+        let took = |i: usize| Part::Took(b[i].took.as_deref().unwrap());
+        // a success: its duration alone; failed: the ✕ and its code first
+        assert_eq!(kinds(&b[0]), [took(0)]);
+        assert_eq!(kinds(&b[3]), [Part::Cross, Part::Code(1), took(3)]);
+        // selected, interrupted (no failure), running (the ring alone)
+        assert_eq!(kinds(&b[4]), [Part::Selected, took(4)]);
+        assert_eq!(kinds(&b[6]), [took(6)]);
+        assert_eq!(kinds(&b[7]), [Part::Ring]);
+        // its ring turns only while it is in view
+        let (top, under) = (b[7].header_y, b[7].header_y + b[7].header_h);
+        assert!(c.ring_shows(top - 5.0, under + 5.0));
+        assert!(!c.ring_shows(0.0, top), "scrolled above it");
+        assert!(!c.ring_shows(under, under + 50.0), "scrolled past it");
         assert!(!b[0].hairline && b[1].hairline, "a hairline between blocks");
-        // only failed and interrupted are washed; the selected one is lifted
-        let washed: Vec<_> = b.iter().map(|b| b.failed && !b.selected).collect();
-        assert_eq!(
-            washed,
-            vec![false, false, false, true, false, false, true, false]
-        );
+        // the column ends 12 pt from the right, its parts 6 pt apart
+        let end = b[3].end(&cells(), 390.0);
+        let (_, x, w) = *end.last().unwrap();
+        assert_eq!(x + w, 390.0 - 12.0);
+        assert_eq!(end[1].1 - (end[0].1 + end[0].2), PART_GAP);
         // the shell's prompt is not drawn: the header stands for its rows
         for b in b {
-            let h = b.header.unwrap();
-            assert!(!c.hidden(h));
-            assert!(p.row_text(h).contains("% "));
+            assert!(b.header && !c.hidden(b.row));
+            assert!(p.row_text(b.row).contains("% "));
         }
+    }
+
+    #[test]
+    fn only_a_selected_block_has_a_ground_of_its_own() {
+        let pal = Palette::default();
+        let rects = |select: bool| {
+            let p = fed(7, select);
+            let c = layout(&p, &cells(), SHORT).unwrap();
+            let mut scene = Scene::default();
+            draw_grounds(&c, &pal, 0.0, 390.0, 5000.0, &mut scene);
+            let quads = &scene.layer(0).quads;
+            (
+                quads.iter().filter(|q| q.size[1] == 1.0).count(),
+                quads.iter().filter(|q| q.size[1] > 1.0).count(),
+            )
+        };
+        // two commands ended in error: no wash behind them
+        assert_eq!(rects(false), (7, 0));
+        assert_eq!(rects(true), (7, 1), "the selected one's lift");
+    }
+
+    #[test]
+    fn a_header_is_a_dim_mark_and_the_command_in_the_text_colour() {
+        let pal = Palette::default();
+        let p = fed(1, false);
+        let c = layout(&p, &cells(), SHORT).unwrap();
+        assert_eq!(
+            line_runs(&c.blocks[0], 0, &pal, &[]),
+            [("❯ ", pal.dim), ("echo ok", pal.fg)]
+        );
+        // a mark's ink on one character of it
+        assert_eq!(
+            line_runs(&c.blocks[0], 0, &pal, &[(5, pal.accent)]),
+            [
+                ("❯ ", pal.dim),
+                ("echo ", pal.fg),
+                ("o", pal.accent),
+                ("k", pal.fg)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fallback_fonts_glyph_never_shifts_the_command_after_it() {
+        let (a, b) = (
+            Color::hex("#111111").unwrap(),
+            Color::hex("#222222").unwrap(),
+        );
+        // wide characters and one the font lacks (here ✓) stand alone, a
+        // combining mark stays on its letter, a mark's ink splits no piece
+        let runs = [("❯ ", a), ("ab漢字 e\u{301}", b), ("f", a), ("✓g", b)];
+        assert_eq!(
+            pieces(&runs, |c| c == '✓'),
+            [
+                (0, vec![("❯ ", a), ("ab", b)]),
+                (4, vec![("漢", b)]),
+                (6, vec![("字", b)]),
+                (8, vec![(" e\u{301}", b), ("f", a)]),
+                (11, vec![("✓", b)]),
+                (12, vec![("g", b)]),
+            ]
+        );
+        assert!(pieces(&[], |_| false).is_empty());
+    }
+
+    #[test]
+    fn a_header_says_its_command_and_what_it_came_to() {
+        let p = fed(7, true);
+        let c = layout(&p, &cells(), SHORT).unwrap();
+        let took = |i: usize| c.blocks[i].took.clone().unwrap();
+        let said = |i: usize| c.blocks[i].label();
+        assert_eq!(said(0), format!("echo ok, {}", took(0)));
+        assert_eq!(
+            said(3),
+            format!("cargo biuld, failed, exit code 1, {}", took(3))
+        );
+        assert_eq!(said(4), format!("git status, selected, {}", took(4)));
+        assert_eq!(said(7), "cargo test, running");
     }
 
     #[test]
     fn rows_map_to_points_and_back_through_the_blocks() {
         let p = fed(20, false);
-        let cs = cells();
-        let c = layout(&p, &cs, 390.0, Instant::now()).unwrap();
+        let c = layout(&p, &cells(), SHORT).unwrap();
         let mut last = -1.0;
-        for r in 0..p.total_rows() {
+        for r in 0..c.rows() {
             let y = c.row_y(r);
             assert!(y >= last, "row {r} at {y} above {last}");
             last = y;
             if !c.hidden(r) {
-                assert_eq!(c.row_at(y + 1.0, cs.pad), r, "row {r}");
+                assert_eq!(c.row_at(y + 1.0), r, "row {r}");
             }
         }
-        // a block: hairline + pad, header, gap, output, pad
+        // the first block starts the document, 8 pt over its header
+        assert_eq!(c.blocks[0].top, 0.0);
+        assert_eq!(c.blocks[0].header_y, 8.0);
+        // a block: hairline, 8 pt, header, output right under it, 12 pt
         let b = &c.blocks[1];
-        assert_eq!(b.header_y - b.top, 1.0 + PAD_Y);
-        assert_eq!(b.bottom - b.top, 1.0 + PAD_Y + 18.0 + GAP + 18.0 + PAD_Y);
+        assert_eq!(b.header_y - b.top, 1.0 + 8.0);
+        assert_eq!(c.row_y(b.out) - b.header_y, 18.0);
+        assert_eq!(b.bottom - b.top, 1.0 + 8.0 + 18.0 + 18.0 + 12.0);
         assert_eq!(c.header_under(b.header_y + 2.0).map(|h| h.id), Some(b.id));
+        assert!(c.header_under(c.row_y(b.out) + 1.0).is_none());
+        // the document ends with its last block
+        assert_eq!(c.doc_height(), c.blocks.last().unwrap().bottom);
     }
 
     #[test]
-    fn a_narrow_view_puts_the_status_under_the_command() {
-        let mut p = Pane::new(60, 30);
-        p.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C;cmdline_url=cargo%20build%20--release%20--workspace\x07\r\n\x1b]133;D;1\x07");
-        let cs = cells();
-        let wide = layout(&p, &cs, 600.0, Instant::now()).unwrap();
-        let narrow = layout(&p, &cs, 300.0, Instant::now()).unwrap();
-        assert!(!wide.blocks[0].wrapped && narrow.blocks[0].wrapped);
-        assert_eq!(narrow.blocks[0].header_h, 18.0 * 2.0 + GAP);
+    fn a_long_command_wraps_whole_beside_the_end_column() {
+        let long = "cargo build --release --workspace --all-targets --features abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz";
+        let wide_chars = "echo 漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字 done";
+        for command in [long, wide_chars, "x", "a  b", &"y".repeat(200)] {
+            for font in [6.6, 11.0, 12.5, 22.0] {
+                let cs = Cells {
+                    font_size: font,
+                    width: font * 0.6,
+                    height: (font * 1.4).round(),
+                    ..cells()
+                };
+                let mut p = Pane::new(60, 30);
+                ran(&mut p, "$ ", command, "out\r\n", 101);
+                let id = p.marks.list[0].id;
+                p.marks.toggle(id);
+                let c = layout(&p, &cs, SHORT).unwrap();
+                let b = &c.blocks[0];
+                // nothing is cut: the rows hold every character, in order
+                let shown: String = b.lines.iter().map(|l| &command[l.bytes.clone()]).collect();
+                assert_eq!(shown, command, "{font}");
+                let rows = b.lines.len() + usize::from(b.below);
+                assert_eq!(b.header_h, rows as f32 * cs.height);
+                assert_eq!(c.row_y(b.out), b.header_y + b.header_h);
+                // and none is drawn under the end column, nor past the inset
+                let end = b.end(&cs, 390.0)[0].1;
+                let limit = if b.below {
+                    390.0 - PAD_X
+                } else {
+                    end - END_GAP
+                };
+                for l in &b.lines {
+                    let text = command[l.bytes.clone()].trim_end();
+                    let w: usize = l.col + text.chars().map(cells_of).sum::<usize>();
+                    let right = PAD_X + w as f32 * cs.width;
+                    assert!(
+                        right <= limit + 0.1,
+                        "{text:?} at {font}: {right} > {limit}"
+                    );
+                }
+            }
+        }
+        // broken after a space where there is one
+        let words: Vec<_> = wrap("aaaa bbbb cccc", 8)
+            .into_iter()
+            .map(|l| (l.bytes, l.col))
+            .collect();
+        assert_eq!(words, [(0..5, 2), (5..10, 0), (10..14, 0)]);
+    }
+
+    #[test]
+    fn a_header_maps_its_command_to_the_cells_the_shell_echoed() {
+        let command = "git commit -m 'a long message that wraps' --no-edit https://example.com/x";
+        // 30 columns: the echo after the prompt wraps over several rows; the
+        // marks with the shell's 133;B, and without it (the desktop's list)
+        for listed in [false, true] {
+            let mut p = Pane::new(30, 30);
+            ran(&mut p, "~/code/project1 % ", command, "done\r\n", 0);
+            if listed {
+                p.marks.list[0].input = None;
+            }
+            let cs = cells();
+            let c = layout(&p, &cs, SHORT).unwrap();
+            let b = &c.blocks[0];
+            assert!(b.lines.len() > 1 && b.out > 2);
+            let glyphs = b.glyphs(&p).expect("the echo");
+            assert_eq!(glyphs.len(), command.len());
+            for g in &glyphs {
+                let grid = &p.term.grid()[p.line(g.cell.row)][Column(g.cell.col)];
+                assert_eq!(command[g.byte..].chars().next(), Some(grid.c));
+                let [x, y] = c.spot(&p, &cs, g.cell, false).unwrap();
+                assert_eq!(x, PAD_X + g.col as f32 * cs.width);
+                assert_eq!(y, b.header_y + g.line as f32 * cs.height);
+                assert_eq!(c.cell_at(&p, &cs, x + 1.0, y + 1.0), Some(g.cell));
+            }
+            // the prompt's cells are at the command's start, the mark its first
+            let first = c.spot(&p, &cs, glyphs[0].cell, false);
+            assert_eq!(c.spot(&p, &cs, Cell { row: 0, col: 3 }, false), first);
+            let at = c.cell_at(&p, &cs, PAD_X, b.header_y + 1.0);
+            assert_eq!(at, Some(glyphs[0].cell));
+            // a word held in the header is that word, a link in it opens
+            let on = |word: &str| {
+                let g = glyphs[command.find(word).unwrap() + 9];
+                let (x, y) = (g.col as f32 * cs.width + PAD_X, g.line as f32 * cs.height);
+                c.cell_at(&p, &cs, x + 1.0, b.header_y + y + 1.0).unwrap()
+            };
+            let link = on("https://example.com/x");
+            if p.row_text(link.row).contains("https://example.com/x") {
+                let url = p.link_at(link);
+                assert_eq!(url.as_deref(), Some("https://example.com/x"));
+            }
+            let mut q = p;
+            q.select_word(glyphs[5].cell).unwrap();
+            assert_eq!(q.selected_text().as_deref(), Some("commit"));
+        }
     }
 
     #[test]
     fn the_alternate_screen_and_a_plain_shell_draw_no_blocks() {
         let mut p = fed(3, false);
-        assert!(layout(&p, &cells(), 390.0, Instant::now()).is_some());
+        assert!(layout(&p, &cells(), SHORT).is_some());
         p.feed(b"\x1b[?1049h\x1b[Hvim");
-        assert!(layout(&p, &cells(), 390.0, Instant::now()).is_none());
+        assert!(layout(&p, &cells(), SHORT).is_none());
         let mut plain = Pane::new(40, 10);
         plain.feed(b"$ ls\r\nfile\r\n$ ");
-        assert!(layout(&plain, &cells(), 390.0, Instant::now()).is_none());
+        assert!(layout(&plain, &cells(), SHORT).is_none());
     }
 
     #[test]
@@ -635,37 +1231,30 @@ mod tests {
         // not listed): the listed block's prompt and output share a row
         let mut p = Pane::new(40, 10);
         p.feed_repaint(b"~ % ls\r\na  b\r\n~ % \x1b]6974;1;1,1,2,0,3,d,ls;2,,,,0,p,\x1b\\");
-        let c = layout(&p, &cells(), 390.0, Instant::now()).unwrap();
+        let c = layout(&p, &cells(), SHORT).unwrap();
         let b = c.header_at(1).unwrap();
         assert!(b.inserted);
         // the output row shows, under the header; the echo above stays raw
         assert!(!c.hidden(1) && !c.hidden(0));
         assert!(c.row_y(1) >= b.header_y + b.header_h);
         assert!(c.row_y(0) < b.top);
-        assert_eq!(c.row_at(c.row_y(1) + 1.0, 8.0), 1);
+        assert_eq!(c.row_at(c.row_y(1) + 1.0), 1);
         // a prompt with a row of its own is replaced by its header
         let q = fed(1, false);
-        let c = layout(&q, &cells(), 390.0, Instant::now()).unwrap();
+        let c = layout(&q, &cells(), SHORT).unwrap();
         assert!(!c.blocks[0].inserted);
         assert!(c.hidden(0) || c.header_at(0).is_some());
     }
 
     #[test]
-    fn the_hairline_shows_over_a_wash_as_over_the_page() {
-        // translucent ink: between two failed blocks it still darkens (or
-        // lightens) what is under it, in both themes
-        for (bg, fg) in [("#050505", "#ffffff"), ("#f8f8fa", "#09090b")] {
+    fn the_hairline_is_the_dim_colour_at_28_percent() {
+        for dim in ["#9b9b9b", "#52525b"] {
+            let dim = Color::hex(dim).unwrap();
             let pal = Palette {
-                bg: Color::hex(bg).unwrap(),
-                fg: Color::hex(fg).unwrap(),
+                dim,
                 ..Palette::default()
             };
-            let i = ink(&pal);
-            assert!(i.hairline.a > 0.0 && i.hairline.a < 1.0, "{bg}");
-            assert_eq!(
-                (i.hairline.r, i.hairline.g, i.hairline.b),
-                (pal.fg.r, pal.fg.g, pal.fg.b)
-            );
+            assert_eq!(ink(&pal).hairline, dim.with_alpha(0.28));
         }
     }
 
@@ -696,13 +1285,5 @@ mod tests {
         let mut new = fed(8, false);
         new.marks.carry_selection(&fed(8, false).marks);
         assert!(selected(&new).is_empty());
-    }
-
-    #[test]
-    fn the_program_is_in_the_accent() {
-        let pal = Palette::default();
-        let r = command_runs("git status", &pal);
-        assert_eq!(r, vec![("git", pal.accent), (" status", pal.fg)]);
-        assert_eq!(command_runs("ls", &pal), vec![("ls", pal.accent)]);
     }
 }

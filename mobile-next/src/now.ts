@@ -50,6 +50,10 @@ export function trackIdle(
   for (const key of idleKeys) if (!since.has(key) && seenWorking.has(key)) since.set(key, now);
 }
 
+/** When each agent was last seen to start working: `trackIdle` the other way round. */
+export const workingSince = new Map<string, number>();
+export const seenIdle = new Set<string>();
+
 /** "now", "1 min", "4 min", "2 h", "yesterday", "3 d": how long ago, Now and Run style. */
 export function agoShort(ms: number): string {
   const min = Math.floor(Math.max(0, ms) / 60_000);
@@ -168,6 +172,11 @@ export interface TabRow {
   paneLine: string;
   /** The short time beside the status mark: "3:56", "2m", "✕ 101", or "". */
   when: string;
+  /**
+   * How long it runs or rests, in minutes at least ("4m", "2h"), or "": a command since it started,
+   * an agent since this phone saw it begin (the computer says only when the agent was opened).
+   */
+  age: string;
   /** The question of the asking pane, with the pane it was asked in. */
   ask: { pane: number; waiting: Waiting; program: string | null } | null;
   /** Whether this device may answer it. */
@@ -205,6 +214,8 @@ export interface PaneSummary {
   state: string;
   /** "2m", "3:56", "✕ 101", or "" when unknown. */
   when: string;
+  /** `TabRow.age`. */
+  age: string;
 }
 
 /** A pane's summary; `key`: its idle-since key (`host:pane`). */
@@ -235,7 +246,9 @@ export function paneSummary(host: string, p: Pane, ctx: RowContext, idle: Readon
   else activity = p.last_command ? `Idle · last: ${p.last_command}` : cwd ? `Idle · ${cwd}` : "Idle";
   const when =
     kind === "working" ? (elapsedMs === null ? "" : formatClock(elapsedMs)) : kind === "failed" ? `✕ ${p.last_exit}` : ageMs === null ? "" : agoCompact(ageMs);
-  return { kind, program, agent, activity, state, when };
+  const begun = workingSince.get(`${host}:${p.id}`);
+  const ms = kind === "idle" ? ageMs : kind !== "working" ? null : agent ? (begun === undefined ? null : ctx.now - begun) : elapsedMs;
+  return { kind, program, agent, activity, state, when, age: ms === null || ms < 60_000 ? "" : agoCompact(ms) };
 }
 
 /**
@@ -257,6 +270,7 @@ export function sameTabRow(a: TabRow, b: TabRow): boolean {
     a.line === b.line &&
     a.paneLine === b.paneLine &&
     a.when === b.when &&
+    a.age === b.age &&
     a.operate === b.operate &&
     a.panes === b.panes &&
     a.tab.pinned === b.tab.pinned &&
@@ -304,6 +318,7 @@ export function tabRow(h: HostView, tab: Tab, ctx: RowContext, idle: ReadonlyMap
     line: said ? more + said.activity : more.replace(/ · $/, ""),
     paneLine: said?.activity ?? "",
     when,
+    age: s?.age ?? "",
     ask: p?.waiting ? { pane: p.id, waiting: p.waiting, program: s?.program ?? null } : null,
     operate: (h.welcome?.permission ?? h.record.permission) === "operate",
     panes: tab.panes.length,
@@ -347,12 +362,6 @@ export function switcherLine(tab: Tab, number: number, count: number, program: s
   const state = program !== null || kind === "idle" ? null : stateText(kind, { ageMs: kind === "needs" ? ageMs : null, elapsedMs: null, failed: failedCount(tab) });
   const panes = tab.panes.length;
   return [state, `tab ${number} of ${count}`, panes > 1 ? `${panes} panes` : null].filter((p) => p !== null).join(" · ");
-}
-
-/** The switcher's dot beside the tab's name: needs you, working, failed; none for an idle tab. */
-export function switcherDot(tab: Tab): "needs" | "working" | "failed" | null {
-  const kind = tabKind(tab);
-  return kind === "idle" ? null : kind;
 }
 
 /** The tab a swipe leads to from the `index`-th of `count` (0-based): the next or the previous, none past either end (no wrap). */

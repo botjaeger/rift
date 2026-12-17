@@ -1,27 +1,24 @@
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { primaryChoice, replyChoice, type Pick } from "@/answer";
+import { replyChoice, type Pick } from "@/answer";
 import { optionText } from "@/paneView";
 import type { Waiting } from "@/protocol/types";
 import { Field } from "./Field";
 import { Icon } from "./Icon";
-import { glyph } from "./Screen";
-import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors } from "./theme";
 
-/** An option row's height (R8: 44 pt). */
-export const ASK_OPTION_HEIGHT = 44;
+/** An option row's height. */
+export const ASK_OPTION_HEIGHT = 52;
 
 /**
- * One of Claude's numbered options (consistency rule R8: pane approval, Answer Claude, Home's
- * Needs-you card): a full-width 44 pt row, the number then the words, left-aligned; the first one
- * (`primary`) on the accent, the others neutral. `chosen`: the reply option whose field is open
- * under it.
+ * One of Claude's numbered options (consistency rule R8: the pane's question and Answer Claude): a full-width row, the number then the words, a hairline over every one but the
+ * first (`first`). `chosen`: the reply option whose field is open under it.
  */
 export function AskOption({
   number,
   label,
-  primary,
+  first,
   chosen,
   disabled,
   hint,
@@ -31,7 +28,7 @@ export function AskOption({
   /** The key the program numbers it with ("1"); absent for an unnumbered menu. */
   number?: string;
   label: string;
-  primary?: boolean;
+  first?: boolean;
   chosen?: boolean;
   disabled?: boolean;
   hint?: string;
@@ -47,31 +44,30 @@ export function AskOption({
       accessibilityState={{ disabled: !!disabled, ...(chosen === undefined ? null : { expanded: chosen }) }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, primary ? styles.primary : styles.neutral, pressed && styles.pressed, disabled && styles.disabled]}
+      style={({ pressed }) => [styles.row, !first && styles.rule, pressed && styles.pressed, disabled && styles.disabled]}
     >
       {number ? (
-        <Text style={[styles.number, primary && styles.onPrimary]} maxFontSizeMultiplier={maxFontSizeMultiplier}>
+        <Text style={styles.number} maxFontSizeMultiplier={maxFontSizeMultiplier}>
           {number}
         </Text>
       ) : null}
-      <Text style={[styles.label, primary && styles.onPrimary, chosen && styles.chosen]} numberOfLines={2} maxFontSizeMultiplier={maxFontSizeMultiplier}>
+      <Text style={styles.label} numberOfLines={2} maxFontSizeMultiplier={maxFontSizeMultiplier}>
         {label}
       </Text>
     </Pressable>
   );
 }
 
-/** The options of one question, 8 pt apart (R8). */
+/** The options of one question, edge to edge. */
 export function AskOptionList({ children }: { children: ReactNode }) {
-  const styles = useStyles();
-  return <View style={styles.list}>{children}</View>;
+  return <View>{children}</View>;
 }
 
 /**
  * One question's answers, the same wherever it is answered (R8: the pane's question card and the
- * Answer page): the program's numbered options in its own words (`optionText`), the first "Yes"
- * on the accent; the reply option ("No, and tell Claude what to do differently") opens a field
- * under it, and its round send sends that option, then what was typed (nothing typed: the bare
+ * Answer page): the program's numbered options in its own words (`optionText`); the reply
+ * option ("No, and tell Claude what to do differently") opens a field
+ * under it, and its send sends that option, then what was typed (nothing typed: the bare
  * option). `onPick` answers; once it reports the answer went, the field closes and empties (the
  * same question asked again starts over). `children` follow the options (the Answer page's keys).
  */
@@ -102,7 +98,6 @@ export function AskChoices({
   const colors = useColors();
   const styles = useStyles();
   const replyAt = replyChoice(w);
-  const primary = primaryChoice(w);
   const [replying, setReplyingState] = useState(initialReply && replyAt !== null);
   const [text, setText] = useState("");
   const setReplying = (on: boolean) => {
@@ -119,11 +114,11 @@ export function AskChoices({
   return (
     <AskOptionList>
       {w.choices.map((c, i) => (
-        <View key={i} style={styles.list}>
+        <View key={i}>
           <AskOption
             number={w.numbered ? String(i + 1) : undefined}
             label={optionText(c)}
-            primary={i === primary && i !== replyAt}
+            first={i === 0}
             chosen={i === replyAt ? replying : undefined}
             disabled={busy}
             hint={i === replyAt ? `Opens a field to tell ${name} what to do instead` : undefined}
@@ -131,7 +126,7 @@ export function AskChoices({
             onPress={() => (i === replyAt ? setReplying(!replying) : void pick({ choice: i }))}
           />
           {i === replyAt && replying ? (
-            // R8: the field under the reply option only once it is chosen, its round send beside it
+            // R8: the field under the reply option only once it is chosen, its send beside it
             <View style={styles.replyRow}>
               <Field
                 value={text}
@@ -150,11 +145,12 @@ export function AskChoices({
                 accessibilityLabel={text.trim() ? "Send No and the reply" : `Send ${optionText(c)}`}
                 accessibilityState={{ disabled: busy }}
                 disabled={busy}
-                hitSlop={4}
                 onPress={sendReply}
-                style={({ pressed }) => [styles.send, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.sendTouch, pressed && styles.pressed]}
               >
-                <Icon name="run" size={glyph(18, 15)} color={colors.accent} />
+                <View style={styles.send}>
+                  <Icon name="run" size={18} color={colors.onAccent} />
+                </View>
               </Pressable>
             </View>
           ) : null}
@@ -166,20 +162,14 @@ export function AskChoices({
 }
 
 const useStyles = makeStyles((colors) => ({
-  list: { gap: 8 },
-  // R8: 44 pt, R13's 14 pt corners, 14 in, the number 10 before the words; neutral rows one step
-  // over the card (the Stitch approval render), the same on the Answer page's ground
-  row: { minHeight: ASK_OPTION_HEIGHT, borderRadius: 14, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 8 },
-  primary: { backgroundColor: colors.accent },
-  neutral: { backgroundColor: colors.raised },
-  pressed: { opacity: 0.8 },
+  row: { minHeight: ASK_OPTION_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: 8 },
+  rule: { borderTopWidth: 1, borderTopColor: colors.hairline },
+  pressed: { opacity: 0.7 },
   disabled: { opacity: 0.45 },
-  number: { fontFamily: mono, color: colors.textMuted, fontSize: 13, lineHeight: 18 },
-  label: { flex: 1, fontFamily: ui(500), color: colors.textBright, fontSize: 15, lineHeight: 20 },
-  onPrimary: { color: colors.onAccent },
-  chosen: { fontFamily: ui(600) },
-  // the reply: the field on the page's ground (the Stitch Answer Claude render), the round send
-  replyRow: { flexDirection: "row", gap: 8, alignItems: "center" },
-  replyField: { flex: 1, backgroundColor: colors.bg },
-  send: { width: ASK_OPTION_HEIGHT, height: ASK_OPTION_HEIGHT, borderRadius: ASK_OPTION_HEIGHT / 2, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
+  number: { ...font.mono, color: colors.textMuted },
+  label: { ...font.label, flex: 1, color: colors.textBright },
+  replyRow: { flexDirection: "row", gap: 4, alignItems: "center", paddingLeft: space.lg, paddingRight: space.md, paddingBottom: space.sm },
+  replyField: { flex: 1 },
+  sendTouch: { width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center" },
+  send: { width: 34, height: 34, borderRadius: radius.inner, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
 }));

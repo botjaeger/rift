@@ -7,12 +7,12 @@ import { Button } from "@/ui/Button";
 import { Field } from "@/ui/Field";
 import { ErrorText } from "@/ui/Notice";
 import { PageHeader, SectionTitle } from "@/ui/Screen";
-import { CONTROL_FONT_SCALE, ui, makeStyles } from "@/ui/theme";
+import { CONTROL_FONT_SCALE, font, ui, makeStyles } from "@/ui/theme";
 
 /**
- * "Paste a pairing link" (the AddEmpty, AddTyping and AddError boards, R1 page), from Add a
+ * "Paste a pairing link" from Add a
  * computer: the link field, its error under it, Continue (the one primary) over "Scan the code
- * instead" (neutral, R4) at the foot.
+ * instead" (neutral) at the foot.
  */
 export default function AddScreen() {
   const styles = useStyles();
@@ -41,7 +41,6 @@ export default function AddScreen() {
           On your computer: <Text style={styles.bold}>Rift › Settings › Remote access › Pair a phone</Text>, then copy the link under the code. It works once,
           for 2 minutes.
         </Text>
-        {/* the board's `.lab`: 18 over the field's 8 */}
         <SectionTitle style={styles.caption}>Pairing link</SectionTitle>
         <Field
           icon="paste"
@@ -62,10 +61,10 @@ export default function AddScreen() {
           returnKeyType="go"
           accessibilityHint="Paste the link that starts with rift-remote://pair"
         />
-        {/* right under the field (AddError), 8 pt below it, 6 in from its edge */}
+        {/* right under the field, 8 pt below it */}
         {error ? <ErrorText style={styles.error}>{error}</ErrorText> : null}
       </ScrollView>
-      {/* the board's foot: Continue over Scan the code instead, each its own 46 pt */}
+      {/* Continue over Scan the code instead */}
       <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
         {/* dimmed until there is something to check (AddEmpty) */}
         <Button label="Continue" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="primary" disabled={text.trim() === ""} onPress={next} />
@@ -77,12 +76,11 @@ export default function AddScreen() {
 
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.bg },
-  // the board: the note 12 under the header, 20 in; the caption and field 16 in
-  body: { paddingTop: 12, paddingHorizontal: 16, paddingBottom: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
-  text: { fontFamily: ui(400), color: colors.text, fontSize: 14.5, lineHeight: 21, paddingHorizontal: 4 },
+  body: { paddingTop: 20, paddingHorizontal: 20, paddingBottom: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
+  text: { ...font.bodySmall, color: colors.text },
   bold: { fontFamily: ui(500), color: colors.textBright },
   caption: { paddingTop: 22, paddingBottom: 8 },
-  error: { paddingTop: 8, paddingHorizontal: 6 },
-  // R4: pinned to the foot, 16 in, no rule over it (flat)
-  actions: { paddingTop: 10, paddingHorizontal: 16, gap: 8 },
+  error: { paddingTop: 8 },
+  // pinned to the foot, no rule over it
+  actions: { paddingTop: 12, paddingHorizontal: 20, gap: 8 },
 }));

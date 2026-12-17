@@ -6,7 +6,7 @@ import { appLock, authenticate, biometricSupport, useApp, useLock } from "@/runt
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { Mark } from "./Splash";
-import { CONTROL_FONT_SCALE, ui, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, font, makeStyles, useColors } from "./theme";
 
 /**
  * The app lock over everything (Settings › Security). While locked, the screens stay mounted
@@ -40,7 +40,7 @@ export function LockGate({ children }: { children: ReactNode }) {
       {locked ? (
         <LockScreen covered={covered} />
       ) : covered ? (
-        // the PrivacyCover board: the app switcher shows the mark alone, no terminal
+        // the app switcher shows the mark alone, no terminal
         <View style={[styles.cover, styles.centred]}>
           <Mark />
         </View>
@@ -96,7 +96,7 @@ function LockScreen({ covered }: { covered: boolean }) {
 
   return (
     <View style={styles.lock} accessibilityViewIsModal>
-      {/* the Lock boards: the mark and its lines in the middle, the error under them, Unlock at the foot */}
+      {/* the mark and its lines in the middle, the error under them, Unlock at the foot */}
       <ScrollView style={styles.fill} contentContainerStyle={[styles.lockContent, { paddingTop: insets.top }]}>
         <Mark />
         <Text style={styles.title} accessibilityRole="header">
@@ -114,7 +114,7 @@ function LockScreen({ covered }: { covered: boolean }) {
         <Button
           label={busy ? "Unlocking…" : bio ? `Unlock with ${bio}` : "Unlock"} maxFontSizeMultiplier={CONTROL_FONT_SCALE}
           variant="primary"
-          // the Lock board's Face ID glyph, only when Face ID is what unlocks it
+          // the Face ID glyph, only when Face ID is what unlocks it
           icon={bio === "Face ID" && !busy ? <Icon name="faceId" size={16} color={colors.onAccent} /> : undefined}
           disabled={busy}
           accessibilityHint="Asks for Face ID, a fingerprint or the device passcode"
@@ -130,12 +130,11 @@ const useStyles = makeStyles((colors) => ({
   cover: { ...StyleSheet.absoluteFill, backgroundColor: colors.bg },
   centred: { alignItems: "center", justifyContent: "center" },
   lock: { ...StyleSheet.absoluteFill, backgroundColor: colors.bg },
-  // centred in the room over the button; the title 22 under the mark, the line 6 under it
-  lockContent: { flexGrow: 1, justifyContent: "center", alignItems: "center", paddingHorizontal: 24, paddingBottom: 24, maxWidth: 480, width: "100%", alignSelf: "center" },
-  title: { fontFamily: ui(600), color: colors.textBright, fontSize: 20, lineHeight: 26, textAlign: "center", marginTop: 22 },
-  text: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14.5, lineHeight: 21, textAlign: "center", marginTop: 6 },
-  // the red line 14 under, 30 in from the screen's edges
-  error: { fontFamily: ui(400), color: colors.error, fontSize: 14, lineHeight: 20, textAlign: "center", marginTop: 14, paddingHorizontal: 6 },
-  // no hairline over the button (the board)
-  actions: { paddingTop: 10, paddingHorizontal: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
+  // centred in the room over the button
+  lockContent: { flexGrow: 1, justifyContent: "center", alignItems: "center", paddingHorizontal: 20, paddingBottom: 24, maxWidth: 480, width: "100%", alignSelf: "center" },
+  title: { ...font.name, color: colors.textBright, textAlign: "center", marginTop: 24 },
+  text: { ...font.bodySmall, color: colors.textMuted, textAlign: "center", marginTop: 4 },
+  error: { ...font.bodySmall, color: colors.error, textAlign: "center", marginTop: 12 },
+  // no hairline over the button
+  actions: { paddingTop: 12, paddingHorizontal: 20, maxWidth: 560, width: "100%", alignSelf: "center" },
 }));

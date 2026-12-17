@@ -13,28 +13,29 @@ import { hostDot } from "@/ui/hostDot";
 import { hostPanes } from "@/ui/hostPanes";
 import { Icon } from "@/ui/Icon";
 import { openOnTop } from "@/ui/openOnTop";
-import { CHEVRON, PageGroup, RowCard, SettingsPage } from "@/ui/Rows";
-import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors, useStacked } from "@/ui/theme";
+import { AddComputerRow, HostRow } from "@/ui/HostRow";
+import { Note } from "@/ui/Notice";
+import { CHEVRON, PageGroup, RowCard, RowGlyph, SettingsPage } from "@/ui/Rows";
+import { onlineFirst } from "@/ui/settingsText";
+import { CONTROL_FONT_SCALE, font, makeStyles, useColors, useStacked } from "@/ui/theme";
 import { useNow } from "@/ui/useNow";
 
 /**
- * Computers (the Stitch "Top bar · Computers" render, R1 page): every paired computer with its
- * state dot, how it is reached and its round trip, its tabs and a needs-you badge; the one on
- * screen (`key`) tinted with a ✓. A tap switches to that computer's last pane (src/computers.ts);
- * a long press (or the screen reader's action) opens its page. A computer that cannot be reached
- * has its Try again. Add a computer, the page's one primary action, is pinned at the foot.
- * Opened from the pane's computer ⌄ and from Home's computer card.
+ * Computers: Add a computer, then every paired one. Opened from a pane or Home it switches: each
+ * with how it is reached, its round trip and tabs and what needs you, the one on screen (`key`)
+ * with a ✓; a tap goes to that computer's last pane (src/computers.ts), from Home to its tabs there, a long press (or the screen
+ * reader's action) opens its page, and one that cannot be reached has its Try again. From Settings
+ * (`manage`) it is the rest of that list: each opens its page.
  */
 export default function ComputersPage() {
-  const colors = useColors();
-  const styles = useStyles();
   const router = useRouter();
   const navigation = useNavigation();
   const s = useApp();
-  const { key } = useLocalSearchParams<{ key?: string }>();
+  const { key, manage, from } = useLocalSearchParams<{ key?: string; manage?: string; from?: string }>();
   const now = useNow(s.hosts.some((h) => h.conn.status === "closed" && h.conn.retryAt !== null) ? 1000 : 30_000);
   const records = s.hosts.map((h) => h.record);
 
+  const fromHome = from === "home";
   const switchTo = (h: HostView) => {
     const pane = switchTarget(h.windows, h.topology, hostPanes.get(h.record.key));
     // opened over that very pane: back to it, not a second copy of it
@@ -44,51 +45,47 @@ export default function ComputersPage() {
       router.back();
       return;
     }
+    // opened from Home, which lists one computer's tabs: back there with this one's
+    if (fromHome) {
+      void fleet.setLastView({ host: h.record.key, pane });
+      router.back();
+      return;
+    }
     if (pane === null) openOnTop(router, { pathname: "/host/[key]", params: { key: h.record.key } });
     else openOnTop(router, { pathname: "/host/[key]/pane/[id]", params: { key: h.record.key, id: String(pane) } });
   };
   const settings = (h: HostView) => router.push({ pathname: "/computer", params: { key: h.record.key } });
 
   return (
-    <SettingsPage
-      title="Computers"
-      footer={
-        <Button
-          label="Add a computer"
-          variant="primary"
-          maxFontSizeMultiplier={CONTROL_FONT_SCALE}
-          icon={<Icon name="add" size={14} color={colors.onAccent} />}
-          accessibilityHint="Opens the camera to scan the code on your computer"
-          onPress={() => router.push("/scan")}
-        />
-      }
-    >
-      {s.hosts.length > 0 ? (
-        <PageGroup>
-          {s.hosts.map((h) => (
-            <ComputerRow
-              key={h.record.key}
-              host={h}
-              current={h.record.key === key}
-              now={now}
-              replaced={replacedPairing(h.record, records)}
-              onPress={() => switchTo(h)}
-              onSettings={() => settings(h)}
-              onConnection={() => router.push({ pathname: "/connection", params: { key: h.record.key } })}
-            />
-          ))}
-        </PageGroup>
-      ) : (
-        <Text style={styles.empty}>No computer is paired yet. Add one with the code Rift shows under Settings › Remote access › Pair a phone.</Text>
-      )}
+    <SettingsPage title="Computers" flush>
+      <PageGroup>
+        <AddComputerRow />
+        {manage
+          ? onlineFirst(s.hosts).map((h) => <HostRow key={h.record.key} host={h} />)
+          : s.hosts.map((h) => (
+              <ComputerRow
+                key={h.record.key}
+                host={h}
+                current={h.record.key === key}
+                fromHome={fromHome}
+                now={now}
+                replaced={replacedPairing(h.record, records)}
+                onPress={() => switchTo(h)}
+                onSettings={() => settings(h)}
+                onConnection={() => router.push({ pathname: "/connection", params: { key: h.record.key } })}
+              />
+            ))}
+      </PageGroup>
+      {s.hosts.length === 0 ? <Note>No computer is paired yet. Add one with the code Rift shows under Settings › Remote access › Pair a phone.</Note> : null}
     </SettingsPage>
   );
 }
 
-/** One computer: its dot, name and needs-you badge, its line (mono, muted), ✓ when on screen, else ›. */
+/** One computer: its icon in its state's colour, its name and what needs you, its line, ✓ when on screen, else ›. */
 function ComputerRow({
   host: h,
   current,
+  fromHome,
   now,
   replaced,
   onPress,
@@ -97,6 +94,7 @@ function ComputerRow({
 }: {
   host: HostView;
   current: boolean;
+  fromHome: boolean;
   now: number;
   replaced: boolean;
   onPress: () => void;
@@ -119,37 +117,36 @@ function ComputerRow({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={spokenLabel(h.record.name, needs > 0 && needYou(needs), line.text, current && "on screen")}
-          accessibilityHint="Opens its last pane. Hold for its settings"
+          accessibilityHint={fromHome ? "Shows its tabs. Hold for its settings" : "Opens its last pane. Hold for its settings"}
           accessibilityActions={[{ name: "settings", label: "Computer settings" }]}
           onAccessibilityAction={(e) => e.nativeEvent.actionName === "settings" && onSettings()}
           onPress={onPress}
           onLongPress={onSettings}
           style={({ pressed }) => [styles.main, pressed && styles.pressed]}
         >
-          <View style={[styles.dot, { backgroundColor: colors[hostDot(h)] }]} />
+          <RowGlyph name="computer" tint={colors[hostDot(h)]} />
           <View style={styles.text}>
             <View style={styles.nameLine}>
-              <Text style={[styles.name, current && styles.nameCurrent]} numberOfLines={1}>
+              <Text style={styles.name} numberOfLines={1}>
                 {h.record.name}
               </Text>
               {needs > 0 ? (
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                    {needYou(needs)}
-                  </Text>
-                </View>
+                <Text style={styles.needs} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                  {needYou(needs)}
+                </Text>
               ) : null}
             </View>
-            <Text style={[styles.line, current && styles.lineCurrent]} numberOfLines={stacked ? undefined : 1}>
+            <Text style={styles.line} numberOfLines={stacked ? undefined : 1}>
               {line.text}
             </Text>
           </View>
-          {current ? <Icon name="check" size={16} color={colors.accent} /> : retry || refused ? null : <Icon name="forward" size={CHEVRON} color={colors.textMuted} />}
+          {current ? <Icon name="check" size={20} color={colors.accent} /> : retry || refused ? null : <Icon name="forward" size={CHEVRON} color={colors.textMuted} />}
         </Pressable>
         {retry ? (
           <Button
             label="Try again"
             size="small"
+            variant="text"
             accessibilityLabel={`Try again to reach ${h.record.name}`}
             onPress={() => fleet.retry(h.record.key)}
             style={stacked ? styles.retryUnder : styles.retry}
@@ -167,21 +164,15 @@ function ComputerRow({
 const useStyles = makeStyles((colors) => ({
   row: { flexDirection: "row", alignItems: "center" },
   rowStacked: { flexDirection: "column", alignItems: "stretch" },
-  // the render's row: 10 pt in, the dot 10 pt before the words, the ✓ or › at the end
-  main: { flex: 1, minHeight: 52, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 8 },
-  pressed: { opacity: 0.7 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
+  main: { flex: 1, minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20, paddingVertical: 8 },
+  pressed: { backgroundColor: colors.surface },
   text: { flex: 1, minWidth: 0, gap: 2 },
   nameLine: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
-  name: { flexShrink: 1, fontFamily: ui(500), color: colors.textBright, fontSize: 15, lineHeight: 20 },
-  nameCurrent: { color: colors.accent },
-  // R9: the value in JetBrains Mono, muted
-  line: { fontFamily: mono, color: colors.textMuted, fontSize: 12, lineHeight: 16 },
-  lineCurrent: { color: colors.accent },
-  // "1 needs you": the caution's tint, fully round (R13 pills)
-  badge: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, backgroundColor: colors.tints.warningBadge },
-  badgeText: { fontFamily: mono, color: colors.warning, fontSize: 11.5, lineHeight: 15 },
-  retry: { marginRight: 10 },
-  retryUnder: { alignSelf: "flex-start", marginLeft: 30, marginBottom: 10 },
-  empty: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 20, paddingHorizontal: 4, paddingTop: 8 },
+  name: { ...font.label, flexShrink: 1, color: colors.textBright },
+  line: { ...font.bodySmall, color: colors.textMuted },
+  // "1 needs you", in the caution's colour
+  needs: { ...font.mono, color: colors.warning },
+  retry: { marginRight: 20 },
+  // under the words: past the icon and its gap
+  retryUnder: { alignSelf: "flex-start", marginLeft: 52, marginBottom: 12 },
 }));

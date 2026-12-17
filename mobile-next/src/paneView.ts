@@ -249,9 +249,17 @@ export function fitName(prefix: string, name: string, suffix: string, width: num
   return `${prefix}${cutMiddle(name, Math.max(3, room - len(prefix)))}`;
 }
 
-/** The message box's placeholder for `program`: its name, cut in the middle when it is long. */
+/** The message box's placeholder for `program` ("Message Claude"): its name, cut in the middle when it is long. */
 export function messagePlaceholder(program: string, width: number): string {
-  return fitName("Message for ", program, "", width);
+  return fitName("Message ", programTitle(program), "", width);
+}
+
+/**
+ * The message box's placeholder while the computer is out of reach: what is typed waits for it. A
+ * name too long for both gives way, never the promise.
+ */
+export function queuePlaceholder(program: string, width: number): string {
+  return fitPlaceholder(`${messagePlaceholder(program, Infinity)} · sends later`, "Sends when it is back", width);
 }
 
 /** How many UTF-16 units the character before `at` takes in `text` (2 for an emoji's surrogate pair): what Delete removes. */
@@ -324,9 +332,6 @@ export const MAX_FIELD_PASTE_BYTES = 4096;
 
 // --- the picker and the program marks ---------------------------------------------------------
 
-/** Claude Code's mark colour (the boards' `#d97757`); other panes use the accent's prompt mark. */
-export const CLAUDE_COLOR = "#d97757";
-
 /** A coding agent drawn with its own logo (Lobe Icons, MIT: assets/agents). */
 export type AgentLogo = "claude" | "codex" | "opencode";
 const AGENT_LOGOS: readonly AgentLogo[] = ["claude", "codex", "opencode"];
@@ -362,7 +367,13 @@ export function agoText(ms: number): string {
 
 // --- the agent's question card --------------------------------------------------------------
 
-/** The coding agents by their own names (as New tab lists them). */
+/** The coding agents in a short line ("Message Claude"). */
+const PROGRAM_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
+
+/** A program by its short name ("Claude", "Codex"), else as it is called. */
+export const programTitle = (program: string): string => PROGRAM_NAMES[program] ?? program;
+
+/** The coding agents by their full names, for a sentence that says who asks. */
 const AGENT_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 
 /** Who asks, by name: "Claude Code" for the program "claude", else the program capitalized; "The command" when unknown. */

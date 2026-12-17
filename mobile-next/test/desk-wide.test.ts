@@ -21,12 +21,13 @@ describe("the header says when the desktop in use keeps the pane wide", () => {
     const pane = src("app/host/[key]/pane/[id].tsx");
     expect(pane).toMatch(/onWide=\{onWide\}/);
     expect(pane).toContain("const onWide = setDeskWide;");
-    expect(pane).toContain("note={deskWide && !closed ? DESK_WIDE_NOTE : null}");
+    expect(pane).toContain("const deskNote = deskWide && !closed ? DESK_WIDE_NOTE : null;");
+    expect(pane).toContain("note={deskNote}");
     expect(pane).toContain('const DESK_WIDE_NOTE = "Desktop is active";');
     expect(pane).not.toMatch(/say\(DESK_WIDE_NOTE\)/);
-    // row 1 after the computer, and the compact line on its side
+    // on row 2, and the compact line on its side
     const bar = src("ui/TabBar.tsx");
-    expect(bar).toMatch(/\{conn\.live && note \? \(/);
-    expect(bar).toMatch(/\{note \? \(\s*<Text style=\{styles\.compactNote\}/);
+    expect(bar).toMatch(/styles\.note, styles\.rowNote/);
+    expect(bar).toMatch(/\{note \? \(\s*<Text style=\{styles\.note\}/);
   });
 });

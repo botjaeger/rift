@@ -7,8 +7,8 @@ import { parsePairLink } from "@/pairing";
 import { Button } from "@/ui/Button";
 import { Icon } from "@/ui/Icon";
 import { PageHeader } from "@/ui/Screen";
-import { CONTROL_FONT_SCALE, ui, makeStyles, PaletteProvider, paletteOf, useColors } from "@/ui/theme";
-import { DARK_DEFAULT } from "@/ui/palette";
+import { CONTROL_FONT_SCALE, font, radius, makeStyles, PaletteProvider, paletteOf, useColors } from "@/ui/theme";
+import { PHONE_DARK } from "@/themes.phone";
 import { StatusBar } from "expo-status-bar";
 
 /** The four accent corners of the viewfinder. */
@@ -25,15 +25,15 @@ function Corners() {
 }
 
 /**
- * "Add a computer" (the Stitch "Top bar · Add a computer" render, R1 page; the ScanAsk, ScanLive,
- * ScanWrong and ScanBlocked boards): a square viewfinder with four accent corners reads the code
- * Rift shows, the menu path under it; "Paste a pairing link" (neutral, R4) at the foot, under
+ * "Add a computer" (before the camera is allowed, live, on a wrong code and while it is
+ * blocked): a square viewfinder with four accent corners reads the code
+ * Rift shows, the menu path under it; "Paste a pairing link" (neutral) at the foot, under
  * Allow camera (the one primary) until the camera may be used. The camera's black page keeps
- * Dark Default's colours whatever the app's theme (palette.ts, CAMERA_TEXT).
+ * the Dark theme's colours whatever the app's (palette.ts, CAMERA_TEXT).
  */
 export default function ScanScreen() {
   return (
-    <PaletteProvider palette={paletteOf(DARK_DEFAULT)}>
+    <PaletteProvider palette={paletteOf(PHONE_DARK)}>
       <StatusBar style="light" />
       <ScanPage />
     </PaletteProvider>
@@ -46,7 +46,7 @@ function ScanPage() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
-  // the board's 264 pt frame, smaller on a narrow or short phone (320 × 568) so the copy and
+  // a 264 to 288 pt frame, smaller on a narrow or short phone (320 × 568) so the copy and
   // its buttons stay in sight; the page scrolls if they still do not fit
   const frame = Math.max(200, Math.min(288, window.width - 102, window.height - 360));
   const [permission, requestPermission] = useCameraPermissions();
@@ -73,7 +73,7 @@ function ScanPage() {
   return (
     <View style={styles.fill}>
       <PageHeader title="Add a computer" back={close} />
-      {/* the Scan boards: the viewfinder 36 under the header, the heading and its line centred
+      {/* the viewfinder, the heading and its line centred
           under it, and at the foot Allow camera (or Open Settings) over the paste link */}
       <ScrollView style={styles.flex} contentContainerStyle={styles.body}>
         <View style={[styles.viewfinder, { width: frame, height: frame }]} accessible={!granted || noCamera} accessibilityLabel="Camera view with a frame for the code">
@@ -125,7 +125,7 @@ function ScanPage() {
             <Button label="Allow camera" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="primary" onPress={() => void requestPermission()} />
           )
         ) : null}
-        {/* R4: neutral, never a second accent button */}
+        {/* neutral, never a second accent button */}
         <Button label="Paste a pairing link" maxFontSizeMultiplier={CONTROL_FONT_SCALE} onPress={() => router.replace("/add")} />
       </View>
     </View>
@@ -137,20 +137,20 @@ const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, backgroundColor: colors.camera },
   flex: { flex: 1 },
   // the render: the viewfinder centred in the room over the foot
-  body: { flexGrow: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24, paddingVertical: 16 },
-  viewfinder: { borderRadius: 16, overflow: "hidden", backgroundColor: colors.viewfinder },
+  body: { flexGrow: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 20, paddingVertical: 16 },
+  viewfinder: { borderRadius: radius.control, overflow: "hidden", backgroundColor: colors.viewfinder },
   cameraMark: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", gap: 10 },
-  markText: { fontFamily: ui(500), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
+  markText: { ...font.labelSmall, color: colors.textMuted },
   // the render's corners: 24 pt, a 3 pt accent line, 16 in from the frame's edge, rounded 4
   corner: { position: "absolute", width: C, height: C, borderColor: colors.accent },
   tl: { left: 16, top: 16, borderLeftWidth: 3, borderTopWidth: 3, borderTopLeftRadius: 4 },
   tr: { right: 16, top: 16, borderRightWidth: 3, borderTopWidth: 3, borderTopRightRadius: 4 },
   bl: { left: 16, bottom: 16, borderLeftWidth: 3, borderBottomWidth: 3, borderBottomLeftRadius: 4 },
   br: { right: 16, bottom: 16, borderRightWidth: 3, borderBottomWidth: 3, borderBottomRightRadius: 4 },
-  copy: { alignSelf: "stretch", paddingTop: 24, paddingHorizontal: 4, gap: 8 },
-  title: { fontFamily: ui(600), color: colors.textBright, fontSize: 19, lineHeight: 25, textAlign: "center" },
-  text: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14.5, lineHeight: 21, textAlign: "center" },
+  copy: { alignSelf: "stretch", paddingTop: 24, gap: 8 },
+  title: { ...font.name, color: colors.textBright, textAlign: "center" },
+  text: { ...font.bodySmall, color: colors.textMuted, textAlign: "center" },
   // a refusal, said in words at full strength (orange is for "needs you" only)
   wrong: { color: colors.textBright },
-  actions: { paddingTop: 10, paddingHorizontal: 16, gap: 8 },
+  actions: { paddingTop: 12, paddingHorizontal: 20, gap: 8 },
 }));

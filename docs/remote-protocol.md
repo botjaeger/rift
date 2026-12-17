@@ -103,7 +103,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 ## Devices and permissions
 
 - `operate`: everything below. `view`: no `run`, `keys`, `text`, `paste`, `mouse`, `fit`, `tall`, `open`, `close`, `move`, `start`,
-  `upload` or
+  `upload`, `attach`, `drop` or
   `complete` (its history can hold secrets typed on a command line, and
   path completion lists any folder), and no `diff` of an untracked file
   (its whole content: a `.env`, a key); they get `ack` with `error`
@@ -143,7 +143,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 | `tall` | 4 per second per connection (apart from `fit`); a hold lasts 8 s after the last `on` |
 | `scroll` | at most 50 lines either way (clamped), 40 per second per connection (apart from `keys`); every line of a `scroll` reaches the program as a wheel report or an arrow key |
 | `history` | at most 200 lines and 1 MiB per answer (a longer range keeps its end; lines leave from its start until it fits), 10 requests per second per connection |
-| `upload` | an image of at most 10 MiB, PNG or JPEG by its first bytes, or with `ext` (1 to 8 of `a-z0-9`) a file of any bytes; chunks of 1 to 45 000 bytes (60 000 base64 characters); one upload in flight and 1 started per second per connection; at most 2 in flight across the gateway; 60 s from the first chunk to the last |
+| `upload` | an image of at most 10 MiB, PNG or JPEG by its first bytes, or with `ext` (1 to 8 of `a-z0-9`) a file of any bytes; chunks of 1 to 45 000 bytes (60 000 base64 characters); one upload in flight and 1 started per second per connection; at most 2 in flight across the gateway; 60 s from the first chunk to the last; at most 8 held (`hold`) per device |
 | `output` | 1 to 500 lines and at most 64 KiB per answer, 10 requests per second per connection |
 | `screen` | at most 300 columns and 120 rows (the top-left part of a larger screen), one per 100 ms (per 16 ms for 600 ms after a `scroll`, `keys` or `text`) |
 | `complete` | the line at most 1 KiB; at most 50 `items` and 50 `history` entries of 1 KiB each; shares `output`'s rate |
@@ -183,6 +183,9 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 {"t":"scroll","id":"s1","pane":12,"lines":3}
 {"t":"upload","id":"u1","pane":12,"size":68,"offset":0,"data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="}
 {"t":"upload","id":"u2","pane":12,"size":5,"offset":0,"data":"aGVsbG8=","ext":"txt"}
+{"t":"upload","id":"u3","pane":12,"size":5,"offset":0,"data":"aGVsbG8=","ext":"txt","hold":true}
+{"t":"attach","id":"a1","pane":12,"file":"rift-paste-1760364000123-0a1b2c3d.png"}
+{"t":"drop","id":"d1","file":"rift-paste-1760364000123-0a1b2c3d.png"}
 ```
 
 - `subscribe` follows one pane (a new `subscribe` replaces the old one).
@@ -387,6 +390,20 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   a gateway without the feature refuses a file that way too, so the app checks
   the feature first. The toast says "<device> pasted a file" for anything but
   `.png` and `.jpg`.
+
+  With `"hold":true` on every chunk (feature `upload_hold`) the upload is
+  saved and not pasted, so the phone sends an attachment while its message is
+  still being written. The checks and errors are the same; the `ack` carries
+  the saved file's name as `file`.
+- `attach` (feature `upload_hold`) pastes a held upload's path into the
+  program running in `pane`, as `upload` does, with the same errors. `file` must be one
+  this device held and has not attached, else `no_file` (also after the
+  gateway restarted, or once the file is gone): the phone then sends the
+  whole upload. A refused paste keeps the file for another `attach`.
+- `drop` (feature `upload_hold`) deletes a held upload that was not attached;
+  one this device does not hold is left alone and answered `ok`. A device
+  holds at most 8 uploads, and one more deletes its oldest. `attach` and
+  `drop` are for `operate` devices and count against the `keys` rate.
 - `id` is chosen by the client (at most 64 characters) and returned in `ack`
   (or, for `output`, in the `output` answer).
 - `forget` removes this device from the desktop's paired devices and closes
@@ -398,7 +415,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 ## Gateway → client
 
 ```json
-{"t":"welcome","v":2,"host":"studio-mac","os":"macos","version":"0.1.0","device":"d3f1","permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","paste","mouse","clipboard","history","stitch"],"addresses":["192.168.1.29:7878"]}
+{"t":"welcome","v":2,"host":"studio-mac","os":"macos","version":"0.1.0","device":"d3f1","permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","upload_hold","paste","mouse","clipboard","history","stitch"],"addresses":["192.168.1.29:7878"]}
 {"t":"topology","windows":[{"pid":4242,"tabs":[{"index":0,"title":"rift","active":true,"panes":[{"id":12,"active":true,"cwd":"/Users/me/rift","job":null,"last_command":"cargo test","last_exit":0,"git":{"branch":"main","ahead":1,"behind":0,"dirty":true,"files":3,"added":42,"removed":7}}]}]}]}
 {"t":"snapshot","pane":12,"seq":41,"blocks":[Block],"has_older":true}
 {"t":"update","pane":12,"seq":42,"blocks":[Block],"removed":[80]}
@@ -440,7 +457,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   `topology`, below), `fit` (§ Phase 3), `prompt_chips` (a pane's `chips`
   in `topology`, below, and the `chip` and `reset_elapsed` requests, §
   Prompt chip menus), `open` and `close`, `move` (tab and pane reorder), `closing` (below), `scroll` and
-  `upload`, `upload_files`, `paste` and `mouse` (above), `clipboard`, `theme` and `history` (below), and `start` (listed only while
+  `upload`, `upload_files`, `upload_hold`, `paste` and `mouse` (above), `clipboard`, `theme` and `history` (below), and `start` (listed only while
   the computer allows it: macOS, `remote_access`, durable sessions). A
   gateway that leaves
   the field out serves none of them; the app then hides what needs them.
@@ -567,7 +584,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
     off on this computer" and how to turn it on (Rift's Settings › Remote
     access).
 - Error codes: `auth`, `version`, `bad_request`, `busy`, `forbidden`,
-  `no_pane`, `no_block`, `too_large`, `rate`. `ack.error` uses the same
+  `no_pane`, `no_block`, `no_file`, `too_large`, `rate`. `ack.error` uses the same
   codes.
 
 ### Block
@@ -1495,7 +1512,7 @@ read-only.
 | `relay-retry` | Empty file a window writes (Settings › Remote access › Try again); the relay connection removes it and retries at once instead of after its backoff |
 | `relay.json` | `{"secret":"<32 bytes, base64url>"}`: the gateway's `/accept` secret at the relay |
 | `history.jsonl` | Connection history (see above) |
-| `uploads/` | Images and files phones pasted (`upload`), as `rift-paste-<unix ms>-<8 random hex>.<ext>` (`.png` or `.jpg` for an image), each 0600; a name the gateway makes, never one the phone sent. Files older than 24 hours are removed at the next upload and when the gateway starts |
+| `uploads/` | Images and files phones pasted (`upload`) or sent ahead of *Send* (`hold`), as `rift-paste-<unix ms>-<8 random hex>.<ext>` (`.png` or `.jpg` for an image), each 0600; a name the gateway makes, never one the phone sent. Files older than 24 hours are removed at the next upload and when the gateway starts |
 | `gateway.lock` | Held (flock) by the running gateway; one gateway per user |
 
 - `remote_access = false` (config, default) keeps the gateway stopped. When
@@ -1577,7 +1594,7 @@ read-only.
   takes only a name of that form (`rift-paste-<ms>-<8 hex>.<ext>`, `ext` 1 to 8 of `a-z0-9`) and a
   plain file (not a link) there, else `bad request: …`; the same gate, and
   `busy` where `text` is busy. The gateway removes the file again when the
-  window refuses it. With `"check":true` (no `name`) it only answers
+  window refuses it (a held one stays for another `attach`). With `"check":true` (no `name`) it only answers
   whether the pane takes an image now; the gateway asks so at an upload's
   first chunk.
 - A request whose caller stopped waiting (the socket answers `window did

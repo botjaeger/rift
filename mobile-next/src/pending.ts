@@ -3,7 +3,7 @@
 // places them and sends the draft in order. Pure but for the one store the views share: `pending`.
 
 import { draftParts, fileLabel, imageLabel, insertText, reconcile, textLabel, type DraftPart, type Reconciled, type Selection, placeToken, type Token } from "./draftTokens";
-import { base64Bytes, AT_PROMPT, clipboardImageProblem, CLIPBOARD_REFUSED, clipboardAttachment, clipboardText, type ClipboardImage, type ImageClipboard, type NativeFile, type TextClipboard, imageBase64 } from "./upload";
+import { base64Bytes, AT_PROMPT, clipboardImageProblem, CLIPBOARD_REFUSED, clipboardAttachment, clipboardText, type ClipboardImage, type ImageClipboard, type NativeFile, type TextClipboard, imageBase64, UPLOAD_GAP_MS } from "./upload";
 import { MAX_UPLOAD_BYTES } from "./protocol/types";
 
 /** How many items wait in one message box: the computer takes them one at a time. */
@@ -95,8 +95,10 @@ export async function readClipboard(
   return { kind: "text", text: text.text };
 }
 
-/** The wait between two items going out: over the gateway's `UPLOAD_RATE` of one a second. */
-export const UPLOAD_GAP_MS = 1100;
+export { UPLOAD_GAP_MS };
+
+/** The wait after an item the computer already had (`attach`): its path is pasted by then, and no upload rate applies. */
+export const ATTACH_GAP_MS = 300;
 
 /** How long Claude Code may take to show a pasted image's `[Image #N]`, on a computer under load: past this, the send goes on. */
 export const IMAGE_LAND_MAX_MS = 15_000;
@@ -121,9 +123,10 @@ export async function waitForImage(
   count: () => number | null,
   pause: (ms: number) => Promise<void> = wait,
   clock: () => number = Date.now,
+  gap = UPLOAD_GAP_MS,
 ): Promise<void> {
   const start = clock();
-  await pause(UPLOAD_GAP_MS);
+  await pause(gap);
   for (;;) {
     const now = count();
     if (now !== null && before !== null && now > before) return;
@@ -198,6 +201,11 @@ export class PendingStore {
 
   view(key: string): PendingView {
     return this.views.get(key) ?? EMPTY;
+  }
+
+  /** Every box holding something, by `draftKey`. */
+  boxes(): IterableIterator<[string, PendingView]> {
+    return this.views.entries();
   }
 
   private set(key: string, view: PendingView) {

@@ -1,19 +1,17 @@
 import { useEffect } from "react";
-import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Pressable, Text, View } from "react-native";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import type { PaneBanner, PaneStep } from "./paneLoad";
-import { glyph } from "./Screen";
 import { WaitCursor } from "./StatusMark";
-import { DOCKED_FONT_SCALE, fromPalette, radius, ui, makeStyles, useColors, useStacked } from "./theme";
+import { DOCKED_FONT_SCALE, font, fromPalette, radius, space, makeStyles, useColors, useStacked } from "./theme";
 
 const bannerFg = fromPalette((colors) => ({ busy: colors.warning, quiet: colors.textMuted, bad: colors.error }));
 
 /**
  * The one line under the blocks or the screen while the pane is not live (the PaneReconnecting …
- * PaneAuth boards): a card 12 pt in, its mark (↻ in amber while trying, else a dot in the tone's
- * colour), the title in the bright text semibold 14 with " · try 2 of 5" dim after it, what is
- * known in muted 12.5 under it, and Try now (a small button) beside the words. A tap on the words
+ * PaneAuth boards): a card 12 pt in, its mark (↻ in amber while trying, else the warning mark in
+ * the tone's colour), the title with " · try 2 of 5" dim after it, what is known under it, and Try again (a small button) beside the words. A tap on the words
  * opens Connection (the steps and paths). It is not a live region (its try counts as it goes);
  * what it says is announced once when it changes.
  */
@@ -27,7 +25,7 @@ export function ReconnectBanner({ banner, onPress, onTry }: { banner: PaneBanner
     AccessibilityInfo.announceForAccessibility(banner.title);
   }, [banner.title]);
   return (
-    // Try now beside the words, not inside them: a button in a button is one element to a screen reader
+    // Try again beside the words, not inside them: a button in a button is one element to a screen reader
     <View key={stacked ? "stacked" : "row"} style={[styles.banner, stacked && styles.bannerStacked]}>
       <Pressable
         accessibilityRole="button"
@@ -36,7 +34,7 @@ export function ReconnectBanner({ banner, onPress, onTry }: { banner: PaneBanner
         onPress={onPress}
         style={({ pressed }) => [styles.words, stacked && styles.flat, pressed && styles.pressed]}
       >
-        {banner.tone === "busy" ? <Icon name="rerun" size={glyph(16, 13)} color={fg} /> : <View style={[styles.dot, { backgroundColor: fg }]} />}
+        <Icon name={banner.tone === "busy" ? "rerun" : "warning"} size={16} color={fg} />
         <View style={styles.text}>
           <Text style={styles.title} maxFontSizeMultiplier={DOCKED_FONT_SCALE}>
             {banner.title}
@@ -80,7 +78,7 @@ export function PaneSteps({ steps, hint }: { steps: PaneStep[]; hint: string | n
               {st.tone === "now" ? (
                 <WaitCursor size={14} color={c.fg} />
               ) : st.tone === "todo" ? (
-                <View style={[styles.ring, { borderColor: c.fg }]} />
+                <Icon name="idle" size={16} color={c.fg} />
               ) : (
                 <Icon name={st.tone === "done" ? "check" : "close"} size={16} color={c.fg} />
               )}
@@ -97,40 +95,33 @@ export function PaneSteps({ steps, hint }: { steps: PaneStep[]; hint: string | n
   );
 }
 
-// The banner (`banner` in the pane boards): 12 pt in at the sides, 8 over the chips, 10 pt corners
-// on the surface with the line; Try now a small button (34 pt, 44 to the touch).
 const useStyles = makeStyles((colors) => ({
   pressed: { opacity: 0.7 },
   banner: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 8,
     marginHorizontal: 12,
-    marginBottom: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: radius.field,
+    marginTop: 8,
+    padding: 12,
+    borderRadius: radius.control,
     backgroundColor: colors.surface,
   },
   bannerStacked: { flexDirection: "column", alignItems: "stretch" },
-  words: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 },
+  words: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 },
   // a row's `flex: 1` part in the stacked column: its own height
   flat: { flex: 0 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  text: { flex: 1, minWidth: 0, gap: 2 },
-  title: { fontFamily: ui(600), color: colors.textBright, fontSize: 14, lineHeight: 19 },
-  suffix: { fontFamily: ui(400), color: colors.textMuted },
-  detail: { fontFamily: ui(400), color: colors.textMuted, fontSize: 12.5, lineHeight: 17.5 },
-  tryStacked: { alignSelf: "flex-start", marginLeft: 26 },
-  // a step, a list row (the board's steps(): 48 pt, 12 pt from the top, 14 in, a line between):
-  // its 16 pt mark, 12 pt, the label (15/20); a note under the label (13) when it waits on something
-  step: { flexDirection: "row", alignItems: "flex-start", gap: 12, minHeight: 48, paddingTop: 12, paddingBottom: 8, paddingHorizontal: 14 },
-  stepRule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.hairline },
-  markBox: { width: 16, height: 20, alignItems: "center", justifyContent: "center" },
-  ring: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5 },
-  stepText: { flex: 1, minWidth: 0, gap: 2 },
-  stepLabel: { fontFamily: ui(400), fontSize: 15, lineHeight: 20 },
-  stepNote: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
-  hint: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18 },
-  // `card` 6 pt in and 6 pt apart, from the top; a 10 pt bar 12 pt in, an 8 pt one under it
+  text: { flex: 1, minWidth: 0 },
+  title: { ...font.labelSmall, color: colors.textBright },
+  suffix: { ...font.bodySmall, color: colors.textMuted },
+  detail: { ...font.bodySmall, color: colors.textMuted },
+  tryStacked: { alignSelf: "flex-start", marginLeft: 24 },
+  // a step: a list row, its mark on the label's line, a note under the label when it waits on something
+  step: { flexDirection: "row", alignItems: "flex-start", gap: space.md, minHeight: 52, paddingVertical: 14, paddingHorizontal: space.lg },
+  stepRule: { borderTopWidth: 1, borderTopColor: colors.hairline },
+  markBox: { width: 16, height: 22, alignItems: "center", justifyContent: "center" },
+  stepText: { flex: 1, minWidth: 0 },
+  stepLabel: { ...font.label },
+  stepNote: { ...font.bodySmall, color: colors.textMuted },
+  hint: { ...font.bodySmall, color: colors.textMuted, paddingHorizontal: space.lg },
 }));

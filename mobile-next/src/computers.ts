@@ -88,7 +88,7 @@ export function roundTrip(conn: Pick<ConnState, "paths">): number | null {
  */
 export function connectedLine(conn: Pick<ConnState, "path" | "paths">, tabs: number): string {
   const rtt = roundTrip(conn);
-  return [conn.path?.kind === "relay" ? "Over the relay" : "This network", rtt === null ? null : `${rtt} ms`, tabsText(tabs)].filter(Boolean).join(" · ");
+  return [conn.path?.kind === "relay" ? "Over the relay" : "This network", rtt === null ? null : `${rtt}ms`, tabsText(tabs)].filter(Boolean).join(" · ");
 }
 
 /**
@@ -135,8 +135,8 @@ export function keyGroups(key: string): string {
   return (key.slice(0, 16).match(/.{1,4}/g) ?? []).join(" ");
 }
 
-/** When a computer was paired, as its page shows it ("12 Nov 2026"); "" for a date that does not parse. */
+/** When a computer was paired, as its page shows it ("Nov 12, 2026"); "" for a date that does not parse. */
 export function pairedDate(pairedAt: string): string {
   const d = new Date(pairedAt);
-  return Number.isNaN(d.getTime()) ? "" : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+  return Number.isNaN(d.getTime()) ? "" : `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }

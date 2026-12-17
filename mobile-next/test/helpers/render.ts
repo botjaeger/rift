@@ -33,6 +33,21 @@ export function uiDeps(platform: "ios" | "android" | "web", extra: Record<string
     ScrollView: "ScrollView",
     Switch: "Switch",
     KeyboardAvoidingView: "KeyboardAvoidingView",
+    // a value at rest: what it interpolates to is read at its end (`at`), no frame runs
+    Animated: {
+      View: "Animated.View",
+      Value: class {
+        constructor(public at: number) {}
+        setValue(v: number) {
+          this.at = v;
+        }
+        interpolate({ inputRange, outputRange }: { inputRange: number[]; outputRange: unknown[] }) {
+          return outputRange[inputRange.indexOf(this.at)];
+        }
+      },
+      timing: () => ({ start: () => {}, stop: () => {} }),
+    },
+    Easing: { out: (f: unknown) => f, quad: (t: number) => t * t },
     // the boards' phone (402 × 874): the sheets' heights (ui/sheet.ts)
     useWindowDimensions: () => ({ width: 402, height: 874, scale: 3, fontScale: 1 }),
   };
@@ -53,6 +68,9 @@ export function uiDeps(platform: "ios" | "android" | "web", extra: Record<string
     // a link's colour lifted on the screen's ground: the accent as it is (no contrast to judge in a stub)
     "./palette": { lift: (fg: string) => fg },
     "./Icon": { Icon: "Icon" },
+    // the app unlocked (ui/useCloseOnLock.ts)
+    "@/runtime": { useLock: () => ({ locked: false, covered: false }) },
+    "./useReduceMotion": { useReduceMotion: () => false },
     "./toggle": {
       toggleA11y: (on: boolean, disabled = false) => ({ accessibilityRole: "togglebutton", accessibilityState: { checked: on, disabled } }),
     },

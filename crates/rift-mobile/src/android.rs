@@ -184,11 +184,7 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeGeneration(
     handle: jlong,
 ) -> jlong {
     let mut g = 0;
-    with(handle, |v| {
-        // a running block's clock is drawn: it moves the generation
-        v.tick();
-        g = v.pane().generation as jlong
-    });
+    with(handle, |v| g = v.pane().generation as jlong);
     g
 }
 
@@ -499,6 +495,18 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeWheelMode(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeSpin(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    turn: jfloat,
+) -> jni::sys::jboolean {
+    let mut on = false;
+    with(handle, |v| on = v.spin(turn));
+    u8::from(on)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeAltScreen(
     _env: JNIEnv,
     _class: JClass,
@@ -592,6 +600,19 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeRowText(
     let mut t = None;
     let row = row.max(0) as usize;
     with(handle, |v| t = v.row_texts(row, row + 1).pop());
+    jstring_or_null(&env, t)
+}
+
+/// What a screen reader says of a row as it is drawn; null when it is not.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeRowLabel(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    row: jint,
+) -> jni::sys::jstring {
+    let mut t = None;
+    with(handle, |v| t = v.row_label(row.max(0) as usize));
     jstring_or_null(&env, t)
 }
 

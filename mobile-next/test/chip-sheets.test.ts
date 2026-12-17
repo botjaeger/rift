@@ -79,49 +79,50 @@ describe("the Diff sheet's line numbers (Stitch top-bar-diff)", () => {
   });
 });
 
-describe("row 2's fit: the pill's name whole, the chips giving way (sheet row 3.7)", () => {
+describe("row 2's fit: the chips that fit, the rest behind +N", () => {
   const chips = [
     { id: "cwd", words: "" },
     { id: "git_branch", words: "main" },
     { id: "git_diff", words: "+23 −2" },
   ];
-  const row = (p: Partial<RowTwo>): RowTwo => ({ width: 390 - 20, scale: 1, name: "api", pane: null, state: false, chips, more: 0, ...p });
+  const row = (p: Partial<RowTwo>): RowTwo => ({ width: 390 - 12, scale: 1, chips, others: [], ...p });
 
-  it("iPhone 17e (390 pt): a short name with every chip fits, the pill never gives way", () => {
-    const fit = rowTwoFit(row({}));
-    expect(fit).toMatchObject({ shown: ["cwd", "git_branch", "git_diff"], more: 0, pillFixed: true });
-    // and still at the largest control text size, a pane mark and a state
-    expect(rowTwoFit(row({ scale: 1.35, pane: "1/2", state: true, more: 4 }))).toMatchObject({ shown: ["cwd", "git_branch", "git_diff"], pillFixed: true });
+  const wide = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `x${i}`, words: "a chip far too long for what is left of the row" }));
+
+  it("the pane's other chips fill the room left, in order; +N counts only those without any", () => {
+    const main = [chips[0]!, { id: "git_branch", words: "main •" }, { id: "git_diff", words: "+9.3k -7.7k" }];
+    // 2026-12-17 phone, 393 pt: one more chip sat behind +1 beside a third of an empty row
+    const phone = { width: 393 - 12, chips: main };
+    const own = main.map((c) => c.id);
+    expect(rowTwoFit(row({ ...phone, others: [{ id: "time24", words: "18:29" }] }))).toEqual({ shown: [...own, "time24"], more: 0 });
+    // one too long is passed over for a shorter one after it
+    expect(rowTwoFit(row({ ...phone, others: [...wide(1), { id: "php", words: "8.4" }] }))).toEqual({ shown: [...own, "php"], more: 1 });
+    expect(rowTwoFit(row({ ...phone, others: wide(1) }))).toEqual({ shown: own, more: 1 });
+    // never at the branch's cost: its whole name first
+    const long = [main[0]!, { id: "git_branch", words: "feature/login-with-a-code" }, main[2]!];
+    expect(rowTwoFit(row({ ...phone, chips: long, others: [{ id: "php", words: "8.4" }] }))).toEqual({ shown: own, more: 1 });
   });
 
-  it("a long branch gives way itself (cut down to 56 pt): nothing goes behind +N", () => {
+  it("a 390 pt phone shows every chip, at the largest control text size too", () => {
+    expect(rowTwoFit(row({}))).toEqual({ shown: ["cwd", "git_branch", "git_diff"], more: 0 });
+    expect(rowTwoFit(row({ scale: 1.35, others: wide(4) }))).toEqual({ shown: ["cwd", "git_branch", "git_diff"], more: 4 });
+  });
+
+  it("a long branch gives way itself: nothing goes behind +N", () => {
     const long = [chips[0]!, { id: "git_branch", words: "feature/a-very-long-branch-name-for-the-login-flow ↑3" }, chips[2]!];
     expect(rowTwoFit(row({ chips: long })).shown).toEqual(["cwd", "git_branch", "git_diff"]);
   });
 
-  it("many chips and big counts beside a name that fits: the changes, then the branch, go behind +N; the folder stays", () => {
+  it("no room: the changes, then the branch, go behind +N; the folder stays", () => {
     const big = [chips[0]!, chips[1]!, { id: "git_diff", words: "+123456 −98765" }];
-    // the largest control text size on a 340 pt row: the changes go, the branch stays
-    const one = rowTwoFit(row({ width: 340 - 20, pane: "2/3", state: true, scale: 1.35, chips: big, more: 5 }));
-    expect(one).toMatchObject({ pillFixed: true, shown: ["cwd", "git_branch"], more: 6 });
-    // narrower still: the branch goes too, never the folder, and never the pill's name
-    const two = rowTwoFit(row({ width: 200, chips: big, more: 5 }));
-    expect(two).toMatchObject({ pillFixed: true, shown: ["cwd"], more: 7 });
+    expect(rowTwoFit(row({ width: 240, chips: big, others: wide(5) }))).toEqual({ shown: ["cwd", "git_branch"], more: 6 });
+    expect(rowTwoFit(row({ width: 100, chips: big, others: wide(5) }))).toEqual({ shown: ["cwd"], more: 7 });
   });
 
-  it("a name past 46 % of the row is cut there (as before): the pill gives way, the chips stay", () => {
-    const fit = rowTwoFit(row({ name: "my-extremely-long-tab-name-that-never-fits" }));
-    expect(fit.pillFixed).toBe(false);
-    expect(fit.pill).toBeCloseTo(370 * 0.46);
-    expect(fit.shown).toEqual(["cwd", "git_branch", "git_diff"]);
-  });
-
-  it("the pane draws what the fit says: the pill fixed, the chips shown, +N counted", () => {
+  it("the pane draws what the fit says: the chips shown, +N counted", () => {
     const pane = src("app/host/[key]/pane/[id].tsx");
-    expect(pane).toContain("fixed={rowFit.pillFixed}");
-    expect(pane).toContain("const chips = rowCandidates.filter((c) => rowFit.shown.includes(c.id));");
+    expect(pane).toContain("const chips = rowOrder.filter((c) => rowFit.shown.includes(c.id));");
     expect(pane).toContain("more={rowFit.more}");
-    expect(src("ui/TabBar.tsx")).toContain("pillFixed: { flexShrink: 0 },");
   });
 });
 

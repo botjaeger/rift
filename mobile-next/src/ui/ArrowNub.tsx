@@ -3,16 +3,16 @@ import { AppState, Pressable, View, type StyleProp, type ViewStyle } from "react
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { NubDrive, nubDirection, padTap } from "@/controlKeys";
 import { Icon, type IconName } from "./Icon";
-import { makeStyles, useColors } from "./theme";
+import { radius, makeStyles, useColors } from "./theme";
 
 type Arrow = "up" | "down" | "left" | "right";
 const ARROWS: readonly Arrow[] = ["up", "down", "left", "right"];
 const CHEVRON: Record<Arrow, IconName> = { up: "chevronUp", down: "chevronDown", left: "chevronLeft", right: "chevronRight" };
 
-/** The round pad (the Stitch arrow pad, the prototype's `.pad`): 156 pt, its four 48 pt arrows 4 pt in. */
-export const PAD = 156;
+/** The pad: three by three places of 48 pt, 4 pt in from its line; the arrows take the middle of each side. */
 const PAD_KEY = 48;
-const KNOB = 40;
+const PAD_IN = 4;
+export const PAD = 3 * PAD_KEY + 2 * PAD_IN + 2;
 
 /** The open pads' closers: a touch on the pane's screen closes them (`closeArrowPads`). */
 const openPads = new Set<() => void>();
@@ -23,9 +23,9 @@ export function closeArrowPads(): void {
 }
 
 /**
- * The arrow key, the key row's first (phone plan §4, the Stitch arrow pad). Held and slid: arrows in
+ * The arrow key, the key row's first (phone plan §4). Held and slid: arrows in
  * that direction, repeating, faster the further the finger goes (controlKeys.ts `NubDrive`), the
- * round pad over the row showing which one goes; letting go anywhere, a cancelled touch, disabling
+ * pad over the row showing which one goes; letting go anywhere, a cancelled touch, disabling
  * it, leaving the view or the app leaving the foreground stops them and the pad goes. A tap (no
  * slide) opens the pad to stay: its four arrows each send one, a tap on the key again (or on the
  * screen: `closeArrowPads`) closes it. A screen reader has an action per arrow.
@@ -114,7 +114,7 @@ export function ArrowNub({
   return (
     <View style={style}>
       {open ? (
-        // over the row, its left edge on the key's (the Stitch arrow pad): a tap on an arrow sends it
+        // over the row, its left edge on the key's: a tap on an arrow sends it
         <View style={styles.pad} accessibilityLabel="Arrow pad" importantForAccessibility={pad === "tap" ? "yes" : "no-hide-descendants"}>
           {ARROWS.map((a) => (
             <Pressable
@@ -125,12 +125,9 @@ export function ArrowNub({
               onPress={() => onKey(a)}
               style={({ pressed }) => [styles.padKey, styles[a], (pressed || hot === a) && styles.padKeyHot]}
             >
-              {({ pressed }) => <Icon name={CHEVRON[a]} size={18} weight="medium" color={pressed || hot === a ? colors.onAccent : colors.text} />}
+              {({ pressed }) => <Icon name={CHEVRON[a]} size={20} color={pressed || hot === a ? colors.onAccent : colors.textBright} />}
             </Pressable>
           ))}
-          <View style={[styles.knob, pad === "drag" ? styles.knobOn : null]} pointerEvents="none">
-            <View style={[styles.knobDot, { backgroundColor: pad === "drag" ? colors.onAccent : colors.textMuted }]} />
-          </View>
         </View>
       ) : null}
       <GestureDetector gesture={pan}>
@@ -147,20 +144,18 @@ export function ArrowNub({
           }}
           style={[styles.nub, open && styles.nubOn, disabled && styles.disabled]}
         >
-          <Icon name="arrows" size={16} weight="medium" color={open ? colors.onAccent : colors.accent} />
+          <Icon name="arrows" size={18} color={open ? colors.onAccent : colors.accent} />
         </View>
       </GestureDetector>
     </View>
   );
 }
 
-// `.k.nub`: the row's 36 pt key with 10 pt corners, the four-way arrows (16 pt) in the accent, filled
-// with it while the pad is up; the pad a round menu 8 pt over the row, its arrows 48 pt round 4 pt in,
-// the lit one in the accent, the knob in the middle
 const useStyles = makeStyles((colors) => ({
-  nub: { flex: 1, borderRadius: 10, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  nub: { flex: 1, borderRadius: radius.control, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
   nubOn: { backgroundColor: colors.accent },
   disabled: { opacity: 0.4 },
+  // 8 pt over the row, its left edge on the key's
   pad: {
     position: "absolute",
     left: 0,
@@ -168,22 +163,17 @@ const useStyles = makeStyles((colors) => ({
     marginBottom: 8,
     width: PAD,
     height: PAD,
-    borderRadius: PAD / 2,
-    backgroundColor: colors.menu,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    backgroundColor: colors.sheet,
     zIndex: 4,
-    shadowColor: "#000",
-    shadowOpacity: 0.4,
-    shadowRadius: 15,
-    shadowOffset: { width: 0, height: 10 },
     elevation: 8,
   },
-  padKey: { position: "absolute", width: PAD_KEY, height: PAD_KEY, borderRadius: PAD_KEY / 2, alignItems: "center", justifyContent: "center", backgroundColor: colors.raised },
+  padKey: { position: "absolute", width: PAD_KEY, height: PAD_KEY, borderRadius: radius.small, alignItems: "center", justifyContent: "center" },
   padKeyHot: { backgroundColor: colors.accent },
-  up: { left: (PAD - PAD_KEY) / 2, top: 4 },
-  down: { left: (PAD - PAD_KEY) / 2, bottom: 4 },
-  left: { left: 4, top: (PAD - PAD_KEY) / 2 },
-  right: { right: 4, top: (PAD - PAD_KEY) / 2 },
-  knob: { position: "absolute", left: (PAD - KNOB) / 2, top: (PAD - KNOB) / 2, width: KNOB, height: KNOB, borderRadius: KNOB / 2, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
-  knobOn: { backgroundColor: colors.accent },
-  knobDot: { width: 10, height: 10, borderRadius: 5 },
+  up: { left: PAD_IN + PAD_KEY, top: PAD_IN },
+  down: { left: PAD_IN + PAD_KEY, bottom: PAD_IN },
+  left: { left: PAD_IN, top: PAD_IN + PAD_KEY },
+  right: { right: PAD_IN, top: PAD_IN + PAD_KEY },
 }));

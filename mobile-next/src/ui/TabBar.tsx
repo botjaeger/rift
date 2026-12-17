@@ -3,23 +3,19 @@ import { useMemo, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Directions, GestureDetector, useCompetingGestures, useFlingGesture } from "react-native-gesture-handler";
 import { tabEdge } from "@/haptics";
-import { programMark } from "@/paneView";
 import type { ChipItem } from "@/promptChips";
-import { chipWords } from "@/topBar";
-import { AgentLogo } from "./AgentLogo";
+import { BRANCH_MIN, chipWords } from "@/topBar";
 import { Icon, type IconName } from "./Icon";
 import { needYou } from "./needYou";
-import { WaitCursor } from "./StatusMark";
-import type { ColorName } from "./palette";
-import { CONTROL_FONT_SCALE, monoBold, monoSemibold, mono, ui, makeStyles, useColors } from "./theme";
+import { ProgramMark } from "./ProgramMark";
+import { BOX, IconButton } from "./Screen";
+import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 
 interface PillProps {
   title: string;
-  /** The program in the tab's pane, for its mark (Claude Code's logo, else the prompt's `›`). */
+  /** The program in the tab's pane, for its mark (Claude Code's logo, the shell's prompt, a window). */
   program: string | null;
   agent: boolean;
-  /** The tab's state: working (the waiting cursor), needs you (amber), failed (red), none idle. */
-  state: "needs" | "working" | "failed" | null;
   /** "1/2" for a tab of several panes, none for one. */
   pane: string | null;
   /** What a screen reader says after the name: "Working · tab 1 of 3 · 2 panes" (now.ts `switcherLine`). */
@@ -32,19 +28,17 @@ interface PillProps {
   onOpen: () => void;
   /** A hold: the tab's panes; absent for a tab of one pane. */
   onPanes?: () => void;
-  /** The tab list is open over the pane: the pill's ⌄ points up. */
+  /** The tab list is open over the pane: the switcher's ⌄ points up. */
   open?: boolean;
-  /** Its whole name fits (topBar.ts rowTwoFit): it never gives way to the chips. */
-  fixed?: boolean;
 }
 
 /**
- * The tab pill at the start of the top bar's second row (Top bar · Pane): solid accent, the tab's
- * mark in a dark disc, its name, "1/2" for a tab of panes, its state, ⌄. A tap opens the tab list,
- * a sideways swipe goes to the next or previous tab (past either end only a light haptic: no
- * wrap), a hold the tab's panes. A screen reader gets Next tab / Previous tab as actions too.
+ * The tab switcher in row 1: solid accent, the program's mark on a tile of the page's ground, the
+ * tab's name, "1/2" for a tab of panes, ⌄. A tap opens the tab list, a sideways swipe goes to the
+ * next or previous tab (past either end only a light haptic: no wrap), a hold the tab's panes. A
+ * screen reader gets Next tab / Previous tab as actions too, and hears the tab's state.
  */
-export function TabPill({ title, program, agent, state, pane, line, onStep, hasPrev, hasNext, onOpen, onPanes, open = false, fixed = false }: PillProps) {
+export function TabPill({ title, program, agent, pane, line, onStep, hasPrev, hasNext, onOpen, onPanes, open = false }: PillProps) {
   const colors = useColors();
   const styles = useStyles();
   // flings only: a tap still taps, a hold still holds
@@ -64,7 +58,6 @@ export function TabPill({ title, program, agent, state, pane, line, onStep, hasP
     ...(hasPrev ? [{ name: "previous", label: "Previous tab" }] : []),
     ...(onPanes ? [{ name: "panes", label: "Panes of this tab" }] : []),
   ];
-  const logo = programMark(program).logo ?? (agent ? "claude" : null);
   return (
     <GestureDetector gesture={swipe}>
       <Pressable
@@ -82,17 +75,11 @@ export function TabPill({ title, program, agent, state, pane, line, onStep, hasP
         }}
         onPress={onOpen}
         onLongPress={onPanes}
-        hitSlop={{ top: 6, bottom: 6 }}
-        style={({ pressed }) => [styles.pill, fixed && styles.pillFixed, pressed && styles.pressed]}
+        hitSlop={{ top: 4, bottom: 4 }}
+        style={({ pressed }) => [styles.pill, pressed && styles.pressed]}
       >
-        <View style={styles.disc}>
-          {logo ? (
-            <AgentLogo logo={logo} size={16} />
-          ) : (
-            <Text style={styles.discMark} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-              ›
-            </Text>
-          )}
+        <View style={styles.tile}>
+          <ProgramMark program={program} agent={agent} size={16} />
         </View>
         <Text style={styles.pillName} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
           {title}
@@ -102,22 +89,17 @@ export function TabPill({ title, program, agent, state, pane, line, onStep, hasP
             {pane}
           </Text>
         ) : null}
-        {state === "working" ? (
-          <WaitCursor size={11} color={colors.onAccent} maxScale={CONTROL_FONT_SCALE} />
-        ) : state ? (
-          <View style={[styles.stateDot, { backgroundColor: colors[state === "needs" ? "warning" : "error"] }]} />
-        ) : null}
-        <Icon name={open ? "chevronUp" : "chevronDown"} size={13} color={colors.onAccent} weight="semibold" />
+        <Icon name={open ? "chevronUp" : "chevronDown"} size={14} color={colors.onAccent} />
       </Pressable>
     </GestureDetector>
   );
 }
 
 /**
- * The chips at the end of the top bar's second row (Top bar · Pane): the folder (its icon), the
- * branch, the changes (+N −N), each a tap from its menu (`onOpen`); then a round "+N" for the
- * pane's other chips (`more`, This pane lists them all). A chip with no menu only shows. A long
- * branch gives way (cut at its end) before the pill or the other chips move.
+ * Row 2's chips: the folder (its icon), the branch, the changes (+N −N), then the pane's others that
+ * fit (topBar.ts `rowTwoFit`), each a tap from its menu (`onOpen`); "+N" for those with no room
+ * (`more`, This pane lists them all). A chip with
+ * no menu only shows. A long branch gives way (cut at its end) before the others move.
  */
 export function TopChips({ chips, more, onOpen, onMore }: { chips: readonly ChipItem[]; more: number; onOpen: (c: ChipItem) => void; onMore: () => void }) {
   const colors = useColors();
@@ -127,6 +109,11 @@ export function TopChips({ chips, more, onOpen, onMore }: { chips: readonly Chip
     <View style={styles.chips}>
       {chips.map((c) => {
         const words = chipWords(c);
+        const text = (t: (typeof words)[number], i: number) => (
+          <Text key={i} style={[styles.chipText, { color: colors[t.color] }]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            {t.text}
+          </Text>
+        );
         return (
           <Pressable
             key={c.id}
@@ -134,20 +121,23 @@ export function TopChips({ chips, more, onOpen, onMore }: { chips: readonly Chip
             accessibilityLabel={c.spoken}
             disabled={!c.opens}
             onPress={() => onOpen(c)}
-            hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
-            style={({ pressed }) => [words.length === 0 ? styles.roundChip : styles.chip, c.id === "git_branch" && styles.shrinks, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.chip, c.id === "git_branch" && styles.shrinks, pressed && styles.pressed]}
           >
-            {c.id === "git_diff" ? null : <Icon name={c.icon} size={13} color={colors.accent} />}
-            {words.length > 0 ? (
-              <Text style={styles.chipText} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                {words.map((t, i) => (
-                  <Text key={i} style={{ color: colors[t.color] }} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                    {i > 0 ? " " : ""}
-                    {t.text}
-                  </Text>
-                ))}
-              </Text>
-            ) : null}
+            <View style={[styles.chipFill, words.length === 0 && styles.roundFill]}>
+              {c.id === "git_diff" ? null : <Icon name={c.icon} size={words.length === 0 ? 16 : 14} color={colors.accent} />}
+              {c.id === "git_diff" ? (
+                words.map(text)
+              ) : words.length > 0 ? (
+                <Text style={[styles.chipText, styles.shrink]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                  {words.map((t, i) => (
+                    <Text key={i} style={{ color: colors[t.color] }} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                      {i > 0 ? " " : ""}
+                      {t.text}
+                    </Text>
+                  ))}
+                </Text>
+              ) : null}
+            </View>
           </Pressable>
         );
       })}
@@ -157,72 +147,42 @@ export function TopChips({ chips, more, onOpen, onMore }: { chips: readonly Chip
           accessibilityLabel={`${more} more ${more === 1 ? "chip" : "chips"}`}
           accessibilityHint="Opens This pane"
           onPress={onMore}
-          hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
-          style={({ pressed }) => [styles.roundChip, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
         >
-          <Text style={styles.moreText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{`+${more}`}</Text>
+          <View style={styles.chipFill}>
+            <Text style={styles.chipText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{`+${more}`}</Text>
+          </View>
         </Pressable>
       ) : null}
     </View>
   );
 }
 
-/** One of row 1's 32 pt round buttons (‹, search, ⋯), 44 to the touch. */
-function Round({
-  icon,
-  label,
-  hint,
-  onPress,
-  expanded,
-  badge,
-}: {
-  icon: IconName;
-  label: string;
-  hint?: string;
-  onPress: () => void;
-  expanded?: boolean;
-  /** A count over its corner in amber (the tabs that need you). */
-  badge?: number;
-}) {
+/** One of row 1's buttons (‹, search, ⋯): 36 pt in a 44 pt place; open, its icon in the accent. */
+function Round({ icon, label, hint, onPress, expanded, badge }: { icon: IconName; label: string; hint?: string; onPress: () => void; expanded?: boolean; badge?: number }) {
   const colors = useColors();
   const styles = useStyles();
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={hint}
-      accessibilityState={expanded === undefined ? undefined : { expanded }}
-      onPress={onPress}
-      hitSlop={6}
-      style={({ pressed }) => [styles.round, expanded && styles.roundOn, pressed && styles.pressed]}
-    >
-      <Icon name={icon} size={15} color={expanded ? colors.accent : colors.textBright} />
-      {badge ? (
-        <View style={styles.badge} importantForAccessibility="no" accessibilityElementsHidden>
-          <Text style={styles.badgeText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            {badge > 99 ? "99+" : badge}
-          </Text>
-        </View>
-      ) : null}
-    </Pressable>
+    <View style={styles.round}>
+      <IconButton filled icon={icon} label={label} hint={hint} onPress={onPress} expanded={expanded} badge={badge} color={expanded ? colors.accent : undefined} />
+    </View>
   );
 }
 
 /**
- * The pane's top bar (Top bar · Pane, Offline, Key panel). Row 1, while nothing is typed in
- * (`rowOne`, topBar.ts `rowOneShown`): ‹ Home (the count of tabs that need you over its corner),
- * the computer with its status dot and ⌄ (a tap: Computers), search, ⋯ (the pane's menu); while it
- * is not connected the computer reads amber, "MacBook Pro · Reconnecting…" with the waiting cursor, and
- * search goes. Row 2, always, in the same place: the tab pill (`pill`), the chips at the end
- * (`chips`). On its side (`compact`, the PaneLandscape board): one 28 pt line instead.
+ * The pane's header. Row 1, always: ‹ Home (the count of tabs that need you over its corner), the
+ * tab switcher (`pill`), search, ⋯ (the pane's menu). Row 2: the chips (`chips`; none while
+ * something is typed in, topBar.ts `rowTwoShown`); while the computer is not connected, what is
+ * wrong and Try again in their place. The computer is named only then. On its side (`compact`): one
+ * 28 pt line instead.
  */
 export function PaneHeader({
-  host,
-  hostDot,
   conn,
+  refused,
+  connecting,
   need,
   onBack,
-  onHost,
+  onTabs,
   onRetry,
   onRefused,
   onSearch,
@@ -230,231 +190,175 @@ export function PaneHeader({
   onMore,
   moreExpanded,
   note = null,
-  rowOne,
   pill,
   chips,
   compact,
   compactBare = false,
 }: {
-  host: string;
-  /** The computer's status colour (hostDot). */
-  hostDot: ColorName;
-  /** connLabel.ts `computerLine`: connected, or what row 1 says instead (`state`: the words after the name). */
-  conn: { live: boolean; label: string; trying: boolean; state: string | null };
+  /** connLabel.ts `computerLine`: connected, or what row 2 says instead. */
+  conn: { live: boolean; label: string };
+  /** The computer refused this phone (Pair again, another key, another version): trying again changes nothing. */
+  refused: boolean;
+  /** An attempt is out now. */
+  connecting: boolean;
   /** Tabs that need you, on every paired computer. */
   need: number;
   onBack: () => void;
-  /** Computers: another computer, or this one's connection. */
-  onHost: () => void;
+  /** The tab list (on its side, where there is no switcher). */
+  onTabs: () => void;
   /** Not connected: try to reach the computer again now. */
   onRetry: () => void;
-  /** Refused (hostDot red: Pair again, another key, another version): the Connection page, which says why. */
-  onRefused?: () => void;
+  /** Refused: the Connection page, which says why and pairs again. */
+  onRefused: () => void;
   /** Find: opens its bar in the command line's place, or closes it while it is open. */
   onSearch: () => void;
   searching: boolean;
   /** The pane's ⋯ menu. */
   onMore: () => void;
   moreExpanded: boolean;
-  /** After the computer, in amber (the desktop in use: its pane shown at its own width), or none. */
+  /** In the caution colour (the desktop in use: its pane shown at its own width), or none. */
   note?: string | null;
-  /** Row 1 shows (nothing typed in). */
-  rowOne: boolean;
-  /** Row 2's tab pill (none while no tab is known). */
+  /** Row 1's tab switcher (none while no tab is known). */
   pill: ReactNode;
-  /** Row 2's chips. */
+  /** Row 2's chips; null: the row goes (but for `conn` not live, and the note). */
   chips: ReactNode;
-  /** On its side (the PaneLandscape board): one 28 pt line, "MacBook Pro · vim export.rs" and the bare Search and ⋯; the tab's title. */
+  /** On its side: one 28 pt line, the tab's title and the bare Search and ⋯. */
   compact?: string;
-  /** On its side with the keyboard up (the PaneLandscapeKb board): the line without Search and ⋯. */
+  /** On its side with the keyboard up: the line without Search and ⋯. */
   compactBare?: boolean;
 }) {
   const colors = useColors();
   const styles = useStyles();
-  // a refusal (Pair again, another key, another version: hostDot's red) reads red, as Home and
-  // Computers say it; trying again changes nothing, so the tap opens the Connection page instead
-  const refused = !conn.live && hostDot === "error";
+  const fix = refused ? onRefused : onRetry;
+  const fixHint = refused ? "Shows why it refused this phone and how to connect again." : "Your programs keep running there. Tries to connect again now.";
   if (compact !== undefined)
     return (
       <View style={styles.compact}>
-        <Pressable accessibilityRole="button" accessibilityLabel={`${host}, switch computer`} onPress={onHost} hitSlop={8} style={({ pressed }) => [styles.compactHost, pressed && styles.pressed]}>
-          <View style={[styles.compactDot, { backgroundColor: colors[hostDot] }]} />
-          <Text style={styles.compactText} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            {compact ? `${host} · ${compact}` : host}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={conn.live ? `Tab ${compact}` : conn.label}
+          accessibilityHint={conn.live ? "Opens the tab list" : fixHint}
+          onPress={conn.live ? onTabs : fix}
+          hitSlop={8}
+          style={({ pressed }) => [styles.compactName, pressed && styles.pressed]}
+        >
+          <Text style={[styles.compactText, !conn.live && { color: refused ? colors.error : colors.textBright }]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            {conn.live ? compact : conn.label}
           </Text>
         </Pressable>
         {note ? (
-          <Text style={styles.compactNote} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          <Text style={styles.note} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
             {note}
           </Text>
         ) : null}
         {compactBare ? null : (
-        <>
-        <Pressable accessibilityRole="button" accessibilityLabel="Find" accessibilityState={{ expanded: searching }} onPress={onSearch} hitSlop={8} style={({ pressed }) => [styles.compactIcon, pressed && styles.pressed]}>
-          <Icon name="search" size={14} color={searching ? colors.accent : colors.textMuted} />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="More"
-          accessibilityHint="New tab, split, close, find, text size, settings"
-          accessibilityState={{ expanded: moreExpanded }}
-          onPress={onMore}
-          hitSlop={8}
-          style={({ pressed }) => [styles.compactIcon, pressed && styles.pressed]}
-        >
-          <Icon name="more" size={14} color={colors.textMuted} />
-        </Pressable>
-        </>
+          <>
+            <Pressable accessibilityRole="button" accessibilityLabel="Find" accessibilityState={{ expanded: searching }} onPress={onSearch} hitSlop={8} style={({ pressed }) => [styles.compactIcon, pressed && styles.pressed]}>
+              <Icon name="search" size={16} color={searching ? colors.accent : colors.textMuted} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="More"
+              accessibilityHint={MORE_HINT}
+              accessibilityState={{ expanded: moreExpanded }}
+              onPress={onMore}
+              hitSlop={8}
+              style={({ pressed }) => [styles.compactIcon, pressed && styles.pressed]}
+            >
+              <Icon name="more" size={16} color={moreExpanded ? colors.accent : colors.textMuted} />
+            </Pressable>
+          </>
         )}
       </View>
     );
   return (
     <View style={styles.top}>
-      {rowOne ? (
-        <View style={styles.row}>
-          <View style={styles.lead}>
-            <Round icon="back" label={need > 0 ? `Back to Home, ${needYou(need)}` : "Back to Home"} onPress={onBack} badge={need} />
-            {conn.live ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${host}, switch computer`}
-                onPress={onHost}
-                hitSlop={6}
-                style={({ pressed }) => [styles.host, pressed && styles.pressed]}
-              >
-                <View style={[styles.hostDot, { backgroundColor: colors[hostDot] }]} />
-                <Text style={styles.hostName} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                  {host}
-                </Text>
-                <Icon name="chevronDown" size={13} color={colors.textMuted} />
-              </Pressable>
-            ) : null}
-            {conn.live && note ? (
-              // the desktop's window is in use: the pane shows at its width (why it looks zoomed out)
-              <View style={styles.note} accessibilityRole="text" accessibilityLiveRegion="polite">
-                <Text style={styles.noteText} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                  {note}
-                </Text>
-              </View>
-            ) : null}
-            {conn.live ? null : (
-              // not connected (Top bar · Offline): the name and what goes on, amber on its tint, the wait
-              // cursor while the phone tries; a tap tries again now (the pane has no reconnect card).
-              // Refused: red on its tint, and a tap opens the Connection page (`onRefused`: why, and Pair again)
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={conn.label}
-                accessibilityHint={refused ? "Shows why it refused this phone and how to connect again." : "Your programs keep running there. Tries to connect again now."}
-                accessibilityLiveRegion="polite"
-                onPress={refused ? (onRefused ?? onRetry) : onRetry}
-                hitSlop={6}
-                style={({ pressed }) => [styles.hostWait, refused && styles.hostRefused, pressed && styles.pressed]}
-              >
-                {conn.trying ? <WaitCursor size={11} color={colors.warning} maxScale={CONTROL_FONT_SCALE} /> : null}
-                {/* the name gives way, cut at its end; why it is not connected stays whole ("Rift quit") */}
-                <Text style={[styles.hostWaitName, refused && styles.hostRefusedText]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                  {host}
-                </Text>
-                {conn.state ? (
-                  // the dot its own word, so the row's gap spaces it evenly on both sides
-                  <>
-                    <Text style={[styles.hostWaitText, refused && styles.hostRefusedText]} maxFontSizeMultiplier={CONTROL_FONT_SCALE} importantForAccessibility="no">
-                      ·
-                    </Text>
-                    <Text style={[styles.hostWaitText, refused && styles.hostRefusedText]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                      {conn.state}
-                    </Text>
-                  </>
-                ) : null}
-              </Pressable>
-            )}
-          </View>
-          <View style={styles.trail}>
-            {conn.live ? <Round icon="search" label="Find" onPress={onSearch} expanded={searching} /> : null}
-            <Round icon="more" label="More" hint="New tab, split, close, find, text size, settings" onPress={onMore} expanded={moreExpanded} />
-          </View>
+      <View style={styles.row}>
+        <Round icon="back" label={need > 0 ? `Back to Home, ${needYou(need)}` : "Back to Home"} onPress={onBack} badge={need} />
+        <View style={styles.middle}>{pill}</View>
+        <Round icon="search" label="Find" onPress={onSearch} expanded={searching} />
+        <Round icon="more" label="More" hint={MORE_HINT} onPress={onMore} expanded={moreExpanded} />
+      </View>
+      {!conn.live ? (
+        <View style={[styles.row, styles.away]}>
+          <Text style={[styles.awayText, refused && { color: colors.error }]} accessibilityLiveRegion="polite" numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            {conn.label}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={refused ? "Connection" : connecting ? "Connecting…" : "Try again"}
+            accessibilityHint={fixHint}
+            accessibilityState={{ disabled: connecting && !refused }}
+            disabled={connecting && !refused}
+            onPress={fix}
+            style={({ pressed }) => [styles.fix, pressed && styles.pressed]}
+          >
+            <Text style={styles.fixText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+              {refused ? "Connection" : connecting ? "Connecting…" : "Try again"}
+            </Text>
+          </Pressable>
         </View>
-      ) : null}
-      {pill || chips ? (
-        <View style={styles.row2} accessibilityRole="toolbar" accessibilityLabel="Tab and folder">
-          {pill}
+      ) : chips ? (
+        <View style={styles.row} accessibilityRole="toolbar" accessibilityLabel="Folder and branch">
           {chips}
+          {note ? (
+            // the desktop's window is in use: the pane shows at its width (why it looks zoomed out)
+            <Text style={[styles.note, styles.rowNote]} accessibilityLiveRegion="polite" numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+              {note}
+            </Text>
+          ) : null}
         </View>
       ) : null}
     </View>
   );
 }
 
-// Top bar (the Stitch renders): the bar on the page's ground, 8 pt under it, its rows 6 apart and
-// 10 in; row 1's buttons 32 pt round on the surface; row 2's pill and chips 32 pt high, 4 apart
+const MORE_HINT = "New tab, split, close, find, text size, settings";
+/** A row of the header: its buttons' 44 pt touch. */
+export const HEADER_ROW = TOUCH;
+
+// The bar on the page's ground, 4 pt under it; its rows 44 pt, 6 in (a control's fill is 36 pt, so it
+// starts 10 from the edge), every fill with a control's corners
 const useStyles = makeStyles((colors) => ({
-  top: { paddingBottom: 8, gap: 6, backgroundColor: colors.chrome },
-  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, height: 36, paddingHorizontal: 10 },
-  lead: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 },
-  trail: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 },
-  round: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
-  roundOn: { backgroundColor: colors.tints.accentBadge },
-  badge: {
-    position: "absolute",
-    top: -5,
-    right: -5,
-    minWidth: 17,
-    height: 17,
-    paddingHorizontal: 4,
-    borderRadius: 9,
-    backgroundColor: colors.warning,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  badgeText: { fontFamily: monoBold, color: colors.onAccent, fontSize: 10.5 },
-  host: { flexShrink: 1, minWidth: 0, height: 32, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, borderRadius: 16 },
-  hostDot: { width: 8, height: 8, borderRadius: 4 },
-  hostName: { flexShrink: 1, fontFamily: ui(500), color: colors.textBright, fontSize: 14 },
-  // not connected: amber on its tint, 32 pt, 10 in
-  hostWait: { flexShrink: 1, minWidth: 0, height: 32, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, borderRadius: 16, backgroundColor: colors.tints.warningBadge },
-  hostWaitName: { flexShrink: 1, fontFamily: ui(600), color: colors.warning, fontSize: 12 },
-  hostWaitText: { flexShrink: 0, fontFamily: ui(600), color: colors.warning, fontSize: 12 },
-  // the desktop in use: amber on its tint, 24 pt, after the computer; the computer's name gives way first
-  note: { flexShrink: 0, height: 24, paddingHorizontal: 8, borderRadius: 12, backgroundColor: colors.tints.warningBadge, justifyContent: "center" },
-  noteText: { fontFamily: ui(600), color: colors.warning, fontSize: 11.5 },
-  compactNote: { flexShrink: 0, fontFamily: ui(600), color: colors.warning, fontSize: 12 },
-  // refused: the same pill in red on its tint (hostDot's red, as Home and Computers draw a refusal)
-  hostRefused: { backgroundColor: colors.tints.errorBadge },
-  hostRefusedText: { color: colors.error },
-  row2: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, height: 32, paddingHorizontal: 10 },
-  // the pill: solid accent, 32 pt, 4 in before its disc, 10 after the ⌄; at most 46 % of the row, never under 72 pt.
-  // A long branch gives way first: the pill shrinks a quarter as fast as the chips (Yoga weighs shrink by width)
+  top: { paddingBottom: 4, backgroundColor: colors.bg },
+  row: { flexDirection: "row", alignItems: "center", height: HEADER_ROW, paddingHorizontal: 6 },
+  middle: { flex: 1, minWidth: 0, flexDirection: "row", marginHorizontal: 4 },
+  round: { width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center" },
+  // the switcher: solid accent, as wide as its name, never under 88 pt
   pill: {
-    flexShrink: 0.25,
-    minWidth: 72,
-    maxWidth: "46%",
-    height: 32,
+    flexShrink: 1,
+    minWidth: 88,
+    height: BOX,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     paddingLeft: 4,
     paddingRight: 10,
-    borderRadius: 16,
+    borderRadius: radius.control,
     backgroundColor: colors.accent,
   },
-  pillFixed: { flexShrink: 0 },
-  disc: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.onAccent, alignItems: "center", justifyContent: "center" },
-  discMark: { fontFamily: monoBold, color: colors.accent, fontSize: 14, lineHeight: 16 },
-  pillName: { flexShrink: 1, fontFamily: monoSemibold, color: colors.onAccent, fontSize: 13 },
-  pillPane: { fontFamily: mono, color: colors.onAccent, fontSize: 11, opacity: 0.8 },
-  stateDot: { width: 8, height: 8, borderRadius: 4, borderWidth: 1.5, borderColor: colors.onAccent },
-  chips: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0, justifyContent: "flex-end" },
-  chip: { flexShrink: 0, height: 32, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, borderRadius: 16, backgroundColor: colors.surface },
+  tile: { width: 28, height: 28, borderRadius: radius.inner, backgroundColor: colors.bg, alignItems: "center", justifyContent: "center" },
+  pillName: { ...font.monoStrong, flexShrink: 1, color: colors.onAccent },
+  pillPane: { ...font.mono, flexShrink: 0, color: colors.onAccent },
+  chips: { flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0 },
+  // 44 pt to the touch round its 36 pt fill, the fills 4 apart
+  chip: { flexShrink: 0, height: TOUCH, minWidth: TOUCH, paddingHorizontal: 2, alignItems: "center", justifyContent: "center" },
   // the branch gives way first: cut at its end, never under its icon and a few letters
-  shrinks: { flexShrink: 1, minWidth: 56 },
-  roundChip: { flexShrink: 0, width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
-  chipText: { flexShrink: 1, fontFamily: mono, color: colors.textBright, fontSize: 12 },
-  moreText: { fontFamily: monoSemibold, color: colors.textBright, fontSize: 11.5 },
+  shrinks: { flexShrink: 1, minWidth: BRANCH_MIN },
+  chipFill: { height: BOX, minWidth: BOX, maxWidth: "100%", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 10, borderRadius: radius.control, backgroundColor: colors.surface },
+  roundFill: { width: BOX, paddingHorizontal: 0 },
+  chipText: { ...font.mono, color: colors.textBright },
+  shrink: { flexShrink: 1 },
+  note: { ...font.labelSmall, flexShrink: 0, color: colors.warning },
+  rowNote: { marginLeft: "auto", paddingRight: 6 },
+  away: { justifyContent: "space-between", gap: 8, paddingLeft: 20 },
+  awayText: { ...font.bodySmall, flexShrink: 1, color: colors.textBright },
+  fix: { height: TOUCH, paddingHorizontal: 12, justifyContent: "center", flexShrink: 0 },
+  fixText: { ...font.labelSmall, color: colors.accent },
   pressed: { opacity: 0.7 },
-  // on its side: a 28 pt line, 54 pt in (past the sensor housing), muted 12
-  compact: { flexDirection: "row", alignItems: "center", gap: 8, height: 28, paddingHorizontal: 54 },
-  compactHost: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8, height: 28 },
-  compactDot: { width: 6, height: 6, borderRadius: 3 },
-  compactText: { flexShrink: 1, fontFamily: ui(400), color: colors.textMuted, fontSize: 12 },
+  // on its side: a 28 pt line, on the terminal's margin (the root layout keeps it clear of the housing)
+  compact: { flexDirection: "row", alignItems: "center", gap: 8, height: 28, paddingHorizontal: 12 },
+  compactName: { flex: 1, minWidth: 0, height: 28, justifyContent: "center" },
+  compactText: { ...font.mono, color: colors.textMuted },
   compactIcon: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
 }));

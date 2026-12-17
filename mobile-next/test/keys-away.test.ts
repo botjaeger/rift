@@ -17,9 +17,9 @@ describe("putting the keys away (device report 2026-12-11)", () => {
     expect(pane).toContain("panelOpen={keyPanel}");
   });
 
-  it("the key panel has a hide key that leaves no keyboard in its place", () => {
-    expect(panel).toMatch(/accessibilityLabel="Hide keys" onPress=\{onHide\}/);
-    expect(composer).toContain("onHide={() => onPanel(false)}");
+  it("fn puts the key panel away again, leaving no keyboard in its place; no hide key of its own", () => {
+    expect(panel).not.toContain("Hide keys");
+    expect(composer).toMatch(/const togglePanel = \(\) => \{\s*if \(panel\) return onPanel\(false\);/);
   });
 
   it("under a program with its own keys, ABC and a refused click give the screen the keyboard", () => {

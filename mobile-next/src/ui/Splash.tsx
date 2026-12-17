@@ -8,7 +8,7 @@ import { fleet, useApp, useLock } from "@/runtime";
 import { Button } from "./Button";
 import { REFUSALS } from "./connStatus";
 import { WaitCursor } from "./StatusMark";
-import { CONTROL_FONT_SCALE, monoMedium, ui, makeStyles } from "./theme";
+import { CONTROL_FONT_SCALE, font, monoMedium, radius, makeStyles } from "./theme";
 
 /** A rectangle in window coordinates. */
 interface Rect {
@@ -294,18 +294,18 @@ export function Mark({ scale = 1 }: { scale?: number }) {
 // The chevron is the mark's path M6 6 L22 20 L6 34 in a 30 × 40 box, stroke 6 with round caps:
 // two arms of length √(16² + 14²) ≈ 21.3, each a pill turned ±41.2° about its midpoint.
 const ARM = Math.hypot(16, 14);
-const STROKE = 6;
+const MARK_STROKE = 6;
 const ANGLE = `${(Math.atan2(14, 16) * 180) / Math.PI}deg`;
 /** The room between the chevron, the word and the cursor. */
 const MARK_GAP = 12;
 
 function Chevron({ scale }: { scale: number }) {
   const styles = useStyles();
-  const arm = { width: (ARM + STROKE) * scale, height: STROKE * scale, borderRadius: (STROKE / 2) * scale, left: (14 - (ARM + STROKE) / 2) * scale };
+  const arm = { width: (ARM + MARK_STROKE) * scale, height: MARK_STROKE * scale, borderRadius: (MARK_STROKE / 2) * scale, left: (14 - (ARM + MARK_STROKE) / 2) * scale };
   return (
     <View style={{ width: 30 * scale, height: 40 * scale }}>
-      <View style={[styles.arm, arm, { top: (13 - STROKE / 2) * scale, transform: [{ rotate: ANGLE }] }]} />
-      <View style={[styles.arm, arm, { top: (27 - STROKE / 2) * scale, transform: [{ rotate: `-${ANGLE}` }] }]} />
+      <View style={[styles.arm, arm, { top: (13 - MARK_STROKE / 2) * scale, transform: [{ rotate: ANGLE }] }]} />
+      <View style={[styles.arm, arm, { top: (27 - MARK_STROKE / 2) * scale, transform: [{ rotate: `-${ANGLE}` }] }]} />
     </View>
   );
 }
@@ -321,23 +321,23 @@ const useStyles = makeStyles((colors) => ({
   cursor: { width: 18, height: 36, borderRadius: 2, backgroundColor: colors.bone },
   // the slow-connection line under the prompt, the wait 8 before the words
   connecting: { position: "absolute", top: "50%", marginTop: 32, flexDirection: "row", alignItems: "center", gap: 8 },
-  connectingText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 19 },
-  // the failure card: R13's flat card, 16 pt in from the screen's edges, under the prompt
+  connectingText: { ...font.bodySmall, color: colors.textMuted },
+  // the failure card: a flat card, 20 pt in from the screen's edges, under the prompt
   card: {
     position: "absolute",
     top: "50%",
     marginTop: 36,
-    left: 16,
-    right: 16,
-    backgroundColor: colors.surface,
-    borderRadius: 14,
+    left: 20,
+    right: 20,
+    backgroundColor: colors.sheet,
+    borderRadius: radius.control,
     padding: 12,
-    gap: 8,
+    gap: 4,
   },
   cardTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   redDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.error },
-  cardTitle: { flexShrink: 1, fontFamily: ui(600), color: colors.textBright, fontSize: 15, lineHeight: 20 },
-  cardText: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18 },
-  // R3/R4: the one primary action, full width, pinned at the foot, the neutral second under it
-  foot: { position: "absolute", left: 16, right: 16, bottom: 0, gap: 8 },
+  cardTitle: { ...font.name, flexShrink: 1, color: colors.textBright },
+  cardText: { ...font.bodySmall, color: colors.textMuted },
+  // the one primary action, full width, pinned at the foot, the neutral second under it
+  foot: { position: "absolute", left: 20, right: 20, bottom: 0, gap: 8 },
 }));

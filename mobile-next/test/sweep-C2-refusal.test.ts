@@ -4,7 +4,7 @@ import type { ConnState } from "../src/protocol/client";
 import { failureLabel, failureShort } from "../src/ui/connLabel";
 import { awayTitle, hostLine, pathRows, refusal } from "../src/ui/connStatus";
 import { hostDot } from "../src/ui/hostDot";
-import { hostMeta, placeWord } from "../src/ui/settingsText";
+import { hostValue, placeWord } from "../src/ui/settingsText";
 import { stubColors } from "./helpers/themeStub";
 import { findAll, flat, load, render, uiDeps, type Node } from "./helpers/render";
 
@@ -40,7 +40,7 @@ describe("a refusal by name, never as unreachable", () => {
     expect(placeWord(conn({ failure: "gave_up" }))).toBe("Can’t reach it");
     expect(placeWord(conn({ failure: "unreachable" }))).toBe("Can’t reach it");
     expect(placeWord(conn({ status: "closed" }))).toBe("Can’t reach it");
-    expect(hostMeta({ conn: conn({ failure: "key_mismatch" }), viewOnly: false })).toBe("Key mismatch");
+    expect(hostValue(conn({ failure: "host_quit" }), null).text).toBe("Rift quit");
   });
   it("refusal() names only a refusal", () => {
     expect(refusal(conn({ failure: "auth" }))).toBe("Pair again");
@@ -67,7 +67,7 @@ describe("the red pill", () => {
     const pill = findAll(tree, (n) => n.type === "Pressable")[0]!;
     expect(flat(pill.props.style)).toMatchObject({
       backgroundColor: stubColors.tints.errorBadge,
-      borderRadius: 16,
+      borderRadius: 6,
       height: 32,
     });
     expect(pill.props.accessibilityLabel).toBe("MacBook Pro, Key mismatch");
@@ -81,14 +81,20 @@ describe("every surface that shows a computer's state draws a refusal as the red
   const root = new URL("../src/", import.meta.url);
   const read = (p: string) => readFileSync(new URL(p, root), "utf8");
   // where the state is drawn: the dot (hostDot), the line (hostLine) or the word (placeWord)
-  const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.tsx$/.test(f) && /\b(hostDot|hostLine|placeWord)\(/.test(read(f)));
+  const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.tsx$/.test(f) && /\b(hostDot|hostLine|hostValue|placeWord)\(/.test(read(f)));
   // the pane's top bar has its own pill (sweep-B3-refusal); This pane's Connection row is a dot
   // inside the row that opens Connection; Connection itself says the refusal's sentence in red
   const own = new Set(["app/host/[key]/pane/[id].tsx", "app/this-pane.tsx", "ui/ConnectionPage.tsx"]);
   it("finds the surfaces", () => {
-    expect(files.filter((f) => !own.has(f)).sort()).toEqual(["app/computer.tsx", "app/computers.tsx", "app/settings.tsx", "ui/AllTabs.tsx", "ui/Home.tsx"]);
+    expect(files.filter((f) => !own.has(f)).sort()).toEqual(["app/computer.tsx", "app/computers.tsx", "ui/AllTabs.tsx", "ui/Home.tsx", "ui/HostRow.tsx"]);
   });
-  it.each(files.filter((f) => !own.has(f)))("%s names a refusal in the RefusedPill", (f) => {
+  it("Home names it in its header, in red, and gives the page's one action to Connection", () => {
+    const src = readFileSync(new URL("../src/ui/Home.tsx", import.meta.url), "utf8");
+    expect(src).toContain('(refusal(host.conn) ?? (trying ? "Connecting" : "Offline"))');
+    expect(src).toContain("refusal(host.conn) !== null && styles.red");
+    expect(src).toMatch(/if \(refusal\(host\.conn\) !== null\)\s*return <Message title=\{awayTitle\(host\.conn, name\)\}[^>]*action="Open Connection"/);
+  });
+  it.each(files.filter((f) => !own.has(f) && f !== "ui/Home.tsx"))("%s names a refusal in the RefusedPill", (f) => {
     const src = read(f);
     expect(src).toContain("refusal(");
     expect(src).toContain("<RefusedPill");

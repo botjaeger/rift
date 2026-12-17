@@ -1,30 +1,28 @@
 import type { ReactNode } from "react";
 import { Pressable, Text, type StyleProp, type ViewStyle } from "react-native";
 import { WaitCursor } from "./StatusMark";
-import { CONTROL_FONT_SCALE, radius, TOUCH, ui, makeStyles } from "./theme";
+import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles } from "./theme";
 
 /**
- * The redesign boards' buttons (`.btn`): `primary` (filled with the accent, the page's ink on it:
- * the one action a screen asks for, once per screen), `secondary` (a quiet card button), `text`
- * (the accent's words only: Scan the code instead), `destructive` (a card button with red words,
- * only for what ends something: Close…, Unpair; `armed` lays the red's tint and line on it: Tap
- * again to unpair), `secondaryAccent` (the quiet card button with the accent's words: a reset
- * beside its stepper, TextSizeMenu's Reset on the ThisPaneScreen board) and `pairing` (the
- * primary's look, kept for its callers). Amber is never a button's colour: it means "needs you".
+ * The app's buttons: `primary` (filled with the accent: the one action a screen asks for, once per
+ * screen), `secondary` (a control's fill), `quiet` (no fill, a hairline round it: Cancel under an
+ * action), `text` (the accent's words only), `destructive` (a control's fill with red words, only
+ * for what ends something; `armed` lays the red's tint on it: Tap again to unpair),
+ * `secondaryAccent` (a control's fill with the accent's words: Try again, a reset). Amber is never a button's colour: it means "waiting".
  */
-export type ButtonVariant = "primary" | "secondary" | "secondaryAccent" | "text" | "destructive" | "pairing";
+export type ButtonVariant = "primary" | "secondary" | "secondaryAccent" | "quiet" | "text" | "destructive";
 
 /**
- * regular: 48 pt (R4: pages, sheets, cards); small: 34 pt with a 44 pt hit area (Copy error, Run
+ * regular: 44 pt (pages, sheets); small: 36 pt with a 44 pt hit area (Copy error, Run
  * again). In a row of buttons each takes `style={{ flex: 1 }}`; in a column none does: a column
  * keeps each button its own height (SheetButtons `column`).
  */
 export type ButtonSize = "regular" | "small";
 
-/** A regular button's height and a small one's (the board's `.btn` 46 and `.btn.sm` 34). */
-export const BUTTON_HEIGHT = { regular: 48, small: 34 } as const;
+/** A regular button's height and a small one's. */
+export const BUTTON_HEIGHT = { regular: 44, small: 36 } as const;
 
-/** The hit slop that takes a small button's 34 pt to the 44 pt touch target. */
+/** The hit slop that takes a small button's 36 pt to the 44 pt touch target. */
 export const SMALL_SLOP = (TOUCH - BUTTON_HEIGHT.small) / 2;
 
 interface Props {
@@ -65,7 +63,7 @@ export function Button({
 }: Props) {
   const styles = useStyles();
   const small = size === "small";
-  // a small button is a pill (34 pt): its words capped as every pill's (the ledger's fixed-size
+  // a small button keeps its 36 pt: its words capped as every fixed-size control's (the ledger's fixed-size
   // text growth), else "Run again" stood 40 pt tall beside its 12 pt icon at AX5
   const textScale = maxFontSizeMultiplier ?? (small ? CONTROL_FONT_SCALE : undefined);
   return (
@@ -97,36 +95,30 @@ export function Button({
       >
         {label}
       </Text>
-      {busy ? <WaitCursor size={small ? 13.5 : 15} color={variant === "primary" || variant === "pairing" ? styles.primaryLabel.color : undefined} /> : null}
+      {busy ? <WaitCursor size={14} color={variant === "primary" ? styles.primaryLabel.color : undefined} /> : null}
     </Pressable>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
-  // R4: 48 pt, radius 14, 16 pt in, Geist 500 15, 8 pt to an icon; `.btn.sm`
-  // 34 pt, radius 8, 12 pt in, 13.5
-  base: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", borderRadius: radius.button, borderWidth: 1, borderColor: "transparent" },
-  regular: { minHeight: BUTTON_HEIGHT.regular, paddingHorizontal: 16 },
-  small: { minHeight: BUTTON_HEIGHT.small, paddingHorizontal: 12, borderRadius: radius.small },
-  // `.btn.pri`: the accent, the ink on it
+  base: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", borderRadius: radius.control, borderWidth: 1, borderColor: "transparent" },
+  regular: { minHeight: BUTTON_HEIGHT.regular, paddingHorizontal: 20 },
+  small: { minHeight: BUTTON_HEIGHT.small, paddingHorizontal: 12 },
   primary: { backgroundColor: colors.accent, borderColor: colors.accent },
-  // flat 2026: the neutral fill alone, no rim
   secondary: { backgroundColor: colors.surface },
   secondaryAccent: { backgroundColor: colors.surface },
+  quiet: { borderColor: colors.hairline },
   text: {},
-  // `.btn.danger`: the card button with red words
   destructive: { backgroundColor: colors.surface },
-  armed: { backgroundColor: colors.tints.errorBadge, borderColor: `${colors.error}66` },
-  pairing: { backgroundColor: colors.accent, borderColor: colors.accent },
-  // `.btn.press`: brightness .82
-  pressed: { filter: [{ brightness: 0.82 }] },
-  disabled: { opacity: 0.38 },
-  label: { fontFamily: ui(500), color: colors.text, fontSize: 15, textAlign: "center", flexShrink: 1 },
-  smallLabel: { fontFamily: ui(500), fontSize: 13.5 },
+  armed: { backgroundColor: colors.tints.errorBadge },
+  pressed: { opacity: 0.7 },
+  disabled: { opacity: 0.4 },
+  label: { ...font.labelSmall, color: colors.textBright, textAlign: "center", flexShrink: 1 },
+  smallLabel: {},
   primaryLabel: { color: colors.onAccent },
   secondaryLabel: {},
   secondaryAccentLabel: { color: colors.accent },
+  quietLabel: {},
   textLabel: { color: colors.accent },
   destructiveLabel: { color: colors.error },
-  pairingLabel: { color: colors.onAccent },
 }));

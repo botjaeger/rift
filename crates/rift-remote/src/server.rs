@@ -44,8 +44,9 @@ use crate::{
     RUN_RATE, Screen, Source, SourceError, TOPOLOGY_POLL,
 };
 use crate::{
-    ImageKind, MAX_HISTORY_LINES, MAX_SCROLL_LINES, MAX_UPLOAD_BYTES, MAX_UPLOAD_CHUNK,
-    MAX_UPLOAD_EXT, MAX_UPLOAD_MESSAGE, MAX_UPLOADS, UPLOAD_RATE, valid_upload_ext,
+    ImageKind, MAX_HELD_UPLOADS, MAX_HISTORY_LINES, MAX_SCROLL_LINES, MAX_UPLOAD_BYTES,
+    MAX_UPLOAD_CHUNK, MAX_UPLOAD_EXT, MAX_UPLOAD_MESSAGE, MAX_UPLOADS, UPLOAD_RATE,
+    valid_upload_ext,
 };
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
@@ -86,7 +87,7 @@ const DONE_RUNNING: usize = 64;
 /// after the 45 s idle timeout.
 pub const FOLLOW_FRESH: Duration = Duration::from_secs(20);
 /// What this gateway serves beyond Phase 2 (`welcome.features`).
-const FEATURES: [&str; 28] = [
+const FEATURES: [&str; 29] = [
     "screen",
     "text",
     "output",
@@ -107,6 +108,7 @@ const FEATURES: [&str; 28] = [
     "scroll",
     "upload",
     "upload_files",
+    "upload_hold",
     "paste",
     "mouse",
     "clipboard",
@@ -400,6 +402,7 @@ pub fn serve<S: Source>(
         devices: Mutex::new(devices),
         permissions: Mutex::new(None),
         uploads: AtomicUsize::new(0),
+        held: Mutex::new(Vec::new()),
         failures: Mutex::new(Failures::default()),
         done: Mutex::new(DoneTracker::default()),
         watches: Mutex::new(crate::push::Watches::default()),
@@ -483,6 +486,10 @@ pub(crate) struct Shared<S> {
     permissions: Mutex<Option<(registry::DevicesStamp, Vec<Device>)>>,
     /// Images being received across every connection ([`MAX_UPLOADS`]).
     uploads: AtomicUsize,
+    /// Uploads saved and not yet attached, oldest first: the device's id and
+    /// the file's name. At most [`MAX_HELD_UPLOADS`] a device; they outlive
+    /// its connection, not the gateway.
+    held: Mutex<Vec<(String, String)>>,
     failures: Mutex<Failures>,
     done: Mutex<DoneTracker>,
     /// The panes devices asked about (`notify`).
@@ -2772,6 +2779,7 @@ fn session<S: Source, T: Socket>(
                 offset,
                 data,
                 ext,
+                hold,
             }) => upload.chunk(
                 shared,
                 device,
@@ -2783,8 +2791,17 @@ fn session<S: Source, T: Socket>(
                     offset,
                     data,
                     ext,
+                    hold,
                 },
             ),
+            Ok(ClientMsg::Attach {
+                id: rid,
+                pane,
+                file,
+            }) => Some(attach(shared, device, &mut keys, rid, pane, &file)),
+            Ok(ClientMsg::Drop { id: rid, file }) => {
+                Some(drop_held(shared, device, &mut keys, rid, &file))
+            }
         };
         // what was queued meanwhile goes first (`open` queues the topology
         // with its new pane before its ack)
@@ -3209,6 +3226,11 @@ fn refused_ack(rid: String, e: InputError, busy: String, no_pane: String) -> Ser
             "remote access is off on the desktop",
         ),
         InputError::ViewOnly => ServerMsg::ack_err(rid, ErrorCode::Forbidden, VIEW_ONLY),
+        InputError::NoFile => ServerMsg::ack_err(
+            rid,
+            ErrorCode::NoFile,
+            "that upload is no longer held; send it again",
+        ),
         InputError::Unavailable(why) => ServerMsg::ack_err(rid, ErrorCode::Busy, why),
     }
 }
@@ -4334,6 +4356,7 @@ struct Chunk {
     offset: u64,
     data: String,
     ext: Option<String>,
+    hold: bool,
 }
 
 /// The image or file one connection is receiving (`upload`), at most one at a
@@ -4359,6 +4382,8 @@ struct Receiving<'a> {
     kind: Option<ImageKind>,
     /// A file's extension ([`crate::valid_upload_ext`]); `None`: an image.
     ext: Option<String>,
+    /// Saved, not pasted.
+    hold: bool,
     /// Past it what arrived is dropped ([`Uploads::expire`]).
     deadline: Instant,
     /// Its place among the gateway's [`MAX_UPLOADS`], given back on drop.
@@ -4465,6 +4490,7 @@ impl<'a> Uploads<'a> {
                 bytes,
                 kind: None,
                 ext: c.ext.clone(),
+                hold: c.hold,
                 deadline: now + shared.config.upload_deadline,
                 _slot: slot,
             });
@@ -4479,6 +4505,7 @@ impl<'a> Uploads<'a> {
                 && r.pane == c.pane
                 && r.size == c.size
                 && r.ext == c.ext
+                && r.hold == c.hold
                 && r.bytes.len() as u64 == c.offset
         });
         if !fits {
@@ -4530,6 +4557,20 @@ impl<'a> Uploads<'a> {
         if !operates(shared, device) {
             return Some(self.refuse(c.rid, ErrorCode::Forbidden, VIEW_ONLY));
         }
+        if r.hold {
+            let ext = match (r.ext.as_deref(), r.kind) {
+                (Some(ext), _) => ext,
+                (None, Some(kind)) => kind.extension(),
+                (None, None) => unreachable!("an image is sniffed when done"),
+            };
+            return Some(match shared.source.hold_upload(ext, &r.bytes) {
+                Ok(file) => {
+                    keep_held(shared, device, &file);
+                    ServerMsg::ack_held(c.rid, file)
+                }
+                Err(e) => refused_ack(c.rid, e, String::new(), format!("no pane {}", r.pane)),
+            });
+        }
         let delivered = match (r.ext.as_deref(), r.kind) {
             (Some(ext), _) => shared
                 .source
@@ -4575,6 +4616,113 @@ impl<'a> Uploads<'a> {
         self.refused = Some(rid);
         ack
     }
+}
+
+/// `file` is `device`'s to attach; past [`MAX_HELD_UPLOADS`] its oldest goes.
+fn keep_held<S: Source>(shared: &Shared<S>, device: &Device, file: &str) {
+    let oldest = {
+        let mut held = shared.held.lock().unwrap();
+        held.push((device.id.clone(), file.to_string()));
+        let mine = held.iter().filter(|(d, _)| *d == device.id).count();
+        (mine > MAX_HELD_UPLOADS)
+            .then(|| held.iter().position(|(d, _)| *d == device.id))
+            .flatten()
+            .map(|i| held.remove(i).1)
+    };
+    if let Some(f) = oldest {
+        shared.source.drop_upload(&f);
+    }
+}
+
+/// Takes `file` out of what `device` has held; false when it is not its.
+fn take_held<S>(shared: &Shared<S>, device: &Device, file: &str) -> bool {
+    let mut held = shared.held.lock().unwrap();
+    let at = held.iter().position(|(d, f)| *d == device.id && f == file);
+    at.map(|i| held.remove(i)).is_some()
+}
+
+/// What `attach` and `drop` check first: the id, the permission and the rate
+/// (`keys`' limit, shared).
+fn held_refusal<S>(
+    shared: &Shared<S>,
+    device: &Device,
+    rate: &mut Rate,
+    rid: &str,
+) -> Option<ServerMsg> {
+    if rid.chars().count() > MAX_REQUEST_ID {
+        return Some(ServerMsg::error(
+            ErrorCode::BadRequest,
+            format!("id is longer than {MAX_REQUEST_ID} characters"),
+        ));
+    }
+    if !operates(shared, device) {
+        return Some(ServerMsg::ack_err(rid, ErrorCode::Forbidden, VIEW_ONLY));
+    }
+    (!rate.allow(Instant::now()))
+        .then(|| ServerMsg::ack_err(rid, ErrorCode::Rate, "too many requests; slow down"))
+}
+
+/// `attach`: the held `file` pasted into `pane`'s program. Taken before the
+/// paste, so two at once paste once; a refused paste gives it back.
+fn attach<S: Source>(
+    shared: &Shared<S>,
+    device: &Device,
+    rate: &mut Rate,
+    rid: String,
+    pane: u64,
+    file: &str,
+) -> ServerMsg {
+    if let Some(msg) = held_refusal(shared, device, rate, &rid) {
+        return msg;
+    }
+    let pasted = if take_held(shared, device, file) {
+        shared.source.attach_upload(pane, &device.name, file)
+    } else {
+        Err(InputError::NoFile)
+    };
+    match pasted {
+        Ok(()) => {
+            kick(shared, pane);
+            ServerMsg::ack_ok(rid)
+        }
+        Err(e) => {
+            if !matches!(e, InputError::NoFile) {
+                keep_held(shared, device, file);
+            }
+            refused_ack(
+                rid,
+                e,
+                upload_at_prompt(pane, Some(file).filter(|f| !is_image_name(f))),
+                format!("no pane {pane}"),
+            )
+        }
+    }
+}
+
+/// Whether a held upload's name is an image's (by the extensions
+/// [`ImageKind`] gives).
+fn is_image_name(file: &str) -> bool {
+    [ImageKind::Png, ImageKind::Jpeg].iter().any(|k| {
+        file.rsplit_once('.')
+            .is_some_and(|(_, e)| e == k.extension())
+    })
+}
+
+/// `drop`: the held `file` deleted. One that is gone already is no error.
+fn drop_held<S: Source>(
+    shared: &Shared<S>,
+    device: &Device,
+    rate: &mut Rate,
+    rid: String,
+    file: &str,
+) -> ServerMsg {
+    if let Some(msg) = held_refusal(shared, device, rate, &rid) {
+        return msg;
+    }
+    if take_held(shared, device, file) {
+        shared.source.drop_upload(file);
+    }
+    ServerMsg::ack_ok(rid)
 }
 
 /// One of the gateway's [`MAX_UPLOADS`] places, or none while they are all

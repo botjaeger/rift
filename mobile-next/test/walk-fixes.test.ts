@@ -8,7 +8,7 @@ const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url
 describe("the redesign walk's fixes", () => {
   it("shows a search's or filter's results from their top on Home and the Tabs sheet", () => {
     const home = src("src/ui/Home.tsx");
-    expect(home).toMatch(/scrollToOffset\(\{ offset: 0, animated: false \}\);\n {2}\}, \[filter, query\]\);/);
+    expect(home).toMatch(/scrollToOffset\(\{ offset: 0, animated: false \}\);\n {2}\}, \[filter, query, view\]\);/);
     expect(home).toContain("ref={list}");
     const tabs = src("src/ui/AllTabs.tsx");
     expect(tabs).toMatch(/scrollToOffset\(\{ offset: 0, animated: false \}\);\n {2}\}, \[query\]\);/);
@@ -21,9 +21,8 @@ describe("the redesign walk's fixes", () => {
   });
   it("says when the keychain could not be read, with Try again, instead of a blank Home", () => {
     const portals = src("src/ui/Home.tsx");
-    // the AllTabsLoadError board: the page in place of the list, its small primary Try again
     expect(portals).toContain("if (s.loadError) {");
-    expect(portals).toContain('<Button label="Try again" variant="primary" size="small" onPress={() => void fleet.retryInit()}');
+    expect(portals).toContain('action="Try again" onPress={() => void fleet.retryInit()}');
   });
   it("docks a question in the dock, never as a sheet over the output (UxAsk)", () => {
     const card = src("src/ui/AskCard.tsx");

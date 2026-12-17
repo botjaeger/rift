@@ -25,11 +25,3 @@ describe("Same as the computer follows the computer the phone has", () => {
     expect(src("app/appearance.tsx")).toContain("const host = computerInView(s);");
   });
 });
-
-describe("Home: a computer that refused this device (AllTabsHostStates)", () => {
-  const src = readFileSync(new URL("../src/ui/Home.tsx", import.meta.url), "utf8");
-  it("its card says it no longer accepts this device, its sentence in red under it", () => {
-    expect(src).toContain('text: "This computer no longer accepts this device"');
-    expect(src).toMatch(/refused \? <ErrorText style=\{styles\.notice\}>\{refused\}<\/ErrorText>/);
-  });
-});

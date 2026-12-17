@@ -1,24 +1,20 @@
 import { useState } from "react";
 import { Pressable, ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
-import { controlKey, keyName, KEY_PANEL, PANEL_TABS, panelCaption, type PanelTab } from "@/controlKeys";
+import { controlKey, keyName, KEY_PANEL, PANEL_TABS, type PanelTab } from "@/controlKeys";
 import { Icon } from "./Icon";
 import { Segmented } from "./Rows";
-import { KEY_MIN_FONT_SCALE } from "./ControlRow";
-import { CONTROL_FONT_SCALE, monoSemibold, ui, makeStyles, useColors } from "./theme";
-
-/** The gap between the panel's keys. */
-const GAP = 6;
+import { KEY_GAP, KEY_H, KEY_MIN_FONT_SCALE, keyIconSize } from "./ControlRow";
+import { CONTROL_FONT_SCALE, font, radius, makeStyles, useColors } from "./theme";
 
 /** The tab the panel opened on last, this run: fn brings it back as it was. */
 const lastTab: { tab: PanelTab } = { tab: "Control" };
 
 /**
- * The key panel (phone plan §4, the Stitch key panel): fn puts it in the keyboard's place and the
- * key row hides. On top the tabs (Control / Move / Fn / Symbols, the one segmented control R7) and
- * hide (the panel goes, no keyboard in its place); then the tab's keys (Control's with what each
- * does under it); at its foot ABC (the keyboard back: the only one), space, delete and return,
- * which act as the keyboard's own would, and Edit row (the Edit row sheet). Hide on top, Edit row
- * at the foot: user decision 2026-12-13. `height`: the keyboard's, so nothing above it moves.
+ * The key panel (phone plan §4): fn puts it in the keyboard's place, under the key row, and fn
+ * takes it away again. On top the tabs (Control / Move / Fn / Symbols); then the tab's keys, six to
+ * a line (Symbols eight); at its foot ABC (the keyboard back: the only one), space, delete and
+ * return, which act as the keyboard's own would, and Edit row (the Keys page).
+ * `height`: the keyboard's, so nothing above it moves.
  */
 export function KeyPanel({
   height,
@@ -31,7 +27,6 @@ export function KeyPanel({
   onDelete,
   onReturn,
   onEdit,
-  onHide,
 }: {
   height: number;
   /** The home indicator's room at its foot. */
@@ -46,8 +41,6 @@ export function KeyPanel({
   onDelete: () => void;
   onReturn: () => void;
   onEdit: () => void;
-  /** Puts the panel away, no keyboard in its place. */
-  onHide: () => void;
 }) {
   const colors = useColors();
   const styles = useStyles();
@@ -56,21 +49,13 @@ export function KeyPanel({
     lastTab.tab = t;
     setTabState(t);
   };
-  const big = tab === "Control";
-  // the grid's width, shared out: three keys to a line on Control, six on the others
+  // the grid's width, shared out
   const [gridW, setGridW] = useState(0);
-  const columns = big ? 3 : 6;
-  const keyW = gridW > 0 ? Math.floor((gridW - GAP * (columns - 1)) / columns) : 0;
+  const columns = tab === "Symbols" ? 8 : 6;
+  const keyW = gridW > 0 ? Math.floor((gridW - KEY_GAP * (columns - 1)) / columns) : 0;
   return (
     <View style={[styles.panel, { height, paddingBottom: Math.max(bottom, 8) }]} accessibilityLabel="All keys">
-      <View style={styles.head}>
-        <View style={styles.tabs}>
-          <Segmented label="Keys" options={PANEL_TABS.map((t) => ({ value: t, label: t }))} value={tab} onChange={setTab} />
-        </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Hide keys" onPress={onHide} hitSlop={4} style={({ pressed }) => [styles.edit, styles.hide, pressed && styles.pressed]}>
-          <Icon name="hideKeyboard" size={18} color={colors.textBright} />
-        </Pressable>
-      </View>
+      <Segmented label="Keys" options={PANEL_TABS.map((t) => ({ value: t, label: t }))} value={tab} onChange={setTab} />
       <ScrollView style={styles.flex} contentContainerStyle={styles.grid} keyboardShouldPersistTaps="always" onLayout={(e: LayoutChangeEvent) => setGridW(e.nativeEvent.layout.width)}>
         {KEY_PANEL[tab].map((p) => {
           const k = controlKey(p.id)!;
@@ -83,16 +68,11 @@ export function KeyPanel({
               accessibilityState={{ disabled }}
               disabled={disabled}
               onPress={() => (k.char !== undefined ? onChar(k.char) : onKey(k.id))}
-              style={({ pressed }) => [styles.key, big ? styles.keyBig : styles.keySmall, { width: keyW }, disabled && styles.disabled, pressed && styles.keyPressed]}
+              style={({ pressed }) => [styles.key, { width: keyW }, disabled && styles.disabled, pressed && styles.keyPressed]}
             >
               <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={KEY_MIN_FONT_SCALE} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
                 {k.label}
               </Text>
-              {big && panelCaption(p) ? (
-                <Text style={styles.caption} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                  {panelCaption(p)}
-                </Text>
-              ) : null}
             </Pressable>
           );
         })}
@@ -104,19 +84,15 @@ export function KeyPanel({
           </Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Space" disabled={disabled} onPress={onSpace} style={({ pressed }) => [styles.footKey, styles.space, pressed && styles.keyPressed]}>
-          <Text style={styles.footText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          <Text style={styles.label} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
             space
           </Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Delete" disabled={disabled} onPress={onDelete} style={({ pressed }) => [styles.footKey, pressed && styles.keyPressed]}>
-          <Text style={styles.footText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            delete
-          </Text>
+          <Icon name="backspace" size={keyIconSize("backspace")} color={colors.textBright} />
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Return" disabled={disabled} onPress={onReturn} style={({ pressed }) => [styles.footKey, pressed && styles.keyPressed]}>
-          <Text style={[styles.footText, { color: colors.textBright }]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            return
-          </Text>
+          <Icon name="enter" size={keyIconSize("enter")} color={colors.textBright} />
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Edit row" accessibilityHint="Picks the key row's keys" onPress={onEdit} style={({ pressed }) => [styles.footKey, pressed && styles.keyPressed]}>
           <Text style={styles.footText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
@@ -128,27 +104,17 @@ export function KeyPanel({
   );
 }
 
-// The Stitch key panel: the sheet's ground edge to edge in the keyboard's place, 8 pt in, 8 pt
-// between its parts; Control's keys three to a line, 44 pt, the rest six to a line, 40 pt; the
-// keys flat on the surface, 10 pt corners; the foot 44 pt, space taking what is left
+// On the page's ground, 12 pt in as the row above it; every key 44 pt on the surface, 3 apart.
 const useStyles = makeStyles((colors) => ({
-  panel: { backgroundColor: colors.sheet, paddingTop: 8, paddingHorizontal: 8, gap: 8, borderTopLeftRadius: 14, borderTopRightRadius: 14 },
-  head: { flexDirection: "row", alignItems: "center", gap: 6 },
-  tabs: { flex: 1, minWidth: 0 },
-  edit: { height: 36, paddingHorizontal: 12, borderRadius: 14, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
-  hide: { minWidth: 44, paddingHorizontal: 0 },
-  pressed: { opacity: 0.7 },
-  flex: { flex: 1 },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP },
-  key: { borderRadius: 10, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", gap: 1 },
-  keyBig: { height: 44 },
-  keySmall: { height: 40 },
-  keyPressed: { backgroundColor: colors.raised },
+  panel: { backgroundColor: colors.bg, paddingHorizontal: 12 },
+  flex: { flex: 1, marginTop: 4 },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: KEY_GAP },
+  key: { height: KEY_H, borderRadius: radius.control, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  keyPressed: { opacity: 0.7 },
   disabled: { opacity: 0.4 },
-  label: { fontFamily: monoSemibold, color: colors.textBright, fontSize: 14 },
-  caption: { fontFamily: ui(400), color: colors.textMuted, fontSize: 11 },
-  foot: { flexDirection: "row", gap: 6, height: 44 },
-  footKey: { minWidth: 56, paddingHorizontal: 10, borderRadius: 10, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  label: { ...font.monoStrong, color: colors.textBright },
+  foot: { flexDirection: "row", gap: KEY_GAP, height: KEY_H, marginTop: 8 },
+  footKey: { minWidth: 56, paddingHorizontal: 12, borderRadius: radius.control, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
   space: { flex: 1 },
-  footText: { fontFamily: ui(500), color: colors.text, fontSize: 15 },
+  footText: { ...font.labelSmall, color: colors.textBright },
 }));

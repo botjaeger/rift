@@ -71,8 +71,8 @@ pub struct Pane {
     cap: usize,
     /// The primary screen's cap is lifted ([`Pane::advance`]).
     lifted: bool,
-    /// When a running block's clock last moved the generation.
-    ticked: Option<std::time::Instant>,
+    /// The absolute row the screen last started afresh on (`CSI 2 J`).
+    erased: Option<u64>,
 }
 
 /// Bytes parsed between two looks at the history: lines pushed past the cap
@@ -118,7 +118,7 @@ impl Pane {
             scrolled: 0,
             cap,
             lifted: false,
-            ticked: None,
+            erased: None,
         }
     }
 
@@ -208,25 +208,22 @@ impl Pane {
                 self.marks.select(&keys);
             }
             Event::Clear => self.marks.clear(),
+            Event::Erase => {
+                if !self.alt_screen() {
+                    self.erased = Some(self.scrolled);
+                    self.marks.on_erase(self.scrolled);
+                }
+            }
             Event::Screen => {}
         }
     }
 
-    /// A running block's clock ticks: the view draws again (its generation
-    /// moves) at most every `every`. Whether it moved.
-    pub fn tick(&mut self, now: std::time::Instant, every: std::time::Duration) -> bool {
-        if !self.marks.running() || self.alt_screen() {
-            return false;
-        }
-        if self
-            .ticked
-            .is_some_and(|t| now.saturating_duration_since(t) < every)
-        {
-            return false;
-        }
-        self.ticked = Some(now);
-        self.generation += 1;
-        true
+    /// The document row the screen last started afresh on (⌃L): the rows
+    /// above it are history, out of sight. 0 when it never did.
+    pub fn fresh_row(&self) -> usize {
+        self.erased
+            .and_then(|e| e.checked_sub(self.oldest_abs()))
+            .map_or(0, |r| r as usize)
     }
 
     /// The program's output bytes, in stream order. A block list (OSC 6974)
@@ -293,6 +290,9 @@ impl Pane {
         if old.cols != new.cols || old.starts.len() != new.starts.len() {
             self.marks
                 .remap(|abs, col| old.map(&new, base, new_base, abs, col));
+            self.erased = self
+                .erased
+                .map(|abs| old.map(&new, base, new_base, abs, 0).0);
         }
         self.marks.prune(self.oldest_abs());
         self.generation += 1;
@@ -338,6 +338,13 @@ impl Pane {
     /// grid line: negative in the history.
     pub fn line(&self, i: usize) -> alacritty_terminal::index::Line {
         alacritty_terminal::index::Line(i as i32 - self.history_rows() as i32)
+    }
+
+    /// Whether document row `i` has no text.
+    pub fn row_blank(&self, i: usize) -> bool {
+        use alacritty_terminal::index::Column;
+        let row = &self.term.grid()[self.line(i)];
+        (0..self.cols()).all(|c| row[Column(c)].c.is_whitespace())
     }
 
     /// The text of document row `i`, trailing blanks trimmed (tests, a11y).
@@ -707,7 +714,7 @@ mod tests {
             .collect();
         assert_eq!(
             st,
-            vec![(false, false), (true, false), (true, true), (false, false)]
+            vec![(false, false), (true, false), (false, true), (false, false)]
         );
         // the shell's live marks go on from the open prompt
         p.feed(b"\x1b]133;B\x07ls\r\n\x1b]133;C;cmdline_url=ls\x07a\r\n\x1b]133;D;0\x07");

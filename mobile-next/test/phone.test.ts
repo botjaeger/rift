@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPlan, askingTitle, contextLine, keepAsked, primaryChoice, replyChoice, sameQuestion } from "../src/answer";
+import { answerPlan, askingTitle, contextLine, keepAsked, replyChoice, sameQuestion } from "../src/answer";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -99,9 +99,8 @@ describe("answering", () => {
     expect(answerPlan(menu, { choice: -1 })).toBeNull();
   });
 
-  it("finds the reply and primary answers", () => {
+  it("finds the reply answer", () => {
     expect([replyChoice(menu), replyChoice(trust), replyChoice(password)]).toEqual([2, null, null]);
-    expect([primaryChoice(menu), primaryChoice(trust), primaryChoice({ ...menu, choices: ["a", "b"] })]).toEqual([0, 1, 0]);
   });
 
   it("reads the context's diff lines and titles the question", () => {

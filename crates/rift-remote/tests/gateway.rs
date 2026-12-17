@@ -82,6 +82,10 @@ struct State {
     copy: Option<(u64, String)>,
     /// What `upload_file` received: (pane, device name, ext, bytes).
     files: Vec<(u64, String, String, Vec<u8>)>,
+    /// Uploads held (name, bytes), how many were made, and what was attached.
+    kept: Vec<(String, Vec<u8>)>,
+    held_made: usize,
+    attached: Vec<(u64, String, String)>,
     /// What `upload_ready` answers (a pane at its prompt: `Busy`).
     ready_error: Option<InputError>,
     /// The desktop's theme (`None`: an older computer, no feature).
@@ -556,6 +560,31 @@ impl Source for Fake {
         st.files
             .push((pane, device.to_string(), ext.to_string(), bytes.to_vec()));
         Ok(())
+    }
+
+    fn hold_upload(&self, ext: &str, bytes: &[u8]) -> Result<String, InputError> {
+        let mut st = self.0.lock().unwrap();
+        st.held_made += 1;
+        let name = format!("held-{}.{ext}", st.held_made);
+        st.kept.push((name.clone(), bytes.to_vec()));
+        Ok(name)
+    }
+
+    fn attach_upload(&self, pane: u64, device: &str, file: &str) -> Result<(), InputError> {
+        let mut st = self.0.lock().unwrap();
+        if let Some(e) = st.input_error.clone() {
+            return Err(e);
+        }
+        if !st.kept.iter().any(|(n, _)| n == file) {
+            return Err(InputError::NoFile);
+        }
+        st.attached
+            .push((pane, device.to_string(), file.to_string()));
+        Ok(())
+    }
+
+    fn drop_upload(&self, file: &str) {
+        self.0.lock().unwrap().kept.retain(|(n, _)| n != file);
     }
 
     fn upload_ready(&self, pane: u64) -> Result<(), InputError> {
@@ -1102,7 +1131,7 @@ fn pairing_then_reconnecting_gets_welcome_and_topology() {
     assert_eq!(
         welcome,
         json!({"t":"welcome","v":2,"host":"test-host","os":"linux","version":"9.9.9",
-               "device":d.id,"permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","paste","mouse","clipboard","history","stitch","dirs_path","tunnel","open_cwd"],
+               "device":d.id,"permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","upload_hold","paste","mouse","clipboard","history","stitch","dirs_path","tunnel","open_cwd"],
                // where it listens now (a specific address: that one)
                "addresses":[env.addr.to_string()]})
     );
@@ -5249,6 +5278,110 @@ fn an_upload_to_a_pane_at_its_prompt_is_refused_at_its_first_chunk() {
     put(&mut ch, json!({"t":"ping","n":3}));
     assert_eq!(recv_t(&mut ch, "pong")["n"], 3);
     assert!(env.fake.0.lock().unwrap().uploads.is_empty());
+}
+
+/// `upload_msgs` with `hold` on every chunk.
+fn hold_msgs(rid: &str, pane: u64, bytes: &[u8]) -> Vec<Value> {
+    let mut msgs = upload_msgs(rid, pane, bytes);
+    for m in &mut msgs {
+        m["hold"] = json!(true);
+    }
+    msgs
+}
+
+/// One small image held; its name.
+fn hold_one(ch: &mut Ch, rid: &str) -> String {
+    put(ch, hold_msgs(rid, 12, &png(64))[0].clone());
+    let v = recv_t(ch, "ack");
+    assert_eq!(v["ok"], true, "{v}");
+    v["file"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_held_upload_is_pasted_by_attach_once_and_by_its_own_device_only() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    let image = png(100_000);
+    for m in hold_msgs("u1", 12, &image) {
+        put(&mut ch, m);
+    }
+    let v = recv_t(&mut ch, "ack");
+    assert_eq!(
+        v,
+        json!({"t":"ack","id":"u1","ok":true,"file":"held-1.png"})
+    );
+    {
+        let st = env.fake.0.lock().unwrap();
+        assert!(st.uploads.is_empty() && st.attached.is_empty());
+        assert_eq!(st.kept[0].1, image);
+    }
+    // another device neither attaches nor deletes it
+    let (_k2, mut other, _) = env.pair(Permission::Operate);
+    put(
+        &mut other,
+        json!({"t":"attach","id":"a0","pane":12,"file":"held-1.png"}),
+    );
+    assert_eq!(ack(&recv_t(&mut other, "ack")), (false, "no_file"));
+    put(
+        &mut other,
+        json!({"t":"drop","id":"d0","file":"held-1.png"}),
+    );
+    assert_eq!(ack(&recv_t(&mut other, "ack")), (true, ""));
+    assert_eq!(env.fake.0.lock().unwrap().kept.len(), 1);
+    // a refused paste keeps it for another try
+    env.fake.0.lock().unwrap().input_error = Some(InputError::Busy);
+    let at = json!({"t":"attach","id":"a1","pane":12,"file":"held-1.png"});
+    put(&mut ch, at.clone());
+    let v = recv_t(&mut ch, "ack");
+    assert_eq!(ack(&v), (false, "busy"), "{v}");
+    assert!(v["message"].as_str().unwrap().contains("an image goes to"));
+    env.fake.0.lock().unwrap().input_error = None;
+    put(&mut ch, at.clone());
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    assert_eq!(
+        env.fake.0.lock().unwrap().attached,
+        [(12, "Test Phone".to_string(), "held-1.png".to_string())]
+    );
+    // once: a second attach pastes nothing, and a drop leaves the file to the program
+    put(&mut ch, at);
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (false, "no_file"));
+    put(&mut ch, json!({"t":"drop","id":"d1","file":"held-1.png"}));
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    let st = env.fake.0.lock().unwrap();
+    assert_eq!((st.attached.len(), st.kept.len()), (1, 1));
+}
+
+#[test]
+fn a_dropped_hold_is_deleted_and_the_oldest_goes_past_the_limit() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    let first = hold_one(&mut ch, "u0");
+    put(&mut ch, json!({"t":"drop","id":"d1","file":first}));
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    assert!(env.fake.0.lock().unwrap().kept.is_empty());
+    let mut names = Vec::new();
+    for i in 0..=rift_remote::MAX_HELD_UPLOADS {
+        std::thread::sleep(Duration::from_millis(1050));
+        names.push(hold_one(&mut ch, &format!("u{}", i + 1)));
+    }
+    let st = env.fake.0.lock().unwrap();
+    let left: Vec<_> = st.kept.iter().map(|(n, _)| n.clone()).collect();
+    assert_eq!(left, names[1..]);
+}
+
+#[test]
+fn a_view_device_holds_attaches_and_drops_nothing() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::View);
+    for m in [
+        json!({"t":"attach","id":"x","pane":12,"file":"held-1.png"}),
+        json!({"t":"drop","id":"x","file":"held-1.png"}),
+        json!({"t":"upload","id":"x","pane":12,"size":3,"offset":0,"data":"AAAA","ext":"txt","hold":true}),
+    ] {
+        put(&mut ch, m);
+        assert_eq!(ack(&recv_t(&mut ch, "ack")), (false, "forbidden"));
+    }
+    assert!(env.fake.0.lock().unwrap().kept.is_empty());
 }
 
 #[test]

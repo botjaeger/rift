@@ -319,6 +319,23 @@ pub enum ClientMsg {
         /// Without it: an image, its type told by its first bytes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ext: Option<String>,
+        /// With it (feature `upload_hold`; the same on every chunk): saved
+        /// and not pasted. The `ack` names it (`file`) for an `attach`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hold: bool,
+    },
+    /// Paste the path of `file`, an upload this device sent with `hold`,
+    /// into the program running in `pane` (feature `upload_hold`).
+    Attach {
+        id: String,
+        pane: u64,
+        file: String,
+    },
+    /// Delete `file`, an upload this device sent with `hold` and did not
+    /// attach (feature `upload_hold`).
+    Drop {
+        id: String,
+        file: String,
     },
     /// Text pasted into the program running in `pane` as one paste (feature
     /// `paste`): bracketed when the program asked for that, so its line
@@ -595,6 +612,9 @@ pub enum ServerMsg {
         /// `open`: the new tab's or split's pane.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<u64>,
+        /// An `upload` with `hold`: the saved file's name, for `attach`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
     },
     /// A pane's command finished (sent to every connection).
     Done {
@@ -911,6 +931,19 @@ impl ServerMsg {
             error: None,
             message: None,
             pane: None,
+            file: None,
+        }
+    }
+
+    /// A held `upload`'s ack: the saved file's name.
+    pub fn ack_held(id: impl Into<String>, file: String) -> ServerMsg {
+        ServerMsg::Ack {
+            id: id.into(),
+            ok: true,
+            error: None,
+            message: None,
+            pane: None,
+            file: Some(file),
         }
     }
 
@@ -922,6 +955,7 @@ impl ServerMsg {
             error: None,
             message: None,
             pane: Some(pane),
+            file: None,
         }
     }
 
@@ -936,6 +970,7 @@ impl ServerMsg {
             error: Some(code),
             message: Some(message.into()),
             pane: None,
+            file: None,
         }
     }
 }
@@ -984,6 +1019,8 @@ pub enum ErrorCode {
     Forbidden,
     NoPane,
     NoBlock,
+    /// `attach`: no such held upload of this device (any more).
+    NoFile,
     TooLarge,
     Rate,
 }
@@ -1288,7 +1325,7 @@ mod tests {
     #[test]
     fn every_client_fixture_round_trips() {
         let all = fixtures("client");
-        assert_eq!(all.len(), 50, "client fixtures");
+        assert_eq!(all.len(), 53, "client fixtures");
         for (name, value) in all {
             let msg: ClientMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -1346,7 +1383,7 @@ mod tests {
     #[test]
     fn every_server_fixture_round_trips() {
         let all = fixtures("server");
-        assert_eq!(all.len(), 45, "server fixtures");
+        assert_eq!(all.len(), 46, "server fixtures");
         for (name, value) in all {
             let msg: ServerMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));

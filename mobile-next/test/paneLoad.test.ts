@@ -63,12 +63,12 @@ const KEEP = "Your programs keep running there.";
 const from = (at: number) => `This is the screen from ${screenTime(at)}.`;
 
 describe("paneLoad: the one line under the last screen (the UxReconnect board)", () => {
-  it("dropped mid-session: Reconnecting to the computer · try 2 of 5, what is known, the screen's time, Try now", () => {
+  it("dropped mid-session: Reconnecting to the computer · try 2 of 5, what is known, the screen's time, Try again", () => {
     const retry2 = conn({ status: "closed", attempt: 1, retryInMs: 4_000, retryAt: T0 + 7_000 });
     const l = paneLoad(input({ conn: retry2, view: "screen", heldSince: T0 - 60_000 }));
     expect(l).toEqual({
       held: true,
-      banner: { title: "Reconnecting to Sam’s MacBook Pro", suffix: "try 2 of 5", detail: `${KEEP} ${from(T0 - 60_000)}`, tone: "busy", action: "Try now" },
+      banner: { title: "Reconnecting to Sam’s MacBook Pro", suffix: "try 2 of 5", detail: `${KEEP} ${from(T0 - 60_000)}`, tone: "busy", action: "Try again" },
     });
     // the try being made counts the same way, never past 5
     expect(paneLoad(input({ conn: conn({ status: "connecting", attempt: 1 }), heldSince: T0 })).banner!.suffix).toBe("try 2 of 5");
@@ -82,26 +82,26 @@ describe("paneLoad: the one line under the last screen (the UxReconnect board)",
   });
 
   it("a first try says Connecting, with no count; with something shown it says Reconnecting", () => {
-    expect(paneLoad(input({ conn: reaching })).banner).toMatchObject({ title: "Connecting to Sam’s MacBook Pro", suffix: "", detail: KEEP, action: "Try now" });
+    expect(paneLoad(input({ conn: reaching })).banner).toMatchObject({ title: "Connecting to Sam’s MacBook Pro", suffix: "", detail: KEEP, action: "Try again" });
     expect(paneLoad(input({ conn: reaching, view: "screen", heldSince: T0 })).banner).toMatchObject({ title: "Reconnecting to Sam’s MacBook Pro", suffix: "" });
   });
 
-  it("failed: the line turns to Can’t reach, says why where it is known, and Try now stays the one action", () => {
+  it("failed: the line turns to Can’t reach, says why where it is known, and Try again stays the one action", () => {
     const gaveUp = paneLoad(input({ conn: conn({ status: "failed", failure: "gave_up", attempt: 5 }), view: "screen", heldSince: T0 }));
-    expect(gaveUp.banner).toEqual({ title: "Can’t reach Sam’s MacBook Pro", suffix: "", detail: `Rift stopped after 5 tries. ${KEEP} ${from(T0)}`, tone: "bad", action: "Try now" });
+    expect(gaveUp.banner).toEqual({ title: "Can’t reach Sam’s MacBook Pro", suffix: "", detail: `Rift stopped after 5 tries. ${KEEP} ${from(T0)}`, tone: "bad", action: "Try again" });
     expect(paneLoad(input({ conn: conn({ status: "failed", failure: "gave_up", attempt: 1 }) })).banner!.detail).toBe(`Rift stopped trying. ${KEEP}`);
-    // sweep C2, class "A refusal shown as unreachable": another key or version is a refusal, never "Can’t reach", no Try now
+    // sweep C2, class "A refusal shown as unreachable": another key or version is a refusal, never "Can’t reach", no Try again
     const other = paneLoad(input({ conn: conn({ status: "failed", failure: "key_mismatch" }) }));
     expect(other.banner).toMatchObject({ title: "Can’t connect to Sam’s MacBook Pro", tone: "bad", action: null });
     expect(other.banner!.detail).toBe("A different computer answered at this address (its key does not match). Not connected.");
     expect(paneLoad(input({ conn: conn({ status: "failed", failure: "version" }) })).banner).toMatchObject({ title: "Can’t connect to Sam’s MacBook Pro", action: null });
     const off = paneLoad(input({ conn: conn({ status: "failed", failure: "remote_off" }) }));
-    expect(off.banner).toMatchObject({ title: "Remote access is off on Sam’s MacBook Pro", detail: "Turn it on in Rift there (Settings › Remote access), then tap Try now.", tone: "quiet", action: "Try now" });
+    expect(off.banner).toMatchObject({ title: "Remote access is off on Sam’s MacBook Pro", detail: "Turn it on in Rift there (Settings › Remote access), then tap Try again.", tone: "quiet", action: "Try again" });
     const quit = paneLoad(input({ conn: conn({ status: "failed", failure: "host_quit" }) }));
-    expect(quit.banner).toMatchObject({ title: "Rift quit on Sam’s MacBook Pro", detail: "Open Rift there, then tap Try now.", tone: "quiet", action: "Try now" });
+    expect(quit.banner).toMatchObject({ title: "Rift quit on Sam’s MacBook Pro", detail: "Open Rift there, then tap Try again.", tone: "quiet", action: "Try again" });
   });
 
-  it("no Try now where another try cannot help: refused, updating, no network", () => {
+  it("no Try again where another try cannot help: refused, updating, no network", () => {
     expect(paneLoad(input({ conn: conn({ status: "failed", failure: "auth" }) })).banner).toMatchObject({ title: "Can’t open this pane", action: null });
     const closing = { reason: "update" as const, backInS: 60, at: T0 };
     const upd = paneLoad(input({ conn: conn({ status: "closed", retryInMs: 3000, retryAt: T0 + 6000, closing }), heldSince: T0, view: "screen" }));
@@ -123,7 +123,7 @@ describe("paneLoad: the one line under the last screen (the UxReconnect board)",
     expect(paneLoad(input({ conn: connectedRelay, view: "screen", heldSince: T0 }))).toEqual({ banner: null, held: true });
     expect(paneLoad(input({ conn: connectedRelay }))).toEqual({ banner: null, held: false });
     const slow = paneLoad(input({ conn: connectedRelay, now: T0 + SLOW_MS, view: "screen", heldSince: T0 }));
-    expect(slow.banner).toMatchObject({ title: "Taking longer than usual", action: "Try now" });
+    expect(slow.banner).toMatchObject({ title: "Taking longer than usual", action: "Try again" });
     expect(slow.banner!.detail).toBe(`Sam’s MacBook Pro is connected but has not sent this pane yet. ${from(T0)}`);
     // counted from the later of the page opening and the connection starting
     expect(paneLoad(input({ conn: { ...connectedRelay, since: T0 + 10_000 }, now: T0 + SLOW_MS })).banner).toBeNull();
@@ -133,9 +133,9 @@ describe("paneLoad: the one line under the last screen (the UxReconnect board)",
     expect(paneLoad(input({ conn: reaching, heldSince: T0 })).banner!.detail).toBe(`${KEEP} These blocks are from ${screenTime(T0)}.`);
   });
 
-  it("an open, loaded pane shows nothing; a connection held in the background says Not connected with Try now", () => {
+  it("an open, loaded pane shows nothing; a connection held in the background says Not connected with Try again", () => {
     expect(paneLoad(input({ conn: connectedRelay, loaded: true, heldSince: T0 }))).toEqual({ banner: null, held: false });
-    expect(paneLoad(input({ conn: conn({ status: "closed" }) })).banner).toMatchObject({ title: "Not connected to Sam’s MacBook Pro", action: "Try now" });
+    expect(paneLoad(input({ conn: conn({ status: "closed" }) })).banner).toMatchObject({ title: "Not connected to Sam’s MacBook Pro", action: "Try again" });
   });
 
   it("states a reason as a sentence, whatever its shape", () => {

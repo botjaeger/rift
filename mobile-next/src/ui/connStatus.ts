@@ -212,8 +212,8 @@ export function pathRows(conn: ConnState): PathRow[] {
     // and nothing is tried until Try again
     if (conn.status === "failed" && (conn.failure === "host_quit" || conn.failure === "remote_off")) return row(p, "off", "Not tried yet");
     if (open) {
-      if (p.state === "ok") return row(p, "ok", p.latencyMs === null ? "In use" : `In use · ${p.latencyMs} ms`);
-      return row(p, "off", lan ? "Not on the same network" : "Not needed on the same network");
+      if (p.state === "ok") return row(p, "ok", p.latencyMs === null ? "In use" : `In use · ${p.latencyMs}ms`);
+      return row(p, "off", lan ? "Not on the same network" : "Not needed here");
     }
     switch (p.state) {
       case "trying":

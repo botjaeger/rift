@@ -8,7 +8,7 @@ const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url
 describe("the redesign's sheets are wired", () => {
   const layout = src("src/app/_layout.tsx");
   it("registers each as a form sheet, as the other sheets are", () => {
-    for (const name of ["new", "new-tab", "new-pane", "attach"]) {
+    for (const name of ["new", "new-tab", "new-pane"]) {
       const at = layout.indexOf(`name="${name}"`);
       expect(at, name).toBeGreaterThan(0);
       expect(layout.slice(at, at + 400), name).toContain('presentation: "formSheet"');
@@ -22,7 +22,7 @@ describe("the redesign's sheets are wired", () => {
   });
   it("view-only devices get no New tab control", () => {
     expect(src("src/ui/AllTabs.tsx")).toContain("disabled={!host || !online || !operate || !canNewTab(host)}");
-    expect(src("src/ui/Home.tsx")).toContain("disabled={!(online && operate && canNewTab(host))}");
+    expect(src("src/ui/Home.tsx")).toContain('if (!operate) return say("This device can only view", false);');
   });
   it("there is no split direction to choose", () => {
     for (const f of ["src/app/new-pane.tsx", "src/ui/NewSheet.tsx", "src/ui/useLaunch.ts"]) expect(src(f), f).not.toMatch(/"(horizontal|vertical)"/i);
@@ -43,31 +43,17 @@ describe("the message box and the Attach sheet", () => {
   const composer = src("src/ui/Composer.tsx");
   it("+ opens Attach; the Paste and Photo icons are gone from the field", () => {
     expect(composer).toContain('accessibilityLabel="Attach"');
-    expect(composer).toContain('pathname: "/attach"');
+    expect(composer).toContain("<AttachMenu ");
+    expect(composer).not.toContain('"/attach"');
     expect(composer).not.toContain("Attach a photo");
     expect(composer).not.toContain("SystemPasteButton");
     expect(composer).not.toContain("ImagePicker");
   });
-  it("Paste is an ordinary row that reads the clipboard, never iOS's paste control", () => {
-    // UIPasteControl got no paste on a phone inside this sheet, which iOS draws scaled (2026-12-05)
-    const attach = src("src/app/attach.tsx");
-    expect(attach).toContain('<Row icon="paste" title="Paste" line={PASTE_LINE} disabled={busy} onPress={() => void paste()} />');
-    expect(attach).toContain("await readClipboard(Clipboard, clipboardFiles, rules)");
-    // at a prompt the AttachAtPrompt board draws the row at .45 (still tappable: text goes in the command line)
-    expect(attach).toContain("<View style={!inProgram && styles.atPrompt}>");
-    expect(attach).toContain("atPrompt: { opacity: 0.45 },");
-    expect(attach).not.toContain("SystemPasteButton");
+  it("Paste reads the clipboard itself, never iOS's paste control", () => {
+    expect(src("src/ui/AttachMenu.tsx")).toContain("readClipboard(phoneClipboard, clipboardFiles, rules)");
+    expect(src("src/ui/AttachMenu.tsx")).not.toContain("SystemPasteButton");
     expect(() => src("modules/rift-keys/ios/RiftPasteButton.swift")).toThrow();
     expect(src("modules/rift-keys/expo-module.config.json")).not.toContain("RiftPaste");
-  });
-  it("Attach has the four routes and returns through the pane's own store, never a draft write", () => {
-    const attach = src("src/app/attach.tsx");
-    for (const t of ["Paste", "Photo library", "Take a photo", "File"]) expect(attach).toContain(`"${t}"`);
-    expect(attach).toContain('const PASTE_LINE = "Text, an image or a file from the clipboard";');
-    expect(attach).toContain("pending.add(box, a.item)");
-    expect(attach).toContain("pending.giveText(box, a.text)");
-    expect(attach).not.toContain("setDraft");
-    expect(attach).not.toContain("clearDraft");
   });
   it("the camera's usage text is in the app config and says what it is for", () => {
     const config = JSON.parse(src("app.json")) as { expo: { plugins: unknown[] } };
@@ -81,21 +67,21 @@ describe("the message box and the Attach sheet", () => {
 describe("the key row", () => {
   const row = src("src/ui/ControlRow.tsx");
   const keys = src("src/controlKeys.ts");
-  it("draws the Stitch key row's one 36 pt line, 5 pt gaps, 10 pt corners; the arrow key a cell like the others", () => {
-    expect(row).toContain("export const KEY_H = 36;");
-    expect(row).toContain("export const KEY_GAP = 5;");
+  it("draws one 44 pt line, 3 pt gaps; the arrow key a cell like the others", () => {
+    expect(row).toContain("export const KEY_H = TOUCH;");
+    expect(row).toContain("export const KEY_GAP = 3;");
     expect(row).toContain('row: { flexDirection: "row", gap: KEY_GAP, height: KEY_H, zIndex: 2 },');
-    expect(row).toMatch(/key: \{\s*borderRadius: 10,/);
+    expect(row).toMatch(/key: \{\s*borderRadius: radius\.control,/);
     expect(row).toContain("<ArrowNub disabled={disabled} onKey={onKey} style={styles.cell} />");
   });
-  it("keys and words in mono bold, the modifiers by name (esc tab ctrl alt), colour only for a state", () => {
+  it("keys and words in mono, the modifiers by name (esc tab ctrl alt), colour only for a state", () => {
     // the prototype's row writes the modifiers as words, not ⌃ ⌥ ⇧ marks
     expect(keys).toMatch(/id: "ctrl",[^\n]*label: "ctrl"/);
     expect(keys).toMatch(/id: "alt",[^\n]*label: "alt"/);
     expect(keys).toMatch(/id: "shift",[^\n]*label: "shift"/);
     expect(keys).toMatch(/id: "shift\+tab",[^\n]*lead: "shift"/);
-    expect(row).toContain('<Icon name={def.icon} size={keyIconSize(def.icon)} weight="medium" color={fg} />');
-    expect(row).toContain("label: { fontFamily: monoSemibold, fontSize: 13 },");
+    expect(row).toContain('<Icon name={def.icon} size={keyIconSize(def.icon)} color={fg} />');
+    expect(row).toContain("label: { ...font.monoStrong },");
     // Paste is our paste icon on every key row, not the word nor iOS's own control (user, 2026-11-07)
     expect(keys).toMatch(/id: "paste",[^\n]*icon: "paste"/);
     expect(row).not.toContain("SystemPasteButton");
@@ -103,7 +89,7 @@ describe("the key row", () => {
     expect(src("src/app/control-keys.tsx")).toContain("<KeyCap def={k}");
     // a latched modifier filled with the accent, a locked one underlined
     expect(row).toContain("keyLatched: { backgroundColor: colors.accent },");
-    expect(row).toContain('lockBar: { position: "absolute", bottom: 4, alignSelf: "center", width: 12, height: 2, borderRadius: 1, backgroundColor: colors.onAccent },');
+    expect(row).toContain('lockBar: { position: "absolute", bottom: 8, alignSelf: "center", width: 12, height: 2, borderRadius: 1, backgroundColor: colors.onAccent },');
   });
   it("one line: the second row went with the arrow pad, so the screen above keeps its size", () => {
     expect(row).not.toContain("BLOCK_H");

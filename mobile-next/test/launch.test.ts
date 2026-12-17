@@ -8,12 +8,10 @@ const shell = PROGRAMS.find((p) => p.id === "shell")!;
 const busy: ActionResult = { ok: false, code: "busy", message: "a command is running" };
 
 describe("the New sheet's tiles", () => {
-  it("are Shell and Claude, in the New tab render's order", () => {
-    expect(PROGRAMS.map((p) => [p.title, p.command])).toEqual([
-      ["Shell", null],
-      ["Claude", "claude"],
-    ]);
+  it("are a shell and the three coding agents", () => {
+    expect(PROGRAMS.map((p) => [p.title, p.command])).toEqual([["Shell", null], ["Claude", "claude"], ["Codex", "codex"], ["OpenCode", "opencode"]]);
   });
+
   it("a shell started to run a command (Home's search): the command alone, or after the cd with &&", () => {
     expect(withRun([], "pnpm dev")).toEqual(["pnpm dev"]);
     expect(withRun(["cd '/Users/me/code/web'"], " pnpm dev ")).toEqual(["cd '/Users/me/code/web' && pnpm dev"]);

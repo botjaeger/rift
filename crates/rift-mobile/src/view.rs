@@ -20,7 +20,7 @@ pub const MAX_ZOOM: f32 = 2.0;
 /// A handle answers a touch this wide around its knob (points).
 const HANDLE_REACH: f32 = 44.0;
 
-use crate::render::{self, Cells, Fold, Palette};
+use crate::render::{self, Cells, Fold, PAD_X, Palette};
 use crate::term::Pane;
 
 /// Frame-time counters the app's diagnostics read.
@@ -49,8 +49,8 @@ pub struct View {
     pub cells: Cells,
     /// The pane's fold ([`render::fold`]) and block layout
     /// ([`crate::chrome::layout`]), and what they were worked out for: the
-    /// output's generation, its rows, the view's height and width, the row
-    /// height.
+    /// output's generation, its rows, the view's height and width, the text
+    /// size.
     #[allow(clippy::type_complexity)]
     fold: std::cell::RefCell<(
         (u64, usize, u32, u32, u32),
@@ -90,6 +90,8 @@ pub struct View {
     pub emoji: EmojiCache,
     /// Find's query and matches (none while Find is closed).
     found: Found,
+    /// How far round a running block's ring is (0..1).
+    turn: f32,
 }
 
 impl View {
@@ -100,7 +102,7 @@ impl View {
         let mut text = TextEngine::new(&gpu.device, &gpu.queue, format);
         let cells = Cells::new(&mut text, font_size);
         let per_pt = text.mono_cell_width(100.0) / 100.0;
-        let cols = (((width - cells.pad * 2.0) / cells.width).floor() as usize).max(2);
+        let cols = (((width - PAD_X * 2.0) / cells.width).floor() as usize).max(2);
         let rows = (((height - cells.pad * 2.0) / cells.height).floor() as usize).max(1);
         View {
             gpu,
@@ -127,6 +129,7 @@ impl View {
             stats: FrameStats::default(),
             emoji: EmojiCache::default(),
             found: Found::default(),
+            turn: 0.0,
         }
     }
 
@@ -222,21 +225,13 @@ impl View {
     pub fn find_bounds(&self) -> Option<[f32; 4]> {
         let m = self.found.current()?;
         let pane = self.pane();
-        let cols = pane.cols();
-        Some(selection_box(
-            &self.geo(&pane),
-            self.scroll_x,
-            self.scroll_y,
-            (m.start, m.end),
-            cols,
-        ))
+        Some(self.port(&pane).selection_box(&pane, (m.start, m.end)))
     }
 
     /// The document's width in points: the pane's columns at this size.
     pub fn content_width(&self) -> f32 {
         let pane = self.pane();
-        let c = self.geo(&pane);
-        (c.left() + c.pad + pane.cols() as f32 * c.width) * self.preview
+        self.cells.doc_width(pane.cols()) * self.preview
     }
 
     /// Draw the laid-out cells `k` times larger while a pinch is under way
@@ -266,16 +261,7 @@ impl View {
     /// between 7 and 14 pt, times `zoom` (60–200 %): a wider pane than
     /// fits at 7 pt scrolls sideways.
     pub fn fitted_font_size(&self, zoom: f32) -> f32 {
-        let pane = self.pane();
-        let cols = pane.cols().max(1) as f32;
-        // the blocks' gutter takes its share of the width
-        let left = self.geo(&pane).left();
-        drop(pane);
-        let fit = (self.width - left - self.cells.pad) / (cols * self.per_pt);
-        // 5 % steps: a pinch re-lays the cells a dozen times, not on every
-        // touch event; 100 % stays the exact fit
-        let zoom = (zoom.clamp(MIN_ZOOM, MAX_ZOOM) * 20.0).round() / 20.0;
-        fit.clamp(MIN_FONT, MAX_FONT) * zoom
+        fitted_size(self.width, self.pane().cols(), self.per_pt, zoom)
     }
 
     /// The size to draw at for `zoom` ([`font_for`]): fitted to the width,
@@ -289,23 +275,16 @@ impl View {
     /// The document cell under a point of the view (points).
     pub fn cell_at(&self, x: f32, y: f32) -> Cell {
         let pane = self.pane();
-        let c = &self.geo(&pane);
-        let col = ((x + self.scroll_x - c.left()) / c.width).floor().max(0.0) as usize;
-        let row = c.row_at(y + self.scroll_y);
-        Cell {
-            row: row.min(pane.total_rows().saturating_sub(1)),
-            col: col.min(pane.cols().saturating_sub(1)),
-        }
+        self.port(&pane).cell_at(&pane, x, y)
     }
 
     /// The selection handle within reach (44 pt) of a point, nearest first.
     pub fn handle_at(&self, x: f32, y: f32) -> Option<End> {
         let pane = self.pane();
         let (a, b) = pane.selection()?;
-        let cells = self.geo(&pane);
-        drop(pane);
+        let port = self.port(&pane);
         let dist = |c: Cell, end: End| {
-            let [kx, ky] = render::knob_at(&cells, self.scroll_x, self.scroll_y, c, end);
+            let [kx, ky] = port.knob_at(&pane, c, end);
             ((kx - x).powi(2) + (ky - y).powi(2)).sqrt()
         };
         let (ds, de) = (dist(a, End::Start), dist(b, End::End));
@@ -321,8 +300,8 @@ impl View {
     /// A hold at a point: select the word there and show the handles.
     /// Returns the selected text (the caller copies it).
     pub fn select_word_at(&mut self, x: f32, y: f32) -> Option<String> {
-        let cell = self.cell_at(x, y);
         let mut pane = self.pane();
+        let cell = self.port(&pane).cell_on(&pane, x, y)?;
         pane.select_word(cell)?;
         let text = pane.selected_text();
         drop(pane);
@@ -400,13 +379,7 @@ impl View {
     pub fn selection_bounds(&self) -> Option<[f32; 4]> {
         let pane = self.pane();
         let ends = pane.selection()?;
-        Some(selection_box(
-            &self.geo(&pane),
-            self.scroll_x,
-            self.scroll_y,
-            ends,
-            pane.cols(),
-        ))
+        Some(self.port(&pane).selection_box(&pane, ends))
     }
 
     /// Whether anything is selected (output can clear a selection).
@@ -422,8 +395,14 @@ impl View {
 
     /// The link under a point (OSC 8 or an http(s) URL in the text).
     pub fn link_at(&self, x: f32, y: f32) -> Option<String> {
-        let cell = self.cell_at(x, y);
-        self.pane().link_at(cell)
+        let pane = self.pane();
+        pane.link_at(self.port(&pane).cell_on(&pane, x, y)?)
+    }
+
+    /// What a screen reader says of document row `row` ([`row_label`]).
+    pub fn row_label(&self, row: usize) -> Option<String> {
+        let pane = self.pane();
+        row_label(&pane, &self.geo(&pane), row)
     }
 
     /// Rows `first..last` of the document as text, for screen readers.
@@ -448,25 +427,32 @@ impl View {
     /// The document rows the view shows now: `first..last`.
     pub fn visible_rows(&self) -> std::ops::Range<usize> {
         let pane = self.pane();
-        let c = self.geo(&pane);
-        let first = c.row_at(self.scroll_y);
-        let last = c.row_at(self.scroll_y + self.height) + 1;
-        let total = pane.total_rows();
-        first.min(total)..last.min(total)
+        self.port(&pane).visible_rows(&pane)
     }
 
     /// A row's top in view points (for a screen reader's element frame).
     pub fn row_top(&self, row: usize) -> f32 {
         let pane = self.pane();
-        self.geo(&pane).row_y(row) - self.scroll_y
+        self.port(&pane).row_top(row)
     }
 
     pub fn row_height(&self) -> f32 {
-        self.cells.height
+        self.cells.height * self.preview
+    }
+
+    /// The document as the view shows it now.
+    fn port(&self, pane: &Pane) -> Port {
+        Port {
+            cells: self.geo(pane),
+            scroll_x: self.scroll_x,
+            scroll_y: self.scroll_y,
+            height: self.height,
+            k: self.preview,
+        }
     }
 
     /// The cells with the pane's fold ([`render::fold`]), worked out again
-    /// only when the output, its rows or the view's height changed.
+    /// only when the output, its rows, the view's size or the text's changed.
     fn geo(&self, pane: &Pane) -> Cells {
         let view_h = self.height / self.preview;
         let view_w = self.width / self.preview;
@@ -475,13 +461,16 @@ impl View {
             pane.total_rows(),
             view_h.to_bits(),
             view_w.to_bits(),
-            self.cells.height.to_bits(),
+            self.cells.font_size.to_bits(),
         );
         let mut held = self.fold.borrow_mut();
         if held.0 != key {
-            let f = render::fold(pane, &self.cells, view_h);
-            let chrome =
-                crate::chrome::layout(pane, &self.cells, view_w, Instant::now()).map(Arc::new);
+            let chrome = crate::chrome::layout(pane, &self.cells, [view_w, view_h]).map(Arc::new);
+            let f = if chrome.is_some() {
+                Fold::NONE
+            } else {
+                render::fold(pane, &self.cells, view_h)
+            };
             *held = (key, f, chrome);
         }
         Cells {
@@ -497,13 +486,7 @@ impl View {
     pub fn select_block_at(&mut self, y: f32) -> bool {
         let pane = Arc::clone(&self.pane);
         let mut pane = pane.lock().unwrap_or_else(|e| e.into_inner());
-        let c = self.geo(&pane);
-        let Some(id) = c
-            .chrome
-            .as_ref()
-            .and_then(|ch| ch.header_under(y + self.scroll_y))
-            .map(|b| b.id)
-        else {
+        let Some(id) = self.port(&pane).header_at(y) else {
             return false;
         };
         pane.marks.toggle(id);
@@ -511,11 +494,18 @@ impl View {
         true
     }
 
-    /// The blocks a running command's clock is drawn in move on: the view
-    /// draws again (its generation moves) every 100 ms while one runs.
-    pub fn tick(&self) {
-        self.pane()
-            .tick(Instant::now(), std::time::Duration::from_millis(100));
+    /// Turn a running block's ring to `turn` (0..1). True while one shows,
+    /// so the host draws again; nothing to draw otherwise.
+    pub fn spin(&mut self, turn: f32) -> bool {
+        self.turn = turn.rem_euclid(1.0);
+        let pane = Arc::clone(&self.pane);
+        let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let k = self.preview;
+        let (top, height) = (self.scroll_y / k, self.height / k);
+        self.geo(&pane)
+            .chrome
+            .as_ref()
+            .is_some_and(|c| c.ring_shows(top, top + height))
     }
 
     /// Draw one frame at the current scroll position.
@@ -545,6 +535,7 @@ impl View {
                 handles: self.handles,
                 loupe: self.loupe,
                 find: Some(&self.found),
+                turn: self.turn,
             },
             &mut self.emoji,
             &mut self.scene,
@@ -696,21 +687,123 @@ pub fn last_used_row(pane: &Pane) -> usize {
 }
 
 /// Where a view `view_h` points tall rests while it follows the newest
-/// output (points from the document's top), as a terminal window does: the
-/// screen's first row at the top while the rows in use fit under it,
-/// else the last row in use at the bottom; never past the document's end.
-/// A shell's screen rows under its prompt are blank until output reaches
-/// them: a view shorter than the screen (the keyboard up, the pane kept at
-/// its size) showed only those blank rows. A full-screen program fills its
-/// screen: the end.
+/// output (points from the document's top): the document's end, its last row in
+/// use at the bottom (`c`'s layout leaves a shell's blank rows under its prompt
+/// out, and puts a short document at the view's bottom).
 pub fn follow_offset(pane: &Pane, c: &Cells, view_h: f32) -> f32 {
-    let end = (render::content_height(pane, c) - view_h).max(0.0);
-    if pane.alt_screen() {
-        return end;
+    (render::content_height(pane, c) - view_h).max(0.0)
+}
+
+/// The text size that fits `cols` columns (`per_pt` wide a point of size)
+/// between the insets of a view `width` points wide, kept between 7 and 14
+/// pt, times `zoom`.
+pub fn fitted_size(width: f32, cols: usize, per_pt: f32, zoom: f32) -> f32 {
+    let fit = (width - 2.0 * PAD_X) / (cols.max(1) as f32 * per_pt);
+    // 5 % steps: a pinch re-lays the cells a dozen times, not on every
+    // touch event; 100 % stays the exact fit
+    let zoom = (zoom.clamp(MIN_ZOOM, MAX_ZOOM) * 20.0).round() / 20.0;
+    fit.clamp(MIN_FONT, MAX_FONT) * zoom
+}
+
+/// The document as a view shows it: every point of the view to a cell of the
+/// pane and back. Points are drawn ones: scrolled, and `k` times the laid-out
+/// cells' while a pinch previews them.
+pub struct Port {
+    pub cells: Cells,
+    pub scroll_x: f32,
+    pub scroll_y: f32,
+    /// The view's height.
+    pub height: f32,
+    pub k: f32,
+}
+
+impl Port {
+    /// The document cell under a point.
+    pub fn cell_at(&self, pane: &Pane, x: f32, y: f32) -> Cell {
+        let k = self.k;
+        self.cells
+            .cell_at(pane, x / k, (y + self.scroll_y) / k, self.scroll_x / k)
     }
-    let used = c.row_y(last_used_row(pane)) + c.height + c.pad;
-    let screen_top = c.row_y(pane.history_rows()) - c.pad;
-    (used - view_h).max(screen_top).min(end).max(0.0)
+
+    /// The cell drawn at a point, if any ([`Cells::cell_on`]).
+    pub fn cell_on(&self, pane: &Pane, x: f32, y: f32) -> Option<Cell> {
+        let k = self.k;
+        self.cells
+            .cell_on(pane, x / k, (y + self.scroll_y) / k, self.scroll_x / k)
+    }
+
+    /// The block whose header is at `y`.
+    pub fn header_at(&self, y: f32) -> Option<u64> {
+        let chrome = self.cells.chrome.as_ref()?;
+        Some(chrome.header_under((y + self.scroll_y) / self.k)?.id)
+    }
+
+    /// Where a handle's knob sits.
+    pub fn knob_at(&self, pane: &Pane, c: Cell, end: End) -> [f32; 2] {
+        let k = self.k;
+        render::knob_at(
+            pane,
+            &self.cells,
+            self.scroll_x / k,
+            self.scroll_y / k,
+            c,
+            end,
+        )
+        .map(|v| v * k)
+    }
+
+    pub fn selection_box(&self, pane: &Pane, ends: (Cell, Cell)) -> [f32; 4] {
+        let k = self.k;
+        selection_box(
+            pane,
+            &self.cells,
+            self.scroll_x / k,
+            self.scroll_y / k,
+            ends,
+        )
+        .map(|v| v * k)
+    }
+
+    /// The document rows in view: `first..last`.
+    pub fn visible_rows(&self, pane: &Pane) -> std::ops::Range<usize> {
+        let rows = self.cells.rows(pane);
+        let (top, bottom) = (
+            self.scroll_y / self.k,
+            (self.scroll_y + self.height) / self.k,
+        );
+        // a row that only touches an edge is not in view (nor one whose
+        // block's padding is all that shows)
+        let mut first = self.cells.row_at(top);
+        if self.cells.row_y(first) + self.cells.row_h(first) <= top + 0.5 {
+            first += 1;
+        }
+        let mut last = self.cells.row_at(bottom - 0.5);
+        if self.cells.row_y(last) < bottom - 0.5 {
+            last += 1;
+        }
+        first.min(rows)..last.clamp(first.min(rows), rows)
+    }
+
+    pub fn row_top(&self, row: usize) -> f32 {
+        self.cells.row_y(row) * self.k - self.scroll_y
+    }
+}
+
+/// What a screen reader says of document row `row`: a block's header as it is
+/// drawn (its command and what it came to, not the shell's prompt), else the
+/// row's text. None for a row that is not drawn.
+pub fn row_label(pane: &Pane, c: &Cells, row: usize) -> Option<String> {
+    if row >= c.rows(pane) || c.folded(row) {
+        return None;
+    }
+    let Some(b) = c.chrome.as_ref().and_then(|c| c.header_at(row)) else {
+        return Some(pane.row_text(row));
+    };
+    Some(if b.inserted {
+        format!("{}\n{}", b.label(), pane.row_text(row))
+    } else {
+        b.label()
+    })
 }
 
 /// The text of the pane's screen (not its history), one row a line with
@@ -731,26 +824,27 @@ pub fn screen_text(pane: &Pane, max_rows: usize) -> String {
 
 /// The box a selection from `a` to `b` covers in view points, `[left, top,
 /// right, bottom]`: from its first row's top to its last row's bottom; on
-/// one row from its first cell to its last, over several rows the full
-/// width of the pane's `cols`. Where the floating selection bar goes.
+/// one row from its first cell to its last, over several rows the pane's
+/// full width. Where the floating selection bar goes.
 pub fn selection_box(
+    pane: &Pane,
     c: &Cells,
     scroll_x: f32,
     scroll_y: f32,
     (a, b): (Cell, Cell),
-    cols: usize,
 ) -> [f32; 4] {
-    let (first, last) = if a.row == b.row {
-        (a.col, b.col + 1)
+    let [left, top] = c.spot(pane, a, false, scroll_x);
+    let [right, last] = c.spot(pane, b, true, scroll_x);
+    // over several rows as drawn (a command wraps in its header)
+    let (left, right) = if last > top {
+        (
+            c.col_x(0.0) - scroll_x,
+            c.col_x(pane.cols() as f32) - scroll_x,
+        )
     } else {
-        (0, cols)
+        (left, right)
     };
-    [
-        c.col_x(first as f32) - scroll_x,
-        c.row_y(a.row) - scroll_y,
-        c.col_x(last as f32) - scroll_x,
-        c.row_y(b.row) + c.height - scroll_y,
-    ]
+    [left, top - scroll_y, right, last + c.height - scroll_y]
 }
 
 /// Grow the pane's selection to whole words at both ends, or (`lines`) to
@@ -879,51 +973,385 @@ mod tests {
         assert_eq!(screen_text(&Pane::new(20, 5), 10), "");
     }
 
+    /// `cells` as a view `h` points tall lays `p` out (`View::geo`).
+    fn laid(p: &Pane, cells: &Cells, h: f32) -> Cells {
+        let chrome = crate::chrome::layout(p, cells, [390.0, h]).map(Arc::new);
+        Cells {
+            fold: if chrome.is_some() {
+                Fold::NONE
+            } else {
+                render::fold(p, cells, h)
+            },
+            chrome,
+            ..cells.clone()
+        }
+    }
+
+    /// The last used row's bottom in a view `h` points tall that follows.
+    fn foot(p: &Pane, c: &Cells, h: f32) -> f32 {
+        c.row_y(last_used_row(p)) + c.height - follow_offset(p, c, h)
+    }
+
     #[test]
-    fn a_view_shorter_than_the_screen_follows_the_rows_in_use() {
-        let c = Cells {
-            font_size: 10.0,
-            width: 6.0,
-            height: 10.0,
-            pad: 8.0,
-            fold: Fold::NONE,
-            chrome: None,
-        };
-        // a 40-row screen, the prompt under two rows of output: a view 10
-        // rows tall (the keyboard up) shows the top, not the blank rows 30-40
+    fn short_output_sits_at_the_views_bottom_and_grows_upward() {
+        let c = cells10();
+        // a fresh shell: one prompt line of a 40-row screen, 8 pt off the bottom
         let mut p = Pane::new(40, 40);
-        p.feed(b"$ ls\r\nfile\r\n$ ");
-        let view_h = 10.0 * c.height;
-        assert_eq!(follow_offset(&p, &c, view_h), 0.0);
-        let end = render::content_height(&p, &c) - view_h;
-        assert!(end > 250.0, "the document's end is the blank rows");
-        // output past the view: the newest row at the bottom
+        p.feed(b"$ ");
+        for h in [416.0, 300.0, 100.0] {
+            let g = laid(&p, &c, h);
+            assert_eq!(foot(&p, &g, h), h - 8.0, "{h}");
+            // the blank rows under it are no content: nothing to scroll
+            assert_eq!(render::content_height(&p, &g), h);
+        }
+        let top = |p: &Pane| laid(p, &c, 416.0).row_y(0);
+        let one = top(&p);
+        p.feed(b"ls\r\nfile\r\n$ ");
+        assert_eq!(top(&p), one - 2.0 * c.height, "it grows upward");
+        // output past the view: the newest row at the bottom, the rest above
         for i in 0..20 {
             p.feed(format!("line {i}\r\n").as_bytes());
         }
-        assert_eq!(cursor_row(&p), 22);
-        let off = follow_offset(&p, &c, view_h);
-        let bottom = off + view_h;
-        assert_eq!(bottom, c.pad * 2.0 + 23.0 * c.height);
+        let g = laid(&p, &c, 100.0);
+        assert_eq!((g.row_y(0), foot(&p, &g, 100.0)), (c.pad, 92.0));
+        assert_eq!(
+            render::content_height(&p, &g),
+            2.0 * c.pad + 23.0 * c.height
+        );
         // a menu drawn under the prompt counts
         p.feed(b"\x1b[s\x1b[30;1Hmenu\x1b[u");
         assert_eq!(last_used_row(&p), 29);
-        // a full screen: the end, as before
-        assert_eq!(follow_offset(&p, &c, 40.0 * c.height + 16.0), 0.0);
-        // history, then a clear: the screen's top at the top (the old output above it)
-        let mut h = Pane::new(40, 10);
-        for i in 0..30 {
-            h.feed(format!("old {i}\r\n").as_bytes());
+        assert_eq!(foot(&p, &laid(&p, &c, 100.0), 100.0), 92.0);
+        // long history: as before, from its first row, following its end
+        let mut long = Pane::new(40, 10);
+        for i in 0..200 {
+            long.feed(format!("line {i}\r\n").as_bytes());
         }
-        h.feed(b"\x1b[H\x1b[2J$ ");
-        let hist = h.history_rows() as f32;
-        assert!(hist > 0.0);
-        assert_eq!(follow_offset(&h, &c, 4.0 * c.height), hist * c.height);
-        // a full-screen program fills its screen: the document's end
-        let mut alt = Pane::new(40, 40);
-        alt.feed(b"\x1b[?1049h\x1b[Htop");
-        let end = render::content_height(&alt, &c) - view_h;
-        assert_eq!(follow_offset(&alt, &c, view_h), end);
+        let g = laid(&long, &c, 416.0);
+        assert_eq!(g.row_y(0), c.pad);
+        assert_eq!(foot(&long, &g, 416.0), 408.0);
+    }
+
+    #[test]
+    fn short_blocks_sit_at_the_views_bottom_too() {
+        let c = cells10();
+        let p = crate::chrome::tests::fed(2, false);
+        for h in [600.0, 300.0] {
+            let g = laid(&p, &c, h);
+            assert_eq!(render::content_height(&p, &g), h);
+            // 12 pt under the last output, as on the board
+            assert_eq!(foot(&p, &g, h), h - crate::chrome::PAD_BOTTOM);
+            assert!(!g.chrome.as_ref().unwrap().blocks[0].hairline);
+        }
+        // taller than the view: from its top, following its end
+        let g = laid(&p, &c, 60.0);
+        assert_eq!(g.row_y(0), crate::chrome::PAD_TOP);
+        assert_eq!(foot(&p, &g, 60.0), 60.0 - crate::chrome::PAD_BOTTOM);
+    }
+
+    #[test]
+    fn full_screen_programs_fill_from_the_top() {
+        let c = cells10();
+        let mut own = Pane::new(40, 20);
+        own.feed(b"$ htop\r\n\x1b[?1049h\x1b[Htop");
+        let g = laid(&own, &c, 600.0);
+        assert_eq!((g.row_y(0), g.row_at(9.0)), (c.pad, 0));
+        // every row of its screen counts, blank or not
+        assert_eq!(render::content_height(&own, &g), 216.0);
+        assert_eq!(follow_offset(&own, &g, 100.0), 116.0);
+        // held tall
+        own.resize(40, 1000);
+        let g = laid(&own, &c, 600.0);
+        assert_eq!(g.row_y(0), c.pad);
+        assert_eq!(render::content_height(&own, &g), 10_016.0);
+    }
+
+    // ⌃L: the old rows go to history; the prompt starts over at the bottom, with nothing over it
+    #[test]
+    fn a_cleared_screen_starts_afresh_with_its_history_out_of_sight() {
+        let c = cells10();
+        let blocks = |p: &mut Pane| {
+            for i in 0..12 {
+                p.feed(format!("\x1b]133;A\x07$ \x1b]133;B\x07c{i}\r\n\x1b]133;C;cmdline_url=c{i}\x07o\r\n\x1b]133;D;0\x07").as_bytes());
+            }
+        };
+        for with_blocks in [false, true] {
+            let mut p = Pane::new(40, 10);
+            if with_blocks {
+                blocks(&mut p);
+            } else {
+                for i in 0..30 {
+                    p.feed(format!("old {i}\r\n").as_bytes());
+                }
+            }
+            p.feed(b"\x1b[H\x1b[2J\x1b]133;A\x07$ ");
+            let hist = p.history_rows();
+            assert!(hist > 0 && p.fresh_row() == hist);
+            for h in [80.0, 300.0] {
+                let g = laid(&p, &c, h);
+                let off = follow_offset(&p, &g, h);
+                assert!(
+                    g.row_y(hist - 1) + c.height <= off,
+                    "history above the view"
+                );
+                assert!(foot(&p, &g, h) >= h - crate::chrome::PAD_BOTTOM);
+                for r in 0..=hist {
+                    if !g.folded(r) {
+                        assert_eq!(g.row_at(g.row_y(r) + 1.0), r, "row {r}");
+                    }
+                }
+            }
+            // a reflow keeps its row; output past the view closes the space
+            p.resize(30, 10);
+            assert_eq!(p.fresh_row(), p.history_rows());
+            for i in 0..40 {
+                p.feed(format!("new {i}\r\n").as_bytes());
+            }
+            let at = p.fresh_row();
+            let g = laid(&p, &c, 300.0);
+            assert!(g.row_y(at) - g.row_y(at - 1) < 40.0);
+        }
+    }
+
+    // ⌃L in zsh and bash: the prompt is drawn again with no 133;A of its own; the next command's
+    // header stood on the old prompt's row, out of sight over its output
+    #[test]
+    fn a_command_after_a_cleared_screen_has_its_header_in_view() {
+        let mut p = crate::chrome::tests::fed(6, false);
+        p.feed(b"\x1b]133;D;0\x07\x1b]133;A\x07~ % \x1b]133;B\x07");
+        p.feed(b"\x1b[H\x1b[2J~ % \x1b]133;B\x07");
+        let open = p.marks.last().unwrap();
+        assert_eq!(open.prompt, p.row_abs(p.fresh_row()));
+        p.feed(b"ls\r\n\x1b]133;C;cmdline_url=ls\x07a b\r\n\x1b]133;D;0\x07");
+        let g = laid(&p, &cells10(), 400.0);
+        let b = g.chrome.as_ref().unwrap().blocks.last().unwrap().clone();
+        assert_eq!((b.command.as_str(), b.row), ("ls", p.fresh_row()));
+        assert!(b.header_y > follow_offset(&p, &g, 400.0));
+        // a command that clears the screen itself keeps its header's row
+        let row = p.fresh_row();
+        p.feed(
+            b"\x1b]133;A\x07~ % \x1b]133;B\x07w\r\n\x1b]133;C;cmdline_url=w\x07x\r\n\x1b[H\x1b[2Jy",
+        );
+        assert!(p.marks.last().unwrap().prompt < p.row_abs(p.fresh_row()));
+        assert!(p.fresh_row() > row);
+    }
+
+    // the blank space over short output took its taps and holds to the first row: a link there
+    // opened from anywhere above it, a hold picked a word far from the finger
+    #[test]
+    fn the_blank_space_over_short_output_holds_no_cell() {
+        let mut plain = Pane::new(40, 30);
+        plain.feed(b"https://example.com/x\r\n$ ");
+        let mut cleared = Pane::new(40, 30);
+        cleared.feed(&b"old\r\n".repeat(50));
+        cleared.feed(b"\x1b[H\x1b[2J$ new");
+        let mut blocks_cleared = crate::chrome::tests::fed(9, false);
+        blocks_cleared.feed(b"\x1b]133;D;0\x07\x1b[H\x1b[2J\x1b]133;A\x07$ ");
+        for p in [
+            plain,
+            cleared,
+            crate::chrome::tests::fed(1, false),
+            blocks_cleared,
+            agent_tall(2),
+        ] {
+            let height = 600.0;
+            let g = laid(&p, &cells10(), height);
+            let port = Port {
+                scroll_x: 0.0,
+                scroll_y: follow_offset(&p, &g, height),
+                cells: g,
+                height,
+                k: 1.0,
+            };
+            let first = port.visible_rows(&p).start;
+            assert_eq!(first, p.fresh_row(), "no row over the view counts as shown");
+            for y in [0.5, 20.0, port.row_top(first) - 12.0] {
+                assert_eq!(port.cell_on(&p, 30.0, y), None, "{y}");
+                // a handle dragged there goes to the nearest row shown
+                assert_eq!(port.cell_at(&p, 30.0, y).row, first, "{y}");
+            }
+            let on = port.row_top(first) + 1.0;
+            assert_eq!(port.cell_on(&p, 30.0, on), Some(port.cell_at(&p, 30.0, on)));
+        }
+        // a header over a command its rows do not hold: no word of the hidden prompt
+        let mut p = Pane::new(40, 30);
+        p.feed(b"\x1b]133;A\x07prompt here\r\n\x1b]133;C;cmdline_url=other\x07out\r\n");
+        let g = laid(&p, &cells10(), 100.0);
+        let y = g.chrome.as_ref().unwrap().blocks[0].header_y + 2.0;
+        assert_eq!(g.cell_on(&p, 14.0, y, 0.0), None);
+    }
+
+    #[test]
+    fn a_screen_reader_hears_each_drawn_row_once_as_it_is_drawn() {
+        // a prompt of two rows: its header stands for both
+        let mut p = Pane::new(40, 30);
+        p.feed(b"\x1b]133;A\x07~/code\r\n$ \x1b]133;B\x07false\r\n\x1b]133;C;cmdline_url=false\x07out\r\n\x1b]133;D;1\x07\x1b]133;A\x07$ ");
+        let g = laid(&p, &cells10(), 300.0);
+        let said: Vec<_> = (0..p.total_rows()).map(|r| row_label(&p, &g, r)).collect();
+        assert!(
+            said[0]
+                .as_deref()
+                .unwrap()
+                .starts_with("false, failed, exit code 1, ")
+        );
+        assert_eq!(said[1], None, "the prompt's second row is not drawn");
+        assert_eq!(said[2].as_deref(), Some("out"));
+        assert_eq!(said[3].as_deref(), Some("$"));
+        assert!(said[4..].iter().all(Option::is_none), "nor the blank ones");
+        // its element reaches to the next row's top: never empty for a drawn row
+        for r in (0..4).filter(|&r| said[r].is_some()) {
+            assert!(g.row_y(r + 1) - g.row_y(r) >= g.row_h(r));
+        }
+    }
+
+    /// Around the height that fills the view, in one column and in a long
+    /// history: every point of the view answers with a cell of the document,
+    /// and the rows in view are the ones the follow position shows.
+    #[test]
+    fn every_length_of_output_fills_the_view_from_the_bottom() {
+        for cols in [1, 40] {
+            for lines in (0..45).chain([5000]) {
+                let mut p = Pane::new(cols, 30);
+                for _ in 0..lines {
+                    p.feed(b"x\r\n");
+                }
+                let g = laid(&p, &cells10(), 300.0);
+                let end = follow_offset(&p, &g, 300.0);
+                for scroll_y in [0.0, end / 2.0, end] {
+                    let port = Port {
+                        cells: g.clone(),
+                        scroll_x: 0.0,
+                        scroll_y,
+                        height: 300.0,
+                        k: 1.0,
+                    };
+                    let rows = port.visible_rows(&p);
+                    assert!(rows.len() <= 31, "{cols} {lines} {rows:?}");
+                    if scroll_y == end {
+                        assert_eq!(rows.end, last_used_row(&p) + 1, "{cols} {lines}");
+                        let under = port.row_top(rows.end - 1) + 10.0;
+                        assert!((288.0..=300.1).contains(&under), "{cols} {lines}: {under}");
+                    }
+                    for y in (-20..=340).step_by(7) {
+                        let cell = port.cell_at(&p, 9.0, y as f32);
+                        assert!(cell.row < p.total_rows() && cell.col < cols);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every point of the view goes to the cell drawn there and back: short
+    /// and long output, with blocks and without, at each zoom, as the view's
+    /// height changes (the keyboard), scrolled to the end, midway and to the
+    /// top, and while a pinch previews a size.
+    #[test]
+    fn every_row_in_view_maps_to_its_cells_and_back() {
+        let mut plain = Pane::new(40, 30);
+        plain.feed(b"$ ls\r\nfile\r\n$ ");
+        let mut long = Pane::new(40, 30);
+        for i in 0..200 {
+            long.feed(format!("line {i} of output\r\n").as_bytes());
+        }
+        let mut cleared = Pane::new(40, 30);
+        cleared.feed(&b"old\r\n".repeat(50));
+        cleared.feed(b"\x1b[H\x1b[2J$ new");
+        let panes = [
+            plain,
+            long,
+            cleared,
+            crate::chrome::tests::fed(1, false),
+            crate::chrome::tests::fed(30, true),
+        ];
+        let mut checked = 0;
+        for (n, p) in panes.iter().enumerate() {
+            for zoom in [0.6, 1.0, 2.0] {
+                let font = 11.0 * zoom;
+                let cells = Cells {
+                    font_size: font,
+                    width: font * 0.6,
+                    height: (font * 1.4).round(),
+                    ..cells10()
+                };
+                for (height, k) in [(620.0, 1.0), (280.0, 1.0), (620.0, 1.3), (280.0, 0.7)] {
+                    let g = laid(p, &cells, height / k);
+                    let content = render::content_height(p, &g) * k;
+                    let end = follow_offset(p, &g, height / k) * k;
+                    assert!((end - (content - height).max(0.0)).abs() < 0.1);
+                    for scroll_y in [end, end / 2.0, 0.0] {
+                        let port = Port {
+                            cells: g.clone(),
+                            scroll_x: 5.0,
+                            scroll_y,
+                            height,
+                            k,
+                        };
+                        let what =
+                            format!("pane {n} zoom {zoom} height {height} k {k} at {scroll_y}");
+                        let rows = port.visible_rows(p);
+                        assert!(rows.end <= last_used_row(p) + 1, "{what}");
+                        if scroll_y == end {
+                            assert_eq!(rows.end, last_used_row(p) + 1, "{what}");
+                        }
+                        for row in rows.clone().filter(|&r| !g.folded(r)) {
+                            // in view: not above the view, nor under it
+                            let top = port.row_top(row);
+                            assert!(top + g.row_h(row) * k > 0.0, "{what} row {row}");
+                            assert!(top < height, "{what} row {row}");
+                        }
+                        for row in rows.filter(|&r| !g.folded(r)) {
+                            for col in [0, 3, 17] {
+                                checked += 1;
+                                let cell = Cell { row, col };
+                                let [l, t, r, b] = port.selection_box(p, (cell, cell));
+                                let at = port.cell_at(p, (l + r) / 2.0, (t + b) / 2.0);
+                                let header = g.chrome.as_ref().and_then(|c| c.header_at(row));
+                                if header.is_some() {
+                                    // a header draws the command, not the prompt
+                                    // before it: the same place maps back to itself
+                                    assert_eq!(at.row, row, "{what}");
+                                    let again = port.selection_box(p, (at, at));
+                                    assert_eq!(again[1], t, "{what}");
+                                    assert!(port.header_at((t + b) / 2.0).is_some());
+                                } else {
+                                    assert_eq!(at, cell, "{what}");
+                                    assert!((t - port.row_top(row)).abs() < 0.01);
+                                    assert_eq!(port.header_at((t + b) / 2.0), None);
+                                }
+                                // the handles sit on the box's corners
+                                let [x0, y0] = port.knob_at(p, cell, End::Start);
+                                let [x1, y1] = port.knob_at(p, cell, End::End);
+                                assert_eq!([x0, y0, x1, y1], [l, t, r, b], "{what}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 2000, "{checked}");
+    }
+
+    #[test]
+    fn the_fitted_text_runs_between_the_12_pt_insets() {
+        // 55 columns of 0.6 em in 390 pt: 366 of them for the text
+        let font = fitted_size(390.0, 55, 0.6, 1.0);
+        assert!((font - 366.0 / 33.0).abs() < 0.001, "{font}");
+        let c = Cells {
+            font_size: font,
+            width: font * 0.6,
+            ..cells10()
+        };
+        assert_eq!(c.col_x(0.0), 12.0);
+        assert!((c.doc_width(55) - 390.0).abs() < 0.01, "no sideways scroll");
+        // plain output and a block's share the edge
+        let p = crate::chrome::tests::fed(1, false);
+        let g = laid(&p, &c, 300.0);
+        assert!(g.chrome.is_some());
+        let at = |row| g.spot(&p, Cell { row, col: 0 }, false, 0.0)[0];
+        assert_eq!(at(1), 12.0);
+        // the bounds and the zoom as before
+        assert_eq!(fitted_size(390.0, 300, 0.6, 1.0), MIN_FONT);
+        assert_eq!(fitted_size(390.0, 10, 0.6, 2.0), MAX_FONT * 2.0);
     }
 
     #[test]
@@ -998,6 +1426,46 @@ mod tests {
         }
     }
 
+    fn gap(start: usize, len: usize) -> render::Gap {
+        render::Gap { start, len }
+    }
+
+    // 2026-12-17 phone: OpenCode centres its start page in the rows it has; held tall, some 490
+    // blank rows stayed above its logo, a dozen screens of nothing to scroll through
+    #[test]
+    fn a_start_page_centred_in_a_thousand_rows_has_no_blank_screens_around_it() {
+        let c = cells10();
+        let mut p = Pane::new(40, 1000);
+        p.feed(b"\x1b[?1049h\x1b[480;1Hlogo\x1b[490;1H\xe2\x94\x83 Ask anything\x1b[999;1H1 MCP");
+        let f = render::fold(&p, &c, 400.0);
+        assert_eq!(f.gaps().collect::<Vec<_>>(), [gap(1, 478), gap(491, 507)]);
+        let g = Cells {
+            fold: f,
+            ..c.clone()
+        };
+        assert_eq!(render::content_height(&p, &g), 400.0, "nothing to scroll");
+        assert_eq!(follow_offset(&p, &g, 400.0), 0.0);
+        // its parts sit together at the view's foot, every drawn row found where it is drawn
+        assert_eq!(g.row_y(998) - g.row_y(489), 2.0 * c.height);
+        assert_eq!(g.row_y(999) + c.height + c.pad, 400.0);
+        for r in [0, 479, 480, 489, 490, 998, 999] {
+            assert!(!g.folded(r), "row {r}");
+            assert_eq!(g.row_at(g.row_y(r) + 1.0), r, "row {r}");
+        }
+        assert!(g.folded(1) && g.folded(478) && g.folded(491) && g.folded(997));
+        // a dialog over it splits the space above: both parts fold
+        p.feed(b"\x1b[250;1HCommands");
+        let f = render::fold(&p, &c, 400.0);
+        assert_eq!(
+            f.gaps().collect::<Vec<_>>(),
+            [gap(1, 248), gap(251, 228), gap(491, 507)]
+        );
+        // a document's own blank lines stay
+        p.feed(b"\x1b[H\x1b[2Jone\x1b[30;1Htwo\x1b[999;1H1 MCP");
+        let f = render::fold(&p, &c, 400.0);
+        assert_eq!(f.gaps().collect::<Vec<_>>(), [gap(31, 967)]);
+    }
+
     // 2026-12-11 phone, Stitch "Top bar · Claude short chat": held tall, a short chat sat at the
     // top of the thousand rows and the phone opened on blank rows over the input box
     #[test]
@@ -1006,7 +1474,10 @@ mod tests {
         // 600 rows of chat (more than a screen): the blank run to row 994 is one blank row
         let p = agent_tall(600);
         let f = render::fold(&p, &c, 400.0);
-        assert_eq!((f.start, f.len, f.lead), (600, 395, 0.0));
+        assert_eq!(
+            (f.gaps().collect::<Vec<_>>(), f.lead),
+            (vec![gap(600, 395)], 0.0)
+        );
         let g = Cells {
             fold: f,
             ..c.clone()
@@ -1025,7 +1496,7 @@ mod tests {
         // one message: the whole document is shorter than the view, at its foot
         let p = agent_tall(2);
         let f = render::fold(&p, &c, 400.0);
-        assert_eq!((f.start, f.len), (3, 992));
+        assert_eq!(f.gaps().collect::<Vec<_>>(), [gap(3, 992)]);
         let g = Cells {
             fold: f,
             ..c.clone()
@@ -1053,7 +1524,7 @@ mod tests {
         // a shell's blank rows under its prompt, and a program at its own size, never fold
         let mut shell = Pane::new(20, 1000);
         shell.feed(b"$ ls\r\n\r\n\r\n\r\n$ ");
-        assert_eq!(render::fold(&shell, &c, 400.0), Fold::NONE);
+        assert_eq!(render::fold(&shell, &c, 400.0).folded_rows(), 0);
         let mut own = Pane::new(20, 40);
         own.feed(b"\x1b[?1049h\x1b[Hchat\x1b[38;1H> \x1b[40;1Hfooter");
         assert_eq!(render::fold(&own, &c, 400.0), Fold::NONE);
@@ -1128,21 +1599,27 @@ mod tests {
             fold: Fold::NONE,
             chrome: None,
         };
+        let mut p = Pane::new(40, 10);
+        p.feed(b"a\r\nb\r\nc\r\nd\r\ne");
         let one_row = (Cell { row: 3, col: 2 }, Cell { row: 3, col: 4 });
         // cells 2..=4 of row 3, the view scrolled 20 pt down and 6 pt right
         assert_eq!(
-            selection_box(&c, 6.0, 20.0, one_row, 40),
+            selection_box(&p, &c, 6.0, 20.0, one_row),
             [
-                8.0 + 12.0 - 6.0,
+                12.0 + 12.0 - 6.0,
                 8.0 + 42.0 - 20.0,
-                8.0 + 30.0 - 6.0,
+                12.0 + 30.0 - 6.0,
                 8.0 + 56.0 - 20.0
             ]
         );
         // over two rows: the pane's whole width
         let two_rows = (Cell { row: 3, col: 30 }, Cell { row: 4, col: 1 });
-        let [left, top, right, bottom] = selection_box(&c, 0.0, 0.0, two_rows, 40);
-        assert_eq!((left, right), (8.0, 8.0 + 240.0));
+        let [left, top, right, bottom] = selection_box(&p, &c, 0.0, 0.0, two_rows);
+        assert_eq!((left, right), (12.0, 12.0 + 240.0));
         assert_eq!((top, bottom), (8.0 + 42.0, 8.0 + 70.0));
+        // all of a short screen: to its last row in use, not the blank ones
+        let all = p.select_all().unwrap();
+        let g = laid(&p, &c, 300.0);
+        assert_eq!(selection_box(&p, &g, 0.0, 0.0, all)[3], 300.0 - 8.0);
     }
 }

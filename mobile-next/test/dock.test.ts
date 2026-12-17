@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { needTabs, paneSummary, programName, runningProgram, switcherDot, switcherLine, switcherStep, type RowContext } from "../src/now";
+import { needTabs, paneSummary, programName, runningProgram, switcherLine, switcherStep, type RowContext } from "../src/now";
 import { chipItems, contextParts, rowChips } from "../src/promptChips";
 import type { Pane, PaneChip, Tab, Waiting } from "../src/protocol/types";
 
@@ -45,10 +45,6 @@ describe("the switcher's second line", () => {
     const failed = tab(3, [pane(1, { last_exit: 1 })]);
     expect(switcherLine(asking, 5, 8)).toBe("Needs you · tab 5 of 8");
     expect(switcherLine(failed, 4, 8)).toBe("1 failed · tab 4 of 8");
-    expect(switcherDot(asking)).toBe("needs");
-    expect(switcherDot(tab(0, [pane(1, { job: "claude" })]))).toBe("working");
-    expect(switcherDot(failed)).toBe("failed");
-    expect(switcherDot(tab(0, [pane(1)]))).toBeNull();
   });
   it("a full-screen program with its own keys says no state: the tab's name says it (PaneProgram: tab 3 of 3)", () => {
     const vim = tab(2, [pane(1, { job: "vim", running: { started: null, line: null } as never })]);
@@ -139,7 +135,8 @@ describe("the status bar follows the app's Night or Day (iOS asks the screen on 
   const layout = readFileSync(new URL("../src/app/_layout.tsx", import.meta.url), "utf8");
   it("every screen sets it from the palette; the camera page keeps light", () => {
     // the app-wide StatusBar alone did nothing on iOS: with view-controller-based appearance on, each screen decides
-    expect(layout).toContain('statusBarStyle: colors.dark ? "light" : "dark",');
+    expect(layout).toContain('const barStyle = colors.dark || splash ?');
+    expect(layout).toContain("statusBarStyle: barStyle,");
     expect(layout).toMatch(/name="scan" options=\{page\("[^"]*", \{[^}]*\}, statusBarStyle: "light" \}\)\}/);
   });
 });

@@ -4,14 +4,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLock } from "@/runtime";
 import { sheetUnder, useSheetHeight, type SheetBoard } from "./sheet";
 import { SheetHeader } from "./SheetHeader";
-import { makeStyles } from "./theme";
+import { makeStyles, space } from "./theme";
 
 /**
  * The frame of every board sheet (New tab, New pane, Attach, Change folder, Block, Run this?,
- * What's new, Connection): the sheet header (grabber, title, subtitle, Done), the content, which
+ * What's new, Connection): the sheet header (title, subtitle, ✕), the content, which
  * scrolls when it is longer than the sheet, and `footer`, the sheet's actions, pinned to its foot
- * with no line over them (the boards' `foot`: 10 pt over, 16 in, 34 pt to the screen's end, the home
- * indicator's room). The root has the board's height (`board`): the sheet fits its content
+ * with no line over them (12 pt over, 20 in, 28 pt to the screen's end, the home indicator's
+ * room). The root has the board's height (`board`): the sheet fits its content
  * (`fitToContents`), so a growing root would collapse it to nothing.
  */
 export function SheetFrame({
@@ -41,11 +41,11 @@ export function SheetFrame({
   onClose: () => void;
   /** SheetHeader's ‹ (a drilled-down sheet). */
   onBack?: () => void;
-  /** false: no Done (a confirmation sheet, R3). */
+  /** false: no ✕ (a confirmation sheet). */
   done?: boolean;
   board: SheetBoard;
   footer?: ReactNode;
-  /** The content's gutter and gaps, when the board's differ (What's new: 18 pt in). */
+  /** The content's gutter and gaps, when a sheet's differ. */
   bodyStyle?: StyleProp<ViewStyle>;
   /** The content fills the sheet and does not scroll: a child scrolls itself (Block's long
    * output), so the room above the footer is its bound instead of running on under it. */
@@ -68,9 +68,9 @@ export function SheetFrame({
   const measure = (part: "head" | "body" | "foot", h: number) =>
     setParts((p) => (Math.abs(p[part] - h) < 0.5 ? p : { ...p, [part]: h }));
   const footH = footer ? parts.foot : 0;
-  const natural = fit && parts.head > 0 && parts.body > 0 && (!footer || footH > 0) ? Math.ceil(parts.head + parts.body + footH) : null;
+  const natural = fit && parts.head > 0 && parts.body > 0 && (!footer || footH > 0) ? Math.max(SHEET_MIN, Math.ceil(parts.head + parts.body + footH)) : null;
   const rootHeight = height === undefined ? undefined : natural !== null ? Math.min(height, natural) : height;
-  // the boards' 24 pt to the screen's end: on iOS the room the system adds under the content
+  // the room to the screen's end: on iOS the room the system adds under the content
   // (the home indicator's inset) counts; Android draws the sheet under the navigation bar
   const foot = Platform.OS === "ios" ? Math.max(0, SHEET_FOOT - sheetUnder("ios", insets.bottom)) : SHEET_FOOT + (Platform.OS === "android" ? insets.bottom : 0);
   return (
@@ -78,7 +78,8 @@ export function SheetFrame({
     // whole sheet (over the header), so the scroll view must sit inside this root, not beside it
     <View
       collapsable={false}
-      style={[styles.fill, rootHeight === undefined ? styles.grow : { height: rootHeight }, hidden && styles.hidden]}
+      // on its side a sheet runs under the phone's housing: its content keeps clear of it
+      style={[styles.fill, { paddingLeft: insets.left, paddingRight: insets.right }, rootHeight === undefined ? styles.grow : { height: rootHeight }, hidden && styles.hidden]}
       accessibilityElementsHidden={hidden}
       importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
     >
@@ -106,13 +107,16 @@ export function SheetFrame({
   );
 }
 
-/** The boards' room under a sheet's pinned actions (or its content), to the screen's end (`foot`: 34). */
-export const SHEET_FOOT = 34;
+/** The least height of a sheet sized to its content: iOS draws a shorter one shrunk, its last line cut. */
+const SHEET_MIN = 200;
+
+/** The boards' room under a sheet's pinned actions (or its content), to the screen's end. */
+export const SHEET_FOOT = 28;
 
 /**
  * A sheet's actions: side by side, equal halves 8 pt apart (Cancel / Run: each button takes
  * `flex: 1`), or `column`, stacked 8 pt apart (Continue over Scan the code instead), where no
- * button takes `flex: 1`: each keeps its own 46 pt.
+ * button takes `flex: 1`: each keeps its own 44 pt.
  */
 export function SheetButtons({ children, column }: { children: ReactNode; column?: boolean }) {
   const styles = useStyles();
@@ -120,13 +124,12 @@ export function SheetButtons({ children, column }: { children: ReactNode; column
 }
 
 const useStyles = makeStyles((colors) => ({
-  // a sheet's ground (`.sheet`)
   fill: { backgroundColor: colors.sheet },
   grow: { flex: 1 },
   hidden: { opacity: 0 },
-  body: { gap: 12, paddingHorizontal: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
-  // `foot`: 10 pt over the actions, 16 in; flat (the Stitch renders draw no hairline over them)
-  pinned: { paddingTop: 10, paddingHorizontal: 16, maxWidth: 560, width: "100%", alignSelf: "center" },
+  // lists run to the sheet's edges (Rows.tsx), the rest keeps the page's margin
+  body: { gap: 12, paddingHorizontal: space.lg },
+  pinned: { paddingTop: 12, paddingHorizontal: space.lg },
   buttons: { flexDirection: "row", gap: 8 },
   column: { flexDirection: "column", gap: 8 },
 }));

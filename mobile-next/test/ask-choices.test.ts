@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import * as answer from "../src/answer";
 import * as paneView from "../src/paneView";
 import type { Waiting } from "../src/protocol/types";
-import { stubColors } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
 // R8: one component answers Claude's questions wherever they are answered (the pane's card and
@@ -87,12 +86,13 @@ describe("AskChoices (R8)", () => {
     expect(c.onPick).toHaveBeenCalledWith({ choice: 2, reply: "" });
   });
 
-  it("the first Yes is on the accent; a menu with no reply option has no field; an unnumbered one no numbers", () => {
+  it("every option is a plain row, a hairline between; a menu with no reply option has no field; an unnumbered one no numbers", () => {
     const plan: Waiting = { ...bash, numbered: false, choices: ["Keep planning", "Yes, start", "Cancel"], context: [] };
     const c = choices({ w: plan });
     const rows = c.buttons as Node[];
     expect(rows.map((b) => b.props.accessibilityLabel)).toEqual(["Keep planning", "Yes, start", "Cancel"]);
-    expect(rows.map((b) => flat(b.props.style).backgroundColor)).toEqual([stubColors.raised, stubColors.accent, stubColors.raised]);
+    expect(rows.map((b) => flat(b.props.style).backgroundColor)).toEqual([undefined, undefined, undefined]);
+    expect(rows.map((b) => flat(b.props.style).borderTopWidth)).toEqual([undefined, 1, 1]);
     // no digit drawn before the words
     expect(rows.map(textOf)).toEqual(["Keep planning", "Yes, start", "Cancel"]);
     expect(rows.every((b) => b.props.accessibilityHint === undefined)).toBe(true);

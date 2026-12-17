@@ -11,13 +11,22 @@ import { MAX_UPLOAD_BYTES, MAX_UPLOAD_CHUNK, UPLOAD_EXT, type UploadMsg } from "
 export const UPLOAD_CHUNK_CHARS = (MAX_UPLOAD_CHUNK / 3) * 4;
 /** How long the computer may take to answer an upload's last chunk (a large one over the relay). */
 export const UPLOAD_TIMEOUT_MS = 60_000;
+/** The wait between two uploads' starts: over the gateway's `UPLOAD_RATE` of one a second. */
+export const UPLOAD_GAP_MS = 1100;
 /** The JPEG quality of a photo too large to go as PNG. */
 export const JPEG_QUALITY = 0.8;
 
 /** What expo-clipboard offers for images (a fake in tests). */
 export interface ImageClipboard {
   hasImageAsync(): Promise<boolean>;
-  getImageAsync(options: { format: "png" | "jpeg"; jpegQuality?: number }): Promise<{ data: string } | null>;
+  getImageAsync(options: { format: "png" | "jpeg"; jpegQuality?: number }): Promise<{ data: string; size?: ImageSize } | null>;
+  /** The image scaled down to a photo's size (shrink.ts), as base64; absent: it goes as it is. */
+  shrink?(uri: string, size: ImageSize): Promise<string | null>;
+}
+
+export interface ImageSize {
+  width: number;
+  height: number;
 }
 
 /** The base64 of a `data:image/…;base64,` URI (what getImageAsync gives), or of plain base64; null otherwise. */
@@ -54,7 +63,8 @@ export async function clipboardImage(cb: ImageClipboard): Promise<ClipboardImage
   const read = async (format: "png" | "jpeg"): Promise<string | null> => {
     try {
       const img = await cb.getImageAsync(format === "jpeg" ? { format, jpegQuality: JPEG_QUALITY } : { format });
-      return img ? imageBase64(img.data) : null;
+      const small = img?.size && cb.shrink ? await cb.shrink(img.data, img.size) : null;
+      return img ? (small ?? imageBase64(img.data)) : null;
     } catch {
       return null;
     }
@@ -193,20 +203,21 @@ export const AT_PROMPT = "An image or file goes to a running program, such as Cl
 
 /**
  * The `upload` messages that carry the image, or with `ext` the file, `b64` to `pane` under the
- * request id `id`, in order; or why it cannot go (`empty`, `too_large` past MAX_UPLOAD_BYTES).
+ * request id `id`, in order (`hold`: saved, not pasted); or why it cannot go (`empty`, `too_large` past MAX_UPLOAD_BYTES).
  */
 export function uploadChunks(
   id: string,
   pane: number,
   b64: string,
   ext?: string,
+  hold = false,
 ): { ok: true; msgs: UploadMsg[]; size: number } | { ok: false; code: "empty" | "too_large" } {
   const size = base64Bytes(b64);
   if (size <= 0) return { ok: false, code: "empty" };
   if (size > MAX_UPLOAD_BYTES) return { ok: false, code: "too_large" };
   const msgs: UploadMsg[] = [];
   for (let at = 0; at < b64.length; at += UPLOAD_CHUNK_CHARS) {
-    msgs.push({ t: "upload", id, pane, size, offset: (at / 4) * 3, data: b64.slice(at, at + UPLOAD_CHUNK_CHARS), ...(ext ? { ext } : {}) });
+    msgs.push({ t: "upload", id, pane, size, offset: (at / 4) * 3, data: b64.slice(at, at + UPLOAD_CHUNK_CHARS), ...(ext ? { ext } : {}), ...(hold ? { hold: true as const } : {}) });
   }
   return { ok: true, msgs, size };
 }

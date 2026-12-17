@@ -13,7 +13,7 @@ import { findPane, paneTitle, runningCommand } from "@/topology";
 import { Button } from "@/ui/Button";
 import { ErrorText, WarningText } from "@/ui/Notice";
 import { SheetButtons, SheetFrame } from "@/ui/SheetFrame";
-import { mono, ui, makeStyles, useColors } from "@/ui/theme";
+import { font, radius, makeStyles, useColors } from "@/ui/theme";
 import { useSingleFlight } from "@/ui/useSingleFlight";
 import { useActionScope } from "@/ui/useActionScope";
 
@@ -32,7 +32,7 @@ function chipAction(kind: string | undefined, arg: string | undefined): ChipActi
 
 /**
  * "Run this?" (the Confirm board, R3): the target and the command, shown before anything is sent,
- * only with Settings › Ask before running on. A confirmation: no Done; Run (the primary) over
+ * only with Settings › Ask before running on. A confirmation: no ✕; Run (the primary) over
  * Cancel, both full width, pinned at the foot (Stitch top-bar-run-this).
  */
 export default function ConfirmScreen() {
@@ -126,7 +126,6 @@ export default function ConfirmScreen() {
       subtitle="Ask before running is on"
       onClose={close}
       done={false}
-      bodyStyle={styles.body}
       footer={
         <SheetButtons column>
           <Button
@@ -167,34 +166,24 @@ export default function ConfirmScreen() {
       </Text>
 
       {held ? (
-        <WarningText style={styles.line}>{held}</WarningText>
+        <WarningText>{held}</WarningText>
       ) : running ? (
-        <WarningText style={styles.line}>
+        <WarningText>
           This pane is running {running}. Commands only run at a prompt; the pane's command line sends text to the program.
         </WarningText>
       ) : null}
-      {host && !operate ? <WarningText style={styles.line}>This device may only view {hostName}.</WarningText> : null}
-      {!connected && host ? <WarningText style={styles.line}>Not connected to {hostName}.</WarningText> : null}
-      {problem === "too_long" ? <WarningText style={styles.line}>The command is too long (2 KiB at most).</WarningText> : null}
-      {problem === "control" ? <WarningText style={styles.line}>The command must be one line.</WarningText> : null}
-      {error ? <ErrorText style={styles.line}>{error}</ErrorText> : null}
+      {host && !operate ? <WarningText>This device may only view {hostName}.</WarningText> : null}
+      {!connected && host ? <WarningText>Not connected to {hostName}.</WarningText> : null}
+      {problem === "too_long" ? <WarningText>The command is too long (2 KiB at most).</WarningText> : null}
+      {problem === "control" ? <WarningText>The command must be one line.</WarningText> : null}
+      {error ? <ErrorText>{error}</ErrorText> : null}
     </SheetFrame>
   );
 }
 
-// The Run this? board: the command card 12 pt from the sheet's edges (the surface, a line, 12 in),
-// the lines under it 20 in (8 more), 10 apart.
 const useStyles = makeStyles((colors) => ({
-  body: { paddingHorizontal: 12, gap: 10 },
-  line: { paddingHorizontal: 8 },
-  path: { fontFamily: mono },
-  // R13: a flat card, radius 14, no line (the Stitch render)
-  command: {
-    backgroundColor: colors.surface,
-    borderRadius: 14,
-    padding: 12,
-  },
-  commandText: { color: colors.textBright, fontFamily: mono, fontSize: 13.5, lineHeight: 20 },
-  // `note(..., size=14)`: Geist 14 at 1.45, muted
-  why: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 20, paddingHorizontal: 8 },
+  path: { fontFamily: font.mono.fontFamily },
+  command: { backgroundColor: colors.surface, borderRadius: radius.control, padding: 12 },
+  commandText: { ...font.mono, color: colors.textBright },
+  why: { ...font.bodySmall, color: colors.textMuted },
 }));

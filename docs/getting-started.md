@@ -199,27 +199,26 @@ send-text.
    camera). The code works once, for 2 minutes; *Cancel* withdraws it. Tick
    *The new phone can only watch* first for a phone that should not run
    commands.
-3. On the phone, *Home* shows the computer's tabs as live cards, what needs
-   you on its own card over them with its answers: tap one and its pane
-   follows live. A pane's top bar has
-   *Back*, the computer's name (tap it to switch computers), *Find* (a field
-   with the count of matches, ↑ ↓ and *Done* in the message box's place)
-   and ⋯ (new tab, split, close, find, select all, text size, settings); that
-   row hides while the keyboard is up. Under it the tab pill: a swipe on it
-   (or two fingers sideways on the output) goes to the previous or next tab,
-   a tap opens *Tabs*; on a shell pane the chips beside it (folder,
-   branch, changes) open their menus. Type in the message box and tap *Send*
-   to run a command at the prompt or send words to a program; while a coding
-   agent works, *Send* becomes ■ *Stop* (⌃C). The key row under the box holds
-   the arrow key (hold and slide, or tap for a round pad), six keys (esc, tab,
-   ctrl, alt, `|`, `~` at a shell) and *fn*, which swaps the keyboard for every
-   key (*ABC* brings the keyboard back). The row changes with what runs (shell,
-   Claude, full-screen program); a hold on a key, or the key panel's *Edit row*,
-   picks its keys. A coding agent's question shows above the message box with its
-   answers; *Next* goes to the next question that waits. A hardware keyboard
-   hides the row: ⌘T opens a new tab, ⌘[ and ⌘] step through the tabs. Home's + (or *New tab* in *Tabs*)
-   starts a shell or Claude in a recent folder. If the connection drops, the pane keeps its last screen, dimmed, and
-   a message typed to a running program sends when the computer is back.
+3. On the phone, *Home* lists the computer's tabs (a list or a grid), each
+   with what it is doing and for how long. Tap a tab and its pane follows
+   live; slide a row left to close it. A pane's top bar has ‹ back to Home, the
+   tab's name (a tap opens *Tabs*, a swipe on it, or two fingers sideways on the
+   output, goes to the previous or next tab), *Find* and ⋯ (new tab, split,
+   close, find, select all, text size, settings); under it the folder, branch
+   and changes open their menus. Type in the message box and tap *Send* to run
+   a command at the prompt or send words to a program; while a coding agent
+   works, *Send* becomes ■ *Stop* (⌃C), and **+** adds a photo, a file or the
+   clipboard. The key row under the box holds the arrow key (hold and slide, or
+   tap for a round pad), six keys (esc, tab, ctrl, alt, `|`, `~` at a shell)
+   and *fn*, which swaps the keyboard for every key and back. The row changes
+   with what runs (shell, Claude, full-screen program); a hold on a key, or the
+   key panel's *Edit row*, picks its keys. A coding agent's question shows
+   above the message box with its answers; the row under it goes to the next
+   question that waits. A hardware keyboard hides the row: ⌘T opens a new tab,
+   ⌘[ and ⌘] step through the tabs. + on Home or in *Tabs* starts a shell,
+   Claude, Codex or OpenCode in a folder; a command typed on Home runs in a new
+   tab. If the connection drops, the pane keeps its last screen, dimmed, and a
+   message typed to a running program sends when the computer is back.
 
 On the same network the phone connects directly. Away from it, it connects
 through Rift's relay, with nothing to set up. To use your own relay instead,
@@ -232,7 +231,7 @@ private network such as Tailscale works too. A relay never sees your
 terminal: it only forwards encrypted traffic. While a phone is connected, the tab bar
 shows a *Remote* chip. Set a phone to *View only*, check *Recent
 connections*, or revoke a phone under *Paired phones*; turning remote
-access off disconnects every phone. In the app, Settings › This phone › *App lock* can
+access off disconnects every phone. In the app, Settings › *App lock* can
 require Face ID or a fingerprint.
 
 ## Troubleshooting

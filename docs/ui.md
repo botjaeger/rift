@@ -867,15 +867,13 @@ integration). Sits at the bottom of the pane, or at the top with
 - **Prompt chips on the phone** (the companion app's pane and its *This pane*
   sheet): the pane's chips as this section draws them, sent with the
   `prompt_chips` feature (`docs/remote-protocol.md`) as the pane's order and a
-  short value per chip. A shell pane shows the folder (icon alone), branch and
-  changes chips at the right of its top bar's second row, beside the tab pill,
-  each opening its sheet with a tap (a coding agent's and a full-screen
+  short value per chip. A pane shows the folder (icon alone), branch and
+  changes chips in its top bar's second row, each opening its sheet with a tap (a coding agent's and a full-screen
   program's pane too; there a cd or checkout is held, "Quit Claude to cd").
-  Every chip, the others included, is a row of *This pane* (the round *+N*
-  after those chips), the folder, branch and changes first: glyph, label,
-  value in mono at the right, a chevron. The phone's sheets close with a
-  *Done* word at the right of their title (no ×); a sheet that drills in
-  (*Diff*) has a round ‹ before its title. The rest of the phone's pane is
+  Every chip, the others included, is a row of *This pane* (the *+N* after those chips), the folder, branch and changes first: glyph, label,
+  value in mono at the right, a chevron. The phone's sheets close with the ✕
+  at the right of their title; a sheet that drills in (*Diff*) has a ‹ before
+  its title. The rest of the phone's pane is
   described in `docs/features.md`, Remote access.
 - **Edit prompt** (Warp) and **Edit toolbar** share one arranger dialog
   (layer 6, 600 px `surface` card, radius 8, over a 40 % black backdrop):
@@ -1901,13 +1899,11 @@ with `…`); the row grows to fit.
     · <host> · pair phones again after a restart` or `Failed, retrying:
     <reason>`).
   - The page refreshes its data at most once a second.
-  - Phones draw with this computer's theme (Settings → Themes, light or dark
-    as the system is) unless the phone chooses its own in the app's
-    *Settings › This phone › Appearance*: a theme from its grid (Dark
-    Default, Light Default, Graphite and Paper as cards, the others under
-    *More themes*), or the switches *Follow the computer’s theme* (default) and
-    *Match this phone* (Light or Dark Default). The phone's choice never
-    changes the computer.
+  - The phone app draws with its own *Dark* theme unless its *Settings ›
+    Appearance* says otherwise: *Light*, any builtin desktop theme, *Match this
+    phone* (Light by day, Dark at night), or *Match* this computer (Settings →
+    Themes, light or dark as the system is). The phone's choice never changes
+    the computer.
 - **Permissions** (macOS only; lock icon, between Remote access and About) —
   *macOS privacy switches Rift can use. Status refreshes when you return from
   System Settings.* A checklist, each row with a status pill (`Granted` green,

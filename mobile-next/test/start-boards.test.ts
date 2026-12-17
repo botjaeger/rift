@@ -39,19 +39,16 @@ describe("First run (the FirstRun board)", () => {
     expect(header.map(textOf)).toEqual(["Connect your computer"]);
     expect(findAll(tree, (n) => n.type === "Text" && textOf(n) === "rift")).toHaveLength(0);
     expect(findAll(tree, (n) => n.type === "Icon" && n.props.name === "laptop").map((n) => [n.props.size, n.props.color])).toEqual([[30, stubColors.accent]]);
-    expect(style(header[0])).toMatchObject({ fontSize: 28, marginTop: 18, color: stubColors.textBright });
-    expect(style(byText(tree, "Rift on your phone shows the tabs of Rift on your computer."))).toMatchObject({ fontSize: 15, color: stubColors.textMuted });
+    expect(style(header[0])).toMatchObject({ fontSize: 28, marginTop: 20, color: stubColors.textBright });
+    expect(style(byText(tree, "Rift on your phone shows the tabs of Rift on your computer."))).toMatchObject({ fontSize: 16, color: stubColors.textMuted });
   });
-  it("three numbered steps: 28 pt rings, mono numbers in the accent, words 15.5 with the bold runs", () => {
+  it("three numbered steps: mono numbers in the accent, no circles, the words with the bold runs", () => {
     const list = findAll(tree, (n) => n.props.accessibilityRole === "list")[0]!;
-    const rings = findAll(list, (n) => style(n).width === 28);
-    expect(rings.map((c) => [style(c).height, style(c).borderRadius, style(c).borderWidth, textOf(c)])).toEqual([
-      [28, 14, undefined, "1"],
-      [28, 14, undefined, "2"],
-      [28, 14, undefined, "3"],
-    ]);
-    expect(style(findAll(rings[0], (n) => n.type === "Text")[0])).toMatchObject({ fontFamily: "mono", color: stubColors.accent, fontSize: 13 });
-    const words = findAll(list, (n) => n.type === "Text" && style(n).fontSize === 15.5);
+    const numbers = findAll(list, (n) => n.type === "Text" && /^[123]$/.test(textOf(n)));
+    expect(numbers.map(textOf)).toEqual(["1", "2", "3"]);
+    for (const n of numbers) expect(style(n)).toMatchObject({ fontFamily: "monoMedium", color: stubColors.accent });
+    expect(findAll(list, (n) => style(n).borderRadius !== undefined)).toHaveLength(0);
+    const words = findAll(list, (n) => n.type === "Text" && style(n).fontSize === 16);
     expect(words.map(textOf)).toEqual(["Open Rift on your Mac or Linux computer.", "Go to Settings › Remote access and turn it on.", "Choose Pair a phone and scan the code it shows."]);
     const bold = findAll(list, (n) => n.type === "Text" && style(n).color === stubColors.textBright).map(textOf);
     expect(bold).toEqual(["Settings › Remote access", "Pair a phone"]);
@@ -64,7 +61,7 @@ describe("First run (the FirstRun board)", () => {
       ["Paste a pairing link", undefined],
     ]);
     const foot = parentOf(tree, all[0]!);
-    expect(style(foot)).toMatchObject({ paddingTop: 10, gap: 8 });
+    expect(style(foot)).toMatchObject({ paddingTop: 12, gap: 8 });
     // flat 2026: no hairline over the buttons
     expect(style(foot).borderTopWidth).toBeUndefined();
     expect(style(foot).flexDirection).toBeUndefined();
@@ -80,7 +77,7 @@ describe("Add a computer (the Stitch Add a computer render; ScanAsk, ScanLive, S
       "expo-status-bar": { StatusBar: "StatusBar" },
       "react-native": rn({ Linking: { openSettings: vi.fn() } }),
       "@/pairing": { parsePairLink: () => null },
-      "@/ui/palette": { DARK_DEFAULT: {} },
+      "@/themes.phone": { PHONE_DARK: {} },
     });
     const edit = wrong ? (s: string) => s.replace("const [wrongCode, setWrongCode] = useState(false);", "const [wrongCode, setWrongCode] = useState(true);") : undefined;
     const { default: Scan } = load("app/scan.tsx", deps, edit) as { default: () => unknown };
@@ -98,7 +95,7 @@ describe("Add a computer (the Stitch Add a computer render; ScanAsk, ScanLive, S
     expect(header.props.back).toBeTypeOf("function");
   });
   it("draws the frame (288 pt on a 402 pt phone) on the viewfinder's fill, four 24 pt accent corners 16 in, the QR mark until the camera is on", () => {
-    expect(style(finder(asking))).toMatchObject({ width: 288, height: 288, borderRadius: 16, backgroundColor: stubColors.viewfinder });
+    expect(style(finder(asking))).toMatchObject({ width: 288, height: 288, borderRadius: 8, backgroundColor: stubColors.viewfinder });
     const corners = findAll(finder(asking), (n) => style(n).borderColor === stubColors.accent);
     expect(corners).toHaveLength(4);
     for (const c of corners) expect(style(c)).toMatchObject({ width: 24, height: 24 });
@@ -108,11 +105,11 @@ describe("Add a computer (the Stitch Add a computer render; ScanAsk, ScanLive, S
     expect(findAll(finder(live), (n) => n.type === "Icon")).toHaveLength(0);
     expect(findAll(finder(live), (n) => n.type === "CameraView")).toHaveLength(1);
   });
-  it("centres the menu path under the frame in 14.5 muted; the 19 pt heading only when the camera is off", () => {
-    expect(style(byText(asking, "On your computer: Rift › Settings › Remote access › Pair a phone"))).toMatchObject({ fontSize: 14.5, textAlign: "center", color: stubColors.textMuted });
+  it("centres the menu path under the frame in the muted body; a heading only when the camera is off", () => {
+    expect(style(byText(asking, "On your computer: Rift › Settings › Remote access › Pair a phone"))).toMatchObject({ fontSize: 14, textAlign: "center", color: stubColors.textMuted });
     expect(findAll(asking, (n) => n.props.accessibilityRole === "header" && n.type === "Text")).toHaveLength(0);
     const heading = byText(blocked, "Camera access is off")!;
-    expect(style(heading)).toMatchObject({ fontSize: 19, textAlign: "center", color: stubColors.textBright });
+    expect(style(heading)).toMatchObject({ fontSize: 16, textAlign: "center", color: stubColors.textBright });
     expect(style(parentOf(blocked, heading))).toMatchObject({ paddingTop: 24, gap: 8 });
   });
   it("each state's words and buttons, stacked at full height with no hairline; the paste link neutral (R4)", () => {
@@ -126,7 +123,7 @@ describe("Add a computer (the Stitch Add a computer render; ScanAsk, ScanLive, S
     expect(buttons(live).map((n) => n.props.label)).toEqual(["Paste a pairing link"]);
     expect(style(byText(wrong, "That QR code is not a Rift pairing code."))).toMatchObject({ color: stubColors.textBright });
     const foot = parentOf(asking, button(asking, "Allow camera")!);
-    expect(style(foot)).toMatchObject({ paddingTop: 10, gap: 8 });
+    expect(style(foot)).toMatchObject({ paddingTop: 12, gap: 8 });
     expect(style(foot).borderTopWidth).toBeUndefined();
     for (const b of buttons(asking)) expect(style(b).flex).toBeUndefined();
   });
@@ -162,7 +159,7 @@ describe("Paste a pairing link (AddEmpty, AddTyping, AddError)", () => {
   });
   it("the note in the body's text with its path bold, then the caption", () => {
     const note = findAll(empty, (n) => n.type === "Text" && textOf(n).startsWith("On your computer:"))[0]!;
-    expect(style(note)).toMatchObject({ color: stubColors.text, fontSize: 14.5 });
+    expect(style(note)).toMatchObject({ color: stubColors.text, fontSize: 14 });
     expect(textOf(findAll(note, (n) => n.type === "Text" && style(n).color === stubColors.textBright)[0])).toBe("Rift › Settings › Remote access › Pair a phone");
     expect(textOf(findAll(empty, (n) => n.type === "SectionTitle")[0])).toBe("Pairing link");
   });
@@ -172,7 +169,7 @@ describe("Paste a pairing link (AddEmpty, AddTyping, AddError)", () => {
       ["Scan the code instead", undefined],
     ]);
     const foot = parentOf(empty, button(empty, "Continue")!);
-    expect(style(foot)).toMatchObject({ gap: 8, paddingTop: 10 });
+    expect(style(foot)).toMatchObject({ gap: 8, paddingTop: 12 });
     expect(style(foot).borderTopWidth).toBeUndefined();
     expect(style(foot).flexDirection).toBeUndefined();
     for (const b of buttons(empty)) expect(style(b).flex).toBeUndefined();
@@ -204,12 +201,12 @@ describe("Pair (Pair, PairViewOnly, PairAlready, Pairing, PairFailed, PairInvali
 
   const cards = (t: unknown) => findAll(t, (n) => typeof n.props.accessibilityLabel === "string" && /^(Computer|Compare this key)/.test(n.props.accessibilityLabel as string));
 
-  it("the Computer card: its name 20 semibold, each way in mono under it (the Stitch Pair render)", () => {
+  it("the Computer card: its name, each way in mono under it", () => {
     const [computer] = cards(ready);
     expect(computer!.props.accessibilityLabel).toBe("Computer, studio-mac, 192.168.1.24 · LAN, relay.example.com · relay");
-    expect(style(computer)).toMatchObject({ backgroundColor: stubColors.surface, borderRadius: 14 });
+    expect(style(computer)).toMatchObject({ backgroundColor: stubColors.sheet, borderRadius: 8 });
     expect(style(computer).borderWidth).toBeUndefined();
-    expect(style(byText(computer, "studio-mac"))).toMatchObject({ fontSize: 20, color: stubColors.textBright });
+    expect(style(byText(computer, "studio-mac"))).toMatchObject({ fontSize: 16, color: stubColors.textBright });
     expect(style(byText(computer, "192.168.1.24 · LAN"))).toMatchObject({ fontFamily: "mono", color: stubColors.textMuted });
     expect(style(byText(computer, "relay.example.com · relay"))).toMatchObject({ fontFamily: "mono" });
   });
@@ -249,14 +246,14 @@ describe("Pair (Pair, PairViewOnly, PairAlready, Pairing, PairFailed, PairInvali
     ]);
     const cancel = button(ready, "Cancel")!;
     expect(style(cancel).flex).toBeUndefined();
-    expect(style(parentOf(ready, cancel))).toMatchObject({ gap: 8, paddingTop: 10 });
+    expect(style(parentOf(ready, cancel))).toMatchObject({ gap: 8, paddingTop: 12 });
     expect(style(parentOf(ready, cancel)).flexDirection).toBeUndefined();
     expect(style(parentOf(ready, cancel)).borderTopWidth).toBeUndefined();
   });
   it("not a pairing code: the line in the body's text, Scan again the one primary", () => {
     const bad = pairWith(null);
     expect(findAll(bad, (n) => n.type === "PageHeader")[0]!.props.title).toBe("Not a pairing code");
-    expect(style(byText(bad, "This link is not a valid Rift pairing link. Create a new code on your computer and try again."))).toMatchObject({ fontSize: 15, color: stubColors.text, paddingHorizontal: 20 });
+    expect(style(byText(bad, "This link is not a valid Rift pairing link. Create a new code on your computer and try again."))).toMatchObject({ fontSize: 16, color: stubColors.text, paddingHorizontal: 20 });
     expect(buttons(bad).map((n) => [n.props.label, n.props.variant])).toEqual([["Scan again", "primary"]]);
   });
 });
@@ -281,10 +278,10 @@ describe("App lock (Lock, LockNotRecognized, LockTooMany) and the privacy cover"
   };
   const locked = gate({ locked: true, covered: false });
 
-  it("the real mark, the 20 pt title 22 under it, the 14.5 line 6 under that", () => {
+  it("the real mark, the title under it, the line under that", () => {
     expect(findAll(locked, (n) => n.type === "Mark")).toHaveLength(1);
-    expect(style(byText(locked, "Rift is locked"))).toMatchObject({ fontSize: 20, marginTop: 22, textAlign: "center" });
-    expect(style(byText(locked, "Your tabs stay connected."))).toMatchObject({ fontSize: 14.5, marginTop: 6, color: stubColors.textMuted });
+    expect(style(byText(locked, "Rift is locked"))).toMatchObject({ fontSize: 16, marginTop: 24, textAlign: "center" });
+    expect(style(byText(locked, "Your tabs stay connected."))).toMatchObject({ fontSize: 14, marginTop: 4, color: stubColors.textMuted });
     expect(findAll(locked, (n) => n.props.accessibilityRole === "alert")).toHaveLength(0);
   });
   // sweep B2 2026-12-11, class "copy that says nothing (or untrue)": the only computer refused this
@@ -307,11 +304,11 @@ describe("App lock (Lock, LockNotRecognized, LockTooMany) and the privacy cover"
     expect(lock).toContain('"computers"');
     expect(lock).toContain("no line with no computer paired");
   });
-  it("the error in red, centred, 14 under the line", () => {
+  it("the error in red, centred, under the line", () => {
     for (const msg of ["Not recognized. Try again.", "Too many attempts. Unlock the device with its passcode, then try again."]) {
       const err = byText(gate({ locked: true, covered: false }, msg), msg)!;
       expect(err.props.accessibilityRole).toBe("alert");
-      expect(style(err)).toMatchObject({ color: stubColors.error, fontSize: 14, textAlign: "center", marginTop: 14 });
+      expect(style(err)).toMatchObject({ color: stubColors.error, fontSize: 14, textAlign: "center", marginTop: 12 });
     }
   });
   it("Unlock sits at the foot, full width, outside the scrolling middle", () => {
@@ -319,7 +316,7 @@ describe("App lock (Lock, LockNotRecognized, LockTooMany) and the privacy cover"
     expect(unlock.props.variant).toBe("primary");
     const scroll = findAll(locked, (n) => n.type === "ScrollView")[0]!;
     expect(findAll(scroll, (n) => n.type === "Button")).toHaveLength(0);
-    expect(style(parentOf(locked, unlock))).toMatchObject({ paddingTop: 10, paddingHorizontal: 16 });
+    expect(style(parentOf(locked, unlock))).toMatchObject({ paddingTop: 12, paddingHorizontal: 20 });
     expect(style(unlock).flex).toBeUndefined();
   });
   it("the privacy cover shows the mark alone", () => {
@@ -340,38 +337,37 @@ describe("What's new (the WhatsNew sheet; the page shares the list)", () => {
   const latest = { version: "0.11.0", update: 0, date: "2026-12-07", summary: "The pane is calmer.", groups: [{ title: "New", items: [{ title: "Open a tab in a folder", text: "pick the folder." }] }, { title: "Fixed", items: [{ title: "Paths with spaces", text: "fish too." }] }] };
   const older = { version: "0.10.0", update: 5, date: "2026-12-06", summary: "Faster reconnects.", groups: [] };
 
-  it("names a release as the board: 0.10.0 · update 5 · 6 Dec", () => {
-    expect(notes().releaseLabel(older)).toBe("0.10.0 · update 5 · 6 Dec");
-    expect(notes().releaseDay("2026-01-31")).toBe("31 Jan");
+  it("names a release: 0.10.0 · update 5 · Dec 6", () => {
+    expect(notes().releaseLabel(older)).toBe("0.10.0 · update 5 · Dec 6");
+    expect(notes().releaseDay("2026-01-31")).toBe("Jan 31");
     expect(notes().releaseDay("soon")).toBe("soon");
   });
-  it("the summary 14.5 in the body's text, sentence-case captions, each item a card led by its group's mark (the Stitch render)", () => {
+  it("a plain list: each release's name in muted mono, its summary, then every note under its title; no cards", () => {
     const tree = render({ type: notes().ReleaseList, props: { releases: [latest, older], named: false, children: [] } });
-    expect(style(byText(tree, "The pane is calmer."))).toMatchObject({ fontSize: 14.5, color: stubColors.text });
-    // R10: the caption as written, never uppercased
-    expect(style(byText(tree, "New"))).toMatchObject({ fontSize: 13, color: stubColors.textMuted });
-    expect(style(byText(tree, "New")).textTransform).toBeUndefined();
-    const item = findAll(tree, (n) => n.props.accessibilityLabel === "Open a tab in a folder — pick the folder.")[0]!;
-    expect(style(item)).toMatchObject({ flexDirection: "row", borderRadius: 14, backgroundColor: stubColors.surface });
-    expect(findAll(item, (n) => n.type === "Icon")[0]!.props).toMatchObject({ name: "add", color: stubColors.accent });
-    const fixed = findAll(tree, (n) => n.props.accessibilityLabel === "Paths with spaces — fish too.")[0]!;
-    expect(findAll(fixed, (n) => n.type === "Icon")[0]!.props).toMatchObject({ name: "check", color: stubColors.warning });
-    expect(style(byText(item, "Open a tab in a folder"))).toMatchObject({ fontSize: 15, color: stubColors.textBright });
-    expect(style(byText(item, "pick the folder."))).toMatchObject({ fontSize: 13, color: stubColors.textMuted });
-    // the older release: its name 14.5 600 with the day muted after a ·, its summary softer
-    const name = findAll(tree, (n) => n.props.accessibilityRole === "header" && style(n).fontSize === 14.5)[0]!;
-    expect(textOf(name)).toBe("0.10.0 · update 5 · 6 Dec");
-    expect(style(byText(tree, "Faster reconnects."))).toMatchObject({ fontSize: 14, color: stubColors.textSoft });
-    // the sheet names the first release in its subtitle, not in the list
-    expect(findAll(tree, (n) => n.props.accessibilityRole === "header" && textOf(n).startsWith("0.11.0"))).toHaveLength(0);
+    expect(style(byText(tree, "The pane is calmer."))).toMatchObject({ fontSize: 14, color: stubColors.textBright });
+    // each kind under its icon, a title listed twice drawn once
+    const heads = (r: object) => findAll(render({ type: notes().ReleaseList, props: { releases: [r], named: false, children: [] } }), (n) => n.type === "Icon").map((n) => [n.props.name, n.props.color]);
+    const g = (title: string) => ({ title, items: [{ title: "a", text: "b" }] });
+    expect(heads({ ...latest, groups: ["New", "Improved", "Fixed", "Improved", "Removed"].map(g) })).toEqual([["sparkle", stubColors.accent], ["improved", stubColors.success], ["bug", stubColors.textMuted], ["improved", stubColors.success]]);
+    expect(notes().releaseLabel({ ...older, version: "Next version", update: 0, date: "" })).toBe("Next version");
+    const item = findAll(tree, (n) => n.props.accessibilityLabel === "New: Open a tab in a folder — pick the folder.")[0]!;
+    expect(findAll(tree, (n) => n.props.accessibilityLabel === "Fixed: Paths with spaces — fish too.")).toHaveLength(1);
+    expect(findAll(tree, (n) => style(n).backgroundColor !== undefined || style(n).borderRadius !== undefined)).toHaveLength(0);
+    expect(style(byText(item, "Open a tab in a folder"))).toMatchObject({ fontSize: 14, color: stubColors.textBright });
+    expect(style(byText(item, "pick the folder."))).toMatchObject({ fontSize: 14, color: stubColors.textMuted });
+    // the sheet names the first release in its subtitle, not in the list; the page names it too
+    const names = (named: boolean) => findAll(render({ type: notes().ReleaseList, props: { releases: [latest, older], named, children: [] } }), (n) => n.type === "Text" && n.props.accessibilityRole === "header");
+    expect(names(false).map(textOf)).toEqual(["0.10.0 · update 5 · Dec 6"]);
+    expect(names(true).map(textOf)).toEqual(["0.11.0 · Dec 7", "0.10.0 · update 5 · Dec 6"]);
+    expect(style(names(true)[0])).toMatchObject({ fontFamily: "mono", fontSize: 13, color: stubColors.textMuted, marginTop: 28, marginBottom: 12 });
   });
-  it("the sheet: Done in its header (no footer button), 16 in, no All changes or lead line; the page names the first release", () => {
+  it("the sheet: Done in its header (no footer button), 20 in, no All changes or lead line; the page names the first release", () => {
     const w = src("app/whats-new.tsx");
     expect(w).toContain('title="What’s new"');
     // R4: What's new has no primary; it closes with the sheet header's Done (R2)
     expect(w).not.toContain("footer=");
     expect(w).not.toContain("<Button");
-    expect(w).toContain("body: { paddingHorizontal: 16, paddingTop: 4 }");
+    expect(w).toContain("body: { paddingHorizontal: 20, paddingTop: 8 }");
     expect(w).not.toContain("All changes");
     expect(w).not.toContain("Rift was updated");
     expect(src("app/changelog.tsx")).toContain("<ReleaseList releases={releases} named />");

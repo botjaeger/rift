@@ -2,14 +2,13 @@ import { useRouter } from "expo-router";
 import { useCallback, useEffect, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { Icon } from "./Icon";
-import { ChevronTitle, SHEET_TITLE_LINE as TITLE_LINE } from "./Screen";
-import { CONTROL_FONT_SCALE, mono, ui, makeStyles, useColors } from "./theme";
+import { ChevronTitle } from "./Screen";
+import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 
 /**
- * The one sheet header (consistency rule R2): the grabber, then the title on the left (Geist 600
- * 17, a header for screen readers) with a subtitle line under it, and "Done" on the right, the
- * accent's words with no fill (never a ✕). A sheet that drills down (Diff) has a round 36 pt ‹
- * before its title (`onBack`). A confirmation (Run this?, R3) has no Done (`done={false}`): its
+ * The one sheet header: the title on the left (Geist 600 16, a header for screen readers) with a
+ * subtitle line under it, ✕ on the right, a hairline under both. A sheet that drills down (Diff)
+ * has a ‹ before its title (`onBack`). A confirmation (Run this?) has no ✕ (`done={false}`): its
  * Cancel is pinned at its foot. On the web, where a sheet is a plain page, Escape closes it too.
  * `onClose` defaults to Back (Portals when there is nothing behind).
  */
@@ -39,13 +38,13 @@ export function SheetHeader({
    * logs · runs docker compose logs in api": the TimeOnTab and Docker boards wrap it).
    */
   subtitleLines?: number;
-  /** Before Done (a value the title needs beside it). */
+  /** Before ✕ (a value the title needs beside it). */
   accessory?: ReactNode;
-  /** Done (and Escape on the web). */
+  /** ✕ (and Escape on the web). */
   onClose?: () => void;
   /** A drilled-down sheet's ‹: back to the sheet it came from (Diff to Changes). */
   onBack?: () => void;
-  /** false: no Done (a confirmation sheet, R3: its Cancel closes it). */
+  /** false: no ✕ (a confirmation sheet: its Cancel closes it). */
   done?: boolean;
 }) {
   const colors = useColors();
@@ -69,14 +68,10 @@ export function SheetHeader({
   }, [close]);
   return (
     <View>
-      {/* the boards' 36 × 5 grabber, drawn here on every platform: the system's (`sheetGrabberVisible`) is off, iOS 27 draws a wider one */}
-      <View style={styles.grabber} importantForAccessibility="no" accessibilityElementsHidden />
-
-      <View style={styles.row}>
+      <View style={[styles.row, onBack && styles.rowBack, !done && styles.rowPlain]}>
         {onBack ? (
-          // R2: a drilled-down sheet's round 36 pt ‹, 44 to the touch
-          <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} hitSlop={4} style={({ pressed }) => [styles.back, pressed && styles.pressed]}>
-            <Icon name="back" size={15} color={colors.textBright} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} style={({ pressed }) => [styles.button, styles.back, pressed && styles.pressed]}>
+            <Icon name="back" size={20} color={colors.textBright} />
           </Pressable>
         ) : null}
         <View style={styles.titles}>
@@ -86,7 +81,7 @@ export function SheetHeader({
               style={[styles.subtitle, subtitleMono && styles.subtitleMono, subtitleColor ? { color: subtitleColor } : null]}
               numberOfLines={subtitleLines}
               ellipsizeMode={subtitleMono ? "head" : "tail"}
-              // beside Done, as the title: past it the computer's name was cut to "On Alex's M…"
+              // beside ✕, as the title: past it the computer's name was cut to "On Alex's M…"
               maxFontSizeMultiplier={CONTROL_FONT_SCALE}
             >
               {subtitle}
@@ -95,11 +90,8 @@ export function SheetHeader({
         </View>
         {accessory}
         {done ? (
-          // R2: "Done", the accent's words, no fill; 44 pt to the touch
-          <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={close} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={({ pressed }) => [styles.done, pressed && styles.pressed]}>
-            <Text style={styles.doneText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-              Done
-            </Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={close} style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
+            <Icon name="close" size={20} color={colors.textMuted} />
           </Pressable>
         ) : null}
       </View>
@@ -108,19 +100,14 @@ export function SheetHeader({
 }
 
 const useStyles = makeStyles((colors) => ({
-  // `.grab`: 36 × 5, a step over the sheet, 8 pt over, 4 under
-  grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, marginTop: 8, marginBottom: 4, backgroundColor: colors.switchOff },
-  // `.sh`: 6 pt over, 10 under, 16 pt in, 10 between; ‹ and Done centred on the title's line, so
-  // Done sits at one height on every sheet, with a line under the title or not (R2)
-  row: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingTop: 6, paddingBottom: 10, paddingHorizontal: 16 },
+  row: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 60, paddingLeft: 20, paddingRight: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.hairline },
+  rowBack: { paddingLeft: 8 },
+  // a confirmation: no line under the title, its words follow
+  rowPlain: { borderBottomWidth: 0, paddingRight: 20, paddingTop: 20 },
   titles: { flex: 1, minWidth: 0 },
-  // `.sh p`: Geist 13, muted, 2 pt under the title
-  subtitle: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17, marginTop: 2 },
-  subtitleMono: { fontFamily: mono, fontSize: 13 },
-  // Done: Geist 600 15 in the accent, no fill, 28 pt tall (44 with its slop)
-  done: { minHeight: 28, marginTop: (TITLE_LINE - 28) / 2, justifyContent: "center", paddingHorizontal: 2 },
-  doneText: { fontFamily: ui(600), color: colors.accent, fontSize: 15 },
-  // the drilled-down sheet's ‹: a 36 pt circle on the surface (R2)
-  back: { width: 36, height: 36, marginTop: (TITLE_LINE - 36) / 2, borderRadius: 18, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
-  pressed: { opacity: 0.6 },
+  subtitle: { ...font.bodySmall, color: colors.textMuted },
+  subtitleMono: { ...font.mono },
+  button: { width: TOUCH, height: TOUCH, borderRadius: radius.control, alignItems: "center", justifyContent: "center" },
+  back: {},
+  pressed: { backgroundColor: colors.surface },
 }));

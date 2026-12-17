@@ -131,34 +131,29 @@ describe("the question card over the command line (the Stitch Claude approval re
   const tree = docked({ waiting: bash });
   const root = (Array.isArray(tree) ? tree[0] : tree) as Node;
 
-  it("is one flat card: no rim, 14 pt corners, on the surface", () => {
-    expect(flat(root.props.style)).toMatchObject({ backgroundColor: stubColors.surface, borderRadius: 14, padding: 14 });
-    expect(flat(root.props.style).borderWidth).toBeUndefined();
+  it("is a panel on the page's ground, edge to edge: no card, no rim", () => {
+    expect(flat(root.props.style)).toEqual({ backgroundColor: stubColors.bg });
     expect(findAll(tree, (n) => n.props.accessibilityRole === "header")).toHaveLength(0);
     expect(findAll(tree, (n) => n.props.accessibilityLabel === "Escape")).toHaveLength(0);
   });
 
-  it("heads a permission with an amber dot, 'Claude needs your OK' and the tool, then the command in a code well", () => {
+  it("heads a permission with the waiting mark, 'Claude needs your OK' and the tool, then the command", () => {
     const head = buttons(tree)[0]!;
     const texts = findAll(head, (n) => n.type === "Text");
     expect(texts.map(textOf)).toEqual(["Claude needs your OK", "Bash", "git push origin main"]);
     const [title, tool, command] = texts.map((n) => flat(n.props.style));
-    expect(title).toMatchObject({ fontSize: 15, color: stubColors.textBright });
-    expect(tool).toMatchObject({ fontFamily: "mono", color: stubColors.warning });
+    expect(title).toMatchObject({ fontSize: 14, color: stubColors.warning });
+    expect(tool).toMatchObject({ fontFamily: "mono", color: stubColors.textMuted });
     expect(command).toMatchObject({ fontFamily: "mono", color: stubColors.textBright });
-    const dot = findAll(head, (n) => n.type === "View" && flat(n.props.style).width === 8)[0]!;
-    expect(flat(dot.props.style)).toMatchObject({ height: 8, borderRadius: 4, backgroundColor: stubColors.warning });
-    // the well: the page's ground inside the card
-    const well = findAll(head, (n) => n.type === "View" && flat(n.props.style).backgroundColor === stubColors.bg);
-    expect(well).toHaveLength(1);
+    expect(findAll(head, (n) => n.type === "Icon").map((n) => [n.props.name, n.props.color])).toEqual([["waiting", stubColors.warning]]);
     expect(head.props.accessibilityLabel).toContain("Bash: git push origin main");
   });
 
-  it("lists Claude's own options, numbered, full width, 44 pt, the first on the accent (R8)", () => {
+  it("lists Claude's own options, numbered, full width, 52 pt, none filled (R8)", () => {
     const options = buttons(tree).slice(1);
     expect(options.map(said)).toEqual(["1Yes", "2Yes, and don't ask again for git push commands in ~/code/api", "3No, and tell Claude what to do differently"]);
-    for (const b of options) expect(flat(b.props.style)).toMatchObject({ minHeight: 44, borderRadius: 14 });
-    expect(options.map((b) => flat(b.props.style).backgroundColor)).toEqual([stubColors.accent, stubColors.raised, stubColors.raised]);
+    for (const b of options) expect(flat(b.props.style)).toMatchObject({ minHeight: 52, paddingHorizontal: 20 });
+    expect(options.map((b) => flat(b.props.style).backgroundColor)).toEqual([undefined, undefined, undefined]);
     // a reader hears the number and the words
     expect(options.map((b) => b.props.accessibilityLabel)).toEqual(["1, Yes", "2, Yes, and don't ask again for git push commands in ~/code/api", "3, No, and tell Claude what to do differently"]);
     // no field until option 3 is chosen
@@ -213,14 +208,12 @@ describe("the Next row", () => {
   };
   it("says who asks next and how many wait, and one tap goes there", () => {
     const { tree, onPress } = row(1);
-    expect(textOf(tree)).toBe("Then api asks · 1 more waitsNext ›");
+    expect(textOf(tree)).toBe("Then api asks · 1 more waits");
     const button = tree as Node;
     expect(button.props.accessibilityLabel).toBe("Next: api on B-mac asks. 1 more waits");
-    // `nextrow`: radius 10 on the surface with its line, Next › in amber
-    expect(flat(button.props.style)).toMatchObject({ borderRadius: 10, backgroundColor: stubColors.surface });
-    // flat 2026: no rim
-    expect(flat(button.props.style).borderWidth).toBeUndefined();
-    expect(flat(button.props.style).borderStyle).toBeUndefined();
+    // a row of its own, 44 pt, a hairline over it, a chevron at its end
+    expect(flat(button.props.style)).toMatchObject({ minHeight: 44, borderTopWidth: 1, paddingHorizontal: 20 });
+    expect(findAll(tree, (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["chevronRight"]);
     (button.props.onPress as () => void)();
     expect(onPress).toHaveBeenCalledOnce();
     expect(textOf(row(4).tree)).toContain("· 4 more wait");
@@ -235,12 +228,11 @@ describe("the pane puts the question and Next over the command line", () => {
       expect(i, s).toBeGreaterThan(0);
       return i;
     };
-    expect(at("<AskCard ")).toBeLessThan(at("{nextRow ?"));
-    expect(at("{nextRow ?")).toBeLessThan(at("{shownComposer}"));
+    expect(at("<AskCard ")).toBeLessThan(at("{nextRow}"));
+    expect(at("{nextRow}")).toBeLessThan(at("{shownComposer}"));
     // No, say why's reply box stands in the command line's place (the PaneAskReply board)
     expect(pane).toContain("const shownComposer = findBar ?? (asking && replying ? null : composer);");
     expect(pane).toContain('hint={asking ? "Or type an answer" : ownKeys ? "Type to the program" : undefined}');
-    expect(pane).toContain("askCard: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },");
   });
   it("reads the next one again at the tap, so a question answered meanwhile is never opened", () => {
     expect(pane).toMatch(/const goNext = \(\) => \{[\s\S]*?nextWaiting\(fleet\.state\.hosts,[\s\S]*?if \(!n\) return;[\s\S]*?router\.replace/);

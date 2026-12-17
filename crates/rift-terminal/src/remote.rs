@@ -277,26 +277,10 @@ impl ControlSource {
                 "images and files go to a shell in a Rift window".into(),
             ));
         }
-        let Some(dir) = registry_dir().map(|d| uploads_dir(&d)) else {
-            return Err(InputError::Unavailable("no data directory".into()));
-        };
-        let now = SystemTime::now();
-        prune_uploads(&dir, now);
-        let path = save_upload(&dir, ext, bytes, now)
-            .map_err(|e| InputError::Unavailable(format!("cannot save the upload: {e}")))?;
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let req = Request::RemoteUpload {
-            pane: local_pane(pane),
-            device: device.to_string(),
-            name,
-            check: false,
-        };
-        let result = self.act(pane, &req).map(|_| ());
+        let name = self.hold_upload(ext, bytes)?;
+        let result = self.attach_upload(pane, device, &name);
         if result.is_err() {
-            let _ = std::fs::remove_file(&path);
+            self.drop_upload(&name);
         }
         result
     }
@@ -563,6 +547,45 @@ impl Source for ControlSource {
         bytes: &[u8],
     ) -> Result<(), InputError> {
         self.deliver_upload(pane, device, ext, bytes)
+    }
+
+    fn hold_upload(&self, ext: &str, bytes: &[u8]) -> Result<String, InputError> {
+        let Some(dir) = registry_dir().map(|d| uploads_dir(&d)) else {
+            return Err(InputError::Unavailable("no data directory".into()));
+        };
+        let now = SystemTime::now();
+        prune_uploads(&dir, now);
+        let path = save_upload(&dir, ext, bytes, now)
+            .map_err(|e| InputError::Unavailable(format!("cannot save the upload: {e}")))?;
+        Ok(path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default())
+    }
+
+    /// The owning window pastes the saved file's path.
+    fn attach_upload(&self, pane: u64, device: &str, file: &str) -> Result<(), InputError> {
+        if is_background(pane) {
+            return Err(InputError::Unavailable(
+                "images and files go to a shell in a Rift window".into(),
+            ));
+        }
+        if upload_path(file).is_none() {
+            return Err(InputError::NoFile);
+        }
+        let req = Request::RemoteUpload {
+            pane: local_pane(pane),
+            device: device.to_string(),
+            name: file.to_string(),
+            check: false,
+        };
+        self.act(pane, &req).map(|_| ())
+    }
+
+    fn drop_upload(&self, file: &str) {
+        if let Some(path) = upload_path(file) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// The window says whether `pane` takes an image or file now (`busy` at

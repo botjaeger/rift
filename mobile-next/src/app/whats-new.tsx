@@ -10,7 +10,7 @@ import { makeStyles } from "@/ui/theme";
 
 /**
  * What's new, once after an update or a new build (the root opens it, useWhatsNew): the notes
- * of every release since the one last seen. It closes with the header's Done (R2, R4: no button
+ * of every release since the one last seen. It closes with the header's ✕ (no button
  * at its foot). `seen` is that release's key ("" for none known).
  */
 export default function WhatsNewScreen() {
@@ -37,7 +37,6 @@ export default function WhatsNewScreen() {
   );
 }
 
-// R13: 16 pt in, 4 under the header
 const useStyles = makeStyles(() => ({
-  body: { paddingHorizontal: 16, paddingTop: 4 },
+  body: { paddingHorizontal: 20, paddingTop: 8 },
 }));

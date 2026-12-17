@@ -22,8 +22,15 @@ export const releaseKey = (version: string, update: number) => `${version}-u${up
 const HEADING = /^## (\S+)(?: · update (\d+))? — (\S+)\s*$/;
 const ITEM = /^- \*\*(.+?)\*\* — (.*)$/;
 
-/** The releases in `md`, newest first; text it does not recognise is skipped. */
-export function parseChangelog(md: string): Release[] {
+/** What the notes of the release to come are called, in a build made before it. */
+const NEXT = "Next version";
+
+/**
+ * The releases in `md`, newest first; text it does not recognise is skipped. `next`: the first
+ * `## Unreleased` section too, named "Next version" (/release gives it its number, so only a build
+ * made before the release shows it).
+ */
+export function parseChangelog(md: string, next = false): Release[] {
   const out: Release[] = [];
   let cur: Release | null = null;
   let item: { title: string; text: string } | null = null;
@@ -42,10 +49,11 @@ export function parseChangelog(md: string): Release[] {
       item = null;
       continue;
     }
-    // any other `## ` heading (`## Unreleased`: notes for the next release) is not shown
+    // any other `## ` heading (`## Unreleased`: notes for the next release) is not shown unless `next`
     if (line.startsWith("## ")) {
       endSummary();
-      cur = null;
+      cur = next && line === "## Unreleased" && out.length === 0 ? { version: NEXT, update: 0, date: "", summary: null, groups: [] } : null;
+      if (cur) out.push(cur);
       item = null;
       continue;
     }
@@ -74,10 +82,13 @@ export function parseChangelog(md: string): Release[] {
   for (const r of out) {
     if (r.summary !== null) r.summary = plain(r.summary);
     // titles too: a title in code marks ("`docker ps` with one container…") showed its backticks
-    for (const g of r.groups) for (const it of g.items) [it.title, it.text] = [plain(it.title), plain(it.text)];
+    for (const g of r.groups) for (const it of g.items) [it.title, it.text] = [plain(it.title), sentence(plain(it.text))];
   }
   return out;
 }
+
+/** The text stands on its own line under its title, so it starts with a capital. */
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** `*Restart now*` → `Restart now`: the file's italics (the names the UI shows) read as plain text. */
 export const plain = (s: string) => s.replace(/\*([^*\s](?:[^*]*[^*\s])?)\*/g, "$1").replace(/`([^`]+)`/g, "$1");

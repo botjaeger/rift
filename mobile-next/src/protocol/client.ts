@@ -577,6 +577,20 @@ export class RiftClient {
     return id;
   }
 
+  /** Pastes a held upload into the pane's program; returns the request id, or null when not connected. */
+  attachHeld(pane: number, file: string): string | null {
+    if (!this.authed) return null;
+    const id = `a${++this.idN}`;
+    return this.core.send({ t: "attach", id, pane, file }) ? id : null;
+  }
+
+  /** Deletes a held upload; returns the request id, or null when not connected. */
+  dropHeld(file: string): string | null {
+    if (!this.authed) return null;
+    const id = `d${++this.idN}`;
+    return this.core.send({ t: "drop", id, file }) ? id : null;
+  }
+
   private stopUpload(): void {
     if (this.uploadTimer) clearTimeout(this.uploadTimer);
     this.uploadTimer = null;

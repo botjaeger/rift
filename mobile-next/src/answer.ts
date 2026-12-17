@@ -39,12 +39,6 @@ export function replyChoice(w: Waiting): number | null {
   return last >= 1 && /^no\b/i.test(w.choices[last]!.trim()) ? last : null;
 }
 
-/** The entry drawn as the primary answer: the first "Yes", else the first. */
-export function primaryChoice(w: Waiting): number {
-  const i = w.choices.findIndex((c) => /^yes\b/i.test(c.trim()));
-  return i === -1 ? 0 : i;
-}
-
 /**
  * One question as a string: its kind, wording, choices and the lines above it (the same wording
  * asked again about other lines is another question). An alert carries it as `data.ask`.

@@ -1,19 +1,17 @@
 import { useActionScope } from "@/ui/useActionScope";
-import { FlashList, type FlashListRef, type ViewToken } from "@shopify/flash-list";
+import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type ViewProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BADGE, showingText, tabList, tabListTitle, type Band, type Current, type PaneLine, type TabListItem } from "@/allTabs";
+import { tabList, type Band, type Current, type PaneLine, type TabListItem } from "@/allTabs";
 import { hostHome, tildePath } from "@/chips";
-import { canMove, canOperate } from "@/fleet";
+import { canClose, canMove, canOperate } from "@/fleet";
 import type { MoveKind } from "@/protocol/types";
 import { movedText } from "@/reorder";
-import { idleSince, sameTabRow, seenWorking, tabKey, tabKind, trackIdle, type RowContext, type TabKind, type TabRow } from "@/now";
+import { idleSince, sameTabRow, seenWorking, tabKey, tabKind, trackIdle, type RowContext, type TabRow } from "@/now";
 import { fleet, useApp, useLock } from "@/runtime";
-import { Tile } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
-import { CloseX } from "@/ui/CloseX";
 import { awayTitle, hostLine, lastSeenAt, refusal } from "@/ui/connStatus";
 import { RefusedPill } from "@/ui/RefusedPill";
 import { dismissKeyboard } from "../../modules/rift-keys";
@@ -24,19 +22,20 @@ import { canNewTab } from "@/ui/newTab";
 import { ErrorText } from "@/ui/Notice";
 import { ReorderRow, type Dragging, type RowHandle } from "@/ui/ReorderRow";
 import { Icon } from "@/ui/Icon";
+import { ProgramTile } from "@/ui/ProgramMark";
+import { IconButton } from "@/ui/Screen";
 import { useSheetHeight } from "@/ui/sheet";
 import { SheetHeader } from "@/ui/SheetHeader";
 import { StatusMark } from "@/ui/StatusMark";
-import { CONTROL_FONT_SCALE, mono, monoMedium, ui, makeStyles, useColors, useStacked } from "@/ui/theme";
+import { SwipeRow } from "@/ui/SwipeRow";
+import { CONTROL_FONT_SCALE, font, space, makeStyles, useColors, useStacked } from "@/ui/theme";
 import { useClose } from "@/ui/useClose";
 import { useNow } from "@/ui/useNow";
 
-/** A row or card counts as in view ("Showing 1–9 of 40") once half of it shows. */
-const HALF_SEEN = { itemVisiblePercentThreshold: 50 };
 const paneRoute = (key: string, id: number) => ({ pathname: "/host/[key]/pane/[id]", params: { key, id: String(id) } }) as const;
 
 /** A tab row's and a pane row's heights before they are measured. */
-const TAB_ROW_H = 60;
+const TAB_ROW_H = 56;
 const PANE_LINE_H = 44;
 
 /** Which list is being dragged (the tabs, or a split tab's panes: `panes:<tab>`) and where. */
@@ -46,6 +45,8 @@ interface SheetDrag {
 }
 const NO_DRAG: SheetDrag = { band: null, d: { active: null, slot: 0 } };
 const paneBand = (tabKey: string) => `panes:${tabKey}`;
+/** A pane row's key, beside the tab rows' own (which of them is slid open). */
+const paneKey = (id: number) => `pane:${id}`;
 
 /**
  * The root page is Home (ui/Home.tsx); over a pane, the Tabs sheet. `sheet`: a tap on the pane's
@@ -56,13 +57,13 @@ export function AllTabs({ mode }: { mode: "sheet" | "page" }) {
 }
 
 /**
- * The Tabs sheet (the Stitch "Top bar · Tab list" 4 and 40 renders, R2): "Tabs · 4 on MacBook Pro"
- * with Done; the computer's tabs in its order, each a glyph tile, its name, its folder, a state
- * badge and × (R6); the current one tinted with a ✓; a split tab's panes indented under it, each
- * with its ×. Past five tabs a search ("Filter tabs") and the count, the rows' "Showing 1–9 of 40"
- * at the foot, names cut in the middle. New tab, the sheet's one primary (R4), pinned at the foot.
- * Hold a row and drag it among the tabs (pinned and not pinned apart), or a pane among its tab's
- * panes; Move up / Move down for a screen reader.
+ * The Tabs sheet: "Tabs", + for a new tab, ✕; the computer's tabs in its order, each its program's
+ * mark, its name and, while there is something to say, its state's mark; the current one on a
+ * control's fill; its folder only where another tab has its name. A split tab's panes sit indented
+ * under it. Past five tabs a search ("Filter tabs"), and a split tab says "2 panes" instead. Swipe a
+ * row left to close it (an action of its own for a screen reader). Hold a row and drag it among the
+ * tabs (pinned and not pinned apart), or a pane among its tab's panes; Move up / Move down for a
+ * screen reader.
  */
 function TabList() {
   const styles = useStyles();
@@ -124,12 +125,8 @@ function TabList() {
   const model = host ? tabList(host, ctx, { query, current }) : { total: 0, search: false, items: [] };
   const home = hostHome(host?.windows);
 
-  // the rows in view, for "Showing 1–9 of 40"
-  const [seen, setSeen] = useState<{ first: number; last: number }>({ first: 0, last: 0 });
-  const onViewable = useCallback(({ viewableItems }: { viewableItems: ViewToken<TabListItem>[] }) => {
-    const at = viewableItems.map((v) => v.index).filter((i): i is number => typeof i === "number");
-    if (at.length > 0) setSeen({ first: Math.min(...at), last: Math.max(...at) });
-  }, []);
+  // the one row slid open over its Close
+  const [swiped, setSwiped] = useState<string | null>(null);
 
   const [drag, setDrag] = useState<SheetDrag>(NO_DRAG);
   const [error, setError] = useState<string | null>(null);
@@ -171,8 +168,15 @@ function TabList() {
   useEffect(() => {
     acts.current = {
       open,
-      close: (pane, kind) => closeShell(pane, kind),
-      setDrag: (band, d) => setDrag(d.active === null ? NO_DRAG : { band, d }),
+      close: (pane, kind) => {
+        setSwiped(null);
+        closeShell(pane, kind);
+      },
+      swipe: (row, on) => setSwiped((at) => (on ? row : at === row ? null : at)),
+      setDrag: (band, d) => {
+        setSwiped(null);
+        setDrag(d.active === null ? NO_DRAG : { band, d });
+      },
       measured: (k, h) => void heights.current.set(k, h),
       heights: (band) => bandItems(band).map((i) => heights.current.get(i.key) ?? TAB_ROW_H + i.panes.length * PANE_LINE_H),
       moveTab: (band, from, to) => {
@@ -195,13 +199,15 @@ function TabList() {
       <TabItem
         r={item.row}
         folder={folderOf(item.row, home)}
+        twin={item.twin}
+        swiped={swiped !== null && (swiped === item.key || item.panes.some((p) => swiped === paneKey(p.id))) ? swiped : null}
         current={item.current}
         panes={item.panes}
         collapsed={model.search && item.row.panes > 1}
         onScreen={item.onScreen}
         band={item.band}
         movable={movable}
-        closable={operate}
+        closable={canClose(host ?? undefined)}
         drag={mine ? drag : NO_DRAG}
         acts={acts}
       />
@@ -211,25 +217,21 @@ function TabList() {
   // the computer cannot be reached (or is gone): what it says, and its Try again
   const line = host && !online ? hostLine(host.conn, now, null, lastSeenAt(host), false) : null;
   const foot = keyboard > 0 ? keyboard - insets.bottom + 8 : 8;
-  const more = model.search && seen.last < model.items.length - 1;
 
   return (
     <View
       collapsable={false}
-      style={[styles.root, height !== undefined ? { height } : styles.grow, hidden && styles.hidden]}
+      style={[styles.root, { paddingLeft: insets.left, paddingRight: insets.right }, height !== undefined ? { height } : styles.grow, hidden && styles.hidden]}
       accessibilityElementsHidden={hidden}
       importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
     >
-      <SheetHeader title={host ? tabListTitle(model.total, name) : "Tabs"} onClose={close} />
+      <SheetHeader
+        title="Tabs"
+        onClose={close}
+        accessory={<IconButton icon="add" label="New tab" hint={host ? `Opens a tab on ${name}` : undefined} disabled={!host || !online || !operate || !canNewTab(host)} onPress={newTab} />}
+      />
       {model.search ? (
-        <View style={styles.searchRow}>
-          <Field icon="search" label="Filter tabs" placeholder="Filter tabs" value={query} onChangeText={setQuery} autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={styles.search} />
-          <View style={styles.count} accessible accessibilityLabel={`${model.total} tabs`}>
-            <Text style={styles.countText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-              {model.total} tabs
-            </Text>
-          </View>
-        </View>
+        <Field icon="search" label="Filter tabs" placeholder="Filter tabs" value={query} onChangeText={setQuery} autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={styles.search} />
       ) : null}
       {error ? <ErrorText style={styles.error}>{error}</ErrorText> : null}
       <View style={styles.grow}>
@@ -239,14 +241,13 @@ function TabList() {
             data={model.items}
             keyExtractor={(it: TabListItem) => it.key}
             renderItem={render}
-            extraData={[now, drag, home]}
+            extraData={[now, drag, home, swiped]}
             CellRendererComponent={LiftCell}
             scrollEnabled={drag.band === null}
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.listPad}
-            onViewableItemsChanged={onViewable}
-            viewabilityConfig={HALF_SEEN}
+            contentContainerStyle={{ paddingBottom: foot }}
+            onScrollBeginDrag={() => setSwiped(null)}
             maintainVisibleContentPosition={{ disabled: true }}
           />
         </Lifted.Provider>
@@ -256,7 +257,7 @@ function TabList() {
               <Text style={styles.emptyTitle} accessibilityRole="header">
                 {!host ? "Computer not found" : line ? awayTitle(host.conn, name) : query.trim() ? "No tab matches" : `No tabs on ${name}`}
               </Text>
-              <Text style={styles.emptyLine}>{!host ? "It is no longer paired." : line ? line.text : query.trim() ? `Nothing named “${query.trim()}”.` : "Open one with New tab."}</Text>
+              <Text style={styles.emptyLine}>{!host ? "It is no longer paired." : line ? line.text : query.trim() ? `Nothing named “${query.trim()}”.` : "Open one with +."}</Text>
               {host && line && refusal(host.conn) ? (
                 // a refusal: its name in the red pill, whose tap opens Connection (never Try again)
                 <View style={styles.emptyAction}>
@@ -268,21 +269,6 @@ function TabList() {
             </View>
           </View>
         ) : null}
-      </View>
-      <View style={[styles.foot, { paddingBottom: foot }]}>
-        {model.search && model.items.length > 0 ? (
-          <View style={styles.showing}>
-            <Text style={styles.showingText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-              {showingText(seen.first, seen.last, model.items.length)}
-            </Text>
-            {more ? (
-              <Text style={styles.showingText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-                Scroll for more
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
-        <Button label="New tab" variant="primary" disabled={!host || !online || !operate || !canNewTab(host)} onPress={newTab} maxFontSizeMultiplier={CONTROL_FONT_SCALE} />
       </View>
     </View>
   );
@@ -298,6 +284,8 @@ const folderOf = (r: TabRow, home: string | null): string => {
 interface Acts {
   open: (pane: number, onScreen: boolean) => void;
   close: (pane: number, kind: "tab" | "pane") => void;
+  /** A row slid open over its Close, or back. */
+  swipe: (row: string, open: boolean) => void;
   /** A drag in `band` lifted, moved over a place, or ended (`active` null). */
   setDrag: (band: string, d: Dragging) => void;
   /** A tab's height with its pane rows, as laid out. */
@@ -322,6 +310,10 @@ function LiftCell({ index, style, ...rest }: ViewProps & { index: number }) {
 interface TabItemProps {
   r: TabRow;
   folder: string;
+  /** Another tab has its name: the row shows its folder. */
+  twin: boolean;
+  /** The slid-open row, when it is this tab's or one of its panes'. */
+  swiped: string | null;
   current: boolean;
   panes: PaneLine[];
   /** A split tab past five tabs: "· 2 panes" on its line, no pane rows. */
@@ -330,7 +322,7 @@ interface TabItemProps {
   band: Band | null;
   /** Its computer serves `move` to this device. */
   movable: boolean;
-  /** This device may close it. */
+  /** Its computer serves `close` to this device. */
   closable: boolean;
   drag: SheetDrag;
   acts: RefObject<Acts>;
@@ -345,41 +337,18 @@ const samePanes = (a: readonly PaneLine[], b: readonly PaneLine[]) =>
 
 const sameBand = (a: Band | null, b: Band | null) => a === b || (!!a && !!b && a.id === b.id && a.index === b.index && a.count === b.count);
 
-/** A state badge's tone (the renders' pills): idle neutral, working the accent's tint, needs you amber, failed red. */
-const BADGE_TONE: Record<TabKind, { fill: "raised" | "accentBadge" | "warningBadge" | "errorBadge"; text: "textSoft" | "accent" | "warning" | "error" }> = {
-  idle: { fill: "raised", text: "textSoft" },
-  working: { fill: "accentBadge", text: "accent" },
-  needs: { fill: "warningBadge", text: "warning" },
-  failed: { fill: "errorBadge", text: "error" },
-};
-
-/** A tab's state as its pill: the word, after its mark (working's ring, needs you's dot, failed's ✕). */
-export function StateBadge({ kind }: { kind: TabKind }) {
-  const colors = useColors();
-  const styles = useStyles();
-  const tone = BADGE_TONE[kind];
-  const fill = tone.fill === "raised" ? colors.raised : colors.tints[tone.fill];
-  return (
-    <View style={[styles.badge, { backgroundColor: fill }]}>
-      {kind === "working" ? <Icon name="rerun" size={11} color={colors.accent} /> : kind === "needs" ? <View style={[styles.badgeDot, { backgroundColor: colors.warning }]} /> : kind === "failed" ? <Icon name="close" size={10} color={colors.error} /> : null}
-      <Text style={[styles.badgeText, { color: colors[tone.text] }]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-        {BADGE[kind]}
-      </Text>
-    </View>
-  );
-}
-
 // re-rendered only when what it draws changed: the sheet re-renders on every publish and clock tick
 const TabItem = memo(
-  function TabItem({ r, folder, current, panes, collapsed, onScreen, band, movable, closable, drag, acts }: TabItemProps) {
+  function TabItem({ r, folder, twin, swiped, current, panes, collapsed, onScreen, band, movable, closable, drag, acts }: TabItemProps) {
     const colors = useColors();
     const styles = useStyles();
     const stacked = useStacked();
+    const row = `tab:${r.key}`;
     const tabDrag = band && drag.band === band.id ? drag.d : NO_DRAG.d;
     const panesDrag = drag.band === paneBand(r.key) ? drag.d : NO_DRAG.d;
     const dragging = tabDrag.active !== null;
     const lifted = dragging && tabDrag.active === band?.index;
-    const line = [folder, collapsed ? `${r.panes} panes` : ""].filter(Boolean).join(" · ");
+    const line = [twin ? folder : "", collapsed ? `${r.panes} panes` : ""].filter(Boolean).join(" · ");
     return (
       <ReorderRow
         holdGrip
@@ -394,40 +363,42 @@ const TabItem = memo(
         onMove={(from, to) => band && acts.current.moveTab(band.id, from, to)}
       >
         {(handle) => (
-          // the tab's card: its row, then a split tab's pane rows, indented
-          <View style={[styles.card, current && styles.cardCurrent, lifted && styles.lifted]} onLayout={(e) => acts.current.measured(`tab:${r.key}`, e.nativeEvent.layout.height)}>
-            <View style={styles.rowLine}>
-              {handle.grip(
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: current }}
-                  accessibilityLabel={spokenLabel(r.title, current ? "current tab" : null, folder, r.panes > 1 ? `${r.panes} panes` : null, r.state)}
-                  accessibilityActions={handle.accessibilityActions}
-                  onAccessibilityAction={handle.onAccessibilityAction}
-                  disabled={r.pane === null}
-                  onPress={() => r.pane !== null && acts.current.open(r.pane, current)}
-                  style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-                >
-                  <Tile agent={r.agent} program={r.program} size={36} radius={18} promptSize={12} logoSize={20} />
-                  <View style={styles.text}>
-                    <View style={styles.nameLine}>
-                      <Text style={[styles.name, current && styles.nameCurrent]} numberOfLines={stacked ? 2 : 1} ellipsizeMode="middle">
+          // the tab's row, then a split tab's pane rows, indented. Never flattened: the lifted
+          // shadow would make it a native view then, remount the row under the finger and end the drag
+          <View collapsable={false} style={[styles.item, lifted && styles.lifted]} onLayout={(e) => acts.current.measured(row, e.nativeEvent.layout.height)}>
+            <SwipeRow name={r.title} open={swiped === row} onOpenChange={(on) => acts.current.swipe(row, on)} onClose={() => r.pane !== null && acts.current.close(r.pane, "tab")} enabled={closable && r.pane !== null && !dragging}>
+              {(swipe) =>
+                handle.grip(
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: current }}
+                    accessibilityLabel={spokenLabel(r.title, current ? "current tab" : null, folder, r.panes > 1 ? `${r.panes} panes` : null, r.state)}
+                    accessibilityActions={[...handle.accessibilityActions, ...swipe.accessibilityActions]}
+                    onAccessibilityAction={(e) => {
+                      handle.onAccessibilityAction(e);
+                      swipe.onAccessibilityAction(e);
+                    }}
+                    disabled={r.pane === null}
+                    onPress={() => r.pane !== null && acts.current.open(r.pane, current)}
+                    style={({ pressed }) => [styles.row, (current || lifted || pressed) && styles.rowOn]}
+                  >
+                    <ProgramTile agent={r.agent} program={r.program} onFill={!current && !lifted} />
+                    <View style={styles.text}>
+                      <Text style={styles.name} numberOfLines={stacked ? 2 : 1} ellipsizeMode="middle">
                         {r.title}
                       </Text>
-                      {current ? <Icon name="check" size={13} color={colors.accent} /> : null}
+                      {line ? (
+                        <Text style={styles.line} numberOfLines={stacked ? 2 : 1} ellipsizeMode="head">
+                          {line}
+                        </Text>
+                      ) : null}
                     </View>
-                    {line ? (
-                      <Text style={[styles.line, current && styles.lineCurrent]} numberOfLines={stacked ? 2 : 1} ellipsizeMode="head">
-                        {line}
-                      </Text>
-                    ) : null}
-                  </View>
-                  <StateBadge kind={r.kind} />
-                  {dragging ? <Icon name="grip" size={16} color={colors.textDim} /> : null}
-                </Pressable>,
-              )}
-              {closable && r.pane !== null ? <CloseX label={`Close ${r.title}`} onPress={() => acts.current.close(r.pane!, "tab")} /> : null}
-            </View>
+                    {r.kind === "idle" ? null : <StatusMark kind={r.kind} size={18} />}
+                    {dragging ? <Icon name="grip" size={18} color={colors.textMuted} /> : null}
+                  </Pressable>,
+                )
+              }
+            </SwipeRow>
             {panes.map((p, i) => (
               <ReorderRow
                 key={p.id}
@@ -439,7 +410,7 @@ const TabItem = memo(
                 setDrag={(d) => acts.current.setDrag(paneBand(r.key), d)}
                 onMove={(from, to) => acts.current.movePane(panes, from, to)}
               >
-                {(h) => <PaneItem tab={r.title} p={p} current={onScreen === p.id} closable={closable} acts={acts} handle={h} />}
+                {(h) => <PaneItem tab={r.title} p={p} current={onScreen === p.id} open={swiped === paneKey(p.id)} closable={closable && !dragging} acts={acts} handle={h} />}
               </ReorderRow>
             ))}
           </View>
@@ -450,6 +421,8 @@ const TabItem = memo(
   (a, b) =>
     a.current === b.current &&
     a.folder === b.folder &&
+    a.twin === b.twin &&
+    a.swiped === b.swiped &&
     a.collapsed === b.collapsed &&
     a.onScreen === b.onScreen &&
     a.movable === b.movable &&
@@ -469,74 +442,57 @@ export function paneSaid(number: number, name: string): string {
 /** A pane row's words ("pane 1 · pnpm dev"; "pane 2" for one named for its place). */
 export const paneText = (number: number, name: string): string => (name.toLowerCase() === `pane ${number}` ? `pane ${number}` : `pane ${number} · ${name}`);
 
-/** One pane of a split tab, indented under it (the Tab list 4 render): its state's dot, "pane 1 · pnpm dev", its ×. */
-function PaneItem({ tab, p, current, closable, acts, handle }: { tab: string; p: PaneLine; current: boolean; closable: boolean; acts: RefObject<Acts>; handle: RowHandle }) {
+/** One pane of a split tab, indented under it: "pane 1 · pnpm dev", its state's mark; it slides left over its own Close. */
+function PaneItem({ tab, p, current, open, closable, acts, handle }: { tab: string; p: PaneLine; current: boolean; open: boolean; closable: boolean; acts: RefObject<Acts>; handle: RowHandle }) {
   const styles = useStyles();
+  const row = paneKey(p.id);
   return (
-    <View style={[styles.paneRow, handle.lifted && styles.paneLifted]}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ selected: current }}
-        accessibilityLabel={spokenLabel(paneSaid(p.number, p.name), current ? "on screen" : null)}
-        accessibilityActions={handle.accessibilityActions}
-        onAccessibilityAction={handle.onAccessibilityAction}
-        onPress={() => acts.current.open(p.id, false)}
-        style={({ pressed }) => [styles.pane, pressed && styles.pressed]}
-      >
-        <StatusMark kind={p.kind} size={6} />
-        <Text style={[styles.paneName, current && styles.paneOn]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-          {paneText(p.number, p.name)}
-        </Text>
-      </Pressable>
-      {closable ? <CloseX label={`Close ${tab} pane ${p.number}`} onPress={() => acts.current.close(p.id, "pane")} /> : null}
-    </View>
+    <SwipeRow name={`${tab} pane ${p.number}`} open={open} onOpenChange={(on) => acts.current.swipe(row, on)} onClose={() => acts.current.close(p.id, "pane")} enabled={closable && !handle.lifted}>
+      {(swipe) => (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: current }}
+          accessibilityLabel={spokenLabel(paneSaid(p.number, p.name), current ? "on screen" : null)}
+          accessibilityActions={[...handle.accessibilityActions, ...swipe.accessibilityActions]}
+          onAccessibilityAction={(e) => {
+            handle.onAccessibilityAction(e);
+            swipe.onAccessibilityAction(e);
+          }}
+          onPress={() => acts.current.open(p.id, false)}
+          style={({ pressed }) => [styles.pane, (handle.lifted || pressed) && styles.rowOn]}
+        >
+          <Text style={[styles.paneName, current && styles.paneOn]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            {paneText(p.number, p.name)}
+          </Text>
+          {p.kind === "idle" ? null : <StatusMark kind={p.kind} size={16} />}
+        </Pressable>
+      )}
+    </SwipeRow>
   );
 }
 
+// 56 pt rows edge to edge, 20 in, 12 between; every row paints its own opaque ground (Close lies under it)
 const useStyles = makeStyles((colors) => ({
   root: { backgroundColor: colors.sheet },
   grow: { flex: 1 },
   hidden: { opacity: 0 },
-  pressed: { opacity: 0.75 },
-  // the search (past five tabs): the field, then the count's pill, 8 apart, 16 in
-  searchRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
-  search: { flex: 1, borderRadius: 23 },
-  count: { height: 46, paddingHorizontal: 14, borderRadius: 23, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
-  countText: { fontFamily: mono, color: colors.textMuted, fontSize: 12 },
-  error: { paddingHorizontal: 16, paddingBottom: 8 },
-  // R13: the rows 8 apart, 16 in
-  listPad: { paddingHorizontal: 16, paddingBottom: 8 },
-  // a tab's card: the surface (the current one on the accent's tint), radius 14, 8 under
-  card: { backgroundColor: colors.surface, borderRadius: 14, marginBottom: 8, overflow: "hidden" },
-  cardCurrent: { backgroundColor: colors.tints.selected },
-  // lifted (a drag): the raised ground and the soft shadow under it
-  lifted: { backgroundColor: colors.raised, overflow: "visible", elevation: 6, shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 20, shadowOffset: { width: 0, height: 18 } },
-  rowLine: { flexDirection: "row", alignItems: "center", paddingRight: 10 },
-  // the row: 60 pt, 8 over and under, 10 in, 12 between
-  row: { flex: 1, minWidth: 0, minHeight: TAB_ROW_H, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, paddingLeft: 10, paddingRight: 8 },
-  text: { flex: 1, minWidth: 0, gap: 2 },
-  nameLine: { flexDirection: "row", alignItems: "center", gap: 6 },
-  name: { flexShrink: 1, fontFamily: monoMedium, color: colors.textBright, fontSize: 14.5, lineHeight: 19 },
-  nameCurrent: { color: colors.accent },
-  line: { fontFamily: mono, color: colors.textMuted, fontSize: 12, lineHeight: 16 },
-  lineCurrent: { color: colors.accent },
-  // the state's pill: fully round (R13), 24 pt, 8 in, its mark 4 before the word
-  badge: { flexDirection: "row", alignItems: "center", gap: 4, height: 24, paddingHorizontal: 8, borderRadius: 12 },
-  badgeDot: { width: 6, height: 6, borderRadius: 3 },
-  badgeText: { fontFamily: ui(600), fontSize: 12 },
-  // a pane row: 24 pt in under its tab, the page's ground, radius 10, 36 pt, 6 between
-  paneRow: { flexDirection: "row", alignItems: "center", marginLeft: 24, marginRight: 10, marginBottom: 8, paddingRight: 4, borderRadius: 10, backgroundColor: colors.bg },
-  pane: { flex: 1, minWidth: 0, minHeight: 36, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10 },
-  paneLifted: { backgroundColor: colors.raised, elevation: 6, shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 20, shadowOffset: { width: 0, height: 18 } },
-  paneName: { flex: 1, minWidth: 0, fontFamily: mono, fontSize: 12.5, lineHeight: 16, color: colors.textMuted },
+  search: { marginHorizontal: space.lg, marginVertical: space.sm },
+  error: { paddingHorizontal: space.lg, paddingVertical: space.sm },
+  item: { backgroundColor: colors.sheet },
+  // lifted (a drag): the soft shadow under it
+  lifted: { backgroundColor: colors.sheet, elevation: 6, shadowColor: "#000", shadowOpacity: 0.4, shadowRadius: 20, shadowOffset: { width: 0, height: 12 } },
+  row: { minHeight: TAB_ROW_H, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: 8, paddingHorizontal: space.lg, backgroundColor: colors.sheet },
+  rowOn: { backgroundColor: colors.surface },
+  text: { flex: 1, minWidth: 0 },
+  name: { ...font.name, color: colors.textBright },
+  line: { ...font.mono, color: colors.textMuted },
+  // a pane row: under its tab's name (20 in, the 36 pt tile, 12)
+  pane: { minHeight: PANE_LINE_H, flexDirection: "row", alignItems: "center", gap: space.md, paddingLeft: space.lg + 36 + space.md, paddingRight: space.lg, backgroundColor: colors.sheet },
+  paneName: { ...font.mono, flex: 1, minWidth: 0, color: colors.textMuted },
   paneOn: { color: colors.textBright },
   emptyOver: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, justifyContent: "center" },
   emptyBox: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 40 },
   emptyAction: { marginTop: 6 },
-  emptyTitle: { fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 21, textAlign: "center" },
-  emptyLine: { fontFamily: ui(400), color: colors.textMuted, fontSize: 14, lineHeight: 20, textAlign: "center" },
-  // the foot: "Showing 1–9 of 40" over New tab, 16 in
-  foot: { paddingTop: 8, paddingHorizontal: 16, gap: 10 },
-  showing: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 4 },
-  showingText: { fontFamily: mono, color: colors.textMuted, fontSize: 11.5 },
+  emptyTitle: { ...font.name, color: colors.textBright, textAlign: "center" },
+  emptyLine: { ...font.bodySmall, color: colors.textMuted, textAlign: "center" },
 }));

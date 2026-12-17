@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CAMERA_DENIED, PHOTO_UNREADABLE, pickedPhoto } from "../src/photo";
+import { CAMERA_DENIED, PHOTO_UNREADABLE, pickedPhoto, shrunkSize } from "../src/photo";
 
 const PNG = "iVBORw0KGgo=";
 const taken = { canceled: false, assets: [{ base64: PNG }] };
@@ -31,5 +31,17 @@ describe("a photo from the library or the camera", () => {
     const r = await pickedPhoto({ launch: async () => ({ canceled: false, assets: [{ base64: big }] }) });
     expect(r).toMatchObject({ ok: false });
     expect((r as { message: string }).message).toContain("larger than");
+  });
+  it("sends a camera's photo scaled down, and the photo itself when it could not be", async () => {
+    const big = { canceled: false, assets: [{ base64: PNG, uri: "file:///p.jpg", width: 4032, height: 3024 }] };
+    const shrink = vi.fn(async () => "/9j/4AAQ");
+    expect(await pickedPhoto({ launch: async () => big, shrink })).toEqual({ ok: true, b64: "/9j/4AAQ" });
+    expect(shrink).toHaveBeenCalledWith("file:///p.jpg", { width: 4032, height: 3024 });
+    expect(await pickedPhoto({ launch: async () => big, shrink: async () => null })).toEqual({ ok: true, b64: PNG });
+  });
+  it("scales the long side to 2000 and leaves screenshots alone", () => {
+    expect(shrunkSize({ width: 4032, height: 3024 })).toEqual({ width: 2000 });
+    expect(shrunkSize({ width: 3024, height: 4032 })).toEqual({ height: 2000 });
+    for (const [width, height] of [[1320, 2868], [2752, 2064], [3000, 100]] as const) expect(shrunkSize({ width, height })).toBeNull();
   });
 });

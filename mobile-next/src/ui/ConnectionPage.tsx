@@ -13,7 +13,7 @@ import { Note } from "./Notice";
 import { pageLoaded, paneSteps } from "./paneLoad";
 import { PaneSteps } from "./PaneLoading";
 import { NavRow, PageGroup, RowCard, SettingsPage } from "./Rows";
-import { fromPalette, mono, ui, makeStyles, useColors, useStacked } from "./theme";
+import { font, fromPalette, makeStyles, useColors, useStacked } from "./theme";
 import { useNow } from "./useNow";
 
 export const lineColor = fromPalette((colors): Record<LineTone, string> => ({
@@ -28,11 +28,11 @@ const TONE_WORD: Record<PathTone, string> = { ok: "in use", busy: "connecting", 
 
 /** A path's address as its row shows it (the port left out: every LAN address shares its gateway's). */
 const where = (r: PathRow) => r.addr.replace(/^([^:]+):\d+$/, "$1");
-/** A path's why, after its address, as the board writes it: "in use · 4 ms", "Not needed on the same network". */
+/** A path's why, after its address: "in use · 4ms", "Not needed here". */
 const why = (r: PathRow) => (r.note ? r.note.replace(/^In use\b/, "in use") : "");
 
 /**
- * "Connection" (the Stitch "Top bar · Connection" render, R1 page; the Connection* boards): how a
+ * "Connection": how a
  * computer is being reached. While a pane is not live (opened from it), its steps first (reach
  * the computer, open the pane, load it); a refusal's sentence in red; then the paths, one row
  * each (this network's address, the relay; the address in JetBrains Mono, then where and why),
@@ -78,7 +78,7 @@ export function ConnectionPage({ hostKey, paneId = null, view = "screen" }: { ho
     });
   // its sentence is the line's hint (connLabel's failureLabel)
   const refused = host.conn.status === "failed" && host.conn.failure !== null && REFUSALS.has(host.conn.failure) ? line.hint : null;
-  // a refusal stands alone in red (the ConnectionRefused board): steps would say it again, under a
+  // a refusal stands alone in red: steps would say it again, under a
   // hint for a computer that is not answering
   const steps =
     paneId !== null && !(open && paneLive) && refused === null
@@ -90,13 +90,13 @@ export function ConnectionPage({ hostKey, paneId = null, view = "screen" }: { ho
   return (
     <SettingsPage
       title="Connection"
-      // R1: the context under the title; its state in the line's own colour below
+      // the context under the title; its state in the line's own colour below
       subtitle={host.record.name}
       footer={
         open ? (
           <Button label="Run a speed test" variant="primary" accessibilityHint="Round trip, traffic and typing delay" onPress={() => router.push({ pathname: "/speed", params: { key: hostKey } })} />
         ) : host.conn.status === "failed" && host.conn.failure === "auth" ? (
-          // revoked: the fix every refused pill leads here for (R4: the one primary action)
+          // revoked: the fix every refused pill leads here for (the one primary action)
           <Button label="Pair again" variant="primary" accessibilityHint="Opens the camera to scan a new code from Rift on the computer" onPress={() => router.push("/scan")} />
         ) : line.retry ? (
           <Button label="Try again" variant="primary" onPress={() => fleet.retry(hostKey)} />
@@ -110,7 +110,7 @@ export function ConnectionPage({ hostKey, paneId = null, view = "screen" }: { ho
           </RowCard>
         </PageGroup>
       ) : null}
-      {refused ? <Note tone="red" style={styles.refused}>{refused}</Note> : null}
+      {refused ? <Note tone="red">{refused}</Note> : null}
       {/* Rift quit, or remote access turned off there: under the paths, what to do on the computer
           (with a pane, its steps say it) */}
       <PageGroup
@@ -128,22 +128,21 @@ export function ConnectionPage({ hostKey, paneId = null, view = "screen" }: { ho
                   {r.note ? ` · ${why(r)}` : ""}
                 </Text>
               </View>
-              {r.tone === "ok" ? <Icon name="check" size={16} color={colors.success} /> : null}
+              {r.tone === "ok" ? <Icon name="check" size={20} color={colors.success} /> : null}
             </View>
           </RowCard>
         ))}
         {open ? (
           <>
             <RowCard>
-              <NavRow first label="Round trip" value={rtt === null ? "…" : `${rtt} ms`} monoValue />
+              <NavRow label="Round trip" value={rtt === null ? "…" : `${rtt}ms`} monoValue />
             </RowCard>
             <RowCard>
-              <NavRow first label="Typing delay" value={echo ? `${Math.round(echo.median)} ms` : "Type in a pane"} monoValue={!!echo} />
+              <NavRow label="Typing delay" value={echo ? `${Math.round(echo.median)}ms` : "Type in a pane"} monoValue={!!echo} />
             </RowCard>
             <RowCard>
               {/* Test again: every path again, this network first (a phone back home leaves the relay) */}
               <NavRow
-                first
                 label="Test again"
                 detail="Connects again, trying this network first"
                 chevron={false}
@@ -165,13 +164,11 @@ export function ConnectionPage({ hostKey, paneId = null, view = "screen" }: { ho
   );
 }
 
-// The render: path rows 52 pt (title 15, the line 13 with the address in JetBrains Mono 12.5), the tick green.
 const useStyles = makeStyles((colors) => ({
-  refused: { paddingHorizontal: 4 },
-  row: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 8 },
+  row: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20, paddingVertical: 8 },
   rowText: { flex: 1, minWidth: 0, gap: 2 },
-  rowTitle: { fontFamily: ui(400), color: colors.textBright, fontSize: 15, lineHeight: 20 },
-  line: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 17 },
-  addr: { fontFamily: mono, fontSize: 12.5 },
-  note: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13, lineHeight: 18, paddingHorizontal: 4, marginTop: -8 },
+  rowTitle: { ...font.label, color: colors.textBright },
+  line: { ...font.bodySmall, color: colors.textMuted },
+  addr: { ...font.mono },
+  note: { ...font.bodySmall, color: colors.textMuted },
 }));

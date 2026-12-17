@@ -25,7 +25,7 @@ describe("each route keeps its presentation", () => {
   it("pushed pages (R1), sheets (R2) and plain screens", () => {
     const s = screens();
     const of = (k: string) => Object.keys(s).filter((n) => s[n] === k).sort();
-    expect(of("page")).toEqual(["add", "appearance", "computer", "computers", "connection", "pair", "scan", "settings-ntfy", "speed"]);
+    expect(of("page")).toEqual(["about", "add", "appearance", "computer", "computers", "connection", "control-keys", "notifications", "pair", "scan", "settings-ntfy", "speed"]);
     expect(of("formSheet")).toEqual([...SHEET_ROUTES].sort());
     expect(of("plain")).toEqual(["answer", "change", "changelog", "debug", "diagnostics", "host/[key]/index", "host/[key]/pane/[id]", "index", "settings"].sort());
   });

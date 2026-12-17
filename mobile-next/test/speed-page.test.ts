@@ -4,7 +4,7 @@ import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helper
 import { stubColors, themeStub } from "./helpers/themeStub";
 import * as format from "../src/ui/format";
 
-// Speed test (the Stitch "Top bar · Speed test" render, R1 page; the Speed boards): the verdict,
+// Speed test (opened from Connection and a computer's page): the verdict,
 // the headline measures with their bars, then each measure a 52 pt row in its card with its value
 // in JetBrains Mono in the muted grey; Run again, the one primary, pinned. Pixels stay device checks.
 
@@ -32,19 +32,19 @@ const meters = (tree: unknown) => findAll(tree, (n) => n.props.accessible === tr
 describe("Speed test", () => {
   it("connected: the verdict in green, the round trip's bar, the board's rows in mono", () => {
     const tree = page(snap([4, 4, 3, 5]));
-    const hero = findAll(tree, (n) => String(n.props.accessibilityLabel ?? "").startsWith("Round trip 4 ms"))[0]!;
-    expect(textOf(hero)).toBe("Fast · median round trip 4 ms");
+    const hero = findAll(tree, (n) => String(n.props.accessibilityLabel ?? "").startsWith("Round trip 4ms"))[0]!;
+    expect(textOf(hero)).toBe("Fast · median round trip 4ms");
     expect(flat(findAll(hero, (n) => n.type === "Text")[0]!.props.style).color).toBe(stubColors.success);
     const pageNode = findAll(tree, (n) => n.type === "SettingsPage")[0]!;
     expect(pageNode.props).toMatchObject({ title: "Speed test", subtitle: "MacBook Pro · This network" });
-    expect(meters(tree).map((m) => m.props.accessibilityLabel)).toEqual(["Round trip, median 4 ms", "Typing echo, Type or send in a pane", "Scroll frame time, Scroll a full-screen program"]);
+    expect(meters(tree).map((m) => m.props.accessibilityLabel)).toEqual(["Round trip, median 4ms", "Typing echo, Type or send in a pane", "Scroll frame time, Scroll a full-screen program"]);
     // the round trip's bar: full when fast, in the accent
     const bar = findAll(meters(tree)[0]!, (n) => flat(n.props.style).height === 4 && flat(n.props.style).width !== undefined)[0]!;
     expect(flat(bar.props.style)).toMatchObject({ backgroundColor: stubColors.accent });
     const rows = stats(tree);
-    expect(rows.slice(0, 4).map((r) => r.props.accessibilityLabel)).toEqual(["Last, 5 ms", "Median, 4 ms", "Slowest 5 %, 5 ms", "Range, 3 – 5 ms"]);
+    expect(rows.slice(0, 4).map((r) => r.props.accessibilityLabel)).toEqual(["Last, 5ms", "Median, 4ms", "Slowest 5 %, 5ms", "Range, 3 – 5ms"]);
     const v = findAll(rows[0]!, (n) => n.type === "Text")[1]!;
-    expect(flat(v.props.style)).toMatchObject({ fontFamily: "mono", fontSize: 14, color: stubColors.textMuted });
+    expect(flat(v.props.style)).toMatchObject({ fontFamily: "mono", fontSize: 13, color: stubColors.textMuted });
     expect(flat(findAll(rows[0]!, (n) => n.type === "Text")[0]!.props.style).color).toBe(stubColors.textBright);
   });
 

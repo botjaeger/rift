@@ -6255,7 +6255,8 @@ assert "Live Check Phone pasted an image" in after_dump, after_dump[:3000]
 # gateway, under a data folder whose path needs quoting. A bad extension and a
 # pane at its prompt are refused and save nothing; a script's bytes are saved
 # 0600 under a name the gateway made, its quoted path pasted with no Return,
-# and nothing runs it
+# and nothing runs it. It goes ahead of Send (feature `upload_hold`): held, then
+# attached once; a held one dropped leaves nothing
 pfile = scratch / "phone-file"
 pf_data = pfile / "it's data"
 for sub_dir in (pfile / "cfg/rift", pf_data / "rift"):
@@ -6293,9 +6294,9 @@ pf_phone = os.environ.get("RIFT_PHONE_BIN")
 assert pf_phone, "RIFT_PHONE_BIN is unset (scripts/ui-smoke.sh builds examples/phone)"
 pf_marker = pfile / "ran"
 pf_bytes = f"#!/bin/sh\ntouch {pf_marker}\n".encode() + b"\x00\xff"
-def pf_upload(rid, pane, ext):
+def pf_upload(rid, pane, ext, **more):
     return json.dumps({"t": "upload", "id": rid, "pane": pane, "size": len(pf_bytes), "offset": 0,
-                       "data": base64.b64encode(pf_bytes).decode(), "ext": ext}
+                       "data": base64.b64encode(pf_bytes).decode(), "ext": ext, **more}
                       ).replace('"FIRST"', "FIRST").replace('"LAST"', "LAST")
 pf_uploads = pf_data / "rift/remote/uploads"
 with (pfile / "log.txt").open("w") as log:
@@ -6314,7 +6315,10 @@ with (pfile / "log.txt").open("w") as log:
         pf_runs = {}
         for name, send, touch in (("bad", pf_upload("f1", "LAST", "../x"), []),
                                   ("prompt", pf_upload("f2", "FIRST", "sh"), []),
-                                  ("good", pf_upload("f3", "LAST", "sh"), [str(pfile / "phone-acked")])):
+                                  ("dropped", pf_upload("f4", "LAST", "sh", hold=True)
+                                   + '\n{"t":"drop","id":"d1","file":"HELD"}\n{"t":"attach","id":"a1","pane":LAST,"file":"HELD"}', []),
+                                  ("good", pf_upload("f3", "LAST", "sh", hold=True)
+                                   + '\n{"t":"attach","id":"a2","pane":LAST,"file":"HELD"}', [str(pfile / "phone-acked")])):
             out = pfile / f"phone-{name}.txt"
             with out.open("w") as plog:
                 pf_runs[name] = subprocess.run(
@@ -6329,7 +6333,10 @@ assert '"upload_files"' in pf_text["good"], pf_text["good"][:2000]
 assert pf_runs["bad"].returncode == 3 and "ext holds 1 to 8" in pf_text["bad"], pf_text["bad"][-2000:]
 assert pf_runs["prompt"].returncode == 3 and "at its prompt; a file goes" in pf_text["prompt"], pf_text["prompt"][-2000:]
 assert pf_runs["good"].returncode == 0, died("the phone with a file", pfile / "phone-good.txt")
-assert re.search(r'← \{"id":"f3","ok":true,"t":"ack"\}', pf_text["good"]), pf_text["good"][-2000:]
+assert re.search(r'← \{"file":"rift-paste-[^"]+\.sh","id":"f3","ok":true,"t":"ack"\}', pf_text["good"]), pf_text["good"][-2000:]
+assert re.search(r'← \{"id":"a2","ok":true,"t":"ack"\}', pf_text["good"]), pf_text["good"][-2000:]
+assert re.search(r'← \{"id":"d1","ok":true,"t":"ack"\}', pf_text["dropped"]), pf_text["dropped"][-2000:]
+assert pf_runs["dropped"].returncode == 3 and '"error":"no_file"' in pf_text["dropped"], pf_text["dropped"][-2000:]
 pf_saved = list(pf_uploads.iterdir())
 assert len(pf_saved) == 1, pf_saved
 assert re.fullmatch(r"rift-paste-\d+-[0-9a-f]{8}\.sh", pf_saved[0].name), pf_saved

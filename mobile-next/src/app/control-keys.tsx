@@ -1,6 +1,7 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Pressable, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   DEFAULT_KEY_SETS,
   KEY_SET_NAMES,
@@ -10,7 +11,6 @@ import {
   ROW_PALETTE,
   controlKey,
   keyName,
-  keysSubtitle,
   toggleRowKey,
   type KeySetName,
 } from "@/controlKeys";
@@ -18,45 +18,37 @@ import { fleet, useApp } from "@/runtime";
 import { Button } from "@/ui/Button";
 import { KeyCap } from "@/ui/ControlRow";
 import { Icon } from "@/ui/Icon";
-import { RowCard, Segmented, SwitchRow } from "@/ui/Rows";
+import { PageGroup, RowCard, Segmented, SettingsPage, SwitchRow } from "@/ui/Rows";
 import { SaveError } from "@/ui/SaveError";
-import { SectionTitle } from "@/ui/Screen";
-import { SheetFrame } from "@/ui/SheetFrame";
+import { keyRowStatus, TOAST_BOTTOM } from "@/ui/settingsText";
+import { CONTROL_FONT_SCALE, font, makeStyles, radius, space, TOUCH, useColors } from "@/ui/theme";
 import { Toast } from "@/ui/useToast";
-import { CONTROL_FONT_SCALE, monoSemibold, ui, makeStyles, useColors } from "@/ui/theme";
-
-/** A slot's and a palette key's height (the Stitch Edit row sheet: 40 pt). */
-const SLOT_H = 40;
 
 /**
- * The Edit row sheet (phone plan §4, the Stitch Edit row render; R2): "Key row · Shell" and Done;
- * the row as it will be, the arrow key, six slots and fn (fixed, always last), a tap on a key in a
- * slot taking it out; "6 of 6 · Row is full" and Reset; the switch "Key row with the keyboard
- * closed"; then every key a row can hold, grouped, the row's own tinted: a tap adds one at the
- * end, or takes it out, and a seventh is refused with a toast. Opened from a pane (the key panel's
- * Edit row, a hold on a key) it edits that pane's set (`set`); from Settings › Keys it has the sets'
- * segmented control over it. Every change is saved at once.
+ * Keys (Settings › Keys; the key panel's Edit row and a hold on a key open it on that pane's set):
+ * which of the three key rows, then the row as the pane draws it: the arrow key, six places and fn
+ * (both fixed). A tap on a key in the row takes it out; one on a key below adds it at the end, or
+ * takes it out when the row has it; a seventh is refused with a toast. Every change is saved at once.
  */
 export default function ControlKeysScreen() {
   const colors = useColors();
   const styles = useStyles();
-  const router = useRouter();
+  const insets = useSafeAreaInsets();
   const s = useApp();
   const params = useLocalSearchParams<{ set?: string }>();
-  const fromPane = KEY_SET_NAMES.find((n) => n === params.set);
-  const [keySet, setKeySet] = useState<KeySetName>(fromPane ?? "shell");
+  const [keySet, setKeySet] = useState<KeySetName>(KEY_SET_NAMES.find((n) => n === params.set) ?? "shell");
   const title = KEY_SET_TITLES[keySet];
   const ids = s.settings.keySets[keySet].filter((id) => controlKey(id) !== undefined);
   const full = ids.length >= MAX_ROW_KEYS;
   const defaults = DEFAULT_KEY_SETS[keySet];
   const isDefault = ids.length === defaults.length && ids.every((id, i) => id === defaults[i]);
-  // the refusal's toast (R11), centred over the sheet's foot
   const [toast, setToast] = useState("");
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
   const say = (text: string) => {
     clearTimeout(toastTimer.current);
     setToast(text);
+    // iOS reads no live region
     AccessibilityInfo.announceForAccessibility(text);
     toastTimer.current = setTimeout(() => setToast(""), 2000);
   };
@@ -69,66 +61,58 @@ export default function ControlKeysScreen() {
 
   return (
     <View style={styles.fill}>
-      <SheetFrame board="keyRow" title={`Key row · ${title}`} onClose={() => router.back()} bodyStyle={styles.body}>
-        <SaveError />
-        {fromPane ? null : (
-          <Segmented label="Key row" options={KEY_SET_NAMES.map((n) => ({ value: n, label: KEY_SET_TITLES[n] }))} value={keySet} onChange={setKeySet} />
-        )}
-        {/* the row as the pane draws it: the arrow key, six slots, fn */}
-        <View style={styles.slots} accessibilityRole="list" accessibilityLabel={`${title} key row`}>
-          <View style={[styles.slot, styles.fixed]} accessibilityLabel="Arrows, always first" accessible>
-            <Icon name="arrows" size={15} weight="medium" color={colors.accent} />
+      <SettingsPage title="Keys" notice={<SaveError />}>
+        <View style={styles.editor}>
+          <Segmented label="Key row for" options={KEY_SET_NAMES.map((n) => ({ value: n, label: KEY_SET_TITLES[n] }))} value={keySet} onChange={setKeySet} />
+          {/* the row as the pane draws it */}
+          <View style={styles.slots} accessibilityRole="list" accessibilityLabel={`${title} key row`}>
+            <View style={[styles.slot, styles.fixed]} accessibilityLabel="Arrows, always first" accessible>
+              <Icon name="arrows" size={20} color={colors.textMuted} />
+            </View>
+            {Array.from({ length: MAX_ROW_KEYS }, (_, i) => {
+              const id = ids[i];
+              if (id === undefined) return <View key={`empty-${i}`} style={[styles.slot, styles.empty]} accessible accessibilityLabel={`Place ${i + 1}, empty`} />;
+              const k = controlKey(id)!;
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${keyName(k)}, ${i + 1} of ${MAX_ROW_KEYS}`}
+                  accessibilityHint="Takes it out of the row"
+                  onPress={() => save(ids.filter((x) => x !== id))}
+                  style={({ pressed }) => [styles.slot, pressed && styles.pressed]}
+                >
+                  <KeyCap def={k} color={colors.textBright} style={styles.cap} />
+                </Pressable>
+              );
+            })}
+            <View style={[styles.slot, styles.fixed]} accessible accessibilityLabel="fn, always last">
+              <Text style={styles.fn} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                fn
+              </Text>
+            </View>
           </View>
-          {Array.from({ length: MAX_ROW_KEYS }, (_, i) => {
-            const id = ids[i];
-            if (id === undefined) return <View key={`empty-${i}`} style={[styles.slot, styles.empty]} accessible accessibilityLabel={`Slot ${i + 1}, empty`} />;
-            const k = controlKey(id)!;
-            return (
-              <Pressable
-                key={id}
-                accessibilityRole="button"
-                accessibilityLabel={`${keyName(k)}, ${i + 1} of ${MAX_ROW_KEYS}`}
-                accessibilityHint="Takes it out of the row"
-                onPress={() => save(ids.filter((x) => x !== id))}
-                style={({ pressed }) => [styles.slot, pressed && styles.pressed]}
-              >
-                <KeyCap def={k} color={colors.textBright} style={styles.fillKey} />
-                <View style={styles.remove} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-                  <Icon name="close" size={7} weight="medium" color={colors.textSoft} />
-                </View>
-              </Pressable>
-            );
-          })}
-          <View style={[styles.slot, styles.fixed, { backgroundColor: colors.tints.accentBadge }]} accessible accessibilityLabel="fn, always last">
-            <Text style={styles.fn} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-              fn
+          <View style={styles.status}>
+            <Text style={styles.statusText} accessibilityLiveRegion="polite">
+              {keyRowStatus(ids.length)}
             </Text>
+            <Button
+              label="Reset"
+              variant="text"
+              size="small"
+              accessibilityHint={`Back to the ${title} row's own keys: ${defaults.map((id) => keyName(controlKey(id)!)).join(", ")}`}
+              disabled={isDefault}
+              onPress={() => save([...defaults])}
+            />
           </View>
         </View>
-        <View style={styles.countRow}>
-          <Text style={styles.count} accessibilityLiveRegion="polite">
-            {keysSubtitle(ids.length)}
-          </Text>
-          <Button
-            label="Reset"
-            size="small"
-            accessibilityHint={`Back to the ${title} row's own keys: ${defaults.map((id) => keyName(controlKey(id)!)).join(", ")}`}
-            disabled={isDefault}
-            onPress={() => save([...defaults])}
-          />
-        </View>
-        <RowCard>
-          <SwitchRow
-            first
-            label="Key row with the keyboard closed"
-            detail="Over the keyboard it always shows: fn opens every key."
-            value={s.settings.keyRowClosed}
-            onChange={(on) => void fleet.updateSettings({ keyRowClosed: on })}
-          />
-        </RowCard>
+        <PageGroup>
+          <RowCard>
+            <SwitchRow label="Show with keyboard closed" value={s.settings.keyRowClosed} onChange={(on) => void fleet.updateSettings({ keyRowClosed: on })} />
+          </RowCard>
+        </PageGroup>
         {ROW_PALETTE.map((g) => (
-          <View key={g.title} style={styles.group}>
-            <SectionTitle style={styles.caption}>{g.title}</SectionTitle>
+          <PageGroup key={g.title} title={g.title} bare style={styles.group}>
             <View style={styles.palette}>
               {g.ids.map((id) => {
                 const k = controlKey(id)!;
@@ -141,18 +125,18 @@ export default function ControlKeysScreen() {
                     accessibilityHint={on ? "Takes it out of the row" : full ? ROW_FULL : "Adds it at the row's end"}
                     accessibilityState={{ selected: on }}
                     onPress={() => tap(id)}
-                    style={({ pressed }) => [styles.paletteKey, !on && full && styles.dim, pressed && styles.pressed]}
+                    style={({ pressed }) => [styles.paletteKey, pressed && styles.pressed]}
                   >
-                    <KeyCap def={k} color={on ? colors.accent : colors.textBright} ground={on ? colors.tints.accentBadge : colors.surface} style={styles.paletteCap} />
+                    <KeyCap def={k} color={on ? colors.accent : colors.textBright} ground={on ? colors.surface : colors.sheet} style={styles.paletteCap} />
                   </Pressable>
                 );
               })}
             </View>
-          </View>
+          </PageGroup>
         ))}
-      </SheetFrame>
+      </SettingsPage>
       {toast ? (
-        <View pointerEvents="none" style={styles.toast}>
+        <View pointerEvents="none" style={[styles.toast, { bottom: insets.bottom + TOAST_BOTTOM }]}>
           <Toast text={toast} />
         </View>
       ) : null}
@@ -160,39 +144,24 @@ export default function ControlKeysScreen() {
   );
 }
 
-// The Stitch Edit row sheet: the slots 5 pt apart, 40 pt, flat, their ✕ a 16 pt round mark over the
-// top right corner; the count line muted 13 with Reset at its end; the palette's keys 44 pt wide,
-// 6 pt apart, the row's own on the accent's tint
 const useStyles = makeStyles((colors) => ({
-  // no flex: the sheet fits its content (SheetFrame has the height)
-  fill: { backgroundColor: colors.sheet },
-  body: { gap: 14, paddingTop: 6 },
-  slots: { flexDirection: "row", gap: 5, paddingTop: 6 },
-  slot: { flex: 1, minWidth: 0, height: SLOT_H },
-  fixed: { borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
-  empty: { borderRadius: 10, backgroundColor: colors.faint },
-  fillKey: { flex: 1, width: "100%" },
-  remove: {
-    position: "absolute",
-    top: -5,
-    right: -5,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: colors.raised,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  fn: { fontFamily: monoSemibold, color: colors.accent, fontSize: 14 },
-  countRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  count: { flex: 1, fontFamily: ui(400), color: colors.textMuted, fontSize: 13 },
-  group: { gap: 8 },
-  caption: { paddingHorizontal: 2 },
-  palette: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  paletteKey: { minWidth: 44, height: SLOT_H },
-  // the chip is as wide as its label (never the row's width: a 100% width would stack one per line)
-  paletteCap: { flex: 1, paddingHorizontal: 10 },
-  dim: { opacity: 0.4 },
+  fill: { flex: 1, backgroundColor: colors.bg },
+  // the editor runs 12 pt from the screen's edges, as the pane's own row does
+  editor: { marginHorizontal: space.md - space.lg, gap: 12 },
+  slots: { flexDirection: "row", gap: 3, paddingVertical: 4 },
+  slot: { flex: 1, minWidth: 0, height: TOUCH },
+  fixed: { alignItems: "center", justifyContent: "center" },
+  empty: { borderRadius: radius.small, backgroundColor: colors.sheet },
+  cap: { flex: 1, width: "100%", borderRadius: radius.small },
+  fn: { ...font.mono, color: colors.textMuted },
+  status: { minHeight: TOUCH, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingLeft: 8 },
+  statusText: { ...font.bodySmall, flex: 1, color: colors.textMuted },
+  // the palette's groups sit closer than the page's
+  group: { marginTop: space.lg - space.xl },
+  palette: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
+  paletteKey: { minWidth: 48, height: TOUCH },
+  // as wide as its label (never the row's width: a 100% width would stack one per line)
+  paletteCap: { flex: 1, paddingHorizontal: 10, borderRadius: radius.small },
   pressed: { opacity: 0.7 },
-  toast: { position: "absolute", left: 0, right: 0, bottom: 48, alignItems: "center" },
+  toast: { position: "absolute", left: 0, right: 0, alignItems: "center" },
 }));

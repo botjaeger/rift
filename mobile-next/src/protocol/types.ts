@@ -143,7 +143,7 @@ export interface Window {
 }
 
 export type ErrorCode =
-  "auth" | "version" | "bad_request" | "busy" | "forbidden" | "no_pane" | "no_block" | "too_large" | "rate";
+  "auth" | "version" | "bad_request" | "busy" | "forbidden" | "no_pane" | "no_block" | "no_file" | "too_large" | "rate";
 
 export type Permission = "operate" | "view";
 
@@ -170,6 +170,8 @@ export type Feature =
   | "scroll"
   | "upload"
   | "upload_files"
+  // `upload` with `hold`, then `attach` or `drop`: an attachment goes ahead of Send
+  | "upload_hold"
   | "paste"
   | "mouse"
   | "clipboard"
@@ -454,6 +456,21 @@ export interface UploadMsg {
   data: string;
   /** A file's extension, the same on every chunk; without it an image, told by its first bytes. */
   ext?: string;
+  /** Feature `upload_hold`, the same on every chunk: saved, not pasted; the `ack` names it (`file`). */
+  hold?: true;
+}
+/** Pastes the path of `file`, an upload this phone sent with `hold` (feature `upload_hold`). */
+export interface AttachMsg {
+  t: "attach";
+  id: string;
+  pane: number;
+  file: string;
+}
+/** Deletes `file`, an upload this phone sent with `hold` and did not attach (feature `upload_hold`). */
+export interface DropMsg {
+  t: "drop";
+  id: string;
+  file: string;
 }
 export type ScreenMode = "off" | "auto" | "on";
 /** What the gateway sends of the subscribed pane's screen. */
@@ -569,6 +586,8 @@ export type ClientMsg =
   | TallMsg
   | ScrollMsg
   | UploadMsg
+  | AttachMsg
+  | DropMsg
   | ScreenModeMsg
   | OutputRequestMsg
   | HistoryRequestMsg
@@ -658,6 +677,8 @@ export interface AckMsg {
   message?: string;
   /** `open`: the new tab's or split's pane. */
   pane?: number;
+  /** An `upload` with `hold`: the saved file's name, for `attach`. */
+  file?: string;
 }
 export interface DoneMsg {
   t: "done";
@@ -1238,7 +1259,7 @@ export function decodeServer(json: unknown): ServerMsg | null {
     case "older":
       return isUint(m.pane) && isBlocks(m.blocks) && isBool(m.has_older) ? (m as unknown as OlderMsg) : null;
     case "ack":
-      return isStr(m.id) && isBool(m.ok) && isOptStr(m.error) && isOptStr(m.message) && (m.pane === undefined || isUint(m.pane)) && (m.ok || isStr(m.error))
+      return isStr(m.id) && isBool(m.ok) && isOptStr(m.error) && isOptStr(m.message) && (m.pane === undefined || isUint(m.pane)) && isOptStr(m.file) && (m.ok || isStr(m.error))
         ? (m as unknown as AckMsg)
         : null;
     case "done":
@@ -1512,8 +1533,13 @@ export function isClientMsg(v: unknown): v is ClientMsg {
         v.data.length > 0 &&
         v.data.length <= (MAX_UPLOAD_CHUNK / 3) * 4 &&
         /^[A-Za-z0-9+/]*={0,2}$/.test(v.data) &&
-        (v.ext === undefined || (isStr(v.ext) && UPLOAD_EXT.test(v.ext)))
+        (v.ext === undefined || (isStr(v.ext) && UPLOAD_EXT.test(v.ext))) &&
+        (v.hold === undefined || v.hold === true)
       );
+    case "attach":
+      return isId(v.id) && isUint(v.pane) && isStr(v.file);
+    case "drop":
+      return isId(v.id) && isStr(v.file);
     case "output":
       return (
         isId(v.id) &&

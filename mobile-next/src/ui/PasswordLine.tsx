@@ -7,17 +7,16 @@ import { authenticate, fleet, useApp } from "@/runtime";
 import { useActionScope } from "@/ui/useActionScope";
 import { Icon } from "./Icon";
 import { ErrorText } from "./Notice";
-import { glyph } from "./Screen";
-import { CONTROL_FONT_SCALE, TOUCH, mono, makeStyles, ui, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 
 /**
- * A password the pane's program reads without echo (sudo, ssh, a passphrase; the Stitch password
- * prompt render): the command line becomes one secure field with a lock, its round send solid cyan
- * once something is typed, and the key row hides. What is typed lives in this field only: never the
+ * A password the pane's program reads without echo (sudo, ssh, a passphrase): the command
+ * line becomes one secure field with a lock, its send in the accent once something is typed, and
+ * the key row hides. What is typed lives in this field only: never the
  * pane's draft, never a suggestion, never the phone's password manager; the field shows dots. Send
  * (or Return) types it into the program with Return after it, as the Answer page does (answer.ts
  * `answerPlan` through `fleet.answer`, after the authentication Settings asks for). Cancel, in
- * line after the field (as Find's Done; neutral, R4), sends ⌃C: the prompt ends and the command
+ * line after the field (as Find's Done), sends ⌃C: the prompt ends and the command
  * line comes back.
  */
 export function PasswordLine({
@@ -96,8 +95,9 @@ export function PasswordLine({
       {error ? <ErrorText style={styles.error}>{error}</ErrorText> : null}
       <View style={styles.row}>
         <View style={styles.field}>
-          <Icon name="lock" size={glyph(16, 15)} color={colors.accent} />
+          <Icon name="lock" size={18} color={colors.textMuted} />
           <TextInput
+            selectionColor={colors.accent}
             keyboardAppearance={colors.dark ? "dark" : "light"}
             value={text}
             onChangeText={setText}
@@ -112,7 +112,7 @@ export function PasswordLine({
             autoCapitalize="none"
             autoCorrect={false}
             spellCheck={false}
-            placeholder="Password"
+            placeholder={program ? `Password for ${program}` : "Password"}
             placeholderTextColor={colors.placeholder}
             accessibilityLabel={w.prompt.trim() || "Password"}
             accessibilityHint={`Typed into ${program ?? "the program"} on ${hostName}. This phone keeps no copy.`}
@@ -130,10 +130,11 @@ export function PasswordLine({
             accessibilityState={{ disabled: !canSend }}
             disabled={!canSend}
             onPress={() => void send()}
-            hitSlop={5}
-            style={({ pressed }) => [styles.send, canSend && styles.sendOn, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.sendTouch, pressed && styles.pressed]}
           >
-            <Icon name="run" size={glyph(18, 15)} color={canSend ? colors.onAccent : colors.textMuted} />
+            <View style={[styles.send, canSend && styles.sendOn]}>
+              <Icon name="run" size={18} color={canSend ? colors.onAccent : colors.textMuted} />
+            </View>
           </Pressable>
         </View>
         <Pressable
@@ -155,31 +156,27 @@ export function PasswordLine({
   );
 }
 
-// The command line's measures (Composer.tsx `wrap`, `field`, `send`; R12): 12 in, 8 under; the
-// 44 pt pill on the surface with its line, 16 in to the lock; the 34 pt round send 5 from its end;
-// Cancel after it as Find's Done sits (FindBar.tsx `done`), in neutral text (R4)
+// The command line's measures (Composer.tsx); Cancel after it as Find's Done.
 const useStyles = makeStyles((colors) => ({
-  wrap: { paddingHorizontal: 12, paddingBottom: 8, gap: 6 },
+  wrap: { paddingHorizontal: 12, paddingVertical: 8, gap: 4 },
   error: { paddingHorizontal: 8 },
-  row: { flexDirection: "row", alignItems: "center", gap: 8 },
+  row: { flexDirection: "row", alignItems: "center", gap: 4 },
   field: {
     flex: 1,
     minWidth: 0,
     minHeight: TOUCH,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingLeft: 16,
-    paddingRight: 4,
-    borderRadius: TOUCH / 2,
-    borderWidth: 1,
-    borderColor: "transparent",
+    gap: 8,
+    paddingLeft: 12,
+    borderRadius: radius.control,
     backgroundColor: colors.surface,
   },
-  input: { flex: 1, minWidth: 0, height: TOUCH - 2, paddingVertical: 0, color: colors.textBright, fontFamily: mono, fontSize: 14 },
-  send: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
+  input: { flex: 1, minWidth: 0, height: TOUCH, paddingVertical: 0, color: colors.textBright, fontFamily: font.body.fontFamily, fontSize: font.body.fontSize },
+  sendTouch: { width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center" },
+  send: { width: 34, height: 34, borderRadius: radius.inner, backgroundColor: colors.bg, alignItems: "center", justifyContent: "center" },
   sendOn: { backgroundColor: colors.accent },
-  cancel: { height: TOUCH, paddingHorizontal: 6, justifyContent: "center" },
-  cancelText: { fontFamily: ui(600), color: colors.textBright, fontSize: 15 },
+  cancel: { height: TOUCH, paddingHorizontal: 12, justifyContent: "center" },
+  cancelText: { ...font.labelSmall, color: colors.accent },
   pressed: { opacity: 0.7 },
 }));

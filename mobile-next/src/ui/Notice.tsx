@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import { Text, View, type StyleProp, type ViewStyle } from "react-native";
-import { ui, makeStyles, useColors } from "./theme";
+import { font, makeStyles, useColors } from "./theme";
 
-/** A note's tone (the boards' `note`): `dim` (the muted grey), `amber` (a caution), `red` (an error). */
+/** A note's tone: `dim` (the muted grey), `amber` (a caution), `red` (an error). */
 export type NoteTone = "dim" | "amber" | "red";
 
 /**
- * A note line (the boards' `note`): Geist 13.5 at 1.45 in its tone, no mark and never a coloured
+ * A note line in its tone, no mark and never a coloured
  * edge bar. A red one is announced at once, an amber one politely; the theme's red and amber are
  * lifted where they would not read (palette.ts).
  */
@@ -45,6 +45,5 @@ export function WarningText({ children, style }: { children: ReactNode; style?: 
 }
 
 const useStyles = makeStyles((colors) => ({
-  // `note`: 13.5 at 1.45
-  text: { fontFamily: ui(400), color: colors.textMuted, fontSize: 13.5, lineHeight: 20 },
+  text: { ...font.bodySmall, color: colors.textMuted },
 }));

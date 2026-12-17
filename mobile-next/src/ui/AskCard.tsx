@@ -12,7 +12,9 @@ import type { Waiting } from "@/protocol/types";
 import { authenticate, fleet, useApp } from "@/runtime";
 import { AskChoices } from "./AskOptions";
 import { ErrorText } from "./Notice";
-import { CONTROL_FONT_SCALE, DOCKED_FONT_SCALE, mono, monoBold, radius, ui, makeStyles } from "./theme";
+import { StatusMark } from "./StatusMark";
+import { CONTROL_FONT_SCALE, DOCKED_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors } from "./theme";
+import { Icon } from "./Icon";
 
 /** The keys an agent's menus use: the board's caption, the protocol name, what screen readers say. */
 const KEYS = [
@@ -32,11 +34,11 @@ export const ANSWER_FONT_SCALE = DOCKED_FONT_SCALE;
 const ANSWERS_MAX = 0.34;
 
 /**
- * An agent's question over the command line (the Stitch Claude approval render), never over the
- * output: the terminal above still shows it in context. Its head says who asks (an amber dot,
- * "Claude needs your OK" for a permission, the tool on the right) and a tap on it opens the whole
- * question on the Answer page; then what is asked about (a permission's command or file in a code
- * well, else the question's own words); then Claude's numbered options as one list (AskOptions.tsx
+ * An agent's question over the command line, edge to edge on the page's ground, never over the
+ * output: the terminal above still shows it in context. Its head says who asks (the waiting mark,
+ * "Claude needs your OK" for a permission, the tool on the right) and what it asks about (a
+ * permission's command or file, else the question's own words), and a tap on it opens the whole
+ * question on the Answer page; then Claude's numbered options as one list (AskOptions.tsx
  * `AskChoices`, R8: the Answer page's too), the reply option opening its field under it. Answers go
  * as the Answer page's do (answer.ts `answerPlan` through `fleet.answer`, after the authentication
  * Settings asks for); a sent answer says so in the pane's toast.
@@ -119,7 +121,7 @@ export function AskCard({
         style={({ pressed }) => [styles.head, pressed && styles.pressed]}
       >
         <View style={styles.headRow}>
-          <View style={styles.dot} />
+          <StatusMark kind="needs" />
           <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
             {title}
           </Text>
@@ -130,12 +132,10 @@ export function AskCard({
           ) : null}
         </View>
         {approval ? (
-          // the command (or the file) in a code well, one line, cut in the middle of nothing: the end shows on the Answer page
-          <View style={styles.well}>
-            <Text style={styles.detail} numberOfLines={2} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-              {approval.detail}
-            </Text>
-          </View>
+          // the command (or the file): its end shows on the Answer page
+          <Text style={styles.prompt} numberOfLines={2} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            {approval.detail}
+          </Text>
         ) : (
           <Text style={styles.prompt} numberOfLines={3} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
             {prompt}
@@ -163,26 +163,24 @@ export const moreWaits = (more: number): string => (more === 1 ? "1 more waits" 
 
 /**
  * Next waiting (the UxAsk board), over the command line while a question is docked and after it
- * is answered: "Then api asks · 1 more waits · Next ›". One tap goes to that pane, its question
+ * is answered: "Then api asks · 1 more waits" and a chevron. One tap goes to that pane, its question
  * docked there (fleet.ts `nextWaiting`: needs you, oldest first, across computers).
  */
 export function NextRow({ next, more, onPress }: { next: WaitingPane; more: number; onPress: () => void }) {
   const styles = useStyles();
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Next: ${next.tab} on ${next.hostName} asks. ${moreWaits(more)}`}
       accessibilityHint="Opens it"
       onPress={onPress}
-      hitSlop={{ top: 4, bottom: 4 }}
       style={({ pressed }) => [styles.next, pressed && styles.pressed]}
     >
       <Text style={[styles.nextText, styles.flex]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
         Then <Text style={styles.nextTab}>{next.tab}</Text> asks · {moreWaits(more)}
       </Text>
-      <Text style={styles.nextGo} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-        Next ›
-      </Text>
+      <Icon name="chevronRight" size={16} color={colors.textMuted} />
     </Pressable>
   );
 }
@@ -208,7 +206,6 @@ export function AskKeys({ hostKey, paneId, onError }: { hostKey: string; paneId:
           accessibilityRole="button"
           accessibilityLabel={k.label}
           onPress={() => void sendKey(k.key, k.cap)}
-          hitSlop={{ top: 5, bottom: 5 }}
           style={({ pressed }) => [styles.key, pressed && styles.pressed]}
         >
           <Text style={styles.keyText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
@@ -223,46 +220,20 @@ export function AskKeys({ hostKey, paneId, onError }: { hostKey: string; paneId:
 const useStyles = makeStyles((colors) => ({
   pressed: { opacity: 0.7 },
   flex: { flex: 1, minWidth: 0 },
-  // the Stitch approval card: flat on the surface (no rim, R13's 14 pt corners), 14 in, 12 between its parts
-  ask: { padding: 14, gap: 12, borderRadius: 14, backgroundColor: colors.surface },
-  // the head: the amber dot, who asks (15 semibold), the tool on the right in amber mono; 10 over the well
-  head: { gap: 10 },
+  ask: { backgroundColor: colors.bg },
+  // the head, a hairline under it
+  head: { gap: 4, paddingVertical: space.md, paddingHorizontal: space.lg, borderBottomWidth: 1, borderBottomColor: colors.hairline },
   headRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.warning },
-  title: { flex: 1, minWidth: 0, fontFamily: ui(600), color: colors.textBright, fontSize: 15, lineHeight: 20 },
-  tool: { fontFamily: mono, color: colors.warning, fontSize: 12.5, lineHeight: 17 },
-  // the command in a code well: the page's ground in the card, 10 pt corners, mono 13.5
-  well: { borderRadius: 10, backgroundColor: colors.bg, paddingHorizontal: 12, paddingVertical: 10 },
-  detail: { fontFamily: mono, color: colors.textBright, fontSize: 13.5, lineHeight: 19 },
-  // a question that is no permission: its words in mono
-  prompt: { fontFamily: mono, color: colors.textBright, fontSize: 13, lineHeight: 18 },
-  error: { marginTop: -4 },
-  // `nextrow`: radius 10 on the surface with its line, 8 by 12 in; Next › in amber
-  next: {
-    minHeight: 36,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.field,
-    backgroundColor: colors.surface,
-  },
-  nextText: { fontFamily: ui(400), color: colors.textSoft, fontSize: 13 },
-  nextTab: { fontFamily: ui(600), color: colors.textBright },
-  nextGo: { fontFamily: ui(600), color: colors.warning, fontSize: 13 },
-  keys: { flexDirection: "row", alignItems: "center", gap: 6 },
-  // textMuted: the mockup's textDim is 4.49:1 on a surface (palette.ts)
-  keysCaption: { width: 40, fontFamily: ui(500), color: colors.textMuted, fontSize: 12, lineHeight: 16 },
-  // the Answer board's keys (`.key` at 34 pt): sharing the row, 8 pt corners, mono bold 13.5 on the surface
-  key: {
-    flex: 1,
-    minWidth: 0,
-    height: 34,
-    borderRadius: 8,
-    backgroundColor: colors.surface,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  keyText: { fontFamily: monoBold, color: colors.text, fontSize: 13.5 },
+  title: { ...font.labelSmall, flex: 1, minWidth: 0, color: colors.warning },
+  tool: { ...font.mono, color: colors.textMuted },
+  prompt: { ...font.mono, color: colors.textBright },
+  error: { paddingHorizontal: space.lg, paddingTop: 8 },
+  // the next question, a row of its own over the command line
+  next: { minHeight: TOUCH, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: space.lg, borderTopWidth: 1, borderTopColor: colors.hairline },
+  nextText: { ...font.bodySmall, color: colors.textMuted },
+  nextTab: { ...font.labelSmall, color: colors.textBright },
+  keys: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: space.lg, paddingVertical: 8 },
+  keysCaption: { ...font.bodySmall, width: 40, color: colors.textMuted },
+  key: { flex: 1, minWidth: 0, height: TOUCH, borderRadius: radius.control, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  keyText: { ...font.monoStrong, color: colors.textBright },
 }));

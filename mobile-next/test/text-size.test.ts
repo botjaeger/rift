@@ -125,8 +125,8 @@ describe("Text size opened (the ThisPaneScreen board)", () => {
     expect(findAll(row, (n) => n.type === "Icon")).toHaveLength(0);
     const buttons = findAll(tree, (n) => n.type === "Pressable" && ["Smaller text", "Larger text", "Reset text size"].includes(n.props.accessibilityLabel as string));
     expect(buttons.map((n) => textOf(n))).toEqual(["−", "+", "Reset"]);
-    // the kit's small button: 34 pt (its 44 by hit slop), − and + 52 wide
-    for (const b of buttons) expect(JSON.stringify(b.props.style)).toContain(`"minHeight":34`);
+    // the kit's small button: 36 pt (its 44 by hit slop), − and + 52 wide
+    for (const b of buttons) expect(JSON.stringify(b.props.style)).toContain(`"minHeight":36`);
     // the size in mono twice, as the board draws it: the row's value (`.v.mono`) and the stepper's
     const size = findAll(tree, (n) => n.type === "Text" && textOf(n) === "100%" && JSON.stringify(n.props.style).includes("mono"));
     expect(size).toHaveLength(2);

@@ -15,25 +15,16 @@ export interface Program {
   command: string | null;
 }
 
-/**
- * The New tab sheet's tiles, in the Stitch "Top bar · New tab" render's order: Shell (chosen
- * first), then Claude, typed into the new shell.
- */
+/** The New tab sheet's tiles: a shell, then the coding agents, typed into a new shell. */
 export const PROGRAMS: readonly Program[] = [
   { id: "shell", title: "Shell", command: null },
   { id: "claude", title: "Claude", command: "claude" },
+  { id: "codex", title: "Codex", command: "codex" },
+  { id: "opencode", title: "OpenCode", command: "opencode" },
 ];
 
 /** A folder's last name ("/Users/me/code/project1" → "project1"; "/" stays "/"). */
 export const folderName = (path: string): string => path.replace(/\/+$/, "").split("/").pop() || "/";
-
-/**
- * A tile's second line, one pattern for every tile: what it starts, then where: "shell · MacBook
- * Pro", "agent · MacBook Pro"; a shell asked to run a command (Home's search), what it runs:
- * "shell · runs pnpm dev".
- */
-export const tileLine = (p: Program, computer: string, run: string | null = null): string =>
-  `${p.command === null ? "shell" : "agent"} · ${p.command === null && run ? `runs ${run}` : computer}`;
 
 /**
  * What a shell started to run `run` types (Home's search, "run a command"): `run` alone, or after

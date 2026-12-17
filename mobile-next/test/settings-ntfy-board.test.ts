@@ -3,13 +3,16 @@ import * as notify from "../src/notify";
 import { stubColors, themeStub } from "./helpers/themeStub";
 import { findAll, flat, load, react, render, textOf, uiDeps } from "./helpers/render";
 
-// Settings › While the app is closed (the Ntfy, NtfyOff, NtfyCopied, NtfyBadServer boards), run as
-// the app's own page: its words, the server field, the button row, the notes in their order and
-// the "Topic copied" toast. The page's state (draft, focus, server error, error, note, toast) is
+// Settings › Notifications › Push alerts (the SettingsPush boards), run as the app's own page: its
+// words, the server field, the rows, the notes in their order and the "Topic copied" toast. The page's state (draft, focus, server error, error, note, toast) is
 // set per case, in the order the page asks for it.
 
 const TOPIC = "rift-7f3a91c20bd4e856";
 type State = { draft?: string | null; focused?: boolean; serverError?: string | null; error?: string | null; note?: string | null; toast?: boolean };
+
+const ask = vi.fn(() => Promise.resolve(false));
+const rotateNtfyTopic = vi.fn(() => Promise.resolve(true));
+const setNtfyServer = vi.fn(() => Promise.resolve(true));
 
 function draw(state: State = {}, opts: { on?: boolean; old?: string[] } = {}) {
   const order = [state.draft ?? null, state.focused ?? false, state.serverError ?? null, state.error ?? null, state.note ?? null, state.toast ?? false];
@@ -21,79 +24,101 @@ function draw(state: State = {}, opts: { on?: boolean; old?: string[] } = {}) {
     "@/fleet": { ntfyUnsupported: () => (opts.old ?? []).map((name) => ({ record: { key: name, name } })) },
     "@/notify": notify,
     "@/runtime": {
-      fleet: { setNtfy: vi.fn(), setNtfyServer: vi.fn(), rotateNtfyTopic: vi.fn(), state: { settings: {} } },
+      fleet: { setNtfy: vi.fn(), setNtfyServer, rotateNtfyTopic, state: { settings: { ntfyServer: notify.NTFY_SERVER } } },
       useApp: () => ({
         hosts: [],
         push: { state: "off" },
         settings: { ntfyServer: notify.NTFY_SERVER, ntfyEnabled: on, ntfyTopic: TOPIC, showCommandInNotification: false },
       }),
     },
-    "@/ui/confirm": { confirmDestructive: vi.fn() },
+    "@/ui/ConfirmSheet": { useConfirm: () => ({ ask, sheet: null }) },
+    "@/ui/format": { spokenLabel: (...p: unknown[]) => p.filter(Boolean).join(", ") },
+    "@/ui/Icon": { Icon: "Icon" },
+    "@/ui/settingsText": { TOAST_BOTTOM: 12 },
     "@/ui/Notice": { Note: "Note" },
     "@/ui/Button": { Button: "Button" },
     "@/ui/Rows": { NavRow: "NavRow", PageGroup: "PageGroup", RowCard: "RowCard", SettingsPage: "SettingsPage", SwitchRow: "SwitchRow" },
     "@/ui/SaveError": { SaveError: "SaveError" },
-    "@/ui/useToast": { Toast: "Toast" },
+    "@/ui/useToast": { Toast: "Toast", TOAST_MS: 1600 },
     "@/ui/theme": themeStub,
   });
+  deps["react-native"] = { ...(deps["react-native"] as object), AccessibilityInfo: { announceForAccessibility: vi.fn() } };
   const page = load("app/settings-ntfy.tsx", deps) as { default: () => unknown };
   return render({ type: page.default, props: { children: [] } });
 }
 const all = (tree: unknown, type: string) => findAll(tree, (n) => n.type === type);
 const notes = (tree: unknown) => all(tree, "Note").map((n) => [n.props.tone ?? "dim", textOf(n)]);
 
-describe("While the app is closed (the Ntfy boards)", () => {
-  it("on: the switch, the footer saying who sees what; Where alerts go as row cards; Copy a small neutral pill, New topic… red words (R4, R5)", () => {
+describe("Push alerts", () => {
+  it("on: the switch, then Server, Topic with Copy, Subscribe and New topic in red; who sees what under them", () => {
     const tree = draw({}, { old: ["devbox"] });
-    const groups = all(tree, "PageGroup");
-    expect(groups.map((g) => g.props.title)).toEqual(["ntfy push", "Where alerts go"]);
-    expect(groups[0]!.props.footer).toBe("ntfy.sh sees each alert’s computer name, exit status and a link to the pane. Never output.");
+    expect(all(tree, "SettingsPage")[0]!.props.title).toBe("Push alerts");
+    expect(all(tree, "SwitchRow")[0]!.props).toMatchObject({ label: "Alerts through ntfy", detail: "Free, with the ntfy app", value: true });
     expect(findAll(tree, (n) => n.props.accessibilityLabel === `Topic, keep it secret, ${TOPIC}`)).toHaveLength(1);
     expect(textOf(tree)).toContain(TOPIC);
-    // no accent button on this page: nothing here is its one primary
-    const buttons = all(tree, "Button");
-    expect(buttons.map((b) => [b.props.accessibilityLabel ?? b.props.label, b.props.variant ?? "secondary", b.props.size])).toEqual([
-      ["Copy topic", "secondary", "small"],
-      ["New topic…", "destructive", undefined],
+    expect(all(tree, "Button").map((b) => [b.props.accessibilityLabel, b.props.variant])).toEqual([["Copy topic", "text"]]);
+    expect(all(tree, "NavRow").map((n) => [n.props.label, !!n.props.destructive])).toEqual([
+      ["Subscribe in ntfy", false],
+      ["New topic", true],
     ]);
-    expect(all(tree, "NavRow").map((n) => n.props.label)).toEqual(["Subscribe in ntfy"]);
-    expect(all(tree, "RowCard")).toHaveLength(4);
-    // the amber caution, then the last note
-    expect(notes(tree)).toEqual([["amber", "Update Rift on devbox to get alerts there through ntfy."]]);
-    expect(textOf(tree)).toContain("A new topic stops alerts until the ntfy app subscribes to it.");
+    expect(notes(tree)).toEqual([
+      ["amber", "Update Rift on devbox to get alerts there through ntfy."],
+      ["dim", "ntfy.sh sees the computer’s name, the exit status and a link to the tab. Never output."],
+    ]);
     expect(all(tree, "Toast")).toHaveLength(0);
   });
 
-  it("the server: edited in place at the row's right in mono (R9), underlined in the accent while focused", () => {
+  it("New topic asks first in the app's own sheet, and makes one only on a yes", async () => {
+    const press = all(draw(), "NavRow")[1]!.props.onPress as () => void;
+    press();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ask).toHaveBeenCalledWith("Make a new topic?", expect.stringContaining("Alerts stop until the ntfy app subscribes to the new one."), "New topic");
+    expect(rotateNtfyTopic).not.toHaveBeenCalled();
+    ask.mockResolvedValueOnce(true);
+    press();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rotateNtfyTopic).toHaveBeenCalledTimes(1);
+  });
+
+  it("the server: without its https://, edited in place in mono, underlined in the accent while focused", () => {
     const input = all(draw(), "TextInput")[0]!;
-    expect(input.props.value).toBe(notify.NTFY_SERVER);
+    expect(input.props.value).toBe("ntfy.sh");
     expect(flat(input.props.style)).toMatchObject({ textAlign: "right", fontFamily: themeStub.mono, color: stubColors.textMuted, borderBottomWidth: 1, borderBottomColor: "transparent" });
     expect(flat(all(draw({ focused: true }), "TextInput")[0]!.props.style).borderBottomColor).toBe(stubColors.accent);
   });
 
-  it("a server that is not allowed: the red line and the error in the caution's place (NtfyBadServer)", () => {
-    const bad = "Enter an https server address, like ntfy.example.com. localhost and loopback addresses are not allowed.";
-    const tree = draw({ draft: "http://localhost", serverError: bad }, { old: ["devbox"] });
+  it("an emptied server goes back to ntfy.sh; one not allowed is not saved", async () => {
+    (all(draw({ draft: " " }), "TextInput")[0]!.props.onBlur as () => void)();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(setNtfyServer).toHaveBeenCalledWith(notify.NTFY_SERVER);
+    setNtfyServer.mockClear();
+    (all(draw({ draft: "http://localhost" }), "TextInput")[0]!.props.onBlur as () => void)();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(setNtfyServer).not.toHaveBeenCalled();
+  });
+
+  it("a server that is not allowed: the red line, and why under Server", () => {
+    const bad = "Enter a public https address";
+    const tree = draw({ draft: "http://localhost", serverError: bad });
     expect(flat(all(tree, "TextInput")[0]!.props.style).borderBottomColor).toBe(stubColors.error);
-    expect(notes(tree)).toEqual([["red", bad]]);
+    const why = findAll(tree, (n) => n.props.accessibilityRole === "alert")[0]!;
+    expect(textOf(why)).toBe(bad);
+    expect(flat(why.props.style).color).toBe(stubColors.error);
+    expect(notes(tree)).toEqual([["dim", "The server sees the computer’s name, the exit status and a link to the tab. Never output."]]);
   });
 
-  it("copied, then subscribe: the step under the buttons and the Topic copied toast (NtfyCopied)", () => {
-    const step = notify.ntfyManualSteps(notify.NTFY_SERVER);
-    const tree = draw({ note: step, toast: true }, { old: ["devbox"] });
-    expect(notes(tree)).toEqual([
-      ["dim", "The topic is copied. In the ntfy app, tap +, paste it as the topic, then tap Subscribe."],
-      ["amber", "Update Rift on devbox to get alerts there through ntfy."],
-    ]);
-    const toast = all(tree, "Toast")[0]!;
-    expect(toast.props.text).toBe("Topic copied");
+  it("copied, then subscribe: the step under the rows and the Topic copied toast", () => {
+    const tree = draw({ note: notify.ntfyManualSteps(notify.NTFY_SERVER), toast: true });
+    expect(notes(tree)[0]).toEqual(["dim", "The topic is copied. In the ntfy app, tap +, paste it as the topic, then tap Subscribe."]);
+    expect(all(tree, "Toast")[0]!.props.text).toBe("Topic copied");
   });
 
-  it("off: the switch and why alone (NtfyOff)", () => {
+  it("off: the switch and why alone", () => {
     const tree = draw({}, { on: false });
     const groups = all(tree, "PageGroup");
-    expect(groups.map((g) => g.props.title)).toEqual(["ntfy push"]);
+    expect(groups).toHaveLength(1);
     expect(groups[0]!.props.footer).toBe("Notifications come from this app while it is open. Allow notifications to get them while it is closed too.");
     expect(all(tree, "Button")).toHaveLength(0);
+    expect(all(tree, "NavRow")).toHaveLength(0);
   });
 });

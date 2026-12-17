@@ -55,7 +55,7 @@ export function ntfyUrl(s: { ntfyServer: string; ntfyEnabled: boolean; ntfyTopic
  * and the app shows `ntfyManualSteps` instead).
  */
 export function ntfySubscribeLink(server: string, topic: string): string {
-  return `ntfy://${server.replace(/^https:\/\//, "")}/${topic}`;
+  return `ntfy://${serverHost(server)}/${topic}`;
 }
 
 /** How to subscribe by hand (ntfy for iPhone): the topic is on the clipboard by then. */
@@ -78,7 +78,7 @@ export function ntfySubscribeFallback(platform: string, server: string): { copy:
 
 /** After the server changed: the topic stays, but the ntfy app subscribes per server. */
 export function ntfyServerChanged(server: string): string {
-  return `Subscribe again in ntfy: the topic is the same, but it is now on ${server.replace(/^https:\/\//, "")}.`;
+  return `Subscribe again in ntfy: the topic is the same, but it is now on ${serverHost(server)}.`;
 }
 
 /** After "New topic". */
@@ -86,15 +86,16 @@ export const NTFY_ROTATED =
   "New topic made. Subscribe to it in ntfy; computers that get it stop posting to the old topic. " +
   "One that is offline may post there until it reconnects, and one unpaired while offline may keep posting there.";
 
+/** An ntfy server as the app shows it, without its `https://`. */
+export const serverHost = (server: string): string => server.replace(/^https:\/\//, "");
+
 /**
- * Settings › While the app is closed footer (the Settings board): what the ntfy server sees.
- * With "Show the command" on, the command line too.
+ * Settings › Notifications › Push alerts: what the ntfy server sees. With "Show the command" on,
+ * the command too. `server` null: the typed one is not usable yet.
  */
-export function ntfyFooter(server: string, showCommand = false): string {
-  const who = server === NTFY_SERVER ? "ntfy.sh" : server.replace(/^https:\/\//, "");
-  return showCommand
-    ? `${who} sees each alert’s computer name, exit status, a link to the pane and, with “Show the command”, the command line. Never output.`
-    : `${who} sees each alert’s computer name, exit status and a link to the pane. Never output.`;
+export function ntfyFooter(server: string | null, showCommand = false): string {
+  const who = server === null ? "The server" : serverHost(server);
+  return `${who} sees the computer’s name, the exit status and a link to the tab${showCommand ? ", and the command" : ""}. Never output.`;
 }
 
 /** The default "Notify after": commands at least this long notify without being asked to. */
@@ -317,7 +318,7 @@ export function pushTokenProblem(detail: string): string {
   return "this phone gave no push token.";
 }
 
-/** While the app is closed's footer with ntfy off: where notifications come from, and what push carries. */
+/** Push alerts' note with ntfy off: where notifications come from, and what push carries. */
 export function pushFooter(
   push: { state: "on" } | { state: "off" } | { state: "unavailable"; reason: string },
   ntfyOn = false,

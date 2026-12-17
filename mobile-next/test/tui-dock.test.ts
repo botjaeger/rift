@@ -86,12 +86,13 @@ describe("a hardware keyboard's ⌘ shortcuts (UxHardware)", () => {
   });
 });
 
-describe("the Edit row sheet's slots (the Stitch Edit row render)", () => {
+describe("the Keys page's slots", () => {
   const sheet = src("src/app/control-keys.tsx");
   const row = src("src/ui/ControlRow.tsx");
-  it("each key's ✕ sits over its slot's top right corner", () => {
+  it("equal slots, the height of a finger; a tap takes the key out (no ✕ over it)", () => {
     expect(sheet).toContain('<View style={styles.slots} accessibilityRole="list"');
-    expect(sheet).toMatch(/remove: \{\s*position: "absolute",\s*top: -5,\s*right: -5,/);
+    expect(sheet).toContain("slot: { flex: 1, minWidth: 0, height: TOUCH },");
+    expect(sheet).not.toContain('name="close"');
   });
   it("a key's label shrinks rather than lose letters (ctrl at the largest text size on a 375 pt phone)", () => {
     expect(row).toContain("numberOfLines={1} adjustsFontSizeToFit minimumFontScale={KEY_MIN_FONT_SCALE} maxFontSizeMultiplier={CONTROL_FONT_SCALE}");

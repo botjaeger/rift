@@ -1,10 +1,10 @@
 import { Pressable, Text, View } from "react-native";
 import { spokenLabel } from "./format";
-import { CONTROL_FONT_SCALE, makeStyles, ui } from "./theme";
+import { CONTROL_FONT_SCALE, font, radius, makeStyles } from "./theme";
 
 /**
  * A computer that refused this phone (Pair again, Key mismatch, Update Rift: connStatus's
- * `refusal`), as the pane's top bar draws it: its name in red on the red tint, a 32 pt round pill.
+ * `refusal`): why, in red on the red tint.
  * `onPress` opens Connection (why, and its fix); without it the pill only shows, inside a row
  * whose own tap opens Connection (a computer's page).
  */
@@ -37,8 +37,7 @@ export function RefusedPill({ word, name, onPress }: { word: string; name: strin
 }
 
 const useStyles = makeStyles((colors) => ({
-  // the top bar's refused pill: 32 pt, 10 in, fully round (R13), red on its tint
-  pill: { flexShrink: 0, height: 32, flexDirection: "row", alignItems: "center", paddingHorizontal: 10, borderRadius: 16, backgroundColor: colors.tints.errorBadge },
+  pill: { flexShrink: 0, height: 32, flexDirection: "row", alignItems: "center", paddingHorizontal: 10, borderRadius: radius.small, backgroundColor: colors.tints.errorBadge },
   pressed: { opacity: 0.7 },
-  text: { fontFamily: ui(600), color: colors.error, fontSize: 12 },
+  text: { ...font.labelSmall, color: colors.error },
 }));

@@ -1,6 +1,8 @@
 // The words of the Settings pages (the Settings board), free of React Native imports (tested in node).
 
 import type { ConnState } from "../protocol/client";
+import type { NotifyPolicy } from "../stores";
+import { MAX_ROW_KEYS } from "../controlKeys";
 import { doneText } from "../notifyText";
 import { failureShort } from "./connLabel";
 import { updateStatusText } from "./format";
@@ -35,45 +37,77 @@ export function placeWord(conn: Place): string {
   }
 }
 
-/** A computer's line on Settings: "This network · can run commands"; one it cannot reach says only that. */
-export function hostMeta(host: { conn: Place; viewOnly: boolean }): string {
-  const where = placeWord(host.conn);
-  return host.conn.status === "open" ? `${where} · ${host.viewOnly ? "view only" : "can run commands"}` : where;
-}
-
 /**
- * "Show the command"'s detail: what the switch changes, with the alert's title as the app posts it
- * with the command shown (a sample of the current value alone did not say what turning it does).
+ * A computer's value on Settings: its round trip while connected ("114ms"; "Connected" until one is
+ * measured), "Connecting…" while it tries, else "Offline". A refusal has its own words (RefusedPill);
+ * Rift quit or remote access turned off there says so.
  */
-export function notifyExample(hostName: string, showCommand: boolean): string {
-  const on = doneText({ host: hostName, tab: null, command: "npm test", exit: 1, durationMs: 8400, showCommand: true });
-  const off = doneText({ host: hostName, tab: null, command: "npm test", exit: 1, durationMs: 8400, showCommand: false });
-  const hidden = off.title.replace(/^.*· /, "");
-  return showCommand ? `Alerts say what ran: “${on.title}”` : `Alerts say what ran (“${on.title}”), not just “${hidden}”`;
+export function hostValue(conn: Place, rtt: number | null): { text: string; mono: boolean } {
+  if (conn.status === "open") return rtt === null ? { text: "Connected", mono: false } : { text: `${rtt}ms`, mono: true };
+  if (conn.status === "connecting") return { text: "Connecting…", mono: false };
+  const why = conn.status === "failed" ? (conn.failure ?? null) : null;
+  const named = why === "gave_up" || why === "unreachable" ? null : failureShort({ failure: why });
+  return { text: named ?? "Offline", mono: false };
+}
+
+/** Connected computers first, each part in its own order. */
+export function onlineFirst<T extends { conn: Pick<ConnState, "status"> }>(hosts: readonly T[]): T[] {
+  const on = (h: T) => h.conn.status === "open";
+  return [...hosts.filter(on), ...hosts.filter((h) => !on(h))];
+}
+
+/** The computers Settings lists itself: all of them up to 4, else 3 over "All computers". */
+export const shownHosts = (count: number) => (count > 4 ? 3 : count);
+
+/** Settings' Notifications value: what alerts, beside the commands this phone ran. */
+export function notifySummary(s: { notifyPolicy: NotifyPolicy; notifyMyCommands: boolean }): string {
+  if (s.notifyPolicy === "off") return s.notifyMyCommands ? "Mine only" : "Off";
+  return s.notifyPolicy === "all" ? "Everything" : "Failures";
+}
+
+/** The Notifications page's example alert, worded as the app posts it. */
+export function notifyExample(hostName: string | null, showCommand: boolean): { title: string; sub: string } {
+  const t = doneText({ host: hostName ?? "your computer", tab: "api", command: "npm test", exit: 1, durationMs: 42_000, showCommand });
+  return { title: t.title, sub: t.subtitle };
+}
+
+/** Under Confirm with Face ID while it cannot apply: what it still needs. */
+export function confirmNeeds(lock: boolean, ask: boolean): string | undefined {
+  if (lock && ask) return undefined;
+  if (lock) return "Needs Ask before running";
+  return ask ? "Needs App lock" : "Needs App lock and Ask before running";
 }
 
 /**
- * The "Updates" line: its text, whether it is the green "just checked" line, and whether it is the
- * red "Could not check" one (the SettingsUpdateFailed board).
+ * About's "Check for updates": its short value ("Checking…", "Up to date"), and the line under the
+ * label when there is more to say (an update downloading or ready, a check that failed).
  */
 export function updateLine(
   check: { state: "idle" | "checking" | "downloaded" | "none" | "failed"; at: number | null },
   pending: boolean,
-  now: number,
-): { text: string; fresh: boolean; failed: boolean } {
-  if (pending) return { text: updateStatusText(check, pending), fresh: false, failed: false };
-  if (check.state === "checking") return { text: "Checking…", fresh: false, failed: false };
-  if (check.state === "none" && check.at !== null && now - check.at < 60_000) return { text: "Up to date · checked just now", fresh: true, failed: false };
-  return { text: updateStatusText(check, pending), fresh: false, failed: check.state === "failed" };
+): { value?: string; detail?: string; failed: boolean } {
+  if (pending || check.state === "downloaded") return { detail: updateStatusText(check, pending), failed: false };
+  if (check.state === "checking") return { value: "Checking…", failed: false };
+  if (check.state === "none") return { value: "Up to date", failed: false };
+  if (check.state === "failed") return { detail: "Could not check. Tap to try again.", failed: true };
+  return { failed: false };
 }
 
-/** The unpair page's note: what the second tap does, and what is still to do on the computer. */
-export function unpairFooter(armed: boolean, name: string, connected: boolean): string {
-  if (!armed) return "To pair again you need a new code from Rift on the computer.";
+/** Remove this computer's question: what it does, and what is still to do on the computer. */
+export function unpairFooter(name: string, connected: boolean): string {
   return connected
     ? `${name} forgets this phone. Pairing again needs a new code.`
-    : `This phone forgets ${name}. It is not connected now, so remove this phone on the computer too (Settings › Remote access).`;
+    : `This phone forgets ${name}. It is offline, so remove this phone there too.`;
 }
 
-/** The ntfy row's value on Settings. */
-export const ntfySummary = (on: boolean) => (on ? "On" : "Off");
+/** Under the key row on Keys: what a tap does now. */
+export function keyRowStatus(count: number): string {
+  const room = MAX_ROW_KEYS - count;
+  return room <= 0 ? "Row is full. Tap a key to take it out." : `Room for ${room} more. Tap a key below.`;
+}
+
+/** A name field's selection at rest: a name wider than its field shows its first letters until it is edited. */
+export const NAME_START = { start: 0, end: 0 };
+
+/** Where a Settings page's toast hangs: 12 pt over the screen's bottom, past the home indicator. */
+export const TOAST_BOTTOM = 12;

@@ -5,26 +5,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { diffRows, type DiffRow } from "@/chips";
 import type { DiffMsg } from "@/protocol/types";
 import { fleet, useLock } from "@/runtime";
-import { diffRowSpoken } from "@/ui/diffSpoken";
+import { diffRowSpoken, FILE_STATUS } from "@/ui/diffSpoken";
 import { ErrorText, WarningText } from "@/ui/Notice";
 import { spokenLabel } from "@/ui/format";
 import { SheetHeader } from "@/ui/SheetHeader";
 import { WaitCursor } from "@/ui/StatusMark";
-import { mono, ui, makeStyles, useColors } from "@/ui/theme";
+import { font, makeStyles, useColors } from "@/ui/theme";
 
-const STATUS_WORD: Record<string, string> = {
-  M: "Modified",
-  A: "Added",
-  D: "Deleted",
-  R: "Renamed",
-  C: "Copied",
-  T: "Type changed",
-  "?": "Untracked",
-  U: "Conflicted",
-};
+const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 /**
- * One diff line (Stitch top-bar-diff): a hunk header in the accent, or the line's number in the
+ * One diff line: a hunk header in the accent, or the line's number in the
  * file (`width` digits wide), its sign and its text; an added line green on the green wash, a
  * removed one red on the red wash.
  */
@@ -40,7 +31,7 @@ const Line = memo(function Line({ row, width }: { row: DiffRow; width: number })
   const removed = row.kind === "-";
   return (
     <View style={[styles.line, added && styles.added, removed && styles.removed]} accessible accessibilityLabel={diffRowSpoken(row)}>
-      <Text style={[styles.num, { width: width * 7.2 + 8 }]}>{row.num ?? ""}</Text>
+      <Text style={[styles.num, { width: width * 7.8 + 8 }]}>{row.num ?? ""}</Text>
       <Text style={[styles.code, added && styles.addedText, removed && styles.removedText]}>
         {added ? "+ " : removed ? "- " : "  "}
         {row.text === "" ? " " : row.text}
@@ -49,7 +40,7 @@ const Line = memo(function Line({ row, width }: { row: DiffRow; width: number })
   );
 });
 
-/** Nothing to draw (the boards' `empty`): one line, Geist 600 16, centred in the sheet. */
+/** Nothing to draw : one line, centred in the sheet. */
 function Empty({ children }: { children: string }) {
   const styles = useStyles();
   return (
@@ -60,8 +51,8 @@ function Empty({ children }: { children: string }) {
 }
 
 /**
- * A changed file's diff (Stitch top-bar-diff; the DiffBinary, DiffModeOnly and DiffCut boards),
- * read-only, drilled down from Changes: ‹ back to it, Done closes both (R2). The path, its counts
+ * A changed file's diff (a binary one and a mode change say so),
+ * read-only, drilled down from Changes: ‹ back to it, ✕ closes both. The path, its counts
  * under it; the hunks with line numbers, added lines green on a green wash and removed ones red on a
  * red one, scrolling both ways. A cut diff says so first, in amber.
  */
@@ -94,16 +85,16 @@ export default function DiffScreen() {
   }, [p.key, p.pane, p.path, staged]);
 
   const hidden = lock.covered || lock.locked;
-  const word = spokenLabel(STATUS_WORD[p.status ?? ""], staged ? "staged" : "not staged");
+  const word = spokenLabel(capital(FILE_STATUS[p.status ?? ""] ?? ""), staged ? "staged" : "not staged");
   const rows = diff ? diffRows(diff.lines) : [];
   const digits = String(rows.reduce((n, r) => Math.max(n, r.num ?? 0), 0)).length;
   return (
     // One vertical scroll view for the whole sheet: a native sheet takes its first scroll view
-    // over as its own, so the header is its first child, held at the top (sticky): Back and Done
+    // over as its own, so the header is its first child, held at the top (sticky): Back and ✕
     // stay in reach through a 500-line diff.
     <ScrollView
       stickyHeaderIndices={[0]}
-      style={[styles.fill, hidden && styles.hidden]}
+      style={[styles.fill, { paddingLeft: insets.left, paddingRight: insets.right }, hidden && styles.hidden]}
       contentContainerStyle={styles.content}
       accessibilityElementsHidden={hidden}
       importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
@@ -124,7 +115,7 @@ export default function DiffScreen() {
             )
           }
           onBack={() => router.back()}
-          // Done: this sheet and Changes under it close together (back to the pane, or This pane)
+          // ✕: this sheet and Changes under it close together (back to the pane, or This pane)
           onClose={() => (router.canDismiss() ? router.dismiss(2) : router.back())}
         />
       </View>
@@ -164,22 +155,22 @@ const useStyles = makeStyles((colors) => ({
   head: { backgroundColor: colors.sheet },
   hidden: { opacity: 0 },
   pane: { flexGrow: 1, backgroundColor: colors.chrome, borderTopWidth: 1, borderTopColor: colors.hairline },
-  notice: { margin: 12 },
+  notice: { margin: 20 },
   loading: { paddingVertical: 30, alignItems: "center" },
   empty: { flexGrow: 1, minHeight: 240, alignItems: "center", justifyContent: "center", paddingHorizontal: 40 },
-  emptyText: { fontFamily: ui(600), color: colors.textBright, fontSize: 16, lineHeight: 22, textAlign: "center" },
-  // the DiffCut board's amber line over the lines: 8 over and under, 12 in
-  cut: { paddingVertical: 8, paddingHorizontal: 12 },
-  // `.out`: 12 in, JetBrains Mono 12 at 1.55; the sign is the line's first column, then a space
+  emptyText: { ...font.name, color: colors.textBright, textAlign: "center" },
+  // the amber line over the lines
+  cut: { paddingVertical: 8, paddingHorizontal: 20 },
+  // 12 in; the sign is the line's first column, then a space
   line: { flexDirection: "row", paddingHorizontal: 12 },
   added: { backgroundColor: colors.tints.diffAdded },
   removed: { backgroundColor: colors.tints.diffRemoved },
   // the line's number: muted, right-aligned, 8 pt before the sign
-  num: { fontFamily: mono, color: colors.textMuted, fontSize: 12, lineHeight: 18.6, textAlign: "right", paddingRight: 8 },
-  code: { fontFamily: mono, color: colors.fg, fontSize: 12, lineHeight: 18.6 },
+  num: { ...font.mono, color: colors.textMuted, textAlign: "right", paddingRight: 8 },
+  code: { ...font.mono, color: colors.fg },
   addedText: { color: colors.success },
-  count: { fontFamily: mono },
+  count: { ...font.mono },
   removedText: { color: colors.error },
-  // a hunk's header: the accent on a raised strip, 6 pt over it, 3 in it, 12 in
-  hunk: { color: colors.accent, backgroundColor: colors.surface, marginTop: 6, paddingVertical: 3, paddingHorizontal: 12 },
+  // a hunk's header: the accent on a raised strip
+  hunk: { color: colors.accent, backgroundColor: colors.surface, marginTop: 8, paddingVertical: 4, paddingHorizontal: 12 },
 }));

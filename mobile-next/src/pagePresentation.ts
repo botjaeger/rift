@@ -1,5 +1,5 @@
-// How a pushed page (R1: Computers, a computer, Connection, Speed test, Appearance, While the
-// app is closed, Add a computer, Paste a pairing link, Pair) is presented, free of React Native
+// How a pushed page (R1: Computers, a computer, Connection, Speed test, Appearance, Keys,
+// Notifications, Push alerts, About, Add a computer, Paste a pairing link, Pair) is presented, free of React Native
 // imports. Pushed from a page it slides in as a card. Pushed while a sheet is open (Connection
 // from This pane, Computers from the tab list), a card would go under the sheet (react-native-
 // screens keeps the sheet presented over the stack), so it comes up full screen over the sheet.
@@ -12,14 +12,12 @@ export const SHEET_ROUTES: ReadonlySet<string> = new Set([
   "new-tab",
   "new-pane",
   "local-page",
-  "attach",
   "whats-new",
   "chips",
   "this-pane",
   "pane-chips",
   "diff",
   "confirm",
-  "control-keys",
 ]);
 
 export type PagePresentation = "card" | "fullScreenModal";

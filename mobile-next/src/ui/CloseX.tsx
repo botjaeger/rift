@@ -2,14 +2,10 @@ import { Pressable } from "react-native";
 import { Icon } from "./Icon";
 import { makeStyles, useColors } from "./theme";
 
-/** The close button's size (R6: 28 pt round, a 12 pt ×; 44 pt to the touch). */
+/** The close button's size: 44 pt to the touch. */
 export const CLOSE_X = 28;
 
-/**
- * Close on a row or a card (consistency rule R6: Home's tab cards, the Tabs sheet's tab and pane
- * rows): the same 28 pt round neutral button with a 12 pt ×, at the right. `label` says what it
- * closes ("Close api").
- */
+/** Close on a row: a 16 pt ✕ with no ground of its own, at the right. `label` says what it closes ("Close api"). */
 export function CloseX({ label, hint, onPress, disabled }: { label: string; hint?: string; onPress: () => void; disabled?: boolean }) {
   const colors = useColors();
   const styles = useStyles();
@@ -24,13 +20,13 @@ export function CloseX({ label, hint, onPress, disabled }: { label: string; hint
       onPress={onPress}
       style={({ pressed }) => [styles.x, pressed && styles.pressed, disabled && styles.disabled]}
     >
-      <Icon name="close" size={12} color={colors.textSoft} />
+      <Icon name="close" size={16} color={colors.textMuted} />
     </Pressable>
   );
 }
 
-const useStyles = makeStyles((colors) => ({
-  x: { width: CLOSE_X, height: CLOSE_X, borderRadius: CLOSE_X / 2, backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" },
+const useStyles = makeStyles(() => ({
+  x: { width: CLOSE_X, height: CLOSE_X, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.7 },
   disabled: { opacity: 0.4 },
 }));
