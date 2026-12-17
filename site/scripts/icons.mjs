@@ -1,11 +1,11 @@
 // Regenerates the favicons and the touch icon in public/ from the 1024 px app icon.
-// Usage: node scripts/icons.mjs [path/to/rift-1024.png]   (default: scripts/rift-1024.png)
+// Usage: node scripts/icons.mjs [path/to/rift-1024.png]   (default: the app's, assets/icon/rift-1024.png)
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const src = process.argv[2] ?? `${root}scripts/rift-1024.png`;
+const src = process.argv[2] ?? `${root}../assets/icon/rift-1024.png`;
 const png = (size) => sharp(src).resize(size, size, { kernel: 'lanczos3' }).png({ compressionLevel: 9 }).toBuffer();
 
 const outputs = {

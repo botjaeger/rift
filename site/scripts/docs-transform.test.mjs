@@ -10,7 +10,7 @@ test('links to published pages point at the site, with their anchor and a readab
   assert.equal(rewriteLinks('see [keyboard-shortcuts.md](keyboard-shortcuts.md)'), `see [Keyboard shortcuts](${base}/docs/keyboard-shortcuts/)`);
   assert.equal(rewriteLinks('[profiles](configuration.md#profiles)'), `[profiles](${base}/docs/configuration/#profiles)`);
   assert.equal(rewriteLinks('[list](docs/getting-started.md)'), `[list](${base}/docs/getting-started/)`);
-  assert.equal(rewriteLinks('[phone](features.md#remote-access-phone-companion)'), `[phone](${base}/docs/phone/)`);
+  assert.equal(rewriteLinks('[phone](remote-access.md)'), `[phone](${base}/docs/phone/)`);
 });
 
 test('the site is served under its base path without a custom domain', () => {

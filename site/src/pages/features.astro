@@ -5,8 +5,8 @@ import Sample from '../components/Sample.astro';
 import { featureRows, groupRows } from '../lib/features';
 import { url } from '../lib/url';
 
-// The rows are the README's Features table; this page only groups them and draws a sample per group.
-// A README row that fits no group, or a prefix that matches no row, fails the build.
+// The rows are the Features table of docs/functions.md; this page only groups them and draws a sample per group.
+// A row that fits no group, or a prefix that matches no row, fails the build.
 const groups = groupRows(await featureRows(), [
   {
     id: 'blocks',

@@ -25,7 +25,7 @@ const PAGES = [
   },
   {
     slug: 'features',
-    from: 'README.md',
+    from: 'docs/functions.md',
     section: '## Features',
     title: 'Features',
     description: 'Every Rift feature in one table, with the shortcut, menu or setting that reaches it.',

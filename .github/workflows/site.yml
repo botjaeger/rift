@@ -1,14 +1,13 @@
 name: Site
 
 # The marketing site and docs (site/) on GitHub Pages. Its docs pages are built from this repo's
-# docs/, README.md and the keymap (site/scripts/sync-docs.mjs), so a change to those deploys too.
+# docs/ and the keymap (site/scripts/sync-docs.mjs), so a change to those deploys too.
 on:
   push:
     branches: [main]
     paths:
       - 'site/**'
       - 'docs/**'
-      - 'README.md'
       - 'crates/rift-core/src/keybindings.rs'
       - '.github/workflows/site.yml'
   workflow_dispatch:

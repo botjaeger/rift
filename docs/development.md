@@ -1,6 +1,7 @@
 # Development
 
-How to build, test, verify and release Rift. Agent-specific rules are in
+How to build, test, verify and release Rift. How it is put together:
+[architecture.md](architecture.md); what with: [tech-stack.md](tech-stack.md). Agent-specific rules are in
 [CLAUDE.md](../CLAUDE.md) (identical to `AGENTS.md`); visual rules are in
 [DESIGN.md](../DESIGN.md).
 
@@ -28,6 +29,21 @@ cargo build --release            # release (thin LTO): target/release/rift-termi
 packaging/make-app.sh            # macOS: target/Rift.app
 cargo build --release --target x86_64-pc-windows-gnu   # Windows (cross, mingw-w64): rift-terminal.exe
 ```
+
+### Clean
+
+Rust build output lives only in `target/`:
+
+```sh
+cargo clean                            # delete target/ (all builds, packages, test artifacts)
+docker rmi rift-linux-verify rift-ci-ubuntu  # Linux gate images, if you ran it
+docker volume rm rift-cargo-registry  # Linux gate crate cache
+```
+
+Rift keeps your settings in `~/.config/rift/` and its session, shell
+integration and saved output in `~/.local/share/rift/`. Delete those two
+directories only to reset Rift completely — this removes your settings,
+themes and launch configurations.
 
 ### Windows (in progress)
 
@@ -138,7 +154,7 @@ output is private.
 | `test` | `cargo test --workspace --locked`, and each vendored crate (all features; built into `target/vendor`); `scripts/release-manifest.py --self-test`. Locally on macOS the workspace tests run once, throttled (`taskpolicy -c background`, 32 threads, after a full-speed build), which reproduces the timing of CI's few slow cores; CI and Linux run them plainly |
 | `doc` | `cargo doc --workspace --no-deps --locked` with rustdoc warnings denied |
 | `shell` | `shellcheck` on packaging, scripts, git hooks and the bash hooks; `zsh -n` and `fish --no-execute` on the zsh and fish hooks |
-| `docs` | `CLAUDE.md` and `AGENTS.md` are identical; relative Markdown link targets exist (heading anchors are not checked; the vendored crates' upstream docs excepted); every value DESIGN.md's metric tables give a named constant equals the constant in the source (`scripts/doc-metrics.py`: a row whose numbers do not pair up with its constants one to one is paired in its `ROWS`, never skipped) |
+| `docs` | `CLAUDE.md` and `AGENTS.md` are identical; relative Markdown links resolve, with the heading their `#anchor` names (`scripts/doc-links.py`; the vendored crates' upstream docs excepted); every value DESIGN.md's metric tables give a named constant equals the constant in the source (`scripts/doc-metrics.py`: a row whose numbers do not pair up with its constants one to one is paired in its `ROWS`, never skipped) |
 | `mobile` | In `mobile-next/`: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (vitest; decodes `crates/rift-remote/fixtures/`, the files the Rust protocol tests decode too) |
 | `mobile-core` | The phone's Rust core (`crates/rift-mobile`) for the phones' targets, which it installs with `rustup target add`: `clippy` for Android (`arm64-v8a`, `x86_64`) and a linked `arm64-v8a` build through `cargo ndk`, `clippy` for `aarch64-apple-ios` and `aarch64-apple-ios-sim`. macOS only (the iOS SDK); its host tests run in `test` |
 | `site` | In `site/`: `pnpm install --frozen-lockfile`, `pnpm test` (the docs transforms, key tables, feature rows and home terminal), `pnpm check`, `pnpm build` (syncs the docs pages from `docs/`, reads the latest public release: needs the network) |
@@ -352,134 +368,6 @@ output throughput, memory, key-to-frame latency and TUI round trips;
 compare against
 [performance.md](performance.md) on the same machine.
 
-## Architecture
-
-```
-rift-terminal     winit app, views, input routing, a11y, control socket, script driver, update restarts, `remote` command
-  ├── rift-renderer   wgpu quad + sprite pipelines, glyphon text, Scene layers
-  ├── rift-pty        PTY sessions, reader threads, vte, images, session service
-  ├── rift-core       config, themes, keymap, OSC scanner, blocks, completions, git, update check/install
-  └── rift-remote     mobile wire protocol, Noise XX transport, device registry, WebSocket gateway (over a Source trait), relay client and relay (`rift-relay`)
-rift-mobile       the phone's core: alacritty Term + rift-renderer into a CAMetalLayer / Android Surface, the connection (Noise, byte stream), C ABI + JNI
-  ├── rift-renderer
-  ├── rift-remote
-  └── rift-color      the Color type alone, shared by rift-core and rift-renderer
-
-mobile-next/      the phone app (iOS, Android): Expo, pnpm, outside the Cargo workspace; hosts rift-mobile in the rift-term module (modules/rift-term)
-site/             the website (Astro, pnpm): docs pages built from docs/, deployed by .github/workflows/site.yml
-```
-
-**One process, many windows.** `App` (`app.rs`) holds what every window
-shares — config and its watcher, the theme and font metrics, the
-`TextEngine` (fonts, glyph atlas, shape cache), the git/PR/Docker and
-completion workers, the global hotkey, menu bar, update state, control
-socket and attention center — and `win: Box<WindowState>`, the window being
-served: its winit window, GPU surface (`Gpu::for_window` shares the first
-window's device and queue), quad/sprite/image pipelines, scene, tabs,
-overlays, panels, menus, selection, toasts and accessibility adapter. The
-other windows wait in `App::parked`. `app/windows.rs` routes: a window event
-serves its `WindowId`'s window, a PTY event or a control request naming a
-pane serves that pane's window (pane ids come from one counter), and
-everything else (menu commands, the hotkey, `split`/`open`) serves the
-window that last had focus; `each_window` runs per-window work (config
-changes, timers, repaints) over all of them. Code reads the window it
-serves as `self.win.<field>`; anything that must cover every window uses
-`all_tabs`/`all_panes`.
-
-The remote gateway (`rift-terminal remote`) is a separate process, started
-by Rift while `remote_access` is on: it reads and drives every window
-through the control socket (`status`, `blocks`, `screen`, `output`,
-`menu`, `diff`, `complete`, `remote-input`, `remote-open`,
-`remote-close`, `remote-reset-elapsed`), so
-networking never runs inside a window. Its format is
-[remote-protocol.md](remote-protocol.md); the app and the crate decode the
-same fixtures, and the TypeScript Noise implementation replays the
-transcript `snow` writes to `crates/rift-remote/fixtures/noise/xx.json`
-(regenerate with `RIFT_UPDATE_FIXTURES=1 cargo test -p rift-remote
---test noise_fixture`). `crates/rift-remote/examples/phone.rs` is a scripted
-phone for live checks (`--relay-only` forces the relay path).
-`rift-terminal ctl request '<json>'` sends any raw control request.
-
-The relay (`rift_remote::relay`) builds as the standalone `rift-relay`
-binary with `cargo build -p rift-remote --no-default-features --bin
-rift-relay`: without the default `tls` feature (rustls with `ring` and
-webpki roots, which only the gateway needs to dial `wss://` relays) it has
-no TLS or GUI dependencies. `packaging/relay.Dockerfile` builds it into a
-slim non-root image; its header has a compose snippet with Caddy in front
-for TLS. The `ui` gate uses `RIFT_RELAY_BIN` (built by
-`scripts/ui-smoke.sh` when unset).
-
-Checking the companion against a real `wss://` relay without a domain: run
-`rift-relay --listen 127.0.0.1:PORT --trust-forwarded` and
-`cloudflared tunnel --url http://127.0.0.1:PORT` (a temporary
-`*.trycloudflare.com` address with a real certificate), and set
-`remote_relay` to its `wss://` form. The app's hidden `rift://diagnostics`
-screen times a Noise handshake and 1 MiB sealed and opened in gateway-sized
-chunks on the device's JavaScript engine (Hermes on an arm64 emulator and
-the iOS 27 simulator: about 90 ms per handshake and 220–280 ms per MiB each
-way, so about 15–18 ms per 65 000-byte frame); run it on a real phone before
-deciding a native cipher is needed. Android emulators need `-dns-server
-1.1.1.1` when headless for a working network; a phone image
-(`system-images;android-35;google_apis`) has the cellular radio that
-`svc wifi disable` hands over to.
-
-Dependencies flow downward only; `rift-core` has no graphics dependencies.
-The load-bearing invariants (absolute line model, resize compensation, PTY
-fd blocking, viewport ownership, editor vs raw mode, sRGB blending, marker
-idempotence) are listed in [CLAUDE.md](../CLAUDE.md#load-bearing-invariants).
-Read them before changing `rift-pty` or the terminal view.
-
-### Data flow
-
-1. The shell writes to the PTY. A reader thread in `rift-pty` reads it,
-   splits it at OSC 133 / OSC 7 / APC markers (`feed`), and passes each part
-   to alacritty's vte parser through `abs_term.rs`, which counts lines moved
-   into scrollback.
-2. Markers update the `BlockStore` (prompt, command, output, exit) and the
-   image model; the reader wakes the UI thread.
-3. The UI thread builds a `Scene` from the terminal grid, the blocks and the
-   overlays, and the renderer draws it with wgpu.
-4. Keys go to the owned editor while the shell is at a prompt, and raw to the
-   PTY otherwise.
-
-## Dependencies
-
-Workspace dependencies (`Cargo.toml`):
-
-| Crate | Used for | Note |
-|---|---|---|
-| `wgpu` 29 | GPU rendering | Pinned: glyphon 0.11 requires `^29` |
-| `glyphon` 0.11 | Text shaping and glyph atlas | |
-| `ttf-parser` 0.25 (renderer) | Font picker: fixed-width and outline checks | Already built for glyphon |
-| `winit` 0.30 | Windows, input, IME | 0.31 is beta |
-| `alacritty_terminal` 0.26, `vte` 0.15 | VT emulation, PTY spawn | Vendored in `vendor/` with the VT420 emulation, Xcms colors, wcwidth cluster widths, `Term::primary_grid` and compacted scrollback rows; only `tty`, `Term`, `vte`, `FairMutex` are used |
-| `bytemuck`, `pollster` | GPU buffers, blocking on adapter setup | |
-| `image`, `png`, `flate2` | Inline images, screenshots, kitty zlib payloads | |
-| `serde`, `toml`, `serde_yaml_ng`, `serde_json` | Config, themes, Warp YAML, IPC | |
-| `toml_edit` | Settings saves edit `config.toml` in place (comments, order, unknown keys) | |
-| `arc-swap`, `notify` | Lock-free config snapshot, hot reload | |
-| `nucleo-matcher` | Fuzzy ranking in the palette | |
-| `arboard` | Clipboard (Wayland data-control) | |
-| `git2` (no default features) | Branch, ahead/behind, dirty | Background thread |
-| `dirs` | Home and standard directories | |
-| `ed25519-compact` (no default features) | Verifies the release manifest's signature | No dependencies; verify only |
-| `log`, `env_logger` | Logging (`RUST_LOG=info`) | |
-| `tungstenite` 0.30 (`handshake` only) | The remote gateway's WebSocket server (`rift-remote`) | Synchronous, thread per client like the control socket; no TLS features |
-| `snow` 0.10 (pure-Rust resolver: curve25519, chacha20poly1305, blake2, getrandom) | Noise XX for the remote gateway | No `std` feature, so no `ring` |
-| `qrcode` 0.14 (no default features), `sha2` 0.10, `base64` 0.22 | Pairing QR matrix, hashed pairing secrets, key encoding | |
-| `rustls` 0.23 (`std`, `ring`, `tls12`; via `tungstenite/rustls-tls-webpki-roots`) | The gateway dialing a `wss://` relay | `rift-remote`'s default `tls` feature; no OpenSSL or cmake; the relay binary builds without it |
-
-App-only: `accesskit` / `accesskit_winit` (screen readers), `global-hotkey`,
-`regex` (find), `libc`, `unicode-segmentation` (grapheme-aware editing), `unicode-normalization` (find matches canonically equivalent text), `zeno` (rasterizes brand marks Nerd Fonts lacks,
-such as the Claude mark; already built for glyphon); on macOS `muda` (menu bar), `objc2`,
-`objc2-app-kit`, `objc2-foundation`, `objc2-user-notifications` and `block2`
-(desktop notifications posted by Rift.app). `rift-pty` also uses `libc` for PTY
-and socket calls, and on macOS `objc2` / `objc2-foundation`; `rift-core` uses
-`regex` (secret masking) and `libc`; `rift-remote` uses `libc`.
-
-Before adding a dependency, check whether the standard library or an existing
-crate covers it. Keep default features off where the crate allows.
-
 ## Packaging and releases
 
 `make-app.sh`, `make-deb.sh`, `make-appimage.sh` and `make-tarball.sh` take
@@ -633,12 +521,6 @@ quit goes through `quit::exit` (`crates/rift-terminal/src/quit.rs`): on macOS
 `event_loop.exit()` cannot stop the app while a menu opened from the menu bar
 is open (the loop spins, and memory grows, until the menu closes), so after
 3 s a watchdog ends the process. Every caller has saved the session by then.
-
-## Updating the toolchain
-
-1. Change `channel` in `rust-toolchain.toml`.
-2. Change the `FROM rust:<version>` line of `packaging/linux-verify.Dockerfile`.
-3. Run `scripts/gates.sh all` and fix new clippy lints.
 
 ## Conventions
 

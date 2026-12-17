@@ -3,7 +3,7 @@ import { parseRows, type FeatureRow } from './feature-rows';
 
 export { groupRows } from './feature-rows';
 
-// The README's Features table, as synced into src/content/docs/features.md.
+// The Features table of docs/functions.md, as synced into src/content/docs/features.md.
 export async function featureRows(): Promise<FeatureRow[]> {
   const doc = await getEntry('docs', 'features');
   if (!doc?.body) throw new Error('src/content/docs/features.md is missing; run `pnpm docs:sync ../rift`');

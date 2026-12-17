@@ -1,4 +1,4 @@
-// When the app's gateway connections may be open (docs/mobile-remote-plan.md, Phase 2: changing
+// When the app's gateway connections may be open (docs/remote-access.md, Phase 2: changing
 // networks, battery). A pure state machine over two event sources, the network and the app
 // state, that tells the Fleet to suspend or resume its connections. Free of React Native
 // imports: src/runtime.ts feeds it expo-network and AppState, the tests feed it fakes.

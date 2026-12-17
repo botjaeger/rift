@@ -1,5 +1,5 @@
 
-// The features page reads the README's Features table (synced into src/content/docs/features.md),
+// The features page reads the table in docs/functions.md (synced into src/content/docs/features.md),
 // so it never drifts from the docs. Each row is rendered to small, escaped HTML.
 export interface FeatureRow {
   plain: string; // the first cell as text, for grouping
@@ -69,7 +69,7 @@ export function parseRows(body: string): FeatureRow[] {
 }
 
 // Puts each row in the one group whose prefix its name starts with; any row left over, or a
-// prefix that matches nothing, stops the build so a new README row is never silently dropped.
+// prefix that matches nothing, stops the build so a new docs/functions.md row is never silently dropped.
 export function groupRows<G extends { prefixes: string[] }>(rows: FeatureRow[], groups: G[]): (G & { rows: FeatureRow[] })[] {
   const starts = (name: string, prefix: string) => name.startsWith(prefix) && !/[A-Za-z]/.test(name.charAt(prefix.length));
   const out = groups.map((g) => ({ ...g, rows: [] as FeatureRow[] }));
@@ -80,6 +80,6 @@ export function groupRows<G extends { prefixes: string[] }>(rows: FeatureRow[], 
   }
   for (const g of out)
     for (const p of g.prefixes)
-      if (!rows.some((r) => starts(r.plain, p))) throw new Error(`features: prefix "${p}" matches no README row`);
+      if (!rows.some((r) => starts(r.plain, p))) throw new Error(`features: prefix "${p}" matches no docs/functions.md row`);
   return out;
 }

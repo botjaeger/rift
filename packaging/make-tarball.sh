@@ -46,7 +46,10 @@ mkdir -p "$STAGE"
 install -m 0755 "$BIN" "$STAGE/rift-terminal"
 install -m 0644 packaging/rift.desktop "$STAGE/rift.desktop"
 install -m 0644 assets/icon/hicolor/256x256/apps/rift.png "$STAGE/rift.png"
-cp -R docs "$STAGE/docs"
+# the product docs only: docs/ also holds local, git-ignored audits
+mkdir "$STAGE/docs"
+install -m 0644 docs/*.md "$STAGE/docs/"
+install -m 0644 docs.md "$STAGE/docs.md"
 if [ -f README.md ]; then
     install -m 0644 README.md "$STAGE/README.md"
 fi

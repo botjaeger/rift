@@ -295,9 +295,9 @@ describe("App lock (Lock, LockNotRecognized, LockTooMany) and the privacy cover"
     const none = line([]);
     for (const t of ["Your tabs stay connected.", "Your tabs keep running on your computer.", "Your tabs keep running on your computers."]) expect(byText(none, t)).toBeFalsy();
   });
-  // sweep D 2026-12-11: docs/features.md quoted "Your tabs stay connected" as the lock screen's only line
+  // sweep D 2026-12-11: docs/remote-access.md quoted "Your tabs stay connected" as the lock screen's only line
   it("the docs quote the line for each state, as the screen draws it", () => {
-    const docs = readFileSync(new URL("../../docs/features.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+    const docs = readFileSync(new URL("../../docs/remote-access.md", import.meta.url), "utf8").replace(/\s+/g, " ");
     const at = docs.indexOf("the lock screen shows");
     const lock = docs.slice(at, at + 400);
     for (const t of ["Your tabs stay connected.", "Your tabs keep running on your computer."]) expect(lock).toContain(`"${t}"`);

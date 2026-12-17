@@ -2,7 +2,7 @@
 
 The wire format between the Rift remote gateway (crate `rift-remote`, run by
 `rift-terminal remote`) and the mobile companion (`mobile-next/`). Phase 1 of the
-[mobile plan](mobile-remote-plan.md): paired devices, end-to-end encryption,
+[mobile companion](remote-access.md): paired devices, end-to-end encryption,
 command entry and control keys on the local network; Phase 2 adds the relay
 and push, Phase 3 the terminal screen for full-screen programs, typed text,
 more keys and output paging (§ Phase 3). The

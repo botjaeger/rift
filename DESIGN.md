@@ -12,6 +12,8 @@ The default look is the cards design (user decision 2026-11-30, built
 chrome where they differ, and `layout = "classic"` keeps the Runway look
 (see [Cards layout](#cards-layout)).
 
+The phone app has its own look: [mobile-next/DESIGN.md](mobile-next/DESIGN.md).
+
 ## Principles
 
 - **Content first.** Terminal output is the product. Chrome is quiet: one
@@ -336,7 +338,7 @@ No other animation. Motion never delays input.
   tall, centred on the block cursor, the logo's proportions with a 2.2 px
   stroke) in `accent`, the logo's blue (`error` after a failure, muted when unfocused).
   Shell-prompt mode shows a 9 px muted chevron.
-- **Tabs**: the title in Inter 12.5, centred between two 22 px end slots:
+- **Tabs**: the title in Geist 12.5, centred between two 22 px end slots:
   the × slot (`tab_close_side`) and the status slot. One status per tab,
   coloured by meaning: `warning` needs you, `error` failed, `success` done,
   `accent` working and new output; another pane's status is a 1.5 px ring
@@ -358,7 +360,7 @@ No other animation. Motion never delays input.
   status dot, × on the active one — the active pill `choice()` (`selected`
   fill and border), a hovered one a 6 % lift, on `bg` with no hairline.
   × shows on the hovered tab only (`tab_close_button = "hover"`). While ⌘
-  is held, every tab's number sits in the × slot: Inter 11 medium on a
+  is held, every tab's number sits in the × slot: Geist 11 medium on a
   16 px pill at 9 % white, radius 3, `text_ui` on the active tab and
   `text_dim` on the others. A dragged tab lifts onto the pane ground with a
   shadow and follows the pointer; its slot shows a 2 px `accent` caret.
@@ -366,7 +368,7 @@ No other animation. Motion never delays input.
   hairline, the chosen one the `selected` fill and an `accent` check; no ring),
   each a 58 px picture of two tabs on `bg_chrome`.
 - **Update chip** (Warp's "Update Warp"): a 22 px pill (radius 11) left of
-  the inbox, 1 px `warning` outline and `warning` text (Inter 12 medium, 10
+  the inbox, 1 px `warning` outline and `warning` text (Geist 12 medium, 10
   px padding), no fill; hover lifts 8 %. The **remote chip** (a phone is
   connected) is the same pill in `accent`.
 - **Buttons**: the kinds under *Shared components*. Text on a solid fill
@@ -383,11 +385,11 @@ No other animation. Motion never delays input.
   Check boxes 16 px, radius 3: a 1.5 px `text_muted` edge, checked an
   `accent` fill with a `bg` check; the label and its line sit 10 px right.
   A folded section is a 40 px row: a 12 px chevron (› shut, ⌄ open), the
-  title in Inter 13 medium and a count tag.
+  title in Geist 13 medium and a count tag.
 - **Settings status card** (Remote access): the body's width, radius 8,
   2.5 % white over a hairline, 18 px padding: a 40 px icon tile (radius 8;
   `accent` 14 % with an `accent` phone while on, 6 % white and `text_muted`
-  off), the title (Inter 15 semibold) and a wrapped 12.5 px line, the switch
+  off), the title (Geist 15 semibold) and a wrapped 12.5 px line, the switch
   level with the title. While on, two tiles share a row (stacked under 220
   px each): radius 6, 55 % `bg`, an 8 % hairline, 12 px padding; a 20 px
   state badge (check `success`, … `accent`, × `error`, – muted), the label,
@@ -401,28 +403,28 @@ No other animation. Motion never delays input.
   strip with three dots, an active tab with a 1.5 px `accent` edge, a passed
   block (❯ in the gutter) and a failed one (✕ in `error`) parted by a
   hairline, the prompt's `accent` chevron and a `cursor` block), then the
-  name (Inter 13 medium) and a `Dark` / `Light` tag; the active card takes
+  name (Geist 13 medium) and a `Dark` / `Light` tag; the active card takes
   the selected fill, no check or *Active* (user decision 2026-12-13). The last card is dashed: Add your own with Open themes folder.
 - **Modals** (palette and its modes): `surface` ground, hairline border,
   soft shadow, 40 % black backdrop, radius 8. Rows show a fuzzy match
   highlight and right-aligned key caps resolved from the live keymap.
 - **Confirm dialogs**: 460 px `surface` card, radius 12, 45 % black
-  backdrop; title (Inter 16 semibold), description and note; the affected
+  backdrop; title (Geist 16 semibold), description and note; the affected
   lines in an inset list (`bg` at 60 %, radius 8) — running processes as
   36 px rows with the program's badge (an agent's brand disc, else a
   terminal mark) and the agent's name, other lines as mono code; a sunken
   footer bar under a hairline with Cancel `esc` and the confirm button `⏎`
   (30 px, radius 6; red for discarding work).
 - **Arranger dialog** (Edit prompt, Edit toolbar; `views/arranger.rs`): a
-  600 px `surface` card, radius 8, over a 40 % black backdrop. Title Inter
+  600 px `surface` card, radius 8, over a 40 % black backdrop. Title Geist
   16 semibold with `Restore default` in `accent` on its row (`text_muted`
-  and inert at the default). Section labels Inter 11.5 semibold
+  and inert at the default). Section labels Geist 11.5 semibold
   `text_dim`. The items in use sit in dashed buckets (1.5 px dashes of 6 /
   4 px, white 38 %; `accent` with a 6 % accent wash while a drag is over
   it), 12 px inside, side by side with 10 px between (Edit toolbar's
   *Left* / *Right*, labelled in 10.5 px caps `text_muted`). Toolbar items
   are 28 px framed buttons (6 % lift, 14 % hairline, radius 5; icon 16 px
-  `text_dim`, name Inter 12.5 `text_ui`); prompt chips keep their own chip
+  `text_dim`, name Geist 12.5 `text_ui`); prompt chips keep their own chip
   look. Each bucket item carries a × (`text_muted`, `error` on hover); the
   keyboard's item has a 1.5 px `accent` ring. While dragging, a 2 px
   `accent` bar marks the drop place and the item follows the pointer on
@@ -430,7 +432,7 @@ No other animation. Motion never delays input.
   `Save changes` with `⏎` (accent fill once something changed, else a 3 %
   lift with a hairline and `text_muted`). The settings rows that open it
   are previews in a hairline box (a 6 % lift on hover, no accent border) with
-  `✎ Edit` (pencil icon, Inter 12, `text_muted`, `text_ui` on hover) at
+  `✎ Edit` (pencil icon, Geist 12, `text_muted`, `text_ui` on hover) at
   the right end.
 - **Docked panels** (completion, history): pane width, a hairline on the
   edge toward the output, a key-hint footer of caps and labels. The
@@ -442,7 +444,7 @@ No other animation. Motion never delays input.
   label, the shortcut in `text_dim` at the right; rows that close
   something are `error`; separators are hairlines.
 - **Tooltips**: 24 px `surface` card, radius 4, hairline edge and a soft
-  shadow like a context menu; 12 px Inter `text_bright`, then the shortcut
+  shadow like a context menu; 12 px Geist `text_bright`, then the shortcut
   (or a path) in `text_muted`; 8 px side padding, at most 420 px. Centred
   6 px under the control, above it at the window bottom, 8 px inside the
   window edges.
@@ -480,7 +482,7 @@ No other animation. Motion never delays input.
   pane's command-line chip row, 14 px from its right edge, stacking up 6 px
   apart. An 18 px disc of the kind's color at 14 % holds its 11 px icon
   (`success` check, `error` `!`, `accent` info or phone), then the text
-  (Inter 12.5, `text_ui`, elided), an `accent` medium button, and ✕
+  (Geist 12.5, `text_ui`, elided), an `accent` medium button, and ✕
   (`text_muted`) on a failure.
 - **Notification toasts**: 360 px `surface` cards (radius 8) under the
   inbox button, 8 px apart, no stripe (the badge's kind dot carries the
@@ -507,24 +509,24 @@ No other animation. Motion never delays input.
   the drop (`Split right`, `Swap`, `New tab`); the pointer is a grabbing
   hand.
 - **File viewer header** (Warp's file pane): the same shaded bar with a file
-  icon, the path centred in Inter 12, then a segmented **Rendered | Raw**
+  icon, the path centred in Geist 12, then a segmented **Rendered | Raw**
   switch (Markdown; **Table | Raw** for CSV / TSV; 22 px tall, radius 4,
   10 % `fg` hairline; the selected segment raised on 11 % `fg` in
   `text_bright`, the other
   `text_dim`), ⋮ and ×.
 - **Welcome list** (a fresh session): the 40 px app icon (`welcome::logo`,
-  the *App icon* geometry), *New session* in Inter 17 semibold over
+  the *App icon* geometry), *New session* in Geist 17 semibold over
   `shell · cwd · branch`, then five 36 px rows (icon tile, name,
   `text_dim` description, key caps); hover lifts a row 5 %. It sits on a
   94 % `bg` backing (radius 8) so it stays readable over a background
   image or a translucent window.
 - **Settings tab**: a 224 px `bg_chrome` sidebar (search field, page rows
   with icons, *Open config.toml* at the foot) and a body at most 1024 px wide, centred in the room right of the sidebar:
-  title Inter 22 semibold, subtitle `text_dim`, group labels in small caps,
+  title Geist 22 semibold, subtitle `text_dim`, group labels in small caps,
   flat 52 px rows divided by 6 % hairlines, label left (description
   `text_muted` under it), control right. A setting changed from its default
   shows a 6 px `accent` dot after its label and ↺ left of its control.
-- **Rendered Markdown**: 28 px side padding; body Inter 13.5/22 in `fg`;
+- **Rendered Markdown**: 28 px side padding; body Geist 13.5/22 in `fg`;
   H1 24, H2 19 (both over a `border` rule), H3 16, H4–H6 14, semibold
   `text_bright`; bold `text_bright` semibold; links `accent`; inline code
   in the mono font on 8 % white (radius 4); code blocks mono 12.5/19 on
@@ -554,65 +556,6 @@ No other animation. Motion never delays input.
   never invisible.
 - **Notices in lists** (unreadable folder, cut listing, a review hunk too long
   to act on): muted text in the row's place, never clickable.
-
-## Phone
-
-The phone app (`mobile-next/`) has its own look, the Rift Paper design system
-(user decision 2026-12-17; the canvas "Rift screens"). Nothing here applies to
-the desktop, and nothing above applies to the phone but the app icon.
-
-- **Faces.** Geist for the interface, JetBrains Mono for what the computer
-  says: output, commands, paths, branches, addresses, keys. Never a serif.
-- **Sizes** (`src/ui/scale.ts`, `typeScale`): 28/34 a page's title; 16/22
-  names, labels and fields; 14/20 everything else; mono 13/19. Mono 12 only
-  on thumbnails and the count badge. No other size.
-- **Corners** (`radius`): 4 inside a control (the switch's thumb), 6 the
-  switch, a text button, a thumbnail; 8 every filled control and a sheet's top; 12 a
-  menu of tiles. Only a count badge and a status dot are round.
-- **Spacing** (`space`): 4, 8, 12, 20 (a page's margin), 28 (between sections).
-- **Grounds.** Page, sheet (menus too), control fill: three flat steps. One
-  hairline separates; no gradient, coloured stripe, ring or outline. Only what floats
-  over the page has a shadow: a menu, a sheet, the toast, a row being dragged.
-- **Lists** run from edge to edge: rows at least 52 pt. Settings and sheet rows
-  have no line between them; 28 pt of space and a caption set a group apart,
-  and the page header's hairline shows only while scrolled (user decision
-  2026-12-17). Rows of content (Tabs, Claude's options) keep a hairline.
-- **What's new:** by kind, each under its icon: New (a spark, accent),
-  Improved (an arrow up, success), Fixed (a bug, muted).
-- **Switch:** a 44 × 28 track with a square 22 pt thumb that slides 16 pt;
-  filled with the accent when on, an outline when off.
-- **Chosen:** a check in the accent at the row's end, never a radio ring.
-- **Buttons:** 44 pt (36 small), corner 8. One primary (the filled accent) on
-  a screen. Red words only for what ends something. Amber only means waiting.
-- **Icons:** the app's own drawn set (`src/ui/icons.data.ts`, a 24 grid, 1.5
-  strokes). A tab shows its program's own logo (Claude Code, Codex,
-  OpenCode), the prompt for a shell, a window for anything else.
-- **Sheets:** title and ✕ over a hairline. The backdrop fades in place; only
-  the sheet slides. A confirmation has no ✕: its Cancel closes it.
-- **Terminal:** dark in both themes, on its own ground. Output shorter than
-  the view sits at its bottom.
-- **Contrast:** every text pair at least 4.5:1 in every theme
-  (`test/contrast.test.ts`). Every control at least 44 pt to the touch.
-
-Colours (`src/themes.phone.ts`), with Dark the default:
-
-| Token | Dark | Light |
-|---|---|---|
-| Page | `#1c1b18` | `#f6f3ec` |
-| Sheet, menu | `#262420` | `#fcfbf7` |
-| Control fill | `#35322b` | `#eae4d7` |
-| Hairline | `#3f3b33` | `#d6cfc0` |
-| Text | `#ede8dc` | `#1c1b18` |
-| Muted text | `#afa99b` | `#5c584f` |
-| Accent | `#8db8dc` | `#1e4b6e` |
-| On the accent | `#14202b` | `#fcfbf7` |
-| Success | `#8cc79b` | `#1e6641` |
-| Waiting | `#e3b566` | `#8a4b08` |
-| Error | `#f08a80` | `#9e2a2b` |
-| Terminal ground | `#0d0c0a` | `#1c1b18` |
-
-The app still wears any desktop theme chosen in *Appearance*; its colours
-then come from that theme's tokens (`src/ui/palette.ts`).
 
 ## App icon
 

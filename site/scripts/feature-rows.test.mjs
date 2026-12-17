@@ -34,8 +34,8 @@ test('a long first cell is a short name; the rest starts its details, nothing is
   assert.deepEqual(splitName('Compose a long prompt for any full-screen program'), { name: 'Compose a long prompt for any full-screen program', more: '' });
 });
 
-test('every row of the README has a name, a key and details', () => {
-  const table = takeSection(readFileSync(new URL('../../README.md', import.meta.url), 'utf8'), '## Features');
+test('every row of docs/functions.md has a name, a key and details', () => {
+  const table = takeSection(readFileSync(new URL('../../docs/functions.md', import.meta.url), 'utf8'), '## Features');
   const rows = parseRows(table);
   assert.equal(rows.length, table.split('\n').filter((l) => l.startsWith('| ')).length - 1);
   for (const r of rows) assert.ok(r.name && r.key && r.details, r.plain);
@@ -48,7 +48,7 @@ test('every row lands in exactly one group, and every prefix is used', () => {
   assert.deepEqual([a.rows.length, b.rows.length], [2, 1]);
   assert.throws(() => groupRows(rows, [{ prefixes: ['Session restore'] }]), /matches 0 groups/);
   assert.throws(() => groupRows(rows, [{ prefixes: ['Session'] }, { prefixes: ['Session restore', 'Window'] }]), /matches 2 groups/);
-  assert.throws(() => groupRows(rows, [{ prefixes: ['Session restore', 'Session switcher', 'Window', 'Gone'] }]), /matches no README row/);
+  assert.throws(() => groupRows(rows, [{ prefixes: ['Session restore', 'Session switcher', 'Window', 'Gone'] }]), /matches no docs\/functions.md row/);
   // A prefix only matches whole words: "Window" is not "Windows".
   assert.throws(() => groupRows(parseRows('| Windows | ⌘A |'), [{ prefixes: ['Window'] }]), /matches 0 groups/);
 });

@@ -87,11 +87,11 @@ off. Durable shells keep running and reattach while their session service surviv
 computer reboot ends the processes; the saved layout opens fresh shells.
 Turn on *Save block output for restore* to also bring back finished blocks
 when a fresh shell is needed. See [durable
-sessions](features.md#durable-sessions) for recovery and quit behavior.
+sessions](sessions.md#durable-sessions) for recovery and quit behavior.
 
 When a new release is out, **Update Rift** appears in the tab bar: it
 installs the update and restarts Rift with your tabs and running shells (see
-[updates](features.md#updates)).
+[updates](sessions.md#updates)).
 
 ## Find anything: the palette
 
@@ -173,8 +173,8 @@ use Finder's *Open With → Rift*. `rift://action/open_file?path=<file>&line=12`
 opens a file in your `link_editor` at line 12. Every shell gets
 `RIFT_PANE_URL`: `open "$RIFT_PANE_URL"` (from a Claude Code hook, say)
 brings you back to that pane. Details:
-[Opening Rift from other apps](features.md#opening-rift-from-other-apps),
-[pane focus links](features.md#pane-focus-links-rift_pane_url).
+[Opening Rift from other apps](automation.md#opening-rift-from-other-apps),
+[pane focus links](automation.md#pane-focus-links-rift_pane_url).
 
 ### Control socket
 

@@ -1035,7 +1035,7 @@ Injected automatically at spawn; users' own rc files are always sourced.
   `TERM_PROGRAM=rift`, `TERM_PROGRAM_VERSION` (Rift's version, not the
   launching terminal's), `RIFT_PANE_ID` and `RIFT_PANE_URL` (the pane's
   `rift://action/focus` link; a durable shell's names its service session,
-  so it survives a restart; see features.md, Pane focus links).
+  so it survives a restart; see automation.md, Pane focus links).
 - Coexists with iTerm2/other integrations that emit their own OSC 133 —
   duplicate markers are tolerated.
 - To opt out, unset the injection (zsh: launch with a custom `shell` pointing

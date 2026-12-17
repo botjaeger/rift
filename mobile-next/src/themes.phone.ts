@@ -1,5 +1,5 @@
 // The phone's own two themes, Dark (the default) and Light: the Rift Paper design system
-// (DESIGN.md, Phone). themes.data.ts is generated from the desktop's builtin themes; these two
+// (mobile-next/DESIGN.md). themes.data.ts is generated from the desktop's builtin themes; these two
 // exist on the phone only, and a computer never sends them.
 import type { Theme } from "./protocol/types";
 import { BUILTIN_THEMES } from "./themes.data";

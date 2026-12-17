@@ -34,7 +34,7 @@ test     cargo test --workspace --locked, and each vendored crate (all features)
          locally on macOS the workspace tests run throttled (background QoS, 32 threads) like a loaded CI runner
 doc      cargo doc --workspace --no-deps --locked, rustdoc warnings denied
 shell    shellcheck on packaging/*.sh, scripts/*.sh, .githooks/*, bash hooks; zsh -n and fish --no-execute on their hooks
-docs     CLAUDE.md and AGENTS.md identical; every relative link in *.md resolves (vendored crates' upstream docs excepted);
+docs     CLAUDE.md and AGENTS.md identical; every relative link in *.md resolves, its #heading too (scripts/doc-links.py);
          DESIGN.md's metric tables match the constants they name (scripts/doc-metrics.py)
 mobile   the phone app in mobile-next/: pnpm install --frozen-lockfile, typecheck, eslint, vitest (incl. the shared protocol fixtures)
 mobile-core  the phone's Rust core (crates/rift-mobile) for the phones: clippy for Android (arm64-v8a, x86_64) and a linked arm64-v8a
@@ -151,28 +151,14 @@ gate_shell() {
 }
 
 gate_docs() {
-    local rc=0 md link target
+    local rc=0
     if ! cmp -s CLAUDE.md AGENTS.md; then
         echo "CLAUDE.md and AGENTS.md differ (they must be identical copies)"
         rc=1
     fi
-    # Relative markdown links: [text](path) and [text](path#anchor).
-    while IFS= read -r md; do
-        while IFS= read -r link; do
-            target="${link%%#*}"
-            # a space in a path is written %20 (GitHub resolves it)
-            target="${target//%20/ }"
-            [[ -z $target ]] && continue
-            # GitHub page routes (../../releases from the README) are not files.
-            [[ $target =~ ^(\.\./)+(releases|issues|pulls|actions|wiki)(/|$) ]] && continue
-            if [[ ! -e "$(dirname "$md")/$target" ]]; then
-                echo "$md: broken link ($link)"
-                rc=1
-            fi
-        done < <(grep -o '\]([^)]*)' "$md" | sed 's/^](//; s/)$//' | grep -v -E '^(https?|mailto):|^#' || true)
-    # vendored crates keep their upstream docs, whose links point into
-    # repositories not copied here
-    done < <(git ls-files --cached --others --exclude-standard '*.md' ':!vendor/*/*')
+    # Relative markdown links, with the heading an #anchor names
+    python3 scripts/doc-links.py --self-test || rc=1
+    python3 scripts/doc-links.py || rc=1
     # DESIGN.md's metric tables state each named constant's value: the
     # check reads both and fails on a drift (its self-test must catch one)
     python3 scripts/doc-metrics.py --self-test || rc=1

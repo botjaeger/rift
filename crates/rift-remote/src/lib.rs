@@ -1,5 +1,5 @@
 //! Remote gateway for the mobile companion (Phases 1–3 of
-//! `docs/mobile-remote-plan.md`; wire format in `docs/remote-protocol.md`,
+//! `docs/remote-access.md`; wire format in `docs/remote-protocol.md`,
 //! version 2).
 //!
 //! The gateway serves paired devices over WebSocket, every frame a Noise

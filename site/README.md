@@ -2,7 +2,7 @@
 
 The marketing site and docs for Rift, in `site/` of the Rift repo. Astro, static output, plain
 CSS. Deployed to GitHub Pages by `.github/workflows/site.yml` (at the repo's root), on a push that
-changes `site/`, `docs/`, `README.md` or the keymap.
+changes `site/`, `docs/` or the keymap.
 
 ## Develop
 
@@ -26,7 +26,7 @@ pnpm build        # static site in dist/ (syncs the docs pages first)
 - `src/components/`: `Sample` (the drawn Rift windows), `Bars` (before and now), `Package`,
   `PlatformTabs`, `Commands` (copy box), `DocsSearch`, `Icon`, `Mark` (a program's logo) and `Logo`.
 - `src/lib/`: `release.ts` and `downloads.ts` (what each platform downloads and types),
-  `feature-rows.ts` (the README's feature table), `docs.ts`, `tabs.ts`, `theme.ts`, `url.ts`.
+  `feature-rows.ts` (the table in `docs/functions.md`), `docs.ts`, `tabs.ts`, `theme.ts`, `url.ts`.
 
 Dark is the default on every system; the nav's button switches to light and the browser remembers it
 (`rift-theme`). Colours come from the tokens, so both themes follow; terminal windows and code stay
@@ -47,7 +47,7 @@ asset is missing.
 (`/docs/search.json`, built from the same files).
 
 - `getting-started.md`, `features.md`, `configuration.md` and `keyboard-shortcuts.md` are built from
-  the repo's `docs/` and `README.md` by `scripts/sync-docs.mjs`, which `pnpm dev`, `check` and `build`
+  the repo's `docs/` by `scripts/sync-docs.mjs`, which `pnpm dev`, `check` and `build`
   run first. They are not committed (`.gitignore`): change the repo's docs, never these.
 - The sync turns links to unpublished pages into plain text, drops "see …" pointers to them and
   bullets about Rift's own test switches, and stops with an error on a private path, a link to the
@@ -75,7 +75,7 @@ asset is missing.
   page the build did not produce.
 - For a custom domain, put it in `public/CNAME` and set the same domain under Settings › Pages ›
   Custom domain (deploys from Actions ignore the file); the site then moves to the domain's root.
-- `node scripts/icons.mjs` regenerates the favicons and the touch icon from `scripts/rift-1024.png`.
+- `node scripts/icons.mjs` regenerates the favicons and the touch icon from `assets/icon/rift-1024.png`.
 - `scripts/og.html` is the source of `public/og.png`. From `site/`, after `python3 -m http.server 4399`:
   `playwright-cli open http://localhost:4399/scripts/og.html`, `playwright-cli resize 1200 630`,
   `playwright-cli screenshot --filename=public/og.png`, `playwright-cli close`.

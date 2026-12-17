@@ -10,7 +10,7 @@ const LINKS = {
   'keyboard-shortcuts.md': '/docs/keyboard-shortcuts/',
   'configuration.md': '/docs/configuration/',
   'getting-started.md': '/docs/getting-started/',
-  'features.md#remote-access-phone-companion': '/docs/phone/',
+  'remote-access.md': '/docs/phone/',
 };
 const TITLES = {
   'keyboard-shortcuts.md': 'Keyboard shortcuts',
@@ -32,7 +32,7 @@ const PROSE = [
   [' (see features.md, Completions)', ''],
   ['\n(keys and states: ui.md › config.toml editor).', '.'],
   [' (docs/remote-protocol.md, The\ndesktop\'s theme)', ''],
-  ['\n  so it survives a restart; see features.md, Pane focus links)', '\n  so it survives a restart)'],
+  ['\n  so it survives a restart; see automation.md, Pane focus links)', '\n  so it survives a restart)'],
   // Files in the private source repo.
   [' (app in `mobile-next/`)', ''],
   [' or\n`packaging/relay.Dockerfile`)', ')'],
@@ -40,12 +40,11 @@ const PROSE = [
     '`rift-terminal relay` or\n                                  # packaging/relay.Dockerfile hosts one;\n                                  # scripts/relay-local.sh runs a temporary one',
     '`rift-terminal relay` hosts one',
   ],
-  ['Behavior details: features · every screen:\nUI · first steps:', 'First steps:'],
   // The app's earlier names stay off the site.
   [/ When the `rift` config or data directory does not exist, an existing one from an earlier name of the app \([^)]*\) stays active; move it to `rift` when you want the new paths\./, ''],
 ];
 
-const UNPUBLISHED = /\b(features|ui|remote-protocol|development|mobile-threat-model|performance)\.md\b|Behavior details: features/;
+const UNPUBLISHED = /\b(features|functions|sessions|automation|terminal-protocols|remote-access|settings|ui|architecture|tech-stack|remote-protocol|development|mobile-threat-model|performance)\.md\b/;
 const REPO_PATHS = /(^|[\s`(#])(packaging|mobile-next|crates)\/|scripts\/relay/;
 const PRIVATE_REPO = /github\.com\/botjaeger\/rift(?!-releases)/;
 const FORBIDDEN = [/\/Users\/(?!me\b)/, PRIVATE_REPO, /screenshot\.png/, /earlier name of the app/];

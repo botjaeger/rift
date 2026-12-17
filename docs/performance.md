@@ -143,7 +143,7 @@ come from a two-level table instead of a search.
 esctest marks as failing on xterm itself). The theme for the run has xterm's
 black foreground: `ResetSpecialColor_Dynamic` expects OSC 110 to restore
 black, xterm's default. The first run of this suite (101 passed, 421 failed)
-drove the VT420 work listed in [features.md](features.md#terminal-protocol-support).
+drove the VT420 work listed in [terminal-protocols.md](terminal-protocols.md#terminal-protocol-support).
 
 **ucs-detect** 2.3.8 (Unicode 18, wcwidth 0.9.2), share of strings the
 terminal measured as wcwidth does:
@@ -168,7 +168,7 @@ string after a carriage return) all 6589 match.
 Also detected: DECRQCRA and DECRQSS yes; kitty keyboard protocol with all
 five flags; kitty and iTerm2 graphics; styled and colored underlines
 (XTGETTCAP `Smulx`, `Setulc`). Sixel is not implemented (see
-[features.md](features.md#terminal-protocol-support)).
+[terminal-protocols.md](terminal-protocols.md#terminal-protocol-support)).
 
 **vttest** 2.7 (20251205), menus 1–4 and 8 checked by screenshot: cursor
 movement, autowrap with mixed controls, scrolling regions, origin mode,
