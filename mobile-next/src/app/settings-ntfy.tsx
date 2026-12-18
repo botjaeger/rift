@@ -1,3 +1,4 @@
+import { copied as copyTick } from "@/haptics";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Linking, Platform, Text, TextInput, View } from "react-native";
@@ -69,6 +70,7 @@ export default function NtfyScreen() {
     if (topic === null) return false;
     try {
       await Clipboard.setStringAsync(topic);
+      copyTick();
       setError(null);
       if (then) tell(then);
       else {

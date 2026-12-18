@@ -1,3 +1,4 @@
+import { copied as copyTick } from "@/haptics";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -501,7 +502,12 @@ export function StreamTerminal({
   // pane's bar copies it, puts it in the command line, finds it or selects all (SelectionBar.tsx).
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState("");
-  const [copied, flashCopied] = useFlash();
+  const [copied, flash] = useFlash();
+  // every copy that landed: the Copied toast and the copy haptic (haptics.ts)
+  const flashCopied = useCallback(() => {
+    flash();
+    copyTick();
+  }, [flash]);
   // a program on the computer copied to this phone (OSC 52, fleet's `copiedAt`): the same Copied toast
   const programCopy = s.hosts.find((h) => h.record.key === hostKey)?.copiedAt;
   const seenCopy = useRef(programCopy);

@@ -749,7 +749,9 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       }
     case .changed:
       guard rift_view_has_selection(core) else { return }
+      let before = selectionBox()
       holdEnd = rift_view_drag_handle(core, holdEnd, Float(p.x), Float(p.y))
+      tickIfMoved(from: before)
       moveLoupe(to: p)
     default:
       endLoupe()
@@ -865,12 +867,23 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     onTabSwipe(["dir": left ? 1 : -1])
   }
 
+  /// A drag stepped the selection to another word or row: a selection tick
+  /// (Settings › Haptics), as the system's own text handles give.
+  private func tickIfMoved(from before: [Float]) {
+    guard haptics, selectionBox() != before else { return }
+    stepTick.selectionChanged()
+    stepTick.prepare()
+  }
+  private lazy var stepTick = UISelectionFeedbackGenerator()
+
   @objc private func onHandle(_ g: UIPanGestureRecognizer) {
     guard let core = core, heldEnd >= 0 else { return }
     let p = g.location(in: self)
     switch g.state {
     case .began, .changed:
+      let before = selectionBox()
       heldEnd = rift_view_drag_handle(core, heldEnd, Float(p.x), Float(p.y))
+      tickIfMoved(from: before)
       moveLoupe(to: p)
     default:
       heldEnd = -1

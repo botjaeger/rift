@@ -663,7 +663,7 @@ on the desktop (also for shells a phone started while no window is open).
   commands*, *Can't reach it*; past a few, *All computers*; then *Add a computer*), *This phone*
   (*Name*; *Appearance*; *Text size*: A− / size / A+, the zoom every pane starts at, kept across
   launches and changed by a pinch or ⋯ › *Text size* too; *Keys*, the key row's three sets;
-  *Notifications*; *Haptics*: the app's own ticks on a hold, a copy and a held key), *Safety*
+  *Notifications*; *Haptics*: the app's own ticks on a hold, each word a selection handle steps to, every copy that lands, a lifted row and a held key), *Safety*
   (*App lock*, *Ask before running*, *Confirm with Face ID*) and *About Rift* (the version,
   updates, what's new, earlier versions). With Reduce Motion
   every page crossfades instead of sliding. The app asks to post alerts once a computer is

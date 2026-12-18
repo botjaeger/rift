@@ -23,6 +23,7 @@ function draw(state: State = {}, opts: { on?: boolean; old?: string[] } = {}) {
     "expo-clipboard": { setStringAsync: vi.fn() },
     "@/fleet": { ntfyUnsupported: () => (opts.old ?? []).map((name) => ({ record: { key: name, name } })) },
     "@/notify": notify,
+    "@/haptics": { copied: () => {} },
     "@/runtime": {
       fleet: { setNtfy: vi.fn(), setNtfyServer, rotateNtfyTopic, state: { settings: { ntfyServer: notify.NTFY_SERVER } } },
       useApp: () => ({
