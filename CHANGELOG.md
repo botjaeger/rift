@@ -8,6 +8,36 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.46.0 — 2026-12-18
+
+Notifications look and behave the same everywhere, you can try every kind
+from Settings, and Claude Code and Codex can tell Rift exactly what they are
+doing.
+
+### New
+
+- **Try it** — Settings › Notifications shows every kind of notification
+  and toast on a click: done, failed, needs you, an update, a progress bar,
+  a Dock bounce.
+- **Plugins for Claude Code and Codex** — Install Rift's plugin and the tab
+  shows exactly when the agent works, waits for you or is done; a card says
+  what it finished. Ask "notify me when done" (or `/rift-notify`) to get it
+  on your phone too.
+- **Antigravity** — `agy` is recognized as a coding agent.
+
+### Improved
+
+- **Notification cards** — Each card shows what happened as its title, the
+  command under it and a square badge for its kind. A card shows in front of
+  any tab you are on; short replies (copied, saved, up to date) are toasts.
+- **Agents at their prompt** — An agent waiting at its own prompt no longer
+  shows the running spinner on its block.
+
+### Fixed
+
+- **⌃C at an empty prompt** — It no longer leaves an empty failed block
+  behind when your shell also loads iTerm2's integration.
+
 ## 0.45.1 — 2026-12-18
 
 ### Fixed

@@ -6,6 +6,25 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.13.0 — 2026-12-18
+
+Try every kind of notification from Settings.
+
+### New
+
+- **Try it** — Settings › Notifications posts a sample of each alert
+  (finished, failed, agent asking, password, needs input) on this phone, so
+  you can see how each looks. Tapping one again replaces it.
+- **Agent alerts** — When Claude Code or Codex runs with Rift's plugin, a
+  turn you asked to be told about ends in an alert with its answer (or its
+  error).
+
+### Improved
+
+- **Haptics** — Every copy now gives its tick (the selection, the screen, a
+  copy from the computer, the push topic), and dragging a selection handle
+  ticks at each word it steps to.
+
 ## 0.12.1 — 2026-12-18
 
 Links look like links, and sending shows on the send button.
