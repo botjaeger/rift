@@ -196,7 +196,9 @@ impl App {
                 SessionEvent::ResetTitle => {
                     proxy.send_event(UserEvent::PtyTitle(pane, String::new()))
                 }
-                SessionEvent::Clipboard(text) => proxy.send_event(UserEvent::PtyClipboard(text)),
+                SessionEvent::Clipboard(text) => {
+                    proxy.send_event(UserEvent::PtyClipboard(pane, text))
+                }
                 SessionEvent::ClipboardLoad(reply) => {
                     proxy.send_event(UserEvent::PtyClipboardLoad(pane, reply))
                 }

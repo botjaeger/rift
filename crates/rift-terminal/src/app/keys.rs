@@ -428,6 +428,10 @@ impl App {
                 }
                 // no ghost text to take: the key does what it does unbound
                 // (⇧→ selects)
+            } else if action == AppAction::Copy && self.copy_goes_to_program() {
+                // the program draws and owns the selection: ⌘C is its key
+                self.send_copy_to_program(event);
+                return;
             } else if !action.needs_editor() || self.win.editor_active {
                 if event.repeat && !action.repeatable() {
                     return;
@@ -494,6 +498,45 @@ impl App {
             if target == id && self.latency_log {
                 self.latency_probe = Some((Instant::now(), false));
             }
+        }
+    }
+
+    /// ⌘C with no selection of Rift's, in a program that takes the mouse and
+    /// draws its own selection (Claude Code, Codex, opencode): the program's.
+    fn copy_goes_to_program(&self) -> bool {
+        if self.win.editor_active || self.selection_text().is_some() {
+            return false;
+        }
+        self.win
+            .tabs
+            .get(self.win.active)
+            .and_then(|t| t.active())
+            .is_some_and(|p| p.mouse_mode().is_some())
+    }
+
+    /// Copy what the program last copied (OSC 52: opencode, Claude Code) and
+    /// send it ⌘C, kitty-encoded, when it reads modified keys (Codex copies
+    /// that way). Other ⌘ chords never reach a program: `key_to_bytes`
+    /// keeps them.
+    fn send_copy_to_program(&mut self, event: &input::KeyPress) {
+        let mods = self.win.modifiers;
+        let Some(pane) = self
+            .win
+            .tabs
+            .get_mut(self.win.active)
+            .and_then(|t| t.active_mut())
+        else {
+            return;
+        };
+        let copied = pane.program_copy.clone();
+        let enc = key_encoding(pane, false);
+        if enc.kitty_flags != 0
+            && let Some(bytes) = crate::keyboard::encode(event, mods, enc)
+        {
+            pane.session.write(&bytes);
+        }
+        if let Some(text) = copied {
+            self.copy_to_clipboard(text);
         }
     }
 

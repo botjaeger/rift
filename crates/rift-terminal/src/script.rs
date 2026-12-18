@@ -44,6 +44,8 @@
 //! paste a\nb                # clipboard paste into the active pane (`\n` = newline)
 //! copyfiles /tmp/a.txt|/tmp/b c.png  # files on the (headless) clipboard, as
 //!                          # the file manager copies them; ⌘V pastes them
+//! clipboard other text      # the (headless) clipboard's text, as another app
+//!                          # copying it would leave it
 //! menu action:new_tab       # choose a menu bar item by id (macOS)
 //! mods alt                  # hold modifiers for mouse steps (`mods none`)
 //! wait_prompt              # block until the shell shows its first prompt
@@ -130,6 +132,8 @@ pub enum Step {
     Paste(String),
     /// Files on the headless clipboard (`|`-separated paths).
     CopyFiles(Vec<PathBuf>),
+    /// Text on the headless clipboard, as another app copied it.
+    Clipboard(String),
     Menu(String),
     Mods(String),
     WaitPrompt,
@@ -416,6 +420,7 @@ pub fn parse(src: &str) -> Result<Vec<Step>, String> {
             "drop" => Step::Drop(PathBuf::from(rest)),
             "paste" => Step::Paste(unescape(rest)),
             "copyfiles" => Step::CopyFiles(rest.split('|').map(PathBuf::from).collect()),
+            "clipboard" => Step::Clipboard(unescape(rest)),
             "menu" => Step::Menu(rest.to_string()),
             "mods" => Step::Mods(rest.to_string()),
             "wait_prompt" => Step::WaitPrompt,

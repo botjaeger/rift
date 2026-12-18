@@ -1264,6 +1264,10 @@ pub struct PaneState {
     pub alt_screen: bool,
     /// Mirrors `term.selection.is_some()` to avoid locking on every key.
     pub has_selection: bool,
+    /// What the program in the alternate screen last copied (OSC 52): ⌘C
+    /// copies it again while the program owns the mouse and its selection.
+    /// Dropped when it leaves the alternate screen.
+    pub program_copy: Option<String>,
     /// Visible URL spans from the last frame: (rect, url).
     pub url_hits: Vec<([f32; 4], String)>,
     /// The sticky command header shown at the top last frame: (rect, block).
@@ -1445,6 +1449,7 @@ impl PaneState {
             layout_window: (0.0, 0.0),
             alt_screen: false,
             has_selection: false,
+            program_copy: None,
             url_hits: Vec::new(),
             sticky_hit: None,
             sticky_minimized: false,

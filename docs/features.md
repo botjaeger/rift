@@ -380,6 +380,13 @@ whole buffer.
   at the `word_delimiters` characters (e.g. `"/.-"`: `src/app/main.rs` is
   then four words).
 - ⌘C copies the selection when one exists, else the last block's output.
+  In a program that takes the mouse and draws its own selection (Claude Code,
+  Codex, opencode), ⌘C with no selection of Rift's is the program's: Rift
+  copies again what the program last copied (OSC 52, while it is in the
+  alternate screen) and sends it ⌘C when it reads modified keys (kitty
+  keyboard flags), so what it highlighted is copied even after another app
+  took the clipboard. Programs that leave the mouse to Rift (agy) use Rift's
+  selection.
 - ⌥-drag makes a rectangular (column) selection.
 - Typing clears the selection.
 - **Mouse reporting** (`mouse_reporting`, on): programs that enable xterm

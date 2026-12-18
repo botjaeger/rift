@@ -483,9 +483,20 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 self.request_close(CloseScope::App, event_loop);
             }
-            UserEvent::PtyClipboard(text) => {
+            UserEvent::PtyClipboard(pane, text) => {
                 // a copy queued before clipboard_access turned off is dropped
                 if self.config.clipboard_access.trim() != "off" {
+                    if let Some(p) =
+                        self.find_tab_of_pane(pane)
+                            .and_then(|(_, tab)| tab.pane_mut(pane))
+                            .filter(|p| {
+                                p.session.term.lock().mode().contains(
+                                    rift_pty::alacritty_terminal::term::TermMode::ALT_SCREEN,
+                                )
+                            })
+                    {
+                        p.program_copy = Some(text.clone());
+                    }
                     if self.config.remote_clipboard && text.len() <= rift_remote::MAX_PASTE {
                         // numbered by the clock too: a restarted Rift never reuses one
                         let now = std::time::SystemTime::now()

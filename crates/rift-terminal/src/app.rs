@@ -141,7 +141,7 @@ pub enum UserEvent {
     PtyExit(PaneId),
     PtyBell(PaneId),
     /// OSC 52 copy from the program in the pane.
-    PtyClipboard(String),
+    PtyClipboard(PaneId, String),
     /// OSC 52 read from the program in the pane (`clipboard_access =
     /// "read_write"` only).
     PtyClipboardLoad(PaneId, rift_pty::ClipboardReply),

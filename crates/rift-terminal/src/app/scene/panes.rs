@@ -731,6 +731,9 @@ impl<'a> Panes<'a> {
         pane.art_cells = out.art_cells;
         pane.rows = out.rows;
         pane.last_grid = Some(*view);
+        if pane.alt_screen && !out.alt_screen {
+            pane.program_copy = None;
+        }
         pane.alt_screen = out.alt_screen;
         layer.sprites.extend(terminal::image_sprites(
             &pane.session,

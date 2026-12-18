@@ -231,6 +231,13 @@ impl App {
                     self.headless_files = paths;
                 }
             }
+            Step::Clipboard(text) => {
+                if self.headless {
+                    self.headless_clipboard = text;
+                    self.headless_clipboard_html.clear();
+                    self.headless_files.clear();
+                }
+            }
             Step::Mods(spec) => {
                 let mut m = ModifiersState::empty();
                 for part in spec.split('+').map(str::trim) {

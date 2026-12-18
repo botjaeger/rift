@@ -519,6 +519,7 @@ impl App {
             | E::PtyExit(p)
             | E::PtyBell(p)
             | E::PtyClipboardLoad(p, _)
+            | E::PtyClipboard(p, _)
             | E::PtyColorRequest(p, ..)
             | E::PtyWindowOp(p, _)
             | E::PtyNotify(p, ..)

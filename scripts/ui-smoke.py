@@ -1481,6 +1481,26 @@ for k, (_, needle, want) in enumerate(sm_cases):
 assert sm_clip("wc") == "foo:bar", sm_clip("wc")
 assert sm_clip("wrapped") == sm_lines[7], sm_clip("wrapped")
 
+# ⌘C in a program that owns the mouse and draws its own selection (Claude
+# Code, Codex, opencode): with no selection of Rift's it is the program's,
+# even after another app took the clipboard. Rift copies again what the
+# program last copied (OSC 52, opencode) and sends it ⌘C kitty-encoded when
+# it reads modified keys (Codex copies that way). Another ⌘ chord never leaks.
+for kitty, osc in ((True, False), (False, True), (False, False)):
+    case = f"tuicopy-{int(kitty)}{int(osc)}"
+    got = sm / f"{case}.out"
+    modes = ("\\\\e[?1049h\\\\e[?1002h" + ("\\\\e[>1u" if kitty else "")
+             + ("\\\\e]52;c;UFJPR1JBTQ==\\\\a" if osc else ""))
+    sm_run(case, [
+        f"type stty raw -echo; printf '{modes}'; touch {got}.ready; dd bs=64 count=1 2>/dev/null | od -An -c > {got}; stty sane\\n",
+        f"wait_file {got}.ready", "wait 300", "focus off", "clipboard OTHER", "focus on", "wait 200",
+        "key cmd+k", "wait 200", "key cmd+c", "wait 600", "type q", "wait 600",
+        f"dump {sm}/{case}.txt"])
+    sent = got.read_text().split()
+    want = ["033", "[", "9", "9", ";", "9", "u"] if kitty else ["q"]
+    assert sent[:len(want)] == want, (case, sent)
+    assert sm_clip(case) == ("PROGRAM" if osc else "OTHER"), (case, sm_clip(case))
+
 # soft `clear`: the next command starts right above the command line
 # (blocks_start = "bottom", the default), or at the top of the viewport with
 # blocks_start = "top", never at the far end. The completion panel docked
