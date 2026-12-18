@@ -57,6 +57,14 @@ pub enum Icon {
     Pencil,
     /// ⇄ (compare two outputs).
     Compare,
+    /// A raised hand (a program waits on you).
+    Hand,
+    /// A key (a password prompt).
+    Key,
+    /// ↓ onto a tray (an update downloaded).
+    Download,
+    /// A speech bubble (a program's own notification).
+    Message,
 }
 
 /// Draws `icon` centred on `c` at `size` px (the 16-unit box scaled).
@@ -327,6 +335,47 @@ pub fn draw(layer: &mut Layer, icon: Icon, c: [f32; 2], size: f32, color: Color)
             poly(layer, &[(13.5, 11.0), (2.5, 11.0)]);
             poly(layer, &[(5.5, 8.0), (2.5, 11.0), (5.5, 14.0)]);
         }
+        Icon::Hand => {
+            // four fingers up, the thumb out to the left, the palm below
+            poly(layer, &[(5.0, 9.0), (5.0, 5.0)]);
+            poly(layer, &[(7.5, 8.0), (7.5, 2.5)]);
+            poly(layer, &[(10.0, 8.0), (10.0, 3.0)]);
+            poly(layer, &[(12.5, 8.5), (12.5, 5.0)]);
+            poly(layer, &[(5.0, 9.0), (3.0, 7.5), (2.2, 8.6), (5.0, 12.5)]);
+            poly(
+                layer,
+                &[
+                    (12.5, 8.5),
+                    (12.5, 10.5),
+                    (11.0, 13.5),
+                    (6.5, 13.5),
+                    (5.0, 12.5),
+                ],
+            );
+        }
+        Icon::Key => {
+            ring(layer, 5.0, 11.0, 3.0);
+            poly(layer, &[(7.2, 8.8), (13.5, 2.5)]);
+            poly(layer, &[(11.0, 5.0), (13.0, 7.0)]);
+            poly(layer, &[(9.3, 6.7), (10.8, 8.2)]);
+        }
+        Icon::Download => {
+            poly(layer, &[(8.0, 2.5), (8.0, 10.0)]);
+            poly(layer, &[(4.8, 7.0), (8.0, 10.2), (11.2, 7.0)]);
+            poly(layer, &[(3.0, 13.5), (13.0, 13.5)]);
+        }
+        Icon::Message => poly(
+            layer,
+            &[
+                (2.5, 3.0),
+                (13.5, 3.0),
+                (13.5, 11.0),
+                (6.0, 11.0),
+                (3.0, 13.8),
+                (2.5, 11.0),
+                (2.5, 3.0),
+            ],
+        ),
         Icon::Lock => {
             rect(layer, 3.0, 7.0, 10.0, 7.0, 1.5);
             poly(

@@ -1098,7 +1098,7 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   and the branch's pull request number from the PR chip; the rail starts no
   git work of its own.
 - **Agent tabs** (Warp's vertical-tab agent badges): a tab running Claude
-  Code, Codex, OpenCode or Gemini CLI (recognized from the command line, or
+  Code, Codex, OpenCode, Gemini CLI or Antigravity (recognized from the command line, or
   from the agent's own notification) shows its state as the tab's status:
   working, needs you (it asked for permission or input and nothing was
   typed since; pulses unless Reduce motion is on), done (exit 0, or at its
@@ -1223,18 +1223,29 @@ selects the block. The list keeps the newest 200.
   notification (Rift in the background), and plays its sound. Events: long
   command finished, command failed, agent task completed, needs attention,
   password prompt. Toasts show over the Settings tab too (only the open
-  inbox hides them). Settings › Notifications › *Try it* raises a sample of
-  each kind as a toast or a desktop notification.
-- **Coding agents**: Claude Code, Codex, OpenCode and Gemini CLI are
-  recognized from the running command; their notifications show the agent's
+  inbox hides them). A card reads as its desktop banner: the result as the
+  title ("✕ Failed · exit 1 after 8s"), the command or message · the tab
+  below. Settings › Notifications › *Try it* raises a sample of every kind
+  (command, agent, password, program, Rift's update card) as a card or a
+  desktop notification, plus the Dock bounce and progress and both status
+  toasts. Notices nobody just caused (Rift did not quit normally, tabs your
+  phone opened while Rift was closed, the session service dropping input
+  or output) are Rift's own cards, never status toasts.
+- **Coding agents**: Claude Code, Codex, OpenCode, Gemini CLI and
+  Antigravity (`agy`) are recognized from the running command; their notifications show the agent's
   badge (the Claude mark for Claude Code). No standard says a program is
   busy, so an agent works (its tab spins) only while it says so: its title
   leads with `◐ ◓ ◑ ◒` (Claude Code), a braille spinner frame (Codex) or `✦`
   (Gemini CLI), or it reports OSC 9;4 progress (normal or indeterminate).
   Otherwise it is idle at its own prompt: Claude Code's `✳ …`, Gemini CLI's
   `◇ …`, Codex's bare project name, OpenCode's `OC | …` (which never says it
-  works). A full-screen program (vim, htop, less) spins only on the same
-  signals; a plain command spins while it runs. The wording sorts notifications into waiting (permission, approval,
+  works). Antigravity says nothing of its state, so it works only while its
+  screen changed in the last 1.5 s. While an agent sits at its prompt its
+  block shows the muted `❯`, not the spinner. A full-screen program (vim,
+  htop, less) spins only on the same signals; a plain command spins while it
+  runs. ⌃C at an empty prompt makes no block, even under another
+  integration that marks it as a command (iTerm2's bare `133;C`, then
+  `D;130`). The wording sorts notifications into waiting (permission, approval,
   input), error, or task completed. Words match whole (`incomplete` is not
   `complete`); an explicit request (`needs your permission`) wins, then
   error words (`permission denied`, `failed`) beat a bare `permission`, and
@@ -1245,6 +1256,66 @@ selects the block. The list keeps the newest 200.
 - **Password prompts**: a running command in a background pane whose cursor
   line ends like `Password:` or `Enter passphrase for key …:` raises one
   alert per command.
+
+### Agent plugins
+
+Rift's plugins for Claude Code and Codex (`integrations/`) report exactly
+what the agent does, instead of Rift guessing from its title and screen.
+Each hook sends one OSC 777 notification titled `rift://cli-agent` whose
+body is a JSON object: `v`, `agent` (`claude` / `codex`), `event`,
+`session_id`, `cwd`, `project`, and per event the prompt (`query`, 200
+characters), the last answer (`response`, 200), `tool_name`, a permission
+`summary` ("Wants to run Bash: ls -la") and `error`. Claude Code 2.1.141 and
+later get it as the hook's `terminalSequence` output; otherwise the hook
+writes it to `/dev/tty`, or, when the agent runs it without a controlling
+terminal (Codex), to the terminal of the agent process, if it is yours. Outside Rift (`TERM_PROGRAM` is not `rift`), in
+Rift before 0.46 (`TERM_PROGRAM_VERSION`; older versions show the message
+raw), or without `jq`, the hooks do nothing.
+
+Install in a shell (not inside the agent):
+
+```sh
+claude plugin marketplace add botjaeger/rift
+claude plugin install rift@rift
+
+codex plugin marketplace add botjaeger/rift
+codex plugin add rift@rift
+```
+
+Codex asks you to review and trust the plugin's hooks (`/hooks`) before they
+run. Without the plugin, a Claude Code or Codex session in the pane in view
+that has run 10 s without a plugin message shows one toast with these
+commands (*Copy*), once ever (`agent-plugin-hint` in the data directory).
+
+| Event | Hook | Rift |
+|---|---|---|
+| `session_start`, `prompt_submit`, `tool_complete` | SessionStart, UserPromptSubmit, PostToolUse | the tab spins (working); no alert |
+| `permission_request` | PermissionRequest | waiting; "Claude Code · needs your approval", the summary below |
+| `idle_prompt`, `agent_needs_input` | Notification (Claude Code) | waiting; "… · needs your input" |
+| `stop` | Stop | done; "… · task done", the answer below |
+| `stop_failure` | StopFailure (Claude Code) | error; "… · error", the error below |
+| `session_end` | SessionEnd (Claude Code) | the agent quit: its state and open request are cleared; no alert |
+
+Alerts follow the standard: nothing while the pane is on screen, a card
+while Rift is in front, a desktop banner otherwise; every one but working
+goes to the inbox. The reported state wins over the screen's guess while the
+agent's command runs (a later prompt or stop answers an open request); once
+it exits, its exit status decides. In a pane without shell integration (no
+block to watch) a reported working state holds until the stop or
+`session_end`. Codex has no session-end hook: a Codex quit mid-turn in such a
+pane keeps showing working. Codex has no idle event, so its idle state
+stays Rift's guess. In a pane whose plugin has spoken, the agent's own
+notifications (OSC 9, 777 and 99) are dropped as duplicates.
+
+**Notify me when done**: Claude Code's `/rift-notify` (or a prompt such as
+"tell me when it's done", in either agent) flags the session (the flag lives in `$TMPDIR/rift-cli-agent-<uid>/`, used only when that folder is yours, is taken by one stop only, and is cleared when the session starts or resumes); its next stop
+also alerts your phone, as *Notify me* does for a command (see
+[remote access](remote-access.md)).
+
+The message is pane output: Rift reads at most 8 KiB (the OSC parser keeps
+4 KiB), cuts every field to 200 characters without control characters,
+only shows it and never acts on it. A body under the title that is not such
+a message is a plain notification; an unknown event or agent is ignored.
 
 ## File explorer and code review
 

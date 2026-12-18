@@ -1301,6 +1301,7 @@ fn poll_loop<S: Source>(shared: &Shared<S>) {
         if last_copy.elapsed() >= crate::COPY_POLL {
             last_copy = Instant::now();
             forward_copy(shared, &mut copies);
+            alert_agents(shared);
         }
         if last_theme.elapsed() >= crate::THEME_POLL {
             last_theme = Instant::now();
@@ -1452,6 +1453,37 @@ fn alert<S: Source>(shared: &Shared<S>, msgs: &[ServerMsg]) {
         .collect();
     crate::push::skip_followed(&mut out, &followed);
     shared.pusher.send(out);
+}
+
+/// Queue the phone alerts of the coding-agent turns you asked to hear about
+/// (`/rift-notify`), to every device that takes alerts. The source is read
+/// every time, so an alert raised while no device takes them is used up.
+fn alert_agents<S: Source>(shared: &Shared<S>) {
+    let found = shared.source.agent_alerts();
+    if found.is_empty() {
+        return;
+    }
+    let windows = shared.source.topology();
+    let mut out = Vec::new();
+    {
+        let devices = shared.devices.lock().unwrap();
+        for a in &found {
+            let tab = windows
+                .iter()
+                .flat_map(|w| &w.tabs)
+                .find(|t| t.panes.iter().any(|p| p.id == a.pane))
+                .map(|t| crate::push::tab_name(&t.title, t.index));
+            out.extend(crate::push::agent_alerts(
+                a,
+                tab.as_deref(),
+                &devices,
+                &shared.config.host,
+            ));
+        }
+    }
+    if !out.is_empty() {
+        shared.pusher.send(out);
+    }
 }
 
 /// Queue `msgs` to every connection.

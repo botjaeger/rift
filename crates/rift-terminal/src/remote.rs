@@ -95,6 +95,9 @@ pub struct ControlSource {
     /// there but does not answer (busy, stopped) keeps the tabs it last
     /// had; only a window that is gone (no socket, refused) leaves the list.
     answered: Mutex<HashMap<PathBuf, Answered>>,
+    /// The newest phone alert number of each Rift process (by pid) the
+    /// gateway has read (`remote-agent-alerts`).
+    agent_alerts: Mutex<HashMap<u32, u64>>,
 }
 
 /// A window's last `status` answer ([`ControlSource::answered`]).
@@ -511,6 +514,40 @@ impl Source for ControlSource {
             let r = control::request(&path, &Request::RemoteClipboard { since }).ok()?;
             Some((r.clipboard_seq?, r.clipboard?))
         })
+    }
+
+    fn agent_alerts(&self) -> Vec<rift_remote::AgentAlert> {
+        let mut seen = self.agent_alerts.lock().unwrap();
+        let mut out = Vec::new();
+        let sockets = control::sockets();
+        let pid_of = |path: &std::path::Path| {
+            path.file_stem()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.parse::<u32>().ok())
+        };
+        // a Rift that quit is forgotten
+        seen.retain(|pid, _| sockets.iter().any(|s| pid_of(s) == Some(*pid)));
+        // one socket per Rift process (`<pid>.sock`)
+        for path in sockets {
+            let pid = pid_of(&path);
+            let since = pid.and_then(|pid| seen.get(&pid).copied());
+            let Ok(r) = control::request(&path, &Request::RemoteAgentAlerts { since }) else {
+                continue;
+            };
+            let (Some(pid), Some(seq)) = (r.pid, r.agent_alerts_seq) else {
+                continue;
+            };
+            let first = !seen.contains_key(&pid);
+            seen.insert(pid, seq);
+            if first || since.is_none() {
+                continue;
+            }
+            out.extend(r.agent_alerts.unwrap_or_default().into_iter().map(|mut a| {
+                a.pane = remote_pane(pid, a.pane);
+                a
+            }));
+        }
+        out
     }
 
     fn scroll(&self, pane: u64, lines: i32, operate: bool) -> Result<(), InputError> {

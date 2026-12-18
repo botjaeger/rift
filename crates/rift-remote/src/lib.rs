@@ -1111,6 +1111,21 @@ pub enum InputError {
     Unavailable(String),
 }
 
+/// A coding agent's turn ended in a pane, and you asked to hear about it
+/// (`/rift-notify`): a one-shot phone alert, as "Notify me" on a command.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentAlert {
+    pub pane: u64,
+    /// "Claude Code".
+    pub agent: String,
+    /// It ended on an error.
+    #[serde(default)]
+    pub failed: bool,
+    /// Its answer (or error), cut short; shown only with "Show the command".
+    #[serde(default)]
+    pub text: String,
+}
+
 /// What the gateway reads, and where validated input goes.
 pub trait Source: Send + Sync + 'static {
     /// Every window with its tabs and panes.
@@ -1133,6 +1148,12 @@ pub trait Source: Send + Sync + 'static {
     fn clipboard(&self, since: u64) -> Option<(u64, String)> {
         let _ = since;
         None
+    }
+    /// Coding-agent turns you asked to hear about on the phone (`/rift-notify`)
+    /// since the last call; the first call only learns where things stand.
+    /// Defaults to none.
+    fn agent_alerts(&self) -> Vec<AgentAlert> {
+        Vec::new()
     }
     /// The desktop's resolved theme (feature `theme`): the welcome carries
     /// it, and a change goes to every connection as `theme` within

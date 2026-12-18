@@ -1496,7 +1496,8 @@ impl App {
                     self.attention
                         .iter()
                         .find(|a| a.id == h.id)
-                        .map(|a| a.title.clone())
+                        // the card's own title (`set_card_text`)
+                        .map(|a| a.card.as_ref().map_or(&a.title, |c| &c.0).clone())
                 })
                 .unwrap_or_default();
             out.push(PanelNode {

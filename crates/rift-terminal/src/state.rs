@@ -5,12 +5,32 @@ use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use crate::pane::{NodePath, PaneNode};
 use crate::vim::{VimMode, VimState};
 
+/// What a Settings › Notifications › Try it button shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrySample {
+    Finished,
+    Failed,
+    AgentDone,
+    AgentError,
+    Approval,
+    Input,
+    Password,
+    /// A program's own notification (OSC 9 / 777 / 99).
+    Program,
+    /// Rift's own card: an update ready.
+    RiftNote,
+    DockBounce,
+    DockProgress,
+    ToastOk,
+    ToastError,
+}
+
 /// A sample alert from Settings › Notifications › Try it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TestAlert {
-    pub event: rift_core::notifications::Event,
+    pub sample: TrySample,
     /// A desktop notification (as while Rift is in the background), else
-    /// an in-window toast.
+    /// the in-window card.
     pub desktop: bool,
 }
 
@@ -1315,6 +1335,9 @@ pub struct PaneState {
     pub agent_status: Option<crate::agent_status::AgentStatus>,
     /// Output arrived while its tab was not viewed (`TabState::mark_activity`).
     pub activity: bool,
+    /// When its program last wrote output: an agent that never titles its
+    /// state works only while its screen changes (`signals_work`).
+    pub last_output: Option<std::time::Instant>,
     /// Rich input over the running program (`crate::composer`).
     pub composer: crate::composer::Composer,
     /// Its program exited and the pane stays (`close_on_exit`): the exit
@@ -1450,6 +1473,7 @@ impl PaneState {
             agent_run: None,
             agent_status: None,
             activity: false,
+            last_output: None,
             composer: Default::default(),
             exited: None,
             history: Default::default(),
@@ -1492,7 +1516,7 @@ impl PaneState {
                 last,
                 tracked,
                 open_request,
-                idle_title: agent_idle(agent, &self.title) && !self.signals_work(),
+                idle_title: agent_idle(agent, &self.title) && !self.works(agent),
                 viewed,
             },
         );
@@ -1584,9 +1608,23 @@ impl PaneState {
             .mode()
             .contains(TermMode::ALT_SCREEN);
         if agent.is_some() || full_screen {
-            return self.signals_work();
+            return self.works(agent);
         }
         !agent_title_idle(&self.title)
+    }
+
+    /// `agent` (or a full-screen program) works: it says so
+    /// (`signals_work`), or, for an agent that never titles its state
+    /// (Antigravity), its screen changed in the last moments: it animates
+    /// while it works and is still at its prompt.
+    fn works(&self, agent: Option<rift_core::notifications::Agent>) -> bool {
+        self.signals_work()
+            || agent.is_some_and(|a| {
+                !a.titles_its_state()
+                    && self
+                        .last_output
+                        .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1500))
+            })
     }
 
     /// The program says it works: a coding agent's working title

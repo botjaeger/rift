@@ -276,6 +276,13 @@ impl App {
                             self.toast_done("Draft copied".into());
                         }
                     }
+                    ToastAction::CopyCommands => {
+                        if let Some(text) = draft
+                            && self.copy_to_clipboard(text)
+                        {
+                            self.toast_done("Install commands copied".into());
+                        }
+                    }
                     // the file beside the Settings page, as its own
                     // "Open config.toml" does
                     ToastAction::OpenConfig => {
@@ -329,6 +336,9 @@ impl App {
                         self.win
                             .settings
                             .open_page(crate::views::settings::Page::Permissions);
+                    }
+                    Some(AppNoteAction::Sample) => {
+                        self.toast("A real one restarts Rift into the update".into())
                     }
                     Some(AppNoteAction::None) => {}
                     None => self.show_attention(t.id),

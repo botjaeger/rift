@@ -1885,15 +1885,72 @@ assert "selected_block=None" in (pc / "select-off.txt").read_text()
 # Settings › Notifications › Try it: a sample toast shows over the Settings
 # tab (they were hidden there, and ran out unseen); pressed by keyboard
 # focused, as a real window is (a read entry's toast was dropped then)
-run_prompt("try-toast", ["focus on", "key cmd+,", "wait 400", "type card for a pane", "wait 300",
+run_prompt("try-toast", ["focus on", "key cmd+,", "wait 400", "type command cards", "wait 300",
                          "key tab", "wait 100", "key space", "wait 300",
                          f"dump {pc}/try-toast.txt"])
 tried = (pc / "try-toast.txt").read_text()
 assert "settings_focus=Some(SettingsTestAlert(" in tried, tried[:3000]
 assert re.search(r"note_toasts=\[\d+\]", tried), tried[:3000]
 # drawn, not only queued: the card's own dismiss button is on screen
-assert 'Button "Dismiss: cargo build --release"' in tried, tried[-3000:]
-assert "test alert Finished (toast)" in (pc / "try-toast.log").read_text()
+# worded as its banner: the result, then the command · the tab
+assert 'Button "Dismiss: ✓ Finished in 1m12s"' in tried, tried[-3000:]
+assert "test alert Finished (card)" in (pc / "try-toast.log").read_text()
+
+# Try it: every sample shows as the real one does — a card worded as its
+# banner, Rift's own update card, a banner (silenced by RIFT_NO_NOTIFY: the
+# log says it went), the Dock bounce and progress, both status toasts
+ts = scratch / "try-samples"
+for sub in ("cfg/rift", "data"):
+    (ts / sub).mkdir(parents=True, exist_ok=True)
+(ts / "cfg/rift/config.toml").write_text(
+    'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n'
+    'sync_os_theme = false\n')
+
+def try_sample(name, search, button, extra=()):
+    (ts / f"{name}.rift").write_text("\n".join([
+        "resize 1200 800", "wait_prompt", "focus on", "key cmd+,", "wait 400",
+        f"type {search}", "wait 300", f"click_on {button}", "wait 300",
+        f"dump {ts}/{name}.txt", *extra, "quit"]) + "\n")
+    with (ts / f"{name}.log").open("w") as log:
+        rc = subprocess.run([str(binary), "--script", str(ts / f"{name}.rift"), "--headless"],
+                            env=dict(env, XDG_CONFIG_HOME=str(ts / "cfg"),
+                                     XDG_DATA_HOME=str(ts / "data")),
+                            stdout=log, stderr=log, timeout=60).returncode
+    assert rc == 0, died(f"try sample {name} failed", ts / f"{name}.log")
+    return (ts / f"{name}.txt").read_text(), (ts / f"{name}.log").read_text()
+
+for name, search, button, card in [
+    ("failed", "command cards", "Try failed (command cards)", "✕ Failed · exit 1 after 8.00s"),
+    ("password", "command cards", "Try password (command cards)", "Password requested"),
+    ("done", "agent cards", "Try done (agent cards)", "Claude Code · task done"),
+    ("agent-error", "agent cards", "Try error (agent cards)", "Codex · exited 1 after 22.0s"),
+    ("approval", "agent cards", "Try approval (agent cards)", "Claude Code · needs your approval"),
+    ("input", "agent cards", "Try input (agent cards)", "Claude Code · needs your input"),
+    ("program", "rift cards", "Try program (program and rift cards)", "deploy"),
+]:
+    d, _ = try_sample(name, search, button)
+    assert re.search(r"note_toasts=\[\d+\]", d), (name, d[:2000])
+    assert f'Button "Dismiss: {card}"' in d, (name, d[-3000:])
+d, _ = try_sample("note", "rift cards", "Try update ready (program and rift cards)")
+assert re.search(r'app_notes=\["Rift v[\d.]+ is ready', d), d[:3000]
+for name, sample in [("b-finished", "Finished"), ("b-approval", "Approval"), ("b-note", "RiftNote")]:
+    button = {"Finished": "Try finished (command banners)",
+              "Approval": "Try approval (agent banners)",
+              "RiftNote": "Try update ready (program and rift banners)"}[sample]
+    d, log = try_sample(name, "banners", button)
+    assert f"test alert {sample} (desktop)" in log, log[-2000:]
+    assert "note_toasts=[]" in d, d[:2000]
+d, _ = try_sample("progress", "dock", "Try progress (dock)", ["wait 4500", f"dump {ts}/progress2.txt"])
+assert 'dock_badge=Some("10%")' in d, d[:600]
+assert "dock_badge=None" in (ts / "progress2.txt").read_text()
+d, log = try_sample("bounce", "dock", "Try bounce (dock)", ["wait 3500", f"dump {ts}/bounce2.txt"])
+assert "the Dock icon bounces in 3 s" in d, d[-3000:]
+assert "attention_requests=1" in (ts / "bounce2.txt").read_text()
+d, _ = try_sample("ok", "status toasts", "Try success (status toasts)")
+assert 'toasts=[(Done, None, None, "Sample status toast' in d, d[-3000:]
+d, _ = try_sample("err", "status toasts", "Try error (status toasts)")
+assert 'toasts=[(Error, None, None, "Sample error toast' in d, d[-3000:]
+
 # ▷ plays the row's own sound without opening the list
 run_prompt("play-probe", ["key cmd+,", "wait 400", "type attention", "wait 300",
                           f"dump {pc}/play-probe.txt"])
@@ -4637,6 +4694,93 @@ assert (wt / "wt-1").is_dir()
 exists = (at / "exists.txt").read_text()
 assert "a branch named 'wa' already exists" in exists and len(at_tabs("exists")) == 5, exists[:3000]
 
+# agent plugin: the real integrations/claude-code hook script, fed fixture
+# hook JSON in a pane (Rift sets TERM_PROGRAM=rift), prints its OSC 777
+# rift://cli-agent messages: a permission request is a needs-you entry with
+# "Wants to run" as its detail, a stop is a done entry, and a forged
+# non-JSON body under that title stays a plain entry
+cap = scratch / "cli-agent-plugin"
+for sub in ("cfg/rift", "data", "bin"):
+    (cap / sub).mkdir(parents=True, exist_ok=True)
+(cap / "cfg/rift/config.toml").write_text(
+    'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n'
+    'sync_os_theme = false\n')
+cap_hook = repo / "integrations/claude-code/scripts/rift-hook.sh"
+(cap / "bin/claude").write_text(
+    "#!/bin/sh\n"
+    # the hook speaks only to Rift 0.46+; the dev build may still say 0.45
+    "export TERM_PROGRAM_VERSION=0.46.0\n"
+    f"H={cap_hook}\nD=\"$(dirname \"$0\")\"\n"
+    "printf '%s' '{\"session_id\":\"s-1\",\"cwd\":\"/tmp/project1\",\"tool_name\":\"Bash\","
+    "\"tool_input\":{\"command\":\"ls -la src\"}}' | \"$H\" claude permission_request\n"
+    "touch \"$D/permission\"\n"
+    "printf '%s' '{\"session_id\":\"s-1\",\"cwd\":\"/tmp/project1\","
+    "\"stop_hook_active\":false,\"last_assistant_message\":\"Fixed the login form\"}' "
+    "| \"$H\" claude stop\n"
+    "touch \"$D/stop\"\n"
+    "printf '\\033]777;notify;rift://cli-agent;Build done; 42 passed\\007'\n"
+    "touch \"$D/ready\"\nsleep 5\n")
+(cap / "bin/claude").chmod(0o755)
+for marker_file in ("permission", "stop", "ready"):
+    (cap / "bin" / marker_file).unlink(missing_ok=True)
+(cap / "t.rift").write_text("\n".join([
+    "resize 1100 560", "focus on", "wait_prompt",
+    "type claude\\n", f"wait_file {cap}/bin/ready 20000", "wait 600",
+    f"dump {cap}/out.txt", "quit"]) + "\n")
+with (cap / "t.log").open("w") as log:
+    rc = subprocess.run([str(binary), "--script", str(cap / "t.rift"), "--headless"],
+                        env=dict(env, XDG_CONFIG_HOME=str(cap / "cfg"),
+                                 XDG_DATA_HOME=str(cap / "data"),
+                                 PATH=f"{cap / 'bin'}:{env['PATH']}",
+                                 BASH_SILENCE_DEPRECATION_WARNING="1"),
+                        stdout=log, stderr=log, timeout=90).returncode
+assert rc == 0, died("agent plugin run failed", cap / "t.log")
+cap_out = (cap / "out.txt").read_text()
+cap_entries = re.findall(r"^attention id=\d+ .*$", cap_out, re.M)
+assert any("kind=Request" in e and 'detail="Wants to run Bash: ls -la src"' in e
+           for e in cap_entries), cap_entries
+assert any("kind=Finished" in e and 'detail="Fixed the login form"' in e
+           for e in cap_entries), cap_entries
+forged = [e for e in cap_entries if 'title="rift://cli-agent"' in e]
+assert len(forged) == 1 and 'detail="Build done; 42 passed"' in forged[0], cap_entries
+
+# silent agent and stray ⌃C: Antigravity (`agy`) sets no title, so its
+# block spins only while its screen changes and shows the muted ❯ once it
+# sits at its prompt; ⌃C at an empty prompt under another integration that
+# sends a bare 133;C then D;130 (iTerm2's) makes no empty failed block
+sa = scratch / "silent-agent"
+for sub in ("cfg/rift", "data", "bin", "home"):
+    (sa / sub).mkdir(parents=True, exist_ok=True)
+(sa / "cfg/rift/config.toml").write_text(
+    'shell = "/bin/zsh"\nrestore_session = false\ndurable_sessions = false\n'
+    'sync_os_theme = false\n')
+(sa / "home/.zshrc").write_text(
+    "TRAPINT() { printf '\\033]133;C\\007'; return 130 }\n"
+    "__other_precmd() { printf '\\033]133;D;%s\\007' $? }\n"
+    "precmd_functions=(__other_precmd $precmd_functions)\n")
+(sa / "bin/agy").write_text(
+    "#!/bin/sh\nprintf 'agy\\n'\ni=0\n"
+    "while [ $i -lt 15 ]; do printf '\\r%s' $i; sleep 0.2; i=$((i+1)); done\n"
+    "printf '\\r> '\ncat >/dev/null\n")
+(sa / "bin/agy").chmod(0o755)
+(sa / "t.rift").write_text("\n".join([
+    "resize 1100 560", "focus on", "wait_prompt",
+    f"type export PATH={sa / 'bin'}:$PATH; agy\\n", "wait 1000", f"dump {sa}/work.txt",
+    "wait 4500", f"dump {sa}/idle.txt",
+    "key ctrl+c", "wait 800", "key ctrl+c", "wait 1200", f"dump {sa}/after.txt",
+    "quit"]) + "\n")
+with (sa / "t.log").open("w") as log:
+    rc = subprocess.run([str(binary), "--script", str(sa / "t.rift"), "--headless"],
+                        env=dict(env, HOME=str(sa / "home"), XDG_CONFIG_HOME=str(sa / "cfg"),
+                                 XDG_DATA_HOME=str(sa / "data")),
+                        stdout=log, stderr=log, timeout=90).returncode
+assert rc == 0, died("silent agent run failed", sa / "t.log")
+sa_work, sa_idle = (sa / "work.txt").read_text(), (sa / "idle.txt").read_text()
+assert "agent=Antigravity agent_state=working" in sa_work, sa_work[:3000]
+assert "agent=Antigravity agent_state=done" in sa_idle, sa_idle[:3000]
+sa_blocks = re.findall(r"^\s+block \d+ state=done .*$", (sa / "after.txt").read_text(), re.M)
+assert len(sa_blocks) == 1 and "exit=Some(130)" in sa_blocks[0], sa_blocks
+
 # ⌘⌫ in a program that owns the keys (Claude Code) sends ctrl+u, as in
 # Warp: a raw-mode reader gets 0x15
 (sw / "cmdbs.sh").write_text(
@@ -4942,12 +5086,13 @@ for name, why in [("unsigned", "release signature is missing"),
     assert f'update=failed:"{why}" chip=None' in text, text[:3000]
     assert 'Label "Couldn\'t check for updates"' in text, text[-3000:]
 
-# a check asked for answers with a notice (the palette's Check for updates)
+# a check asked for answers with a status toast (the palette's Check for
+# updates): it answers what you did, so it is no card (DESIGN.md, Card or toast)
 up_run("same-check", "data-same-check", "same.json", [
     "key cmd+p", "type Check for updates", "wait 200", "key enter", "wait 1500",
     f"dump {up}/same-check.txt"])
 same_check = up_state("same-check")
-assert 'app_notes=["Rift is up to date · v' in same_check and "toast=None" in same_check, \
+assert 'toast=Some("Rift is up to date: v' in same_check and "app_notes=[]" in same_check, \
     same_check[:3000]
 
 # An update's relaunch that is quit before its start is confirmed

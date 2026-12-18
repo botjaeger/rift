@@ -3190,6 +3190,8 @@ pub fn render(
         &rift_core::secrets::Masker,
         &mut crate::secret_mask::PaneSecrets,
     )>,
+    // its program runs but is not working (`header_status`)
+    at_rest: bool,
 ) -> RenderOutput {
     use std::sync::atomic::Ordering;
     session.dirty.store(false, Ordering::Release);
@@ -3563,6 +3565,7 @@ pub fn render(
                     pointed == Some(block.id),
                     note,
                     context,
+                    at_rest,
                     &mut out,
                 );
             }
@@ -3655,6 +3658,7 @@ pub fn render_sticky_header(
     block_id: BlockId,
     selected: bool,
     pointed: bool,
+    at_rest: bool,
 ) -> Option<StickyHits> {
     let block = session
         .blocks
@@ -3683,7 +3687,7 @@ pub fn render_sticky_header(
         layer, engine, theme, grid, &block, y, selected, pointed, None,
         // the sticky header stands for the blocks scrolled under it: always
         // its folder and branch
-        true, &mut sink,
+        true, at_rest, &mut sink,
     );
     Some(StickyHits {
         rect,
@@ -4280,11 +4284,17 @@ fn fit_cells(s: &str, max: usize) -> (String, usize) {
 /// (`text_dim` once settled: 12 px text needs 4.5:1, `text_muted` misses
 /// it on the band).
 /// The one place a block state picks its marks, in both layouts.
+/// `at_rest`: the pane's program runs but is not working (a coding agent at
+/// its own prompt, `PaneState::running`): no spinner, the muted `❯`.
 pub(crate) fn header_status(
     state: &BlockState,
     theme: &Theme,
+    at_rest: bool,
 ) -> Option<(Option<&'static str>, Color, Option<String>, Color)> {
     Some(match state {
+        BlockState::Running { .. } if at_rest => {
+            (Some("❯"), theme.text_muted, None, theme.text_dim)
+        }
         BlockState::Running { .. } => (None, theme.accent, None, theme.accent),
         BlockState::Done { exit: Some(0), .. } => (Some("❯"), theme.success, None, theme.text_dim),
         BlockState::Done {
@@ -4327,9 +4337,10 @@ fn render_header(
     pointed: bool,
     filter_note: Option<&str>,
     show_context: bool,
+    at_rest: bool,
     out: &mut RenderOutput,
 ) {
-    let Some((mark, mark_c, status, dur_c)) = header_status(&block.state, theme) else {
+    let Some((mark, mark_c, status, dur_c)) = header_status(&block.state, theme, at_rest) else {
         return;
     };
     let slot_h = header_slot_h(grid.line_h);

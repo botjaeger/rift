@@ -140,7 +140,11 @@ pub fn compose(f: &Facts) -> Alert {
             },
         ),
         (Kind::Request, _) => {
-            let what = if text.contains("approv") || text.contains("permission") {
+            // "Wants to run Bash: ls": a plugin's permission request
+            let what = if text.contains("approv")
+                || text.contains("permission")
+                || text.contains("wants to run")
+            {
                 "needs your approval"
             } else {
                 "needs your input"
@@ -712,6 +716,26 @@ mod tests {
             a.body,
             "Allow Bash: scripts/gates.sh all? (needs your permission)"
         );
+
+        // a plugin's permission request (`cli_agent`) and its idle prompt
+        let mut f = facts(
+            Kind::Request,
+            "Claude Code",
+            "Wants to run Bash: ls -la",
+            None,
+        );
+        f.agent = Some(Agent::ClaudeCode);
+        let a = compose(&f);
+        assert_eq!(a.title, "Claude Code · needs your approval");
+        assert_eq!(a.body, "Wants to run Bash: ls -la");
+        let mut f = facts(
+            Kind::Request,
+            "Claude Code",
+            "Claude is waiting for your input",
+            None,
+        );
+        f.agent = Some(Agent::ClaudeCode);
+        assert_eq!(compose(&f).title, "Claude Code · needs your input");
 
         let mut f = facts(Kind::Finished, "Codex", "Task completed.", None);
         f.agent = Some(Agent::Codex);

@@ -133,6 +133,9 @@ const fn is_abort(b: u8) -> bool {
 }
 
 const MAX_OSC: usize = 4096;
+
+/// The OSC 777 title of a Rift coding-agent plugin's message.
+pub const CLI_AGENT_TITLE: &str = "rift://cli-agent";
 /// `133;C` may carry the command line (a long pipeline, a pasted script).
 const MAX_CMDLINE: usize = 64 << 10;
 const OUTPUT_START: &[u8] = b"133;C";
@@ -367,9 +370,16 @@ fn parse_osc(buf: &[u8]) -> Option<Marker> {
     }
     if let Some(rest) = s.strip_prefix("777;notify;") {
         let (title, body) = rest.split_once(';').unwrap_or((rest, ""));
+        // a Rift plugin's JSON message (rift-terminal `cli_agent`) is read
+        // whole: still text only, and bounded by `MAX_OSC`
+        let body = if title == CLI_AGENT_TITLE {
+            body.chars().filter(|c| !c.is_control()).collect()
+        } else {
+            clip(body)
+        };
         return Some(Marker::Notify {
             title: clip(title),
-            body: clip(body),
+            body,
         });
     }
     if let Some(rest) = s.strip_prefix("99;") {
@@ -739,6 +749,17 @@ mod tests {
                 n("Title", "")
             ]
         );
+        // a plugin's JSON keeps its semicolons and length (past 256), still
+        // without control characters; any other body is clipped
+        let json = format!(r#"{{"event":"stop";"response":"{}"}}"#, "a".repeat(600));
+        let osc = format!("\x1b]777;notify;rift://cli-agent;{json}\x07");
+        assert_eq!(
+            markers(&mut s, osc.as_bytes()),
+            vec![n(CLI_AGENT_TITLE, &json)]
+        );
+        let osc = format!("\x1b]777;notify;Other;{json}\x07");
+        let got = markers(&mut s, osc.as_bytes());
+        assert!(matches!(&got[..], [Marker::Notify { body, .. }] if body.chars().count() == 256));
         // ConEmu progress is no notification; empty payloads are nothing
         assert_eq!(
             markers(&mut s, b"\x1b]9;4;1;50\x07\x1b]99;i=1;\x07"),

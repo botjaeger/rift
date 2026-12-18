@@ -7,6 +7,7 @@ import * as paneView from "../src/paneView";
 import { parseChangelog } from "../src/changelog";
 import { DEFAULT_SETTINGS, NOTIFY_AFTER_CHOICES, type Settings } from "../src/stores";
 import * as settingsText from "../src/ui/settingsText";
+import * as trySamples from "../src/trySamples";
 import { themeStub } from "./helpers/themeStub";
 import { findAll, load, react, render, uiDeps, type Node } from "./helpers/render";
 
@@ -19,11 +20,18 @@ const host = (n: number, status = "open") => ({ record: { key: `k${n}`, name: `m
 function page(path: string, opts: { settings?: Partial<Settings>; hosts?: object[]; params?: object; deps?: Record<string, unknown> } = {}) {
   const push = vi.fn();
   const updateSettings = vi.fn(() => Promise.resolve(true));
+  const postSampleAlert = vi.fn(() => Promise.resolve("posted"));
+  const copied = vi.fn();
   const deps = uiDeps("ios", {
     "expo-router": { useRouter: () => ({ push, back: vi.fn(), replace: vi.fn(), canGoBack: () => true }), useLocalSearchParams: () => opts.params ?? {} },
     "expo-constants": { __esModule: true, default: { expoConfig: { version: "0.12.0" } } },
     "@/appearance": appearance,
     "@/computers": computers,
+    "@/haptics": { copied },
+    "@/trySamples": trySamples,
+    "@/ui/Home": { Message: "Message" },
+    "@/ui/PaneLoading": { ReconnectBanner: "ReconnectBanner" },
+    "@/ui/useNow": { useNow: () => Date.parse("2026-12-18T09:41:00") },
     "@/controlKeys": controlKeys,
     "@/paneView": { ...paneView, keptZoom: { value: 1 }, onKeptZoom: () => () => {}, setKeptZoom: (z: number) => z },
     "@/stores": { MAX_DEVICE_NAME: 64, NOTIFY_AFTER_CHOICES },
@@ -31,6 +39,7 @@ function page(path: string, opts: { settings?: Partial<Settings>; hosts?: object
       authenticate: vi.fn(),
       biometricSupport: () => Promise.resolve({ label: "Require Face ID" }),
       fleet: { updateSettings },
+      postSampleAlert,
       useApp: () => ({ settings: { ...DEFAULT_SETTINGS, ...opts.settings }, hosts: opts.hosts ?? [], deviceName: "My phone" }),
     },
     "@/ui/format": { spokenLabel: (...p: unknown[]) => p.filter(Boolean).join(", ") },
@@ -48,7 +57,7 @@ function page(path: string, opts: { settings?: Partial<Settings>; hosts?: object
     ...opts.deps,
   });
   const { default: Page } = load(path, deps) as { default: () => unknown };
-  return { tree: render({ type: Page, props: { children: [] } }), push, updateSettings };
+  return { tree: render({ type: Page, props: { children: [] } }), push, updateSettings, postSampleAlert, copied };
 }
 const all = (t: unknown, type: string) => findAll(t, (n) => n.type === type);
 const row = (t: unknown, label: string) => findAll(t, (n) => typeof n.type === "string" && n.props.label === label)[0]!;
@@ -121,6 +130,19 @@ describe("Notifications", () => {
     expect(row(tree, "Push alerts").props.value).toBe("On");
     tap(row(tree, "Push alerts"));
     expect(push).toHaveBeenCalledWith("/settings-ntfy");
+  });
+  it("Try it: a tile per alert posts its sample; messages and the haptic stay on the phone", () => {
+    const { tree, postSampleAlert, copied, updateSettings } = page("app/notifications.tsx", { hosts: [host(1)] });
+    const titles = all(tree, "PageGroup").map((g) => g.props.title);
+    expect(titles.slice(-2)).toEqual(["Try an alert", "Try a message"]);
+    const tiles = findAll(tree, (n) => n.props.accessibilityRole === "button" && typeof n.props.accessibilityHint === "string" && /sample|message|feel/.test(n.props.accessibilityHint as string));
+    expect(tiles.map((t) => t.props.accessibilityLabel)).toEqual(["Finished", "Failed", "Agent asking", "Password", "Needs input", "Send failed", "Offline", "Reconnecting", "Haptic"]);
+    tap(tiles[2]!);
+    expect(postSampleAlert).toHaveBeenCalledWith(expect.objectContaining({ id: "asking", data: { sample: "asking" } }));
+    expect((postSampleAlert.mock.calls[0] as unknown as [trySamples.SampleAlert])[0].parts.subtitle).toBe("mac-1 · project2 · pane 2");
+    tap(tiles[8]!);
+    expect(copied).toHaveBeenCalledOnce();
+    expect(updateSettings).not.toHaveBeenCalled();
   });
 });
 

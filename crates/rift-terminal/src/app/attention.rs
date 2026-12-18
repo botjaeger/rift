@@ -29,6 +29,9 @@ pub(super) struct Attention {
     /// The pane's input count when it was raised (`Session::inputs`): a
     /// request is still open while nothing was typed since.
     pub(super) inputs: u64,
+    /// Title and detail of its notification card, worded as its desktop
+    /// banner (`notify::compose`): set when the card is raised.
+    pub(super) card: Option<(String, String)>,
 }
 
 impl Attention {
@@ -47,6 +50,7 @@ impl Attention {
             read: false,
             quiet: false,
             inputs: 0,
+            card: None,
         }
     }
 
@@ -73,7 +77,31 @@ impl Attention {
     }
 }
 
+/// A notification card's (title, detail) from its banner's title and body:
+/// the body's first line (a command, a prompt, a message) · the tab.
+pub(super) fn card_text(title: &str, body: &str, tab: &str) -> (String, String) {
+    let first = body
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let tab = tab.trim();
+    let detail = match (first, tab) {
+        ("", t) => t.to_string(),
+        (f, "") => f.to_string(),
+        (f, t) if f == t => f.to_string(),
+        (f, t) => format!("{f} · {t}"),
+    };
+    (title.to_string(), detail)
+}
+
 const ATTENTION_CAP: usize = 200;
+
+/// Try it's Dock bounce waits this long, for Rift to go to the background.
+const TRY_BOUNCE_AFTER: Duration = Duration::from_secs(3);
+
+/// Try it's Dock progress fills over this long, then clears.
+const TRY_PROGRESS_FOR: Duration = Duration::from_secs(4);
 
 /// How long a toast stays up.
 /// How long a toast that worked stays (an error stays until dismissed).
@@ -124,6 +152,8 @@ pub(super) enum ToastAction {
     OpenConfig,
     /// Copy the toast's unsent rich-input draft.
     CopyDraft,
+    /// Copy the toast's install commands (the plugin hint).
+    CopyCommands,
     /// Copy the toast's payload again (the clipboard was unavailable).
     RetryCopy,
     /// Show the saved file (the payload's path) in the file viewer.
@@ -134,7 +164,7 @@ impl ToastAction {
     pub(super) fn label(self) -> &'static str {
         match self {
             ToastAction::OpenConfig => "Open config.toml",
-            ToastAction::CopyDraft => "Copy",
+            ToastAction::CopyDraft | ToastAction::CopyCommands => "Copy",
             ToastAction::RetryCopy => "Retry",
             ToastAction::OpenPath => "Open",
         }
@@ -176,6 +206,9 @@ pub(super) enum AppNoteAction {
     WhatsNew,
     /// Settings › Permissions.
     Permissions,
+    /// A Try it sample (an update ready): a click only says what a real
+    /// one does.
+    Sample,
 }
 
 impl App {
@@ -268,6 +301,27 @@ impl App {
         alert.pane = a.pane;
         alert.attention = a.id;
         alert
+    }
+
+    /// The card text of entry `id` from its banner's wording: the banner's
+    /// title, then the body's first line (the command or message) · the
+    /// tab. Stored on the entry, so drawing never reads the pane again.
+    pub(super) fn set_card_text(&mut self, id: u64, command: Option<&crate::notify::CommandFacts>) {
+        let Some(a) = self.attention.iter().find(|a| a.id == id).cloned() else {
+            return;
+        };
+        let alert = self.desktop_alert(&a, command);
+        let tab = self
+            .win
+            .tabs
+            .iter()
+            .find(|t| t.pane(a.pane).is_some())
+            .map(|t| t.display_title())
+            .unwrap_or_default();
+        let card = card_text(&alert.title, &alert.body, &tab);
+        if let Some(e) = self.attention.iter_mut().find(|e| e.id == id) {
+            e.card = Some(card);
+        }
     }
 
     /// Read the desktop-notification permission again (Settings shows it;
@@ -439,6 +493,12 @@ impl App {
         };
         let (title, body) = a.desktop_text();
         log::info!("alert {event:?}: {title} — {body}");
+        let any_focused = self.win.focused || self.parked.iter().any(|w| w.focused);
+        let a = a.clone();
+        if any_focused && cfg.toasts {
+            let facts = a.block.and_then(|b| self.command_facts(a.pane, b));
+            self.set_card_text(id, facts.as_ref());
+        }
         let focused = if self.win.focused {
             Some(&mut *self.win)
         } else {
@@ -454,7 +514,6 @@ impl App {
                 }
             }
         } else {
-            let a = a.clone();
             let facts = a.block.and_then(|b| self.command_facts(a.pane, b));
             crate::notify::send_alert(&self.desktop_alert(&a, facts.as_ref()));
         }
@@ -503,65 +562,154 @@ impl App {
         }
     }
 
-    /// Settings › Notifications › Try it: a sample alert of `t`'s kind as a
-    /// real one shows (a toast, or the desktop banner), with its sound while
-    /// sounds are on. It goes in the inbox already read.
+    /// Settings › Notifications › Try it: sample `t` shown as the real one
+    /// is (a card, or the desktop banner, with its sound while sounds are
+    /// on; the bell; the Dock; a status toast). A sample alert goes in the
+    /// inbox already read, and its Rerun or click does nothing harmful.
     pub(super) fn test_alert(&mut self, t: crate::state::TestAlert) {
-        use rift_core::notifications::{Event, resolve_sound, sound_dirs};
+        use crate::state::TrySample as S;
+        use rift_core::notifications::{Agent, Event, resolve_sound, sound_dirs};
+        log::info!(
+            "test alert {:?} ({})",
+            t.sample,
+            if t.desktop { "desktop" } else { "card" }
+        );
+        let facts = |command: &str, exit: i32, secs: u64, last: Option<&str>| {
+            Some(crate::notify::CommandFacts {
+                command: command.into(),
+                exit: Some(exit),
+                duration: Some(Duration::from_secs(secs)),
+                last_line: last.map(Into::into),
+            })
+        };
+        // (kind, agent, title, detail, command, sound)
+        let (kind, agent, title, detail, command, event) = match t.sample {
+            S::Finished => (
+                AttentionKind::Finished,
+                None,
+                "cargo build --release",
+                "completed in 1m 12s",
+                facts("cargo build --release", 0, 72, None),
+                Event::Finished,
+            ),
+            S::Failed => (
+                AttentionKind::Failed,
+                None,
+                "npm test",
+                "exit 1 after 8s",
+                facts(
+                    "npm test",
+                    1,
+                    8,
+                    Some("1 failing: checkout › applies the coupon"),
+                ),
+                Event::Failed,
+            ),
+            S::AgentDone => (
+                AttentionKind::Finished,
+                Some(Agent::ClaudeCode),
+                "Claude Code",
+                "fix the login form",
+                None,
+                Event::Finished,
+            ),
+            S::AgentError => (
+                AttentionKind::Failed,
+                Some(Agent::Codex),
+                "codex",
+                "exit 1 after 22s",
+                facts("codex", 1, 22, None),
+                Event::Failed,
+            ),
+            S::Approval => (
+                AttentionKind::Request,
+                Some(Agent::ClaudeCode),
+                "Claude Code",
+                "Claude needs your permission to use Bash",
+                None,
+                Event::Attention,
+            ),
+            S::Input => (
+                AttentionKind::Request,
+                Some(Agent::ClaudeCode),
+                "Claude Code",
+                "Claude is waiting for your input",
+                None,
+                Event::Attention,
+            ),
+            S::Password => (
+                AttentionKind::Request,
+                None,
+                "sudo apt upgrade",
+                "Password:",
+                facts("sudo apt upgrade", 0, 0, None).map(|mut f| {
+                    f.exit = None;
+                    f.duration = None;
+                    f
+                }),
+                Event::Attention,
+            ),
+            S::Program => (
+                AttentionKind::Notify,
+                None,
+                "deploy",
+                "live on staging",
+                None,
+                Event::Attention,
+            ),
+            S::RiftNote => {
+                let title = format!("Rift v{} is ready", env!("CARGO_PKG_VERSION"));
+                let detail = "Sample · a real one restarts into the update";
+                if t.desktop {
+                    crate::notify::send(&title, detail);
+                } else {
+                    self.drop_app_notes(AppNoteAction::Sample);
+                    self.app_note(title, detail.into(), AppNoteAction::Sample, true);
+                }
+                return;
+            }
+            S::DockBounce => {
+                self.try_bounce = Some(Instant::now() + TRY_BOUNCE_AFTER);
+                self.toast(format!(
+                    "Switch to another app: the Dock icon bounces in {} s",
+                    TRY_BOUNCE_AFTER.as_secs()
+                ));
+                return;
+            }
+            S::DockProgress => {
+                self.try_progress = Some(Instant::now());
+                self.update_dock_badge();
+                return;
+            }
+            S::ToastOk => {
+                self.toast_done("Sample status toast: the answer to what you just did".into());
+                return;
+            }
+            S::ToastError => {
+                self.toast_error("Sample error toast: it stays until you close it".into());
+                return;
+            }
+        };
         let pane = self
             .win
             .tabs
             .get(self.win.active)
             .map_or(0, |tab| tab.active_pane);
-        let (kind, title, detail) = match t.event {
-            Event::Finished => (
-                AttentionKind::Finished,
-                "cargo build --release",
-                "Test · completed in 1m 12s",
-            ),
-            Event::Failed => (AttentionKind::Failed, "npm test", "Test · exit 1 after 8s"),
-            Event::Attention => (
-                AttentionKind::Request,
-                "Test · approve running npm test?",
-                "",
-            ),
-        };
         let mut a = Attention::new(pane, kind, title.into(), detail.into());
+        a.agent = agent;
         a.read = true;
         let id = self.push_attention(a);
         self.test_alerts.insert(id);
-        let (title, body) = self
-            .attention
-            .iter()
-            .find(|a| a.id == id)
-            .map(Attention::desktop_text)
-            .unwrap_or_default();
-        log::info!(
-            "test alert {:?} ({}): {title} — {body}",
-            t.event,
-            if t.desktop { "desktop" } else { "toast" }
-        );
+        // a sample's own agent, not the pane's
+        if let Some(e) = self.attention.iter_mut().find(|e| e.id == id) {
+            e.agent = agent;
+        }
         if t.desktop {
-            // a sample command for the command kinds, as a real one reads
-            let facts = match t.event {
-                Event::Finished => Some(crate::notify::CommandFacts {
-                    command: "cargo build --release".into(),
-                    exit: Some(0),
-                    duration: Some(Duration::from_secs(72)),
-                    last_line: None,
-                }),
-                Event::Failed => Some(crate::notify::CommandFacts {
-                    command: "npm test".into(),
-                    exit: Some(1),
-                    duration: Some(Duration::from_secs(8)),
-                    last_line: Some("Test · 1 failing: checkout › applies the coupon".into()),
-                }),
-                Event::Attention => None,
-            };
             if let Some(a) = self.attention.iter().find(|a| a.id == id).cloned() {
-                crate::notify::send_alert(&self.desktop_alert(&a, facts.as_ref()));
+                crate::notify::send_alert(&self.desktop_alert(&a, command.as_ref()));
             }
         } else {
+            self.set_card_text(id, command.as_ref());
             self.win.note_toasts.insert(0, (id, Instant::now()));
             self.win
                 .note_toasts
@@ -569,13 +717,56 @@ impl App {
         }
         let n = &self.config.notifications;
         if n.play_sound
-            && let Some(path) = resolve_sound(n.sound_setting(t.event), t.event, &sound_dirs())
+            && let Some(path) = resolve_sound(n.sound_setting(event), event, &sound_dirs())
         {
             crate::notify::play(&path);
         }
         if let Some(w) = &self.win.window {
             w.request_redraw();
         }
+    }
+
+    /// Try it's Dock samples on their time: the bounce once due (Rift in
+    /// the background), the progress badge filling over
+    /// [`TRY_PROGRESS_FOR`] then cleared. Returns when next due.
+    pub(super) fn tick_try_samples(&mut self, now: Instant) -> Option<Instant> {
+        let mut due = None;
+        if let Some(at) = self.try_bounce {
+            if now >= at {
+                self.try_bounce = None;
+                let focused = self.win.focused || self.parked.iter().any(|w| w.focused);
+                log::info!("try: Dock bounce (focused {focused})");
+                self.attention_requests += 1;
+                if !self.headless
+                    && let Some(w) = &self.win.window
+                {
+                    w.request_user_attention(Some(winit::window::UserAttentionType::Informational));
+                }
+            } else {
+                due = Some(at);
+            }
+        }
+        if let Some(start) = self.try_progress {
+            let step = TRY_PROGRESS_FOR / 10;
+            if now >= start + TRY_PROGRESS_FOR {
+                self.try_progress = None;
+            } else {
+                let next = start
+                    + step
+                        * (now.duration_since(start).as_millis() / step.as_millis())
+                            .saturating_add(1) as u32;
+                due = Some(due.map_or(next, |d: Instant| d.min(next)));
+            }
+            self.update_dock_badge();
+        }
+        due
+    }
+
+    /// The Dock badge of Try it's progress sample while it runs.
+    pub(super) fn try_progress_label(&self) -> Option<String> {
+        let start = self.try_progress?;
+        let f = start.elapsed().as_secs_f32() / TRY_PROGRESS_FOR.as_secs_f32();
+        (f < 1.0).then(|| format!("{}%", ((f * 10.0).floor() as u32 + 1).min(10) * 10))
     }
 
     /// Drop expired notification toasts; the one under the mouse restarts
@@ -629,22 +820,8 @@ impl App {
         } else {
             format!("{title}: {detail}")
         });
-        // in-window cards off (Settings › Notifications): an update that is
-        // ready still shows in the tab bar's chip; the rest is a status toast
-        if !self.config.notifications.toasts {
-            let text = if detail.is_empty() {
-                title
-            } else {
-                format!("{title}: {detail}")
-            };
-            match (sticky, action) {
-                (true, AppNoteAction::Update) => {}
-                // a failed update stays until dismissed
-                (true, _) => self.toast_error(text),
-                _ => self.toast(text),
-            }
-            return id;
-        }
+        // Rift's own cards show even with the pane cards off
+        // (`notifications.toasts`): they are never a status toast
         self.win.app_notes.push(AppNote {
             id,
             title,
@@ -1201,6 +1378,26 @@ impl App {
     /// finished task.
     pub(super) fn on_program_notification(&mut self, pane: PaneId, title: String, body: String) {
         use rift_core::notifications::{Event, Meaning, classify};
+        // a Rift plugin's message (`cli_agent`); anything else under its
+        // title is a plain notification
+        if title == crate::cli_agent::TITLE {
+            match crate::cli_agent::parse(&body) {
+                Ok(Some(m)) => return self.on_cli_agent(pane, m),
+                Ok(None) => return,
+                Err(()) => {}
+            }
+        }
+        // the plugin reports this agent exactly: its own notifications would
+        // say the same twice (text forged under the plugin's title still shows)
+        if title != crate::cli_agent::TITLE
+            && self
+                .find_tab_of_pane(pane)
+                .and_then(|(_, t)| t.pane(pane))
+                .and_then(|p| p.agent_run)
+                .is_some_and(|r| r.plugin)
+        {
+            return;
+        }
         let agent = self
             .find_tab_of_pane(pane)
             .and_then(|(_, t)| t.pane(pane))
@@ -1222,7 +1419,7 @@ impl App {
                 .last()
                 .filter(|b| matches!(b.state, BlockState::Running { .. }))
                 .map(|b| b.id);
-            p.agent_run = Some(crate::agent_status::AgentRun { agent, block });
+            p.agent_run = Some(crate::agent_status::AgentRun::new(agent, block));
         }
         let cfg = &self.config.notifications;
         let attention = cfg.needs_attention.then_some(Event::Attention);

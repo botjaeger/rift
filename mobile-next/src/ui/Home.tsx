@@ -343,7 +343,7 @@ function Away({ host, now }: { host: HostView; now: number }) {
 }
 
 /** What the page says in place of tabs. */
-function Message({ title, text, action, onPress }: { title: string; text: string; action?: string; onPress?: () => void }) {
+export function Message({ title, text, action, onPress }: { title: string; text: string; action?: string; onPress?: () => void }) {
   const styles = useStyles();
   return (
     <View style={styles.message}>

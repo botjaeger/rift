@@ -456,8 +456,8 @@ No other animation. Motion never delays input.
   `warning`, program notification `accent`, bell `text_dim`. Kind badges are
   those colors at 16 % with the mark in full color; an agent badge is its
   24 px brand disc (Claude `#d97757` with the white Claude mark, Codex
-  `#f2f2f2`, OpenCode `#3b3b40`, Gemini `#4285f4`) with an 8 px kind dot
-  ringed in `surface`. Sizes follow Warp's inbox: header medium 13.5, chips
+  `#f2f2f2`, OpenCode `#3b3b40`, Gemini `#4285f4`, Antigravity `#1f1f1f`
+  with a white "A") with an 8 px kind dot ringed in `surface`. Sizes follow Warp's inbox: header medium 13.5, chips
   and the meta line (agent, `⎇ branch`, age) 12, titles `text_bright`
   semibold 13 on 18 px lines, details `text_dim` 12.5. Unread is a 6 px
   `accent` dot. 384 px wide; header 46 px (`Notifications` 13 semibold,
@@ -477,6 +477,17 @@ No other animation. Motion never delays input.
   turns the border, magnifier and caret `error` and adds a second line
   (alert icon, `Invalid regex: …`). The block filter uses the same bar
   inline under its block's header ([Block anatomy](#block-anatomy)).
+- **Card or toast** (the standard): a *notification card* is for what you
+  did not just do, or what happened where you are not looking: a pane out of
+  view finished, failed or asks for you (from any tab or window), an update
+  is ready, Rift lacks a permission. A *status toast* is the direct answer to
+  what you just did, shown where you did it: a check you asked for, a button
+  you pressed, a key that could not act. The test: "did I just cause this?"
+  is a toast; "would I want to find this later?" is a card. Cards go to the
+  inbox (pane alerts) or stay until dismissed (Rift's own sticky notes), and
+  become a desktop banner while another app is in front; toasts never do.
+  `notifications.toasts` turns off the cards for panes only; Rift's own
+  cards always show.
 - **Toasts** (status): 30 px pills (radius 15, `surface`, 12 % hairline
   on every kind, a failure's too: its icon and text carry it; 10 px soft shadow) right-aligned in the
   pane's command-line chip row, 14 px from its right edge, stacking up 6 px
@@ -484,12 +495,20 @@ No other animation. Motion never delays input.
   (`success` check, `error` `!`, `accent` info or phone), then the text
   (Geist 12.5, `text_ui`, elided), an `accent` medium button, and ✕
   (`text_muted`) on a failure.
-- **Notification toasts**: 360 px `surface` cards (radius 8) under the
-  inbox button, 8 px apart, no stripe (the badge's kind dot carries the
-  kind); badge and text centred on the card's height, title semibold 13
-  (two lines), detail 12.5. A notification without an agent gets a bell
-  badge (Nerd Font `fa-bell`; a terminal bell `fa-bell_o`). Tabs show it as their
-  status (see **Tabs**).
+- **Notification cards**: 360 px `surface` cards (radius 8, padding 11
+  / 12) under the inbox button, 8 px apart, no stripe. A 26 px kind tile
+  (radius 6, the kind's color at 14 %) holds its 15 px icon: check
+  (finished), ✕ (failed), hand (needs you), key (password), speech bubble
+  (a program's notification), outlined bell (terminal bell), download (an
+  update ready); an agent's card keeps its brand badge with the kind dot.
+  The text is worded as the desktop banner (`notify::compose`): the result
+  as the title, semibold 13 (two lines: "✕ Failed · exit 1 after 8s",
+  "Claude Code · needs your approval", "Password requested"), then the
+  command, prompt or message · the tab, 12.5 `text_dim` (one line). ✕
+  top-right, no buttons: a click opens the pane or runs the note's action.
+  Rift's own cards use the same card (download, check once updated, ✕ for
+  a failed update or a missing grant). Tabs show it as their status (see
+  **Tabs**).
 - **Split panes** (Warp style): flush, square-cornered panes divided by a
   1 px `pane_border_inactive` line; the focused pane of a split has its
   `text_bright` title (the others `text_dim`) and an `accent` edge: Cards a

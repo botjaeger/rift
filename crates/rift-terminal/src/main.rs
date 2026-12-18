@@ -8,6 +8,7 @@ mod app;
 mod background;
 mod block_export;
 mod capture;
+mod cli_agent;
 mod composer;
 mod control;
 mod dropdown;

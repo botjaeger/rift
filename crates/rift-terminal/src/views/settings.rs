@@ -6702,7 +6702,7 @@ fn notifications_page(form: &mut Form, config: &Config) {
     let y = form.y;
     form.toggle_desc(
         y,
-        "In-window toasts",
+        "Notification cards",
         "Top-right cards for panes you are not looking at",
         n.toasts,
         "notifications.toasts",
@@ -6809,45 +6809,97 @@ fn notifications_page(form: &mut Form, config: &Config) {
         "notifications.sound_attention",
     );
 
-    // sample alerts: the card or banner, with its sound, as the real ones
+    // samples of every alert: as the real ones show (card, banner, bell,
+    // Dock, status toast), with their sounds
     form.group("Try it");
-    use rift_core::notifications::Event;
-    let kinds = [
-        (Event::Finished, "Finished"),
-        (Event::Failed, "Failed"),
-        (Event::Attention, "Needs attention"),
+    use crate::state::{TestAlert, TrySample as S};
+    let card = |sample| TestAlert {
+        sample,
+        desktop: false,
+    };
+    let banner = |sample| TestAlert {
+        sample,
+        desktop: true,
+    };
+    let commands = [
+        (S::Finished, "Finished"),
+        (S::Failed, "Failed"),
+        (S::Password, "Password"),
     ];
-    for (desktop, label, desc) in [
+    let agents = [
+        (S::AgentDone, "Done"),
+        (S::AgentError, "Error"),
+        (S::Approval, "Approval"),
+        (S::Input, "Input"),
+    ];
+    let others = [(S::Program, "Program"), (S::RiftNote, "Update ready")];
+    let as_ = |f: &dyn Fn(S) -> TestAlert, xs: &[(S, &'static str)]| {
+        xs.iter().map(|(s, l)| (f(*s), *l)).collect::<Vec<_>>()
+    };
+    // (label, description, buttons)
+    type Row<'a> = (&'a str, &'a str, Vec<(TestAlert, &'a str)>);
+    let rows: Vec<Row> = vec![
         (
-            false,
-            "In-app toast",
-            "The card for a pane you are not looking at, with its sound",
+            "Command cards",
+            "A pane you are not looking at finished, failed or asks for a password",
+            as_(&card, &commands),
         ),
         (
-            true,
-            "Desktop notification",
-            "A real banner from Rift, even while Rift is in front, with its sound",
+            "Agent cards",
+            "Claude Code or Codex is done, failed or waits on you",
+            as_(&card, &agents),
         ),
-    ] {
+        (
+            "Program and Rift cards",
+            "A program's own notification; Rift's update card",
+            as_(&card, &others),
+        ),
+        (
+            "Command banners",
+            "The desktop banner, as while Rift is in the background",
+            as_(&banner, &commands),
+        ),
+        (
+            "Agent banners",
+            "The desktop banner of an agent's alert",
+            as_(&banner, &agents),
+        ),
+        (
+            "Program and Rift banners",
+            "The desktop banner of a program's notification and of Rift's",
+            as_(&banner, &others),
+        ),
+        (
+            "Dock",
+            "The Dock icon bounces; progress fills the Dock icon (the bell: Ring below)",
+            as_(
+                &card,
+                &[(S::DockBounce, "Bounce"), (S::DockProgress, "Progress")],
+            ),
+        ),
+        (
+            "Status toasts",
+            "The answer to something you just did, in the pane you did it in",
+            as_(&card, &[(S::ToastOk, "Success"), (S::ToastError, "Error")]),
+        ),
+    ];
+    for (label, desc, buttons) in rows {
         let y = form.y;
-        let widths: Vec<f32> = kinds.iter().map(|(_, k)| form.button_w(k)).collect();
-        let total = widths.iter().sum::<f32>() + 8.0 * (kinds.len() - 1) as f32;
+        let widths: Vec<f32> = buttons.iter().map(|(_, k)| form.button_w(k)).collect();
+        let total = widths.iter().sum::<f32>() + 8.0 * (buttons.len() - 1) as f32;
         form.reserve = total + 40.0;
         form.label_desc(label, desc, y);
         if !form.hidden {
             let by = y + (ROW_H - CONTROL_H) / 2.0;
             let mut bx = form.right() - total;
-            for ((event, k), w) in kinds.iter().zip(&widths) {
+            for ((t, k), w) in buttons.iter().zip(&widths) {
                 form.button(
                     bx,
                     by,
                     k,
                     ButtonKind::Secondary,
-                    ClickTarget::SettingsTestAlert(crate::state::TestAlert {
-                        event: *event,
-                        desktop,
-                    }),
-                    format!("Try a {} {}", k.to_lowercase(), label.to_lowercase()),
+                    ClickTarget::SettingsTestAlert(*t),
+                    format!("Try {} ({})", k.to_lowercase(), label.to_lowercase()),
                 );
                 bx += w + 8.0;
             }

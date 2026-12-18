@@ -339,6 +339,62 @@ pub(crate) fn alerts(
     out
 }
 
+/// The alert of a coding agent's turn you asked to hear about
+/// (`/rift-notify`), for every device that takes alerts: "Claude Code ·
+/// done" / "Claude Code · failed", the subtitle its answer with "Show the
+/// command", else the computer and tab. Asked for, so never dropped as
+/// followed.
+pub(crate) fn agent_alerts(
+    a: &crate::AgentAlert,
+    tab: Option<&str>,
+    devices: &[Device],
+    host: &str,
+) -> Vec<Alert> {
+    let what = if a.failed { "failed" } else { "done" };
+    let title = format!("{} · {what}", a.agent);
+    let place = match tab {
+        Some(tab) if !tab.is_empty() => format!("{host} · {tab}"),
+        _ => host.to_string(),
+    };
+    devices
+        .iter()
+        .filter_map(|d| {
+            let reg = d.alerts()?;
+            let text = a.text.trim();
+            let subtitle = if reg.show_command && !text.is_empty() {
+                title_text(text)
+            } else {
+                place.clone()
+            };
+            Some(Alert {
+                device: d.id.clone(),
+                token: reg.token.clone(),
+                ntfy: reg.ntfy.clone(),
+                title: title.clone(),
+                subtitle,
+                pane: a.pane,
+                exit: a.failed.then_some(1),
+                asked: true,
+            })
+        })
+        .collect()
+}
+
+/// Longest agent answer in a subtitle (characters, `…` included).
+const MAX_AGENT_TEXT: usize = 120;
+
+/// `text` on one line, cut to [`MAX_AGENT_TEXT`] characters.
+fn title_text(text: &str) -> String {
+    let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= MAX_AGENT_TEXT {
+        return one;
+    }
+    let mut cut: String = one.chars().take(MAX_AGENT_TEXT - 1).collect();
+    cut.truncate(cut.trim_end().len());
+    cut.push('…');
+    cut
+}
+
 /// Drop the ntfy delivery of each alert nobody asked for ("Notify me") about
 /// a pane its device follows right now (`followed`: device id and pane of
 /// every live client): the user is looking at it, and the ntfy app's banner
@@ -729,6 +785,40 @@ mod tests {
             show_command,
             failures_only: false,
         })
+    }
+
+    #[test]
+    fn an_agent_turn_you_asked_about_alerts_every_device_and_hides_its_answer() {
+        let devices = vec![
+            device("shows", reg(None, true)),
+            device("hides", reg(None, false)),
+            device("none", None),
+        ];
+        let a = crate::AgentAlert {
+            pane: 9,
+            agent: "Claude Code".into(),
+            failed: false,
+            text: "Fixed the\nlogin form.".into(),
+        };
+        let out = agent_alerts(&a, Some("api"), &devices, "Mac");
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].title, "Claude Code · done");
+        assert_eq!(out[0].subtitle, "Fixed the login form.");
+        assert_eq!(out[1].subtitle, "Mac · api");
+        assert!(
+            out.iter()
+                .all(|x| x.asked && x.pane == 9 && x.exit.is_none())
+        );
+        let failed = crate::AgentAlert {
+            failed: true,
+            text: "x".repeat(500),
+            ..a
+        };
+        let out = agent_alerts(&failed, None, &devices, "Mac");
+        assert_eq!(out[0].title, "Claude Code · failed");
+        assert_eq!(out[0].subtitle.chars().count(), MAX_AGENT_TEXT);
+        assert_eq!(out[1].subtitle, "Mac");
+        assert_eq!(out[0].exit, Some(1));
     }
 
     #[test]

@@ -59,6 +59,11 @@ Without one (a `RIFT_NO_APNS` build), turn on Settings › While the app is clos
 **Alerts through ntfy**: the computers post the same alerts to an
 [ntfy](https://ntfy.sh) topic (or a self-hosted server), which the ntfy app shows.
 
+Settings › Notifications › **Try it** posts a local sample of each alert (`src/trySamples.ts`,
+worded by `notifyText.ts` and `notify.ts` as the real ones) and shows the in-app messages in
+place, with no computer paired. A sample's data names no computer, so `tapTarget` opens and
+answers nothing; each sample has one identifier, so tapping it again replaces the alert shown.
+
 ## Checks
 
 ```sh

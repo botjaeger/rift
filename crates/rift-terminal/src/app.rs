@@ -40,6 +40,7 @@ mod attention;
 mod block_nav;
 mod block_tools;
 mod chips_ui;
+mod cli_agent;
 mod click;
 mod click_settings;
 mod clipboard;
@@ -555,6 +556,10 @@ pub struct App {
     /// Attention entries raised by Settings › Notifications › Try it: their
     /// sample command is never rerun.
     test_alerts: std::collections::HashSet<u64>,
+    /// Try it's Dock bounce: when it fires.
+    try_bounce: Option<Instant>,
+    /// Try it's Dock progress: when it started.
+    try_progress: Option<Instant>,
     /// Newest finished block already considered per pane.
     attention_seen: std::collections::HashMap<PaneId, rift_core::BlockId>,
     /// Newest finished block written to each pane's transcript.
@@ -1269,6 +1274,8 @@ impl App {
             phone_copy: None,
             next_attention_id: 0,
             test_alerts: Default::default(),
+            try_bounce: None,
+            try_progress: None,
             attention_seen: Default::default(),
             transcript_saved: Default::default(),
             transcripts_cleared: Default::default(),

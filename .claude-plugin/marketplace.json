@@ -1,0 +1,17 @@
+{
+  "name": "rift",
+  "description": "Rift terminal integrations for Claude Code",
+  "owner": {
+    "name": "Rift",
+    "url": "https://github.com/botjaeger/rift"
+  },
+  "plugins": [
+    {
+      "name": "rift",
+      "description": "Exact Claude Code status in Rift's tabs, and Rift notifications when it is done or needs you",
+      "source": "./integrations/claude-code",
+      "category": "productivity",
+      "tags": ["notifications", "terminal", "rift"]
+    }
+  ]
+}

@@ -13,6 +13,9 @@
 //! - **done** / **error**: its block finished with exit 0 / non-zero, until
 //!   the pane is viewed.
 //!
+//! While the block runs, a state reported by Rift's agent plugin
+//! (`AgentRun::reported`, `cli_agent`) wins over the title guess.
+//!
 //! A tab with several agent panes shows the most urgent one: waiting, then
 //! error, then working, then done.
 
@@ -81,6 +84,25 @@ impl AgentStatus {
 pub struct AgentRun {
     pub agent: Agent,
     pub block: Option<BlockId>,
+    /// The state the agent's Rift plugin last reported (`cli_agent`): it
+    /// wins over what the screen suggests while the block runs.
+    pub reported: Option<AgentState>,
+    /// A plugin message arrived during this run.
+    pub plugin: bool,
+    /// When the run was first seen (the plugin install hint waits on it).
+    pub since: std::time::Instant,
+}
+
+impl AgentRun {
+    pub fn new(agent: Agent, block: Option<BlockId>) -> Self {
+        AgentRun {
+            agent,
+            block,
+            reported: None,
+            plugin: false,
+            since: std::time::Instant::now(),
+        }
+    }
 }
 
 /// What one block of the pane says, for [`step`].
@@ -120,10 +142,7 @@ pub fn step(run: Option<AgentRun>, seen: Observed) -> (Option<AgentRun>, Option<
         && let Some(agent) = last.agent
         && run.is_none_or(|r| r.block != Some(last.id))
     {
-        run = Some(AgentRun {
-            agent,
-            block: Some(last.id),
-        });
+        run = Some(AgentRun::new(agent, Some(last.id)));
         tracked = Some(last);
     }
     let Some(r) = run else {
@@ -131,12 +150,14 @@ pub fn step(run: Option<AgentRun>, seen: Observed) -> (Option<AgentRun>, Option<
     };
     let state = match (r.block, tracked) {
         (Some(_), Some(b)) if b.running => {
-            if seen.open_request {
-                AgentState::Waiting
-            } else if seen.idle_title {
-                AgentState::Done
-            } else {
-                AgentState::Working
+            // the plugin's word, else the screen's: a request it reported
+            // is answered once something is typed (no open request)
+            match (seen.open_request, r.reported) {
+                (true, _) => AgentState::Waiting,
+                (false, Some(AgentState::Waiting)) => AgentState::Working,
+                (false, Some(state)) => state,
+                (false, None) if seen.idle_title => AgentState::Done,
+                (false, None) => AgentState::Working,
             }
         }
         (Some(_), Some(b)) => {
@@ -152,16 +173,16 @@ pub fn step(run: Option<AgentRun>, seen: Observed) -> (Option<AgentRun>, Option<
         // its block was cleared away (⌘K)
         (Some(_), None) => return (None, None),
         // known from a notification alone: waiting while that request is
-        // open, gone once it is answered and seen
-        (None, _) => {
-            if seen.open_request {
-                AgentState::Waiting
-            } else if seen.viewed {
-                return (None, None);
-            } else {
-                AgentState::Done
-            }
-        }
+        // open, gone once it is answered and seen; with no block to watch
+        // (no shell integration) a plugin's working (or answered request)
+        // holds until its stop or session_end
+        (None, _) => match (seen.open_request, r.reported) {
+            (true, _) => AgentState::Waiting,
+            (false, Some(AgentState::Working | AgentState::Waiting)) => AgentState::Working,
+            (false, _) if seen.viewed => return (None, None),
+            (false, Some(AgentState::Error)) => AgentState::Error,
+            (false, _) => AgentState::Done,
+        },
     };
     (
         run,
@@ -246,10 +267,7 @@ mod tests {
         let running = block(2, true, None, CLAUDE);
         let mut s = seen(Some(running), Some(running));
         s.viewed = true;
-        let run = AgentRun {
-            agent: Agent::ClaudeCode,
-            block: Some(2),
-        };
+        let run = AgentRun::new(Agent::ClaudeCode, Some(2));
         assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Working);
         // an idle title (✳) at its own prompt: its turn is done
         s.idle_title = true;
@@ -263,23 +281,69 @@ mod tests {
     }
 
     #[test]
+    fn the_plugins_reported_state_wins_over_the_screen_while_it_runs() {
+        let running = block(5, true, None, CLAUDE);
+        let mut run = AgentRun::new(Agent::ClaudeCode, Some(5));
+        let mut s = seen(Some(running), Some(running));
+        // the title says idle, the plugin says it works
+        s.idle_title = true;
+        run.reported = Some(AgentState::Working);
+        assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Working);
+        // the title says busy, the plugin says its turn is done / failed
+        s.idle_title = false;
+        run.reported = Some(AgentState::Done);
+        assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Done);
+        run.reported = Some(AgentState::Error);
+        assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Error);
+        // a reported request waits while open, works once answered
+        run.reported = Some(AgentState::Waiting);
+        s.open_request = true;
+        assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Waiting);
+        s.open_request = false;
+        assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Working);
+        // no report: the screen's guess
+        run.reported = None;
+        s.idle_title = true;
+        assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Done);
+        // finished: the exit decides, whatever was reported
+        let done = block(5, false, Some(1), CLAUDE);
+        run.reported = Some(AgentState::Done);
+        let (_, st) = step(Some(run), seen(Some(done), Some(done)));
+        assert_eq!(st.unwrap().state, AgentState::Error);
+    }
+
+    #[test]
+    fn a_plugin_run_without_shell_integration_works_until_it_stops() {
+        // no running block to anchor to (no shell integration in the pane)
+        let mut run = AgentRun::new(Agent::ClaudeCode, None);
+        run.reported = Some(AgentState::Working);
+        let mut s = seen(None, None);
+        assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Working);
+        s.viewed = true;
+        assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Working);
+        // an answered request works on
+        run.reported = Some(AgentState::Waiting);
+        assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Working);
+        // its stop: done until seen, then gone (session_end drops the run)
+        run.reported = Some(AgentState::Done);
+        s.viewed = false;
+        assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Done);
+        s.viewed = true;
+        assert_eq!(step(Some(run), s), (None, None));
+    }
+
+    #[test]
     fn plain_commands_and_cleared_blocks_show_no_agent() {
         let sleep = block(1, true, None, None);
         assert_eq!(step(None, seen(Some(sleep), None)), (None, None));
-        let run = AgentRun {
-            agent: Agent::ClaudeCode,
-            block: Some(1),
-        };
+        let run = AgentRun::new(Agent::ClaudeCode, Some(1));
         // ⌘K cleared the agent's block
         assert_eq!(step(Some(run), seen(None, None)), (None, None));
     }
 
     #[test]
     fn a_notification_alone_waits_until_answered_and_seen() {
-        let run = AgentRun {
-            agent: Agent::Gemini,
-            block: None,
-        };
+        let run = AgentRun::new(Agent::Gemini, None);
         let mut s = seen(None, None);
         s.open_request = true;
         s.viewed = true;

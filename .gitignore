@@ -18,7 +18,9 @@ Thumbs.db
 *~
 
 # local tool state
-.agents/
+.agents/*
+# the Codex plugin marketplace (integrations/codex) is shipped
+!.agents/plugins/
 .claude/
 .impeccable/
 .playwright-cli/

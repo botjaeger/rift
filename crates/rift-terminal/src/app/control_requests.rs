@@ -569,6 +569,16 @@ impl App {
                     ..Default::default()
                 }
             }
+            Request::RemoteAgentAlerts { since } => {
+                let (seq, alerts) = crate::cli_agent::phone_alerts_since(since);
+                Response {
+                    ok: true,
+                    pid: Some(std::process::id()),
+                    agent_alerts_seq: Some(seq),
+                    agent_alerts: Some(alerts),
+                    ..Default::default()
+                }
+            }
             Request::RemoteScroll {
                 pane,
                 lines,

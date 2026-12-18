@@ -277,18 +277,23 @@ fn display_title(e: &Entry) -> &str {
     }
 }
 
+/// The meta line's agent name, unless the title already says it (an
+/// agent's own notification is titled with its name: "Claude Code" twice)
+fn source_name(e: &Entry) -> Option<&'static str> {
+    e.agent
+        .map(|a| a.name())
+        .filter(|n| !display_title(e).eq_ignore_ascii_case(n))
+}
+
 fn build_layout(engine: &mut TextEngine, entries: &[Entry], width: f32) -> ListLayout {
     let text_w = width - TEXT_X - PAD_X;
     let mut rows = Vec::with_capacity(entries.len());
     let mut y = 6.0;
     for e in entries {
         let mut h = ROW_PAD;
-        let source = e.agent.map(|a| {
-            let w = engine.measure(a.name(), META_SIZE, FONT_SANS, Weight::MEDIUM);
-            (
-                Arc::new(label(engine, a.name(), META_SIZE, Weight::MEDIUM)),
-                w,
-            )
+        let source = source_name(e).map(|name| {
+            let w = engine.measure(name, META_SIZE, FONT_SANS, Weight::MEDIUM);
+            (Arc::new(label(engine, name, META_SIZE, Weight::MEDIUM)), w)
         });
         let branch = e
             .branch
@@ -490,6 +495,7 @@ fn agent_style(agent: Agent) -> (Color, &'static str, Color) {
         Agent::Codex => (hex("#f2f2f2"), ">_", hex("#111111")),
         Agent::OpenCode => (hex("#3b3b40"), "oc", Color::WHITE),
         Agent::Gemini => (hex("#4285f4"), "G", Color::WHITE),
+        Agent::Antigravity => (hex("#1f1f1f"), "A", Color::WHITE),
     }
 }
 
@@ -809,7 +815,51 @@ pub struct ToastHit {
     pub close: [f32; 4],
 }
 
-/// In-window toasts, newest on top, right-aligned under `top`.
+/// A card's kind tile: 26 px square, radius 6 (DESIGN.md "Notification
+/// cards").
+pub const TILE: f32 = 26.0;
+
+/// The card title of a password prompt (`notify::compose`): its tile is a
+/// key rather than the request's hand.
+const PASSWORD_TITLE: &str = "Password requested";
+
+/// A card's tile at `pos`: the kind's colour at 14 % under its icon (check,
+/// ✕, hand, key, message, bell, download), or the agent's brand badge.
+#[allow(clippy::too_many_arguments)]
+fn tile(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    e: &Entry,
+    pos: [f32; 2],
+    scale: f32,
+    clip: [f32; 4],
+) {
+    let c = [pos[0] + TILE / 2.0, pos[1] + TILE / 2.0];
+    if e.agent.is_some() {
+        badge(layer, engine, theme, e.kind, e.agent, c, scale, clip);
+        return;
+    }
+    let color = kind_color(theme, e.kind);
+    layer.rect(pos, [TILE, TILE], color.with_alpha(0.14), 6.0);
+    let icon = match e.kind {
+        Kind::Finished => Icon::Check,
+        Kind::Failed => Icon::Close,
+        Kind::Request if e.title == PASSWORD_TITLE => Icon::Key,
+        Kind::Request => Icon::Hand,
+        Kind::Notify => Icon::Message,
+        Kind::App => Icon::Download,
+        Kind::Bell => {
+            super::glyphs::draw(layer, engine, super::glyphs::BELL_OUTLINE, c, 13.0, color);
+            return;
+        }
+    };
+    super::icons::draw(layer, icon, c, 15.0, color);
+}
+
+/// Notification cards, newest on top, right-aligned under `top`: kind tile,
+/// the result as the title (semibold, two lines), the command or message ·
+/// tab as the detail (one line), ✕ top-right; no buttons.
 pub fn render_toasts(
     layer: &mut Layer,
     engine: &mut TextEngine,
@@ -822,16 +872,10 @@ pub fn render_toasts(
     let tw = TOAST_W.min(w - 24.0);
     let x = (w - tw - 12.0).round();
     let mut y = top.round();
-    let text_x = x + 14.0 + ICON + 12.0;
-    let text_w = tw - (text_x - x) - 36.0;
+    let text_x = x + 12.0 + TILE + 10.0;
+    let text_w = tw - (text_x - x) - 34.0;
     let mut hits = Vec::new();
     for e in toasts.iter().take(MAX_TOASTS) {
-        let source = match (&e.agent, &e.branch) {
-            (Some(a), Some(b)) => format!("{} · {b}", a.name()),
-            (Some(a), None) => a.name().to_string(),
-            (None, Some(b)) => b.clone(),
-            (None, None) => String::new(),
-        };
         let (title, title_h) = wrapped(
             engine,
             display_title(e),
@@ -852,9 +896,8 @@ pub fn render_toasts(
                 1,
             )
         });
-        let src_h = if source.is_empty() { 0.0 } else { META_LINE };
-        let content_h = src_h + title_h + detail.as_ref().map_or(0.0, |d| d.1 + 2.0);
-        let h = (content_h + 24.0).max(ICON + 24.0);
+        let content_h = title_h + detail.as_ref().map_or(0.0, |d| d.1 + 2.0);
+        let h = (content_h + 22.0).max(TILE + 22.0);
         layer.shadow(
             [x, y + 6.0],
             [tw, h],
@@ -863,29 +906,17 @@ pub fn render_toasts(
             14.0,
         );
         layer.bordered([x, y], [tw, h], theme.surface, theme.border, 8.0, 1.0);
-        // badge and text block both centred on the card's height
-        badge(
+        // the tile sits by the title's first line, as the mockup's grid
+        tile(
             layer,
             engine,
             theme,
-            e.kind,
-            e.agent,
-            [x + 14.0 + ICON / 2.0, y + h / 2.0],
+            e,
+            [x + 12.0, y + 11.0],
             scale,
             [x, y, tw, h],
         );
-        let mut ty = y + (h - content_h) / 2.0;
-        if !source.is_empty() {
-            let b = label(engine, &source, META_SIZE, Weight::MEDIUM);
-            let bounds = TextBounds {
-                left: text_x as i32,
-                top: y as i32,
-                right: (text_x + text_w) as i32,
-                bottom: (y + h) as i32,
-            };
-            layer.text_clipped(b, text_x, ty, theme.text_dim, bounds);
-            ty += src_h;
-        }
+        let mut ty = y + 11.0 + ((TILE - TITLE_LINE) / 2.0).max(0.0) - 2.0;
         layer.text(title, text_x, ty, theme.text_bright);
         ty += title_h;
         if let Some((d, _)) = detail {
@@ -941,6 +972,19 @@ mod tests {
         let cut = claude_rgba(30, Some([15.0, 15.0, 4.0]));
         assert_eq!(alpha(&cut, 30, 15, 15), 0, "the dot's area is cleared");
         assert!(cut.chunks(4).any(|p| p[3] > 200), "the rest stays");
+    }
+
+    #[test]
+    fn agent_name_shows_once() {
+        let mut e = entry(1, Kind::Request, true);
+        e.agent = Some(Agent::ClaudeCode);
+        e.title = "Claude Code".into();
+        assert_eq!(source_name(&e), None, "title already names the agent");
+        e.title = "npm test".into();
+        assert_eq!(source_name(&e), Some("Claude Code"));
+        e.agent = Some(Agent::Codex);
+        e.title = "codex".into();
+        assert_eq!(source_name(&e), None, "case does not matter");
     }
 
     #[test]

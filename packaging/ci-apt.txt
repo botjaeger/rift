@@ -18,3 +18,4 @@ libxcursor1
 libxi6
 libxrandr2
 curl
+jq

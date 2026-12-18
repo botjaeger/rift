@@ -25,7 +25,8 @@ pub struct Notifications {
     pub needs_attention: bool,
     /// A running command shows a password prompt.
     pub password_prompt: bool,
-    /// In-window toasts while Rift is focused.
+    /// Notification cards for out-of-view panes while Rift is focused
+    /// (Rift's own cards always show).
     pub toasts: bool,
     /// Seconds a toast stays (hovering keeps it).
     pub toast_secs: u64,
@@ -221,6 +222,9 @@ pub enum Agent {
     Codex,
     OpenCode,
     Gemini,
+    /// Google's Antigravity CLI (`agy`): sets no title or progress, so its
+    /// work shows only as output (`Agent::titles_its_state`).
+    Antigravity,
 }
 
 impl Agent {
@@ -230,7 +234,14 @@ impl Agent {
             Agent::Codex => "Codex",
             Agent::OpenCode => "OpenCode",
             Agent::Gemini => "Gemini CLI",
+            Agent::Antigravity => "Antigravity",
         }
+    }
+
+    /// The agent's title says when it works (`agent_title_working`); one
+    /// that never does is working only while its screen changes.
+    pub fn titles_its_state(self) -> bool {
+        !matches!(self, Agent::Antigravity)
     }
 
     /// Agent whose name a notification's title is (`Claude Code`, `Codex`,
@@ -243,6 +254,7 @@ impl Agent {
             Agent::Codex,
             Agent::OpenCode,
             Agent::Gemini,
+            Agent::Antigravity,
         ]
         .into_iter()
         .find(|a| a.name().eq_ignore_ascii_case(t))
@@ -343,6 +355,7 @@ impl Agent {
             "codex" => Some(Agent::Codex),
             "opencode" => Some(Agent::OpenCode),
             "gemini" => Some(Agent::Gemini),
+            "agy" | "antigravity" => Some(Agent::Antigravity),
             _ => None,
         }
     }
@@ -675,6 +688,9 @@ mod tests {
             Some(Agent::OpenCode)
         );
         assert_eq!(Agent::from_command("gemini"), Some(Agent::Gemini));
+        assert_eq!(Agent::from_command("agy"), Some(Agent::Antigravity));
+        assert_eq!(Agent::from_command("agy -c"), Some(Agent::Antigravity));
+        assert!(!Agent::Antigravity.titles_its_state());
         assert_eq!(
             Agent::from_command("cd repo && claude -p 'fix it'"),
             Some(Agent::ClaudeCode)

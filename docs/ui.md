@@ -1201,7 +1201,7 @@ at most 620 px tall.
   figures, the chosen one on the selected fill) filter the list
   (Tab / ⇧Tab cycle them).
 - Rows, newest first: a badge — the agent's (the Claude mark on orange for
-  Claude Code, Codex `>_`, OpenCode `oc`, Gemini `G`) with a kind dot, or a
+  Claude Code, Codex `>_`, OpenCode `oc`, Gemini `G`, Antigravity `A`) with a kind dot, or a
   tinted kind disc (✓ finished, ✕ failed, `!` waiting on you, a bell for a
   program notification, an outlined bell for a terminal bell) — an accent
   dot while unread, a meta line

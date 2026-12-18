@@ -297,7 +297,7 @@ with `…`); the row grows to fit.
     and git-ignored entries stay hidden).
 - **Notifications** (inbox icon) — *Toasts, desktop notifications and sounds;
   everything also lands in the inbox*.
-  - Alerts: `Notifications` master toggle, `In-window toasts` toggle,
+  - Alerts: `Notifications` master toggle, `Notification cards` toggle,
     `Toast duration` stepper (s, 2–60), `Bounce the Dock icon` (Linux: `Mark
     the window urgent`; `request_attention`) toggle.
   - Desktop notifications: Rift's icon beside `macOS permission` with a
@@ -317,11 +317,16 @@ with `…`); the row grows to fit.
     `Same as Sound`. ▷ before each select plays its sound without opening
     the list (also with sounds off); `None`, or a file that is gone, says so
     in a toast.
-  - Try it: `In-app toast` and `Desktop notification` rows, each with
-    `Finished`, `Failed` and `Needs attention` buttons: a sample alert shown
-    the real way (the desktop one also while Rift is in front), with its
-    sound while sounds are on; it lands in the inbox read, and its Rerun
-    only says it works.
+  - Try it: rows `Command cards` (`Finished`, `Failed`, `Password`),
+    `Agent cards` (`Done`, `Error`, `Approval`, `Input`), `Program and Rift
+    cards` (`Program`, `Update ready`), the same three as banners (the
+    desktop banner, also while Rift is in front), `Dock` (`Bounce` 3 s
+    later, for Rift to be in the background; `Progress` fills the Dock
+    badge 10 % to 100 % over 4 s, then clears) and `Status toasts`
+    (`Success`, `Error`). Each is shown the real way with its sound while
+    sounds are on; an alert lands in the inbox read, its Rerun only says it
+    works, and the sample update card's click only says what a real one
+    does. The bell's sample is *Ring* under Terminal bell.
   - Terminal bell: `Bell` segmented `Visual | Audible | Both | None`
     (Visual flashes the whole window, Audible plays the system's Tink sound,
     whatever the sounds above say); `Try the bell` → `Ring` rings it as set.

@@ -1,0 +1,10 @@
+{
+  "name": "rift",
+  "description": "Rift terminal integration for Claude Code: exact agent status in Rift's tabs and notifications when Claude is done or needs you",
+  "version": "1.0.0",
+  "author": {
+    "name": "Rift",
+    "url": "https://github.com/botjaeger/rift"
+  },
+  "homepage": "https://github.com/botjaeger/rift"
+}

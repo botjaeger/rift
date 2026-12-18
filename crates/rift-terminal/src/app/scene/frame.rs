@@ -547,9 +547,20 @@ impl App {
                     .iter()
                     .filter_map(|(id, _)| {
                         if let Some(n) = self.win.app_notes.iter().find(|n| n.id == *id) {
+                            use crate::views::notifications::Kind;
+                            use super::super::attention::AppNoteAction;
+                            // its tile: a download for an update to take, a
+                            // check once updated, ✕ for what went wrong
+                            let kind = match n.action {
+                                AppNoteAction::Update | AppNoteAction::Sample => Kind::App,
+                                AppNoteAction::WhatsNew => Kind::Finished,
+                                AppNoteAction::Permissions => Kind::Failed,
+                                AppNoteAction::None if n.sticky => Kind::Failed,
+                                AppNoteAction::None => Kind::Notify,
+                            };
                             return Some(crate::views::notifications::Entry {
                                 id: n.id,
-                                kind: crate::views::notifications::Kind::App,
+                                kind,
                                 agent: None,
                                 branch: None,
                                 title: n.title.clone(),
@@ -559,7 +570,13 @@ impl App {
                             });
                         }
                         let a = self.attention.iter().find(|a| a.id == *id)?;
-                        Some(Self::entry_of(a, now))
+                        let mut e = Self::entry_of(a, now);
+                        // worded as its banner (`set_card_text`)
+                        if let Some((title, detail)) = &a.card {
+                            e.title = title.clone();
+                            e.detail = detail.clone();
+                        }
+                        Some(e)
                     })
                     .collect()
             };

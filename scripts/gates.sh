@@ -33,7 +33,7 @@ clippy   cargo clippy --workspace --all-targets --locked -- -D warnings, on each
 test     cargo test --workspace --locked, and each vendored crate (all features); release-manifest.py and leak-soak.py --self-test;
          locally on macOS the workspace tests run throttled (background QoS, 32 threads) like a loaded CI runner
 doc      cargo doc --workspace --no-deps --locked, rustdoc warnings denied
-shell    shellcheck on packaging/*.sh, scripts/*.sh, .githooks/*, bash hooks; zsh -n and fish --no-execute on their hooks
+shell    shellcheck on packaging/*.sh, scripts/*.sh, integrations/*/scripts/*.sh, .githooks/*, bash hooks; zsh -n and fish --no-execute on their hooks
 docs     CLAUDE.md and AGENTS.md identical; every relative link in *.md resolves, its #heading too (scripts/doc-links.py);
          DESIGN.md's metric tables match the constants they name (scripts/doc-metrics.py);
          the terminal's app.rs stays under 2,000 lines (its methods live in src/app/)
@@ -127,7 +127,7 @@ gate_leak() {
 
 gate_shell() {
     have shellcheck || { echo "shellcheck not installed (brew install shellcheck / apt install shellcheck)"; return 1; }
-    shellcheck packaging/*.sh scripts/*.sh .githooks/* shell/rift.bash shell/rift-bashrc shell/rift-bashrc-child shell/complete.bash || return 1
+    shellcheck packaging/*.sh scripts/*.sh .githooks/* shell/rift.bash shell/rift-bashrc shell/rift-bashrc-child shell/complete.bash integrations/*/scripts/*.sh || return 1
     # zsh and fish hooks: syntax only (shellcheck has no zsh/fish mode).
     # A missing shell is a failure: the hook would ship unchecked.
     local rc=0

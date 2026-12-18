@@ -279,12 +279,9 @@ impl App {
                             update::update_cache(|c| c.dismissed = None);
                         }
                         _ => {
-                            self.app_note(
-                                "Rift is up to date".into(),
-                                format!("v{current} is the newest version"),
-                                AppNoteAction::None,
-                                false,
-                            );
+                            self.toast(format!(
+                                "Rift is up to date: v{current} is the newest version"
+                            ));
                         }
                     }
                 }
@@ -312,12 +309,7 @@ impl App {
                     } else {
                         "Check your connection and try again"
                     };
-                    self.app_note(
-                        "Couldn't check for updates".into(),
-                        why.into(),
-                        AppNoteAction::None,
-                        false,
-                    );
+                    self.toast_error(format!("Couldn't check for updates: {why}"));
                 }
                 // a known update stays offered through a failed recheck
                 if !matches!(self.update.status, Status::Available(_)) {
@@ -419,12 +411,7 @@ impl App {
     /// update (after finding the other windows), else a check.
     pub(super) fn update_rift(&mut self) {
         if self.update.busy {
-            self.app_note(
-                "Rift is already updating".into(),
-                String::new(),
-                AppNoteAction::None,
-                false,
-            );
+            self.toast("Rift is already updating".into());
             return;
         }
         if !matches!(self.update.status, rift_core::update::Status::Available(_)) {
@@ -603,7 +590,7 @@ impl App {
             return;
         }
         let failed = |app: &mut Self, why: String| {
-            app.app_note("Update failed".into(), why, AppNoteAction::None, false);
+            app.toast_error(format!("Update failed: {why}"));
         };
         let Some(dir) = update::updates_dir() else {
             return failed(self, "no data directory".into());
@@ -612,12 +599,7 @@ impl App {
             Ok(lock) => self.update.lock = Some(lock),
             Err(update::LockError::Held(pid)) => {
                 log::info!("update: install lock held by {pid}");
-                self.app_note(
-                    "Another window is updating Rift".into(),
-                    String::new(),
-                    AppNoteAction::None,
-                    false,
-                );
+                self.toast("Another window is updating Rift".into());
                 return;
             }
             Err(update::LockError::Io(e)) => return failed(self, e),
@@ -631,12 +613,9 @@ impl App {
         if ready.is_none() {
             // not fetched ahead (it failed, or is still under way): the
             // install downloads it now
-            self.app_note(
-                format!("Downloading Rift v{version}…"),
-                "Rift restarts when it is installed".into(),
-                AppNoteAction::None,
-                false,
-            );
+            self.toast(format!(
+                "Downloading Rift v{version}… Rift restarts when it is installed"
+            ));
         }
         self.sync_update_view();
         let proxy = self.proxy.clone();

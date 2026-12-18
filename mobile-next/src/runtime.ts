@@ -21,7 +21,8 @@ import { Fleet, type AppState, type Notifier } from "./fleet";
 import { AppLock, authOutcome, biometricLabel, type AuthResult, type BiometricKind, type LockSnapshot } from "./lock";
 import { liveActivities } from "../modules/rift-live";
 import { livePlan, liveState, type LiveState } from "./live";
-import { interruptionLevel, pushTokenProblem } from "./notify";
+import { interruptionLevel, pushTokenProblem, type AskCategory } from "./notify";
+import type { SampleAlert } from "./trySamples";
 import { OTA_CHECK_INTERVAL_MS, OtaChecks, otaChecker, type OtaStatus } from "./ota";
 import { Connection, stopLeftBehind } from "../modules/rift-term/connection";
 import type { CoreFactory } from "./protocol/client";
@@ -121,6 +122,55 @@ function aboutAsk(content: { data?: unknown }, host: string, pane: number, ask: 
   return data?.host === host && data.pane === pane && data.ask === ask;
 }
 
+/**
+ * Posts an alert on this device once notifications are allowed (alerts while the app is closed
+ * come through push instead): a question's category is registered before the alert that names it;
+ * a delayed one is the system's to show, so it comes even if the app is suspended meanwhile.
+ */
+async function scheduleAlert(a: {
+  title: string;
+  subtitle?: string;
+  body?: string;
+  data: Record<string, unknown>;
+  category?: AskCategory | null;
+  urgent?: boolean;
+  delayMs?: number;
+  /** A repeat with the same identifier replaces the alert shown. */
+  identifier?: string;
+}): Promise<void> {
+  if (!(await Notifications.getPermissionsAsync()).granted) return;
+  if (a.category && !categories.has(a.category.id)) {
+    await Notifications.setNotificationCategoryAsync(a.category.id, a.category.actions);
+    categories.add(a.category.id);
+  }
+  await Notifications.scheduleNotificationAsync({
+    ...(a.identifier ? { identifier: a.identifier } : {}),
+    content: {
+      title: a.title,
+      subtitle: a.subtitle || undefined,
+      body: a.body || undefined,
+      data: a.data,
+      interruptionLevel: interruptionLevel(a.urgent === true, timeSensitive),
+      ...(a.category ? { categoryIdentifier: a.category.id } : {}),
+    },
+    trigger: a.delayMs
+      ? { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: Math.max(1, Math.round(a.delayMs / 1000)) }
+      : null,
+  });
+}
+
+/**
+ * Settings › Notifications › Try it: posts `s` now, asking for permission first (the same prompt
+ * as the first command's). "denied": notifications are off for Rift; "unsupported": no alerts here.
+ * Its data names no computer, so its tap and buttons open and answer nothing.
+ */
+export async function postSampleAlert(s: SampleAlert): Promise<"posted" | "denied" | "unsupported"> {
+  if (!notificationsSupported) return "unsupported";
+  if (!(await notifier.requestPermission())) return "denied";
+  await scheduleAlert({ ...s.parts, data: s.data, category: s.category, urgent: s.urgent, identifier: s.identifier });
+  return "posted";
+}
+
 const notifier: Notifier = {
   async requestPermission() {
     if (!notificationsSupported) return false;
@@ -133,29 +183,7 @@ const notifier: Notifier = {
   },
   async notify({ title, subtitle, body, data, category, urgent, delayMs }) {
     if (!notificationsSupported) return;
-    const post = (async () => {
-      if (!(await Notifications.getPermissionsAsync()).granted) return;
-      // a question's own choices: its category is registered before the alert that names it
-      if (category && !categories.has(category.id)) {
-        await Notifications.setNotificationCategoryAsync(category.id, category.actions);
-        categories.add(category.id);
-      }
-      // Posted on this device (alerts while the app is closed come through push instead). A
-      // delayed one is the system's to show, so it comes even if the app is suspended meanwhile.
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title,
-          subtitle: subtitle || undefined,
-          body: body || undefined,
-          data,
-          interruptionLevel: interruptionLevel(urgent === true, timeSensitive),
-          ...(category ? { categoryIdentifier: category.id } : {}),
-        },
-        trigger: delayMs
-          ? { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: Math.max(1, Math.round(delayMs / 1000)) }
-          : null,
-      });
-    })();
+    const post = scheduleAlert({ title, subtitle, body, data, category, urgent, delayMs });
     if (data.ask === undefined) return post;
     const key = askAlertKey(data.host, data.pane, data.ask);
     posting.set(key, post);

@@ -3465,6 +3465,7 @@ fn apply_marker(marker: Marker, term: &Term<EventProxy>, scrolled: u64, ctx: &Fe
             {
                 store.on_command_line(line);
             }
+            let bare = command.is_none();
             let command = command.unwrap_or_else(|| {
                 store
                     .last()
@@ -3472,6 +3473,12 @@ fn apply_marker(marker: Marker, term: &Term<EventProxy>, scrolled: u64, ctx: &Fe
                     .map(|(line, col)| extract_text(term, scrolled, line, col, abs_line))
                     .unwrap_or_default()
             });
+            // another integration's bare C over an empty line (iTerm2's, on
+            // ⌃C at the prompt, then its D;130): an empty line runs nothing,
+            // so no block
+            if bare && command.trim().is_empty() && !store.submit_pending() {
+                return;
+            }
             store.on_output_start(abs_line, command);
             // header context fallback for raw-passthrough commands (the app
             // stamps cwd+branch at submit; this only fills gaps)
@@ -4007,6 +4014,36 @@ mod tests {
         // scrolling past the (default 10k-line) history drops the image
         feed(&mut p, &mut s, "\n".repeat(10_100).as_bytes(), &c);
         assert!(c.graphics.lock().unwrap().placements.is_empty());
+    }
+
+    #[test]
+    fn a_bare_c_over_an_empty_line_makes_no_block() {
+        // iTerm2's integration on ⌃C at an empty zsh prompt: a bare C, then
+        // D;130; a typed command under a bare C still makes its block
+        let c = ctx(40, 8);
+        let mut p = vte::ansi::Processor::new();
+        let mut s = OscScanner::new();
+        let blocks = |c: &FeedCtx| {
+            c.blocks
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|b| b.state != rift_core::BlockState::Prompt)
+                .map(|b| (b.command.clone(), b.exit_code()))
+                .collect::<Vec<_>>()
+        };
+        feed(&mut p, &mut s, b"\x1b]133;A\x07$ \x1b]133;B\x07", &c);
+        // the app's ⌃C (`EditorKey::Interrupt`) expects the shell's answer
+        c.blocks.lock().unwrap().expect_answer();
+        feed(&mut p, &mut s, b"\r\n\x1b]133;C\x07\x1b]133;D;130\x07", &c);
+        assert!(blocks(&c).is_empty(), "{:?}", blocks(&c));
+        feed(
+            &mut p,
+            &mut s,
+            b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07",
+            &c,
+        );
+        assert_eq!(blocks(&c), vec![("ls".to_string(), Some(0))]);
     }
 
     #[test]

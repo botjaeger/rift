@@ -10,7 +10,7 @@
 //!
 //! | level | commands |
 //! |---|---|
-//! | `"off"` | no socket, unless `remote_access` is on: then only the remote gateway's requests: `status`, `blocks`, `screen`, `output`, `menu`, `diff`, `complete`, `remote-status`, `remote-input`, `remote-paste`, `remote-mouse`, `remote-clipboard`, `remote-scroll`, `remote-upload`, `remote-open`, `remote-close` and `remote-stream` |
+//! | `"off"` | no socket, unless `remote_access` is on: then only the remote gateway's requests: `status`, `blocks`, `screen`, `output`, `menu`, `diff`, `complete`, `remote-status`, `remote-input`, `remote-paste`, `remote-mouse`, `remote-clipboard`, `remote-agent-alerts`, `remote-scroll`, `remote-upload`, `remote-open`, `remote-close` and `remote-stream` |
 //! | `"navigate"` (default) | the gateway's requests, `list`, `focus`, `prepare-restart` |
 //! | `"full"` | also `split`, `open`, `send-text` (types into a shell) |
 //!
@@ -244,6 +244,13 @@ pub enum Request {
     RemoteClipboard {
         since: u64,
     },
+    /// The coding-agent turns you asked to hear about on the phone
+    /// (`/rift-notify`) after alert number `since` (`None`: only the newest
+    /// number).
+    RemoteAgentAlerts {
+        #[serde(default)]
+        since: Option<u64>,
+    },
     /// A paired phone's `scroll`, sent by the remote gateway: `lines`
     /// (positive: up, 1 to 50 either way) of the desktop's wheel over
     /// `pane`. `operate`: the device may send the program input (wheel
@@ -387,6 +394,7 @@ impl Request {
             | Request::RemotePaste { .. }
             | Request::RemoteMouse { .. }
             | Request::RemoteClipboard { .. }
+            | Request::RemoteAgentAlerts { .. }
             | Request::RemoteScroll { .. }
             | Request::RemoteUpload { .. }
             | Request::RemoteFit { .. }
@@ -498,6 +506,12 @@ pub struct Response {
     /// `blocks`: the pane's oldest block id (any page); lower ids are gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oldest: Option<u64>,
+    /// `remote-agent-alerts`: the newest alert's number, and the alerts
+    /// after the one asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_alerts_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_alerts: Option<Vec<rift_remote::AgentAlert>>,
     /// `remote-clipboard`: the newest copy's number, with its text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clipboard_seq: Option<u64>,

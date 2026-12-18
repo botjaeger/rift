@@ -144,8 +144,12 @@ impl ApplicationHandler<UserEvent> for App {
                 self.persist_session = persist;
                 self.save_session();
                 if crashed {
-                    self.toast(
-                        "Rift didn\u{2019}t quit normally last time. Your tabs are back.".into(),
+                    // not something you just did: Rift's own card
+                    self.app_note(
+                        "Rift didn\u{2019}t quit normally last time".into(),
+                        "Your tabs are back".into(),
+                        AppNoteAction::None,
+                        false,
                     );
                 }
             }
@@ -157,10 +161,16 @@ impl ApplicationHandler<UserEvent> for App {
                 self.next_attach = Some(id);
                 self.spawn_tab_at(None);
             }
-            self.toast(match adopted.len() {
-                1 => "A tab your phone opened while Rift was closed".into(),
-                n => format!("{n} tabs your phone opened while Rift was closed"),
-            });
+            // your phone did it, not you here: Rift's own card
+            self.app_note(
+                match adopted.len() {
+                    1 => "A tab your phone opened while Rift was closed".into(),
+                    n => format!("{n} tabs your phone opened while Rift was closed"),
+                },
+                String::new(),
+                AppNoteAction::None,
+                false,
+            );
             self.save_session();
         }
         self.open_start_links(event_loop);
@@ -378,6 +388,11 @@ impl ApplicationHandler<UserEvent> for App {
                 self.check_correction(pane);
                 self.take_shell_widget_result(pane);
                 let active_idx = self.win.active;
+                if let Some((_, tab)) = self.find_tab_of_pane(pane)
+                    && let Some(p) = tab.pane_mut(pane)
+                {
+                    p.last_output = Some(std::time::Instant::now());
+                }
                 if let Some((idx, tab)) = self.find_tab_of_pane(pane) {
                     if idx == active_idx {
                         if tab.active().is_some_and(|p| p.session.id == pane) {
@@ -536,7 +551,11 @@ impl ApplicationHandler<UserEvent> for App {
                     w.request_redraw();
                 }
             }
-            UserEvent::PtyNotice(message) => self.toast(message),
+            // the session service lost input or output on its own: a card
+            // that stays, never a status toast
+            UserEvent::PtyNotice(message) => {
+                self.app_note(message, String::new(), AppNoteAction::None, true);
+            }
             UserEvent::PtyServiceFailed(pane, failure) => self.on_service_failed(pane, failure),
             // the layout names the shell to reattach after a crash
             UserEvent::PtyServiceReady(_) => self.save_session(),
@@ -865,8 +884,10 @@ impl ApplicationHandler<UserEvent> for App {
         self.each_window(|app| {
             composer_due = earliest(composer_due, app.tick_user_actions(event_loop));
             composer_due = earliest(composer_due, app.tick_captures(composer_now));
+            composer_due = earliest(composer_due, app.tick_cli_agent_hint(composer_now));
             app.touch_tab_mru();
         });
+        composer_due = earliest(composer_due, self.tick_try_samples(composer_now));
         select_due = earliest(select_due, composer_due);
         if self.script.is_some() {
             self.drive_script(event_loop);

@@ -673,6 +673,12 @@ on the desktop (also for shells a phone started while no window is open).
   Expo push service while the app is closed (`mobile-next/README.md` › Push and ntfy).
   Settings › Notifications › *Push alerts* › *Alerts through ntfy* also posts them to a random ntfy topic (ntfy.sh
   or self-hosted), which the free ntfy app shows: no push setup needed.
+  A coding agent's turn you asked to hear about (the Rift plugin's
+  `/rift-notify`, [Agent plugins](features.md#agent-plugins)) alerts every
+  device that takes alerts once, as *Notify me* does: "Claude Code · done"
+  or "… · failed", its answer (a failed turn: its error), secrets masked, below only with *Show the command* (else the
+  computer and tab). The gateway reads them from the windows with
+  `remote-agent-alerts` (`{"cmd":"remote-agent-alerts","since":3}`).
   If saving its server address fails, the typed address stays available to
   correct or retry; the previous saved server remains in use.
   Settings › Notifications › *Commands I ran here* (on by default) asks to be
@@ -687,6 +693,13 @@ on the desktop (also for shells a phone started while no window is open).
   control available to retry. A failed Unpair also leaves a retry path.
   Settings keeps an unsaved phone name available after a failed save, and a
   completed save never replaces a newer edit still being typed.
+  Settings › Notifications › *Try it* shows a sample of each, made on the phone
+  and needing no computer: tiles post the alerts (*Finished*, *Failed* with its
+  last line, *Agent asking* with the agent's own buttons and typed reply,
+  *Password*, *Needs input*) worded and drawn as the real ones, after the same
+  permission prompt; a sample's tap or button opens and sends nothing; tapping a tile again replaces its alert. *Send
+  failed* ("No answer from …"), *Offline* and *Reconnecting* show the in-app
+  message in place for four seconds, and *Haptic* plays the copy tick.
 
 ## Decisions taken
 

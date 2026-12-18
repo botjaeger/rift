@@ -53,6 +53,7 @@ impl App {
             self.theme.bg, self.config.control_api
         );
         let _ = writeln!(out, "attention_requests={}", self.attention_requests);
+        let _ = writeln!(out, "bell_flash={}", self.win.bell_flash.is_some());
         let _ = writeln!(out, "{}", self.window_opts_dump());
         let _ = writeln!(
             out,

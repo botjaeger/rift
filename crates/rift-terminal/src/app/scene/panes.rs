@@ -686,6 +686,7 @@ impl<'a> Panes<'a> {
         } else {
             Vec::new()
         };
+        let at_rest = !pane.running();
         let out = terminal::render(
             layer,
             engine,
@@ -699,6 +700,7 @@ impl<'a> Panes<'a> {
             &selected,
             Some(&pane.filter),
             masker.as_deref().map(|m| (m, &mut pane.secrets)),
+            at_rest,
         );
         if pane.view_offset > 0 && out.display_len > pane.last_display_len {
             pane.view_offset += out.display_len - pane.last_display_len;
@@ -1306,6 +1308,7 @@ impl<'a> Panes<'a> {
                 sticky,
                 pane.selected_block == Some(sticky),
                 hovered_block == Some(sticky),
+                !pane.running(),
             )
         {
             pane.sticky_hit = Some((sh.rect, sticky));

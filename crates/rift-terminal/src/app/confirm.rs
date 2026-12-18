@@ -290,12 +290,7 @@ impl App {
         if self.quits(scope) && self.update.busy {
             // quitting mid-install could leave a half-finished update
             self.update.quit_after = true;
-            self.app_note(
-                "Rift is updating…".into(),
-                "It quits when the update is done".into(),
-                AppNoteAction::None,
-                false,
-            );
+            self.toast("Rift is updating… It quits when the update is done".into());
             return;
         }
         // a quit ends every shell, so the phone loses what it shows

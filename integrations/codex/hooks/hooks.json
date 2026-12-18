@@ -1,0 +1,22 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [{ "type": "command", "command": "${PLUGIN_ROOT}/scripts/rift-hook.sh codex session_start", "timeout": 10 }]
+      }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "${PLUGIN_ROOT}/scripts/rift-hook.sh codex prompt_submit", "timeout": 10 }] }
+    ],
+    "PostToolUse": [
+      { "hooks": [{ "type": "command", "command": "${PLUGIN_ROOT}/scripts/rift-hook.sh codex tool_complete", "timeout": 10 }] }
+    ],
+    "PermissionRequest": [
+      { "hooks": [{ "type": "command", "command": "${PLUGIN_ROOT}/scripts/rift-hook.sh codex permission_request", "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "${PLUGIN_ROOT}/scripts/rift-hook.sh codex stop", "timeout": 10 }] }
+    ]
+  }
+}

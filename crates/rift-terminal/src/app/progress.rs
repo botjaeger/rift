@@ -24,11 +24,14 @@ impl App {
         {
             return;
         }
-        let label = self.win.tabs.get(self.win.active).and_then(|t| {
-            crate::progress::badge(crate::progress::of_panes(
-                &t.panes,
-                self.config.show_progress,
-            ))
+        // Try it's sample fills the badge over everything else
+        let label = self.try_progress_label().or_else(|| {
+            self.win.tabs.get(self.win.active).and_then(|t| {
+                crate::progress::badge(crate::progress::of_panes(
+                    &t.panes,
+                    self.config.show_progress,
+                ))
+            })
         });
         if label != self.dock_badge {
             crate::progress::set_dock_badge(label.as_deref());

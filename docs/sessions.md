@@ -203,17 +203,17 @@ signed manifest.
   Once it is here, a notification card says *Rift vX.Y.Z is ready —
   Downloaded · click to restart into it* (top right, with the app icon; it
   stays until clicked or dismissed; a desktop notification instead while
-  another app is in front; with in-window notifications off,
-  `notifications.toasts`, only the chip says it and Rift's other update
-  messages become status toasts), once per version, and **Update Rift** shows in
+  another app is in front; it shows even with notification cards off,
+  `notifications.toasts`), once per version, and **Update Rift** shows in
   the tab bar (left of the inbox; tooltip `vX.Y.Z available`). A copy that
   cannot update itself has nothing to download and is told at once
   (*Click to see how to update*); a download that fails is offered anyway
   and the install downloads it. Settings → About shows *Up to date*, *vX.Y.Z
   available* with an **Update…** button, *Installing vX.Y.Z…*, or
   *Couldn't check for updates*. The palette has *Check for updates*
-  (`check_for_updates`; the answer is a card: *Rift is up to date*,
-  *Couldn't check for updates*, or the ready card once it downloaded) and
+  (`check_for_updates`; the answer is a status toast in the pane: *Rift is
+  up to date*, *Couldn't check for updates*, or the ready card once it
+  downloaded) and
   *Update Rift* (`update_rift`).
 - The chip, **Update…** and `update_rift` open a dialog that says what the
   restart keeps: with durable sessions, *Your N tabs and M shells keep running
