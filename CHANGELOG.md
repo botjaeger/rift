@@ -8,6 +8,14 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.46.1 — 2026-12-18
+
+### Fixed
+
+- **⌘C in Claude Code, Codex and opencode** — text you highlight inside a
+  full-screen program copies with ⌘C again, even after another app copied
+  something in between.
+
 ## 0.46.0 — 2026-12-18
 
 Notifications look and behave the same everywhere, you can try every kind

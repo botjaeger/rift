@@ -503,12 +503,19 @@ mod tests {
         }
         let t = term(120, 50, out.as_bytes());
         let masker = Masker::new(&[]).unwrap();
-        let mut secrets = PaneSecrets::default();
-        let start = Instant::now();
-        let mut f = FrameMasks::new(&masker, &mut secrets, t.grid(), 0, (0, 49), start);
-        let masked: usize = (0..50).map(|r| f.row(t.grid(), r).len()).sum();
-        let took = start.elapsed();
-        assert_eq!(masked, 49, "the last row is blank");
+        // the best of three: a busy machine (the gates' parallel jobs) once
+        // made a single run take 840 ms against 80 ms alone
+        let took = (0..3)
+            .map(|_| {
+                let mut secrets = PaneSecrets::default();
+                let start = Instant::now();
+                let mut f = FrameMasks::new(&masker, &mut secrets, t.grid(), 0, (0, 49), start);
+                let masked: usize = (0..50).map(|r| f.row(t.grid(), r).len()).sum();
+                assert_eq!(masked, 49, "the last row is blank");
+                start.elapsed()
+            })
+            .min()
+            .unwrap();
         assert!(took < Duration::from_millis(250), "{took:?}");
     }
 }
