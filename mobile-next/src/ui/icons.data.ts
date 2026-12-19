@@ -76,7 +76,8 @@ export const ICONS = {
   shift: { d: "M12 4l8 8h-4.5v7h-7v-7H4Z" },
   waiting: { d: "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3H6a2 2 0 0 1-2-2V6zM12 8v2.5M12 13.5h.01" },
   running: { d: "M12 3a9 9 0 1 1-6.36 2.64" },
-  failed: { d: "M6 6l12 12M18 6L6 18" },
+  // a circle with "!": never the ✕ of Close
+  failed: { d: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0 -18ZM12 7.5v5.5", bold: "M12 16.5h.01" },
   idle: { d: "M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0Z" },
 } as const satisfies Record<string, IconShape>;
 

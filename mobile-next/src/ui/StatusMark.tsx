@@ -78,7 +78,7 @@ export function WorkingRing({ size, color }: { size: number; color: string }) {
 
 /**
  * A tab's or pane's status: a speech mark while it waits for you, an open ring turning at work, a
- * cross failed, a circle at rest, each in its state's colour. `still`: a legend, where nothing is
+ * circled "!" failed (never Close's ✕), a circle at rest, each in its state's colour. `still`: a legend, where nothing is
  * at work. Decorative: the row says the state.
  */
 export function StatusMark({ kind, size = 16, still = false }: { kind: TabKind; size?: number; still?: boolean }) {

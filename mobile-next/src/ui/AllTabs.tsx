@@ -4,7 +4,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type ViewProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { tabList, type Band, type Current, type PaneLine, type TabListItem } from "@/allTabs";
+import { paneChips, tabList, type Band, type Current, type PaneLine, type TabListItem } from "@/allTabs";
 import { hostHome, tildePath } from "@/chips";
 import { canClose, canMove, canOperate } from "@/fleet";
 import type { MoveKind } from "@/protocol/types";
@@ -20,33 +20,29 @@ import { spokenLabel } from "@/ui/format";
 import { Home } from "@/ui/Home";
 import { canNewTab } from "@/ui/newTab";
 import { ErrorText } from "@/ui/Notice";
-import { ReorderRow, type Dragging, type RowHandle } from "@/ui/ReorderRow";
+import { ReorderRow, type Dragging } from "@/ui/ReorderRow";
 import { Icon } from "@/ui/Icon";
-import { ProgramTile } from "@/ui/ProgramMark";
+import { ProgramMark } from "@/ui/ProgramMark";
 import { IconButton } from "@/ui/Screen";
 import { useSheetHeight } from "@/ui/sheet";
 import { SheetHeader } from "@/ui/SheetHeader";
 import { StatusMark } from "@/ui/StatusMark";
 import { SwipeRow } from "@/ui/SwipeRow";
-import { CONTROL_FONT_SCALE, font, space, makeStyles, useColors, useStacked } from "@/ui/theme";
+import { CONTROL_FONT_SCALE, font, radius, space, makeStyles, useColors, useStacked } from "@/ui/theme";
 import { useClose } from "@/ui/useClose";
 import { useNow } from "@/ui/useNow";
 
 const paneRoute = (key: string, id: number) => ({ pathname: "/host/[key]/pane/[id]", params: { key, id: String(id) } }) as const;
 
-/** A tab row's and a pane row's heights before they are measured. */
-const TAB_ROW_H = 56;
-const PANE_LINE_H = 44;
+/** A tab row's height before it is measured. */
+const TAB_ROW_H = 52;
 
-/** Which list is being dragged (the tabs, or a split tab's panes: `panes:<tab>`) and where. */
+/** Which list of tabs is being dragged (pinned or not) and where. */
 interface SheetDrag {
   band: string | null;
   d: Dragging;
 }
 const NO_DRAG: SheetDrag = { band: null, d: { active: null, slot: 0 } };
-const paneBand = (tabKey: string) => `panes:${tabKey}`;
-/** A pane row's key, beside the tab rows' own (which of them is slid open). */
-const paneKey = (id: number) => `pane:${id}`;
 
 /**
  * The root page is Home (ui/Home.tsx); over a pane, the Tabs sheet. `sheet`: a tap on the pane's
@@ -57,13 +53,14 @@ export function AllTabs({ mode }: { mode: "sheet" | "page" }) {
 }
 
 /**
- * The Tabs sheet: "Tabs", + for a new tab, ✕; the computer's tabs in its order, each its program's
- * mark, its name and, while there is something to say, its state's mark; the current one on a
- * control's fill; its folder only where another tab has its name. A split tab's panes sit indented
- * under it. Past five tabs a search ("Filter tabs"), and a split tab says "2 panes" instead. Swipe a
- * row left to close it (an action of its own for a screen reader). Hold a row and drag it among the
- * tabs (pinned and not pinned apart), or a pane among its tab's panes; Move up / Move down for a
- * screen reader.
+ * The Tabs sheet: "Tabs", + for a new tab, ✕; the computer's tabs in its order, one line each: its
+ * program's muted mark (a split's for a split tab), its name and, while there is something to say,
+ * its state's mark; the current one on a control's fill; its folder only where another tab has its
+ * name. A split tab's panes are buttons on its line, each with its own state's mark: up to four,
+ * else three and "+N", which unfolds every pane under the tab. Past five tabs a search ("Filter
+ * tabs"). Swipe a row left to close it, hold a pane's button to close the pane (actions of their own
+ * for a screen reader). Hold a row and drag it among the tabs (pinned and not pinned apart); Move
+ * up / Move down for a screen reader, Move left / Move right on a pane.
  */
 function TabList() {
   const styles = useStyles();
@@ -127,6 +124,8 @@ function TabList() {
 
   // the one row slid open over its Close
   const [swiped, setSwiped] = useState<string | null>(null);
+  // the split tabs whose every pane is unfolded under them ("+N")
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
 
   const [drag, setDrag] = useState<SheetDrag>(NO_DRAG);
   const [error, setError] = useState<string | null>(null);
@@ -140,8 +139,7 @@ function TabList() {
       AccessibilityInfo.announceForAccessibility(movedText(label, place, count));
     });
   };
-  const lifted =
-    drag.band === null || drag.d.active === null ? -1 : model.items.findIndex((i) => (i.band?.id === drag.band && i.band.index === drag.d.active) || paneBand(i.row.key) === drag.band);
+  const lifted = drag.band === null || drag.d.active === null ? -1 : model.items.findIndex((i) => i.band?.id === drag.band && i.band.index === drag.d.active);
 
   const close = () => {
     if (!scope.leave()) return;
@@ -178,7 +176,7 @@ function TabList() {
         setDrag(d.active === null ? NO_DRAG : { band, d });
       },
       measured: (k, h) => void heights.current.set(k, h),
-      heights: (band) => bandItems(band).map((i) => heights.current.get(i.key) ?? TAB_ROW_H + i.panes.length * PANE_LINE_H),
+      heights: (band) => bandItems(band).map((i) => heights.current.get(i.key) ?? TAB_ROW_H),
       moveTab: (band, from, to) => {
         const rows = bandItems(band);
         const r = rows[from]?.row;
@@ -189,21 +187,28 @@ function TabList() {
         const p = panes[from];
         if (p) move(p.id, "pane", to, p.name, to, panes.length);
       },
+      unfold: (tab, on) =>
+        setOpened((was) => {
+          const next = new Set(was);
+          if (on) next.add(tab);
+          else next.delete(tab);
+          return next;
+        }),
     };
   });
 
   const operate = !!host && canOperate(host);
   const render = ({ item }: { item: TabListItem }) => {
-    const mine = drag.band !== null && (drag.band === item.band?.id || drag.band === paneBand(item.row.key));
+    const mine = drag.band !== null && drag.band === item.band?.id;
     return (
       <TabItem
         r={item.row}
         folder={folderOf(item.row, home)}
         twin={item.twin}
-        swiped={swiped !== null && (swiped === item.key || item.panes.some((p) => swiped === paneKey(p.id))) ? swiped : null}
+        swiped={swiped === item.key ? swiped : null}
         current={item.current}
         panes={item.panes}
-        collapsed={model.search && item.row.panes > 1}
+        opened={opened.has(item.row.key)}
         onScreen={item.onScreen}
         band={item.band}
         movable={movable}
@@ -241,7 +246,7 @@ function TabList() {
             data={model.items}
             keyExtractor={(it: TabListItem) => it.key}
             renderItem={render}
-            extraData={[now, drag, home, swiped]}
+            extraData={[now, drag, home, swiped, opened]}
             CellRendererComponent={LiftCell}
             scrollEnabled={drag.band === null}
             keyboardDismissMode="on-drag"
@@ -288,12 +293,14 @@ interface Acts {
   swipe: (row: string, open: boolean) => void;
   /** A drag in `band` lifted, moved over a place, or ended (`active` null). */
   setDrag: (band: string, d: Dragging) => void;
-  /** A tab's height with its pane rows, as laid out. */
+  /** A tab's height (with its panes unfolded), as laid out. */
   measured: (key: string, height: number) => void;
   /** The heights of a band's tabs, in its order. */
   heights: (band: string) => readonly number[];
   moveTab: (band: string, from: number, to: number) => void;
   movePane: (panes: readonly PaneLine[], from: number, to: number) => void;
+  /** Unfold a split tab's every pane under it, or fold them back. */
+  unfold: (tab: string, open: boolean) => void;
 }
 
 /**
@@ -312,12 +319,12 @@ interface TabItemProps {
   folder: string;
   /** Another tab has its name: the row shows its folder. */
   twin: boolean;
-  /** The slid-open row, when it is this tab's or one of its panes'. */
+  /** The slid-open row, when it is this tab's. */
   swiped: string | null;
   current: boolean;
   panes: PaneLine[];
-  /** A split tab past five tabs: "· 2 panes" on its line, no pane rows. */
-  collapsed: boolean;
+  /** Its pane buttons unfolded under it ("+N" tapped). */
+  opened: boolean;
   onScreen: number | null;
   band: Band | null;
   /** Its computer serves `move` to this device. */
@@ -339,16 +346,23 @@ const sameBand = (a: Band | null, b: Band | null) => a === b || (!!a && !!b && a
 
 // re-rendered only when what it draws changed: the sheet re-renders on every publish and clock tick
 const TabItem = memo(
-  function TabItem({ r, folder, twin, swiped, current, panes, collapsed, onScreen, band, movable, closable, drag, acts }: TabItemProps) {
+  function TabItem({ r, folder, twin, swiped, current, panes, opened, onScreen, band, movable, closable, drag, acts }: TabItemProps) {
     const colors = useColors();
     const styles = useStyles();
     const stacked = useStacked();
     const row = `tab:${r.key}`;
     const tabDrag = band && drag.band === band.id ? drag.d : NO_DRAG.d;
-    const panesDrag = drag.band === paneBand(r.key) ? drag.d : NO_DRAG.d;
     const dragging = tabDrag.active !== null;
     const lifted = dragging && tabDrag.active === band?.index;
-    const line = [twin ? folder : "", collapsed ? `${r.panes} panes` : ""].filter(Boolean).join(" · ");
+    const split = panes.length > 1;
+    const chips = paneChips(panes);
+    // the pane on screen among those +N hides: +N says so and wears its fill
+    const hidesOnScreen = !!chips.more && onScreen !== null && panes.slice(chips.shown.length).some((p) => p.id === onScreen);
+    // the tab's mark is muted; the current tab's is bright
+    const ink = current ? colors.textBright : colors.textMuted;
+    const pane = (p: PaneLine, numbered: boolean) => (
+      <PaneChip key={p.id} tab={r.title} p={p} panes={panes} current={onScreen === p.id} onCurrent={current} numbered={numbered} closable={closable && !dragging} movable={movable} acts={acts} />
+    );
     return (
       <ReorderRow
         holdGrip
@@ -363,56 +377,71 @@ const TabItem = memo(
         onMove={(from, to) => band && acts.current.moveTab(band.id, from, to)}
       >
         {(handle) => (
-          // the tab's row, then a split tab's pane rows, indented. Never flattened: the lifted
-          // shadow would make it a native view then, remount the row under the finger and end the drag
+          // the tab's line (its pane buttons on it), then, unfolded, every pane's button. Never
+          // flattened: the lifted shadow would make it a native view then, remount the row under the
+          // finger and end the drag
           <View collapsable={false} style={[styles.item, lifted && styles.lifted]} onLayout={(e) => acts.current.measured(row, e.nativeEvent.layout.height)}>
             <SwipeRow name={r.title} open={swiped === row} onOpenChange={(on) => acts.current.swipe(row, on)} onClose={() => r.pane !== null && acts.current.close(r.pane, "tab")} enabled={closable && r.pane !== null && !dragging}>
-              {(swipe) =>
-                handle.grip(
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: current }}
-                    accessibilityLabel={spokenLabel(r.title, current ? "current tab" : null, folder, r.panes > 1 ? `${r.panes} panes` : null, r.state)}
-                    accessibilityActions={[...handle.accessibilityActions, ...swipe.accessibilityActions]}
-                    onAccessibilityAction={(e) => {
-                      handle.onAccessibilityAction(e);
-                      swipe.onAccessibilityAction(e);
-                    }}
-                    disabled={r.pane === null}
-                    onPress={() => r.pane !== null && acts.current.open(r.pane, current)}
-                    style={({ pressed }) => [styles.row, (current || lifted || pressed) && styles.rowOn]}
-                  >
-                    <ProgramTile agent={r.agent} program={r.program} onFill={!current && !lifted} />
-                    <View style={styles.text}>
-                      <Text style={styles.name} numberOfLines={stacked ? 2 : 1} ellipsizeMode="middle">
-                        {r.title}
-                      </Text>
-                      {line ? (
-                        <Text style={styles.line} numberOfLines={stacked ? 2 : 1} ellipsizeMode="head">
-                          {line}
+              {(swipe) => (
+                <View style={[styles.line, (current || lifted) && styles.rowOn]}>
+                  {handle.grip(
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: current }}
+                      accessibilityLabel={spokenLabel(r.title, current ? "current tab" : null, folder || null, split ? `${panes.length} panes` : null, r.state)}
+                      accessibilityActions={[...handle.accessibilityActions, ...swipe.accessibilityActions]}
+                      onAccessibilityAction={(e) => {
+                        handle.onAccessibilityAction(e);
+                        swipe.onAccessibilityAction(e);
+                      }}
+                      disabled={r.pane === null}
+                      onPress={() => r.pane !== null && acts.current.open(r.pane, current)}
+                      style={({ pressed }) => [styles.row, pressed && !current && styles.rowOn]}
+                    >
+                      <View style={styles.lead} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                        {split ? <Icon name="newPane" size={18} color={ink} /> : <ProgramMark program={r.program} agent={r.agent} size={18} color={ink} />}
+                      </View>
+                      <View style={styles.text}>
+                        <Text style={styles.name} numberOfLines={stacked ? 2 : 1} ellipsizeMode="middle">
+                          {r.title}
                         </Text>
+                        {twin && folder ? (
+                          <Text style={styles.folder} numberOfLines={stacked ? 2 : 1} ellipsizeMode="head">
+                            {folder}
+                          </Text>
+                        ) : null}
+                      </View>
+                      {/* a split tab's state is on its panes' buttons */}
+                      {split || r.kind === "idle" ? null : <StatusMark kind={r.kind} size={18} />}
+                      {dragging ? <Icon name="grip" size={18} color={colors.textMuted} /> : null}
+                    </Pressable>,
+                  )}
+                  {split && !opened && !dragging ? (
+                    <View style={styles.chips}>
+                      {chips.shown.map((p) => pane(p, false))}
+                      {chips.more ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={spokenLabel(`${chips.more.count} more panes`, chips.more.kind === "idle" ? null : KIND_WORD[chips.more.kind], hidesOnScreen ? "one on screen" : null)}
+                          accessibilityHint="Shows every pane of this tab"
+                          onPress={() => acts.current.unfold(r.key, true)}
+                          style={({ pressed }) => [styles.chip, current && styles.chipOnRow, hidesOnScreen && styles.chipOn, pressed && styles.chipPressed]}
+                        >
+                          <Text style={styles.more} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{`+${chips.more.count}`}</Text>
+                          {chips.more.kind === "idle" ? null : (
+                            <View style={styles.chipMark}>
+                              <StatusMark kind={chips.more.kind} size={12} />
+                            </View>
+                          )}
+                        </Pressable>
                       ) : null}
                     </View>
-                    {r.kind === "idle" ? null : <StatusMark kind={r.kind} size={18} />}
-                    {dragging ? <Icon name="grip" size={18} color={colors.textMuted} /> : null}
-                  </Pressable>,
-                )
-              }
+                  ) : null}
+                  {split && opened ? <IconButton icon="chevronUp" label="Fold panes" onPress={() => acts.current.unfold(r.key, false)} /> : null}
+                </View>
+              )}
             </SwipeRow>
-            {panes.map((p, i) => (
-              <ReorderRow
-                key={p.id}
-                index={i}
-                count={panes.length}
-                rowH={PANE_LINE_H}
-                enabled={movable}
-                drag={panesDrag}
-                setDrag={(d) => acts.current.setDrag(paneBand(r.key), d)}
-                onMove={(from, to) => acts.current.movePane(panes, from, to)}
-              >
-                {(h) => <PaneItem tab={r.title} p={p} current={onScreen === p.id} open={swiped === paneKey(p.id)} closable={closable && !dragging} acts={acts} handle={h} />}
-              </ReorderRow>
-            ))}
+            {split && opened ? <View style={[styles.unfolded, current && styles.rowOn]}>{panes.map((p) => pane(p, true))}</View> : null}
           </View>
         )}
       </ReorderRow>
@@ -423,7 +452,7 @@ const TabItem = memo(
     a.folder === b.folder &&
     a.twin === b.twin &&
     a.swiped === b.swiped &&
-    a.collapsed === b.collapsed &&
+    a.opened === b.opened &&
     a.onScreen === b.onScreen &&
     a.movable === b.movable &&
     a.closable === b.closable &&
@@ -434,44 +463,59 @@ const TabItem = memo(
     sameTabRow(a.r, b.r),
 );
 
-/** A pane row's spoken name: "Pane 2: cargo", "Pane 2" for one named for its place. */
+const KIND_WORD = { needs: "needs you", working: "working", failed: "failed", idle: "idle" } as const;
+
+/** A pane's spoken name: "Pane 2: cargo", "Pane 2" for one named for its place. */
 export function paneSaid(number: number, name: string): string {
   return name.toLowerCase() === `pane ${number}` ? `Pane ${number}` : `Pane ${number}: ${name}`;
 }
 
-/** A pane row's words ("pane 1 · pnpm dev"; "pane 2" for one named for its place). */
-export const paneText = (number: number, name: string): string => (name.toLowerCase() === `pane ${number}` ? `pane ${number}` : `pane ${number} · ${name}`);
-
-/** One pane of a split tab, indented under it: "pane 1 · pnpm dev", its state's mark; it slides left over its own Close. */
-function PaneItem({ tab, p, current, open, closable, acts, handle }: { tab: string; p: PaneLine; current: boolean; open: boolean; closable: boolean; acts: RefObject<Acts>; handle: RowHandle }) {
+/**
+ * One pane of a split tab, a button on its tab's line (or, unfolded, under it with its number):
+ * its program's mark and, while there is something to say, its state's small mark in the corner.
+ * Tap opens it; hold closes it (as a Home row's hold closes its tab); a screen reader also gets
+ * Close and Move left / Move right.
+ */
+function PaneChip({ tab, p, panes, current, onCurrent, numbered, closable, movable, acts }: { tab: string; p: PaneLine; panes: readonly PaneLine[]; current: boolean; onCurrent: boolean; numbered: boolean; closable: boolean; movable: boolean; acts: RefObject<Acts> }) {
+  const colors = useColors();
   const styles = useStyles();
-  const row = paneKey(p.id);
+  const at = p.number - 1;
+  const actions = [
+    ...(closable ? [{ name: "close", label: `Close ${tab} pane ${p.number}` }] : []),
+    ...(movable && at > 0 ? [{ name: "left", label: "Move left" }] : []),
+    ...(movable && at < panes.length - 1 ? [{ name: "right", label: "Move right" }] : []),
+  ];
   return (
-    <SwipeRow name={`${tab} pane ${p.number}`} open={open} onOpenChange={(on) => acts.current.swipe(row, on)} onClose={() => acts.current.close(p.id, "pane")} enabled={closable && !handle.lifted}>
-      {(swipe) => (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ selected: current }}
-          accessibilityLabel={spokenLabel(paneSaid(p.number, p.name), current ? "on screen" : null)}
-          accessibilityActions={[...handle.accessibilityActions, ...swipe.accessibilityActions]}
-          onAccessibilityAction={(e) => {
-            handle.onAccessibilityAction(e);
-            swipe.onAccessibilityAction(e);
-          }}
-          onPress={() => acts.current.open(p.id, false)}
-          style={({ pressed }) => [styles.pane, (handle.lifted || pressed) && styles.rowOn]}
-        >
-          <Text style={[styles.paneName, current && styles.paneOn]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-            {paneText(p.number, p.name)}
-          </Text>
-          {p.kind === "idle" ? null : <StatusMark kind={p.kind} size={16} />}
-        </Pressable>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: current }}
+      accessibilityLabel={spokenLabel(paneSaid(p.number, p.name), p.kind === "idle" ? null : KIND_WORD[p.kind], current ? "on screen" : null)}
+      accessibilityActions={actions}
+      onAccessibilityAction={(e) => {
+        if (e.nativeEvent.actionName === "close") acts.current.close(p.id, "pane");
+        else if (e.nativeEvent.actionName === "left") acts.current.movePane(panes, at, at - 1);
+        else if (e.nativeEvent.actionName === "right") acts.current.movePane(panes, at, at + 1);
+      }}
+      onPress={() => acts.current.open(p.id, false)}
+      onLongPress={closable ? () => acts.current.close(p.id, "pane") : undefined}
+      style={({ pressed }) => [styles.chip, numbered && styles.chipWide, onCurrent && styles.chipOnRow, current && styles.chipOn, pressed && styles.chipPressed]}
+    >
+      <ProgramMark program={p.program} agent={p.agent} size={16} color={current ? colors.textBright : colors.textMuted} />
+      {numbered ? (
+        <Text style={[styles.chipNumber, current && styles.chipNumberOn]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          {p.number}
+        </Text>
+      ) : null}
+      {p.kind === "idle" ? null : (
+        <View style={numbered ? styles.chipMarkInline : styles.chipMark}>
+          <StatusMark kind={p.kind} size={12} />
+        </View>
       )}
-    </SwipeRow>
+    </Pressable>
   );
 }
 
-// 56 pt rows edge to edge, 20 in, 12 between; every row paints its own opaque ground (Close lies under it)
+// 52 pt lines edge to edge, 20 in, 12 between; every row paints its own opaque ground (Close lies under it)
 const useStyles = makeStyles((colors) => ({
   root: { backgroundColor: colors.sheet },
   grow: { flex: 1 },
@@ -481,15 +525,29 @@ const useStyles = makeStyles((colors) => ({
   item: { backgroundColor: colors.sheet },
   // lifted (a drag): the soft shadow under it
   lifted: { backgroundColor: colors.sheet, elevation: 6, shadowColor: "#000", shadowOpacity: 0.4, shadowRadius: 20, shadowOffset: { width: 0, height: 12 } },
-  row: { minHeight: TAB_ROW_H, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: 8, paddingHorizontal: space.lg, backgroundColor: colors.sheet },
+  // the tab's line: the row's pressable, then its pane buttons
+  line: { flexDirection: "row", alignItems: "center", paddingRight: space.lg - space.sm, backgroundColor: colors.sheet },
+  row: { flex: 1, minWidth: 0, minHeight: TAB_ROW_H, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: 8, paddingLeft: space.lg, paddingRight: space.sm },
   rowOn: { backgroundColor: colors.surface },
+  lead: { width: 20, alignItems: "center" },
   text: { flex: 1, minWidth: 0 },
   name: { ...font.name, color: colors.textBright },
-  line: { ...font.mono, color: colors.textMuted },
-  // a pane row: under its tab's name (20 in, the 36 pt tile, 12)
-  pane: { minHeight: PANE_LINE_H, flexDirection: "row", alignItems: "center", gap: space.md, paddingLeft: space.lg + 36 + space.md, paddingRight: space.lg, backgroundColor: colors.sheet },
-  paneName: { ...font.mono, flex: 1, minWidth: 0, color: colors.textMuted },
-  paneOn: { color: colors.textBright },
+  folder: { ...font.mono, color: colors.textMuted },
+  // a split tab's panes on its line: 36 pt buttons, 4 apart
+  chips: { flexDirection: "row", gap: space.xs, flexShrink: 0 },
+  chip: { minWidth: 36, height: 36, borderRadius: radius.control, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 },
+  // on the current tab's ground (the control's fill), a step up
+  chipOnRow: { backgroundColor: colors.raised },
+  chipOn: { backgroundColor: colors.hairline },
+  chipPressed: { opacity: 0.7 },
+  chipMark: { position: "absolute", top: 2, right: 2 },
+  chipMarkInline: {},
+  more: { ...font.label, color: colors.textMuted },
+  // unfolded: every pane's button with its number, wrapping, under the name (20 in, the mark, 12)
+  unfolded: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, paddingLeft: space.lg + 20 + space.md, paddingRight: space.lg, paddingBottom: space.md, backgroundColor: colors.sheet },
+  chipWide: { paddingHorizontal: 10 },
+  chipNumber: { ...font.mono, color: colors.textMuted },
+  chipNumberOn: { color: colors.textBright },
   emptyOver: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, justifyContent: "center" },
   emptyBox: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 40 },
   emptyAction: { marginTop: 6 },

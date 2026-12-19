@@ -13,7 +13,8 @@ import { radius, makeStyles, useColors } from "./theme";
 export function ProgramMark({ program, agent, size = 20, color }: { program: string | null; agent?: boolean; size?: number; color?: string }) {
   const colors = useColors();
   const logo = programMark(program).logo ?? (agent ? "claude" : null);
-  if (logo) return <AgentLogo logo={logo} size={size} tint={logo === "opencode" ? (color ?? colors.textBright) : undefined} />;
+  // a colour given draws an agent's logo in it too (the Tabs sheet's muted marks)
+  if (logo) return <AgentLogo logo={logo} size={size} tint={color ?? (logo === "opencode" ? colors.textBright : undefined)} />;
   return <Icon name={isShell(program) ? "shell" : "program"} size={size} color={color ?? colors.textBright} />;
 }
 

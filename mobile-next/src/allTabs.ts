@@ -6,13 +6,13 @@ import { focusPane, isAgentPane, paneKind, paneName, programName, sheetCounts, t
 import { programTitle } from "./paneView";
 
 // --- the Tabs sheet and Home --------------------------------------------------------------------
-// One computer's tabs: the Tabs sheet lists them in the computer's order (a split tab's panes
-// indented under it, a search past five tabs); Home shows them as a list or a grid under a state
+// One computer's tabs: the Tabs sheet lists them in the computer's order (a split tab's panes as
+// buttons on its line, a search past five tabs); Home shows them as a list or a grid under a state
 // filter, what waits for you first.
 
 const firstLine = (s: string) => s.split("\n")[0]!.trim();
 
-/** One pane of a split tab, as its line under the tab says it. */
+/** One pane of a split tab, as its button on the tab's line says it. */
 export interface PaneLine {
   id: number;
   /** 1-based, in the tab. */
@@ -63,14 +63,14 @@ export interface TabListItem {
   twin: boolean;
   /** It holds the pane under the sheet. */
   current: boolean;
-  /** A split tab's panes, its indented rows (none for a tab of one pane, or past `TAB_LIST_SEARCH_FROM` tabs). */
+  /** A split tab's panes, its buttons (none for a tab of one pane). */
   panes: PaneLine[];
   /** The pane on screen when it is one of this tab's. */
   onScreen: number | null;
   band: Band | null;
 }
 
-/** From this many tabs the Tabs sheet has its search, and a split tab says "2 panes" instead of listing them. */
+/** From this many tabs the Tabs sheet has its search. */
 export const TAB_LIST_SEARCH_FROM = 6;
 
 export interface TabListModel {
@@ -82,9 +82,9 @@ export interface TabListModel {
 }
 
 /**
- * The Tabs sheet: one computer's tabs in its own order (the desktop's), a split tab's panes
- * indented under it; past five tabs a search narrows them and a split tab says its pane count
- * instead. Two tabs of one name say their folders (`twin`).
+ * The Tabs sheet: one computer's tabs in its own order (the desktop's), a split tab's panes as
+ * buttons on its line; past five tabs a search narrows them. Two tabs of one name say their
+ * folders (`twin`).
  */
 export function tabList(host: HostView, ctx: RowContext, o: { query: string; current: Current | null }): TabListModel {
   const key = host.record.key;
@@ -103,12 +103,26 @@ export function tabList(host: HostView, ctx: RowContext, o: { query: string; cur
       row: r,
       twin: rows.some((o) => o !== r && o.title === r.title),
       current: here,
-      panes: !search && r.tab.panes.length > 1 ? paneLines(r.tab) : [],
+      panes: r.tab.panes.length > 1 ? paneLines(r.tab) : [],
       onScreen: here ? o.current!.pane : null,
       band: narrowed ? null : { id: `${key}:${band}`, index: run.indexOf(r), count: run.length },
     };
   });
   return { total: rows.length, search, items };
+}
+
+/** A split tab shows up to this many pane buttons on its line; more: the first `PANE_CHIPS_SHOWN`, then "+N". */
+export const PANE_CHIPS_MAX = 4;
+export const PANE_CHIPS_SHOWN = 3;
+
+const URGENT: Record<TabKind, number> = { needs: 3, failed: 2, working: 1, idle: 0 };
+
+/** A split tab's pane buttons on its line: all of them up to `PANE_CHIPS_MAX`, else the first three and the rest folded into "+N", which carries the most urgent state it hides. */
+export function paneChips(panes: readonly PaneLine[]): { shown: PaneLine[]; more: { count: number; kind: TabKind } | null } {
+  if (panes.length <= PANE_CHIPS_MAX) return { shown: [...panes], more: null };
+  const hidden = panes.slice(PANE_CHIPS_SHOWN);
+  const kind = hidden.reduce<TabKind>((k, p) => (URGENT[p.kind] > URGENT[k] ? p.kind : k), "idle");
+  return { shown: panes.slice(0, PANE_CHIPS_SHOWN), more: { count: hidden.length, kind } };
 }
 
 // --- Home -------------------------------------------------------------------------------------------

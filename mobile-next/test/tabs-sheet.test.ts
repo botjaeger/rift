@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import * as allTabsModel from "../src/allTabs";
-import { matchesSearch, tabList, type TabListItem } from "../src/allTabs";
+import { matchesSearch, paneChips, paneLines, tabList, type TabListItem } from "../src/allTabs";
 import * as chips from "../src/chips";
 import type { HostView } from "../src/fleet";
 import * as now from "../src/now";
@@ -34,14 +34,14 @@ describe("Tabs sheet model: one computer's tabs in its order", () => {
     expect(tabList(board()[0]!, ctx, { query: "", current: null })).toEqual({ total: 0, search: false, items: [] });
   });
 
-  it("from six tabs: the search, split tabs without their pane rows; a query narrows and the rows stop moving", () => {
+  it("from six tabs: the search, split tabs keep their panes' buttons; a query narrows and the rows stop moving", () => {
     const five = tabList(host("h", "h", conn(), many(5)), ctx, { query: "", current: null });
     expect(five.search).toBe(false);
     const split = many(6);
     split[2] = tab(2, "project3", [pane(50), pane(51)]);
     const six = tabList(host("h", "h", conn(), split), ctx, { query: "", current: null });
     expect(six.search).toBe(true);
-    expect(six.items.every((i) => i.panes.length === 0)).toBe(true);
+    expect(six.items.map((i) => i.panes.map((p) => p.id))).toEqual([[], [], [50, 51], [], [], []]);
     expect(six.items[2]!.band).toEqual({ id: "h:tab", index: 2, count: 6 });
     const q = tabList(host("h", "h", conn(), split), ctx, { query: "project3", current: null });
     expect(q.items.map((i) => [i.row.title, i.band])).toEqual([["project3", null]]);
@@ -86,7 +86,7 @@ interface FakePan {
   end: (e: { translationX: number; translationY: number }) => void;
 }
 
-const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable?: boolean; moveResult?: object; operate?: boolean; close?: boolean; swiped?: string } = {}) => {
+const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable?: boolean; moveResult?: object; operate?: boolean; close?: boolean; swiped?: string; opened?: string[] } = {}) => {
   const router = { push: vi.fn(), back: vi.fn(), replace: vi.fn(), dismiss: vi.fn(), canGoBack: () => true };
   const retry = vi.fn();
   const focusEffects: (() => unknown)[] = [];
@@ -139,7 +139,7 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
       useApp: () => ({ hosts, ready: true, loadError: null, asked: [], lastView: null, settings: {} }),
       useLock: () => ({ locked: false, covered: false }),
     },
-    "@/ui/ProgramMark": { ProgramTile: "ProgramTile" },
+    "@/ui/ProgramMark": { ProgramMark: "ProgramMark" },
     "@/ui/Screen": { IconButton: "IconButton" },
     "@/ui/SwipeRow": swipeRow,
     "@/ui/Button": { Button: "Button" },
@@ -163,7 +163,8 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
     s
       .replace('const [query, setQuery] = useState("");', `const [query, setQuery] = useState(${JSON.stringify(o.query ?? "")});`)
       .replace('import { useActionScope }', 'import { SWIPED } from "@/onSwiped";\nimport { useActionScope }')
-      .replace("const [swiped, setSwiped] = useState<string | null>(null);", `const [swiped, setSwiped] = [${JSON.stringify(o.swiped ?? null)} as string | null, SWIPED];`);
+      .replace("const [swiped, setSwiped] = useState<string | null>(null);", `const [swiped, setSwiped] = [${JSON.stringify(o.swiped ?? null)} as string | null, SWIPED];`)
+      .replace("useState<ReadonlySet<string>>(() => new Set())", `useState<ReadonlySet<string>>(() => new Set(${JSON.stringify(o.opened ?? [])}))`);
   const { AllTabs } = load("ui/AllTabs.tsx", deps, edit) as { AllTabs: (p: object) => unknown };
   const tree = render({ type: AllTabs, props: { mode: "sheet", children: [] } });
   const list = findAll(tree, (n) => n.type === "FlashList")[0]!;
@@ -175,7 +176,10 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
 /** The drag of the row labelled `label…`: the pan of the GestureDetector around it. */
 const panOf = (tree: unknown, label: string): FakePan =>
   (findAll(tree, (n) => n.type === "GestureDetector" && findAll(n, (m) => String(m.props.accessibilityLabel ?? "").startsWith(label)).length > 0).at(-1)!.props.gesture as { pan: FakePan }).pan;
-const tabRows = (items: unknown) => findAll(items, (n) => n.type === "Pressable" && n.props.accessibilityRole === "button" && !/^(Pane|Close) /.test(String(n.props.accessibilityLabel)));
+const tabRows = (items: unknown) => findAll(items, (n) => n.type === "Pressable" && n.props.accessibilityRole === "button" && !/^(Pane|Close) |^\d+ more panes/.test(String(n.props.accessibilityLabel)));
+/** The line a tab's row sits on (its pane buttons beside it): the innermost View holding the row. */
+const lineOf = (items: unknown, row: Node) => findAll(items, (n) => n.type === "View" && findAll(n, (m) => m === row).length > 0).at(-1)!;
+const chipsOf = (items: unknown) => findAll(items, (n) => n.type === "Pressable" && /^Pane \d/.test(String(n.props.accessibilityLabel ?? "")));
 
 describe("Tabs sheet at 4 tabs", () => {
   const s = sheet({ params: { key: "mbp", pane: "4" } });
@@ -189,15 +193,19 @@ describe("Tabs sheet at 4 tabs", () => {
     expect(textOf(s.tree)).not.toContain("MacBook Pro");
   });
 
-  it("each row: its program's tile, its name, a mark only where there is something to say", () => {
+  it("each row: its program's muted mark (a split's for a split tab), its name, a mark only where there is something to say", () => {
     expect(rows.map(name)).toEqual(["dev server", "api", "project1", "project2"]);
-    for (const r of rows) {
-      expect(flat(r.props.style)).toMatchObject({ minHeight: 56, paddingHorizontal: 20 });
-      expect(findAll(r, (n) => n.type === "ProgramTile")).toHaveLength(1);
-    }
+    for (const r of rows) expect(flat(r.props.style)).toMatchObject({ minHeight: 52, paddingLeft: 20 });
+    expect(rows.map((r) => findAll(r, (n) => n.type === "ProgramMark").length)).toEqual([1, 1, 0, 1]);
+    expect(findAll(rows[2]!, (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["newPane"]);
+    // no tile: the mark alone, muted; the current tab's bright
+    expect(findAll(rows[1]!, (n) => n.type === "ProgramMark")[0]!.props.color).toBe(stubColors.textMuted);
+    expect(findAll(rows[2]!, (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.textBright);
     expect(textOf(rows[1])).toBe("api");
     expect(findAll(rows[1]!, (n) => n.type === "Text")[0]!.props.ellipsizeMode).toBe("middle");
-    expect(rows.map((r) => findAll(r, (n) => n.type === "StatusMark").map((n) => n.props.kind))).toEqual([[], ["failed"], ["working"], ["needs"]]);
+    // a split tab's state is on its panes' buttons, not its row
+    expect(rows.map((r) => findAll(r, (n) => n.type === "StatusMark").map((n) => n.props.kind))).toEqual([[], ["failed"], [], ["needs"]]);
+    expect(chipsOf(s.items).map((c) => findAll(c, (n) => n.type === "StatusMark").map((n) => n.props.kind))).toEqual([["working"], ["working"]]);
     // what is not drawn is still said: the folder and the state in words
     expect(String(rows[1]!.props.accessibilityLabel)).toContain("~/code/api");
     expect(String(rows[3]!.props.accessibilityLabel)).toMatch(/needs you/i);
@@ -207,13 +215,16 @@ describe("Tabs sheet at 4 tabs", () => {
     const cur = rows.filter((r) => (r.props.accessibilityState as { selected: boolean }).selected);
     expect(cur.map(name)).toEqual(["project1"]);
     expect(String(cur[0]!.props.accessibilityLabel)).toContain("current tab");
-    expect(rows.map((r) => flat(r.props.style).backgroundColor)).toEqual([stubColors.sheet, stubColors.sheet, stubColors.surface, stubColors.sheet]);
+    expect(rows.map((r) => flat(lineOf(s.items, r).props.style).backgroundColor)).toEqual([stubColors.sheet, stubColors.sheet, stubColors.surface, stubColors.sheet]);
   });
 
-  it("a split tab's panes under it with their program; a tap opens the pane in the pane's place", () => {
-    const panes = findAll(s.items, (n) => String(n.props.accessibilityLabel ?? "").startsWith("Pane "));
-    expect(panes.map((n) => n.props.accessibilityLabel)).toEqual(["Pane 1: claude", "Pane 2: cargo, on screen"]);
-    expect(findAll(s.items, (n) => n.type === "Text" && textOf(n) === "pane 2 · cargo")).toHaveLength(1);
+  it("a split tab's panes are buttons on its line with their program's mark; a tap opens the pane in the pane's place", () => {
+    const panes = chipsOf(s.items);
+    expect(panes.map((n) => n.props.accessibilityLabel)).toEqual(["Pane 1: claude, working", "Pane 2: cargo, working, on screen"]);
+    expect(panes.map((n) => findAll(n, (m) => m.type === "ProgramMark")[0]!.props.program)).toEqual(["claude", "cargo"]);
+    // the pane on screen bright, the other muted; no words on a button
+    expect(panes.map((n) => findAll(n, (m) => m.type === "ProgramMark")[0]!.props.color)).toEqual([stubColors.textMuted, stubColors.textBright]);
+    expect(panes.map(textOf)).toEqual(["", ""]);
     (panes[0]!.props.onPress as () => void)();
     expect(s.router.dismiss).toHaveBeenCalledTimes(1);
     expect(s.router.replace).toHaveBeenCalledWith({ pathname: "/host/[key]/pane/[id]", params: { key: "mbp", id: "3" } });
@@ -239,7 +250,7 @@ describe("Tabs sheet at 4 tabs", () => {
 });
 
 describe("Tabs sheet: a swipe left closes a tab or a pane", () => {
-  const CLOSES = ["Close dev server", "Close api", "Close project1", "Close project1 pane 1", "Close project1 pane 2", "Close project2"];
+  const CLOSES = ["Close dev server", "Close api", "Close project1", "Close project2"];
   const closeButtons = (t: ReturnType<typeof sheet>) => findAll(t.items, (n) => n.type === "Pressable" && String(n.props.accessibilityLabel ?? "").startsWith("Close "));
   /** The slide of the row labelled `label…`: the pan with no hold before it. */
   const slideOf = (t: ReturnType<typeof sheet>, label: string) =>
@@ -287,6 +298,13 @@ describe("Tabs sheet: a swipe left closes a tab or a pane", () => {
     expect(t.closeShell).toHaveBeenLastCalledWith(4, "pane");
   });
 
+  it("a hold on a pane's button closes that pane (as a Home row's hold closes its tab); none on a view-only device", () => {
+    const t = sheet();
+    (chipsOf(t.items)[0]!.props.onLongPress as () => void)();
+    expect(t.closeShell).toHaveBeenLastCalledWith(3, "pane");
+    expect(chipsOf(sheet({ operate: false }).items).map((c) => c.props.onLongPress)).toEqual([undefined, undefined]);
+  });
+
   it("a view-only device closes nothing: no slide, no action", () => {
     const t = sheet({ operate: false });
     expect(slideOf(t, "api,").enabled).toBe(false);
@@ -306,10 +324,10 @@ describe("Tabs sheet at 40 and 100 tabs", () => {
     expect(s.items).toHaveLength(40);
   });
 
-  it("a split tab says its panes on its line instead of listing them", () => {
+  it("a split tab keeps its panes' buttons on its line at 40 tabs; no \"2 panes\" words", () => {
     const s = sheet({ hosts: forty() });
-    expect(findAll(s.items, (n) => String(n.props.accessibilityLabel ?? "").startsWith("Pane "))).toHaveLength(0);
-    expect(findAll(s.items, (n) => n.type === "Text" && textOf(n) === "2 panes")).toHaveLength(1);
+    expect(chipsOf(s.items)).toHaveLength(2);
+    expect(findAll(s.items, (n) => n.type === "Text" && textOf(n) === "2 panes")).toHaveLength(0);
   });
 
   it("100 tabs: one row each; a search filters them", () => {
@@ -344,7 +362,7 @@ describe("Tabs sheet: tabs and a split tab's panes reorder (hold and drag, Move 
   ];
   const actions = (t: ReturnType<typeof sheet>, label: string) =>
     ((findAll(t.items, (n) => String(n.props.accessibilityLabel ?? "").startsWith(label))[0]!.props.accessibilityActions ?? []) as { label: string }[]).map((a) => a.label).filter((l) => !l.startsWith("Close"));
-  const act = (t: ReturnType<typeof sheet>, label: string, name: "moveUp" | "moveDown") =>
+  const act = (t: ReturnType<typeof sheet>, label: string, name: "moveUp" | "moveDown" | "left" | "right") =>
     (findAll(t.items, (n) => String(n.props.accessibilityLabel ?? "").startsWith(label))[0]!.props.onAccessibilityAction as (e: object) => void)({ nativeEvent: { actionName: name } });
 
   it("a tab moves among its computer's tabs: Move up / Move down where there is room", () => {
@@ -363,13 +381,13 @@ describe("Tabs sheet: tabs and a split tab's panes reorder (hold and drag, Move 
     expect(t.announce).toHaveBeenCalledWith("Moved web to position 2 of 4");
   });
 
-  it("hold and drag: the tab lifts after a long press and lands where it is dropped, a split tab counting its pane rows", () => {
+  it("hold and drag: the tab lifts after a long press and lands where it is dropped, a split tab one line high", () => {
     const t = sheet({ hosts: fleetOf() });
     const pan = panOf(t.items, "docs,");
     expect([pan.enabled, pan.longPress]).toEqual([true, 400]);
     pan.start();
-    // up 130 pt: past api (56 + two 44 pt pane rows, half is 72), not past half of web
-    pan.end({ translationX: 0, translationY: -130 });
+    // up 60 pt: past api (one 52 pt line, its panes on it: half is 26), not past half of web (78)
+    pan.end({ translationX: 0, translationY: -60 });
     expect(t.moveShell).toHaveBeenCalledExactlyOnceWith("mbp", 4, "tab", 1);
   });
 
@@ -377,10 +395,11 @@ describe("Tabs sheet: tabs and a split tab's panes reorder (hold and drag, Move 
     expect(readFileSync(new URL("../src/ui/AllTabs.tsx", import.meta.url), "utf8")).toContain("<View collapsable={false} style={[styles.item, lifted && styles.lifted]}");
   });
 
-  it("a split tab's pane rows move among its panes", () => {
+  it("a split tab's panes move among its panes: Move left / Move right on their buttons", () => {
     const t = sheet({ hosts: fleetOf() });
-    expect(actions(t, "Pane 1")).toEqual(["Move down"]);
-    act(t, "Pane 1", "moveDown");
+    expect(actions(t, "Pane 1")).toEqual(["Move right"]);
+    expect(actions(t, "Pane 2")).toEqual(["Move left"]);
+    act(t, "Pane 1", "right");
     expect(t.moveShell).toHaveBeenCalledWith("mbp", 2, "pane", 1);
   });
 
@@ -416,5 +435,53 @@ describe("a pane named for its place is said once", () => {
     const labels = findAll(t.items, (n) => String(n.props.accessibilityLabel ?? "").startsWith("Pane ")).map((n) => n.props.accessibilityLabel);
     expect(labels.length).toBe(2);
     for (const l of labels) expect(l).toMatch(/^Pane [12](, on screen)?$/);
+  });
+});
+
+describe("a split tab of more than four panes: three buttons, then +N", () => {
+  const seven = () => [
+    host("mbp", "MacBook Pro", conn(), [
+      tab(0, "web", [pane(1)]),
+      tab(1, "monorepo", [pane(10), pane(11), pane(12), pane(13), pane(14, { last_command: "make", last_exit: 2 }), pane(15), pane(16)]),
+    ]),
+  ];
+  const monorepo = () => now.tabKey("mbp", seven()[0]!.windows[0]!.tabs[1]!);
+  const moreOf = (items: unknown) => findAll(items, (n) => n.type === "Pressable" && /^\d+ more panes/.test(String(n.props.accessibilityLabel ?? "")));
+
+  it("the model: up to four all shown; five or more: the first three and +N carrying the most urgent state it hides", () => {
+    const lines = (n: number) => paneLines(tab(0, "x", Array.from({ length: n }, (_, i) => pane(100 + i))));
+    expect(paneChips(lines(4))).toEqual({ shown: lines(4), more: null });
+    const five = paneChips(lines(5));
+    expect([five.shown.map((p) => p.number), five.more]).toEqual([[1, 2, 3], { count: 2, kind: "idle" }]);
+    const mixed = paneLines(tab(0, "x", [pane(1), pane(2), pane(3), pane(4, { job: "npm" }), pane(5, { last_command: "make", last_exit: 1 }), pane(6, { job: "claude", waiting: ask("Go?") })]));
+    expect(mixed.slice(3).map((p) => p.kind)).toEqual(["working", "failed", "needs"]);
+    expect(paneChips(mixed).more).toEqual({ count: 3, kind: "needs" });
+    expect(paneChips(mixed.slice(0, 5)).more).toEqual({ count: 2, kind: "failed" });
+  });
+
+  it("the sheet: three pane buttons and +4 (its failed mark, said); a tap on it unfolds the tab", () => {
+    const t = sheet({ hosts: seven(), params: { key: "mbp", pane: "10" } });
+    expect(chipsOf(t.items).map((c) => String(c.props.accessibilityLabel).split(",")[0])).toEqual(["Pane 1", "Pane 2", "Pane 3"]);
+    const more = moreOf(t.items);
+    expect(more.map((m) => m.props.accessibilityLabel)).toEqual(["4 more panes, failed"]);
+    expect(textOf(more[0])).toBe("+4");
+    expect(findAll(more[0], (n) => n.type === "StatusMark").map((n) => n.props.kind)).toEqual(["failed"]);
+  });
+
+  it("the pane on screen hidden in +N: +N says it and wears the on-screen fill; shown, +N does not", () => {
+    const more = (pane: string) => moreOf(sheet({ hosts: seven(), params: { key: "mbp", pane } }).items)[0]!;
+    expect(more("15").props.accessibilityLabel).toBe("4 more panes, failed, one on screen");
+    expect(flat(more("15").props.style).backgroundColor).toBe(stubColors.hairline);
+    expect(flat(more("10").props.style).backgroundColor).not.toBe(stubColors.hairline);
+    expect(more("10").props.accessibilityLabel).toBe("4 more panes, failed");
+  });
+
+  it("unfolded: all seven, each with its number, and Fold panes in place of +N", () => {
+    const t = sheet({ hosts: seven(), params: { key: "mbp", pane: "10" }, opened: [monorepo()] });
+    const chips = chipsOf(t.items);
+    expect(chips.map(textOf)).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+    expect(findAll(chips[4], (n) => n.type === "StatusMark").map((n) => n.props.kind)).toEqual(["failed"]);
+    expect(moreOf(t.items)).toHaveLength(0);
+    expect(findAll(t.items, (n) => n.type === "IconButton" && n.props.label === "Fold panes")).toHaveLength(1);
   });
 });

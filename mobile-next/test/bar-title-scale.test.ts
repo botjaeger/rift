@@ -34,14 +34,14 @@ describe("the class: a bar's title grows past its row with the system's text siz
     expect(tags.filter((t) => t.f.endsWith("ui/Composer.tsx") && /styles\.promptChipText/.test(t.tag))).toEqual([]);
   });
 
-  it("Tabs: a row's name and folder take a second line at the accessibility sizes; a pane's name is capped", () => {
+  it("Tabs: a row's name and folder take a second line at the accessibility sizes; a pane button's number and +N are capped", () => {
     const at = (style: string) => tags.filter((t) => t.f.endsWith("ui/AllTabs.tsx") && new RegExp(`style=\\{\\[?styles\\.${style}\\b`).test(t.tag));
-    for (const style of ["name", "line"]) {
+    for (const style of ["name", "folder"]) {
       expect(at(style), style).toHaveLength(1);
       expect(at(style)[0]!.tag, style).toContain("numberOfLines={stacked ? 2 : 1}");
     }
-    const capped1 = tags.filter((t) => t.f.endsWith("ui/AllTabs.tsx") && t.tag.includes("styles.paneName"));
-    expect(capped1).toHaveLength(1);
+    const capped1 = tags.filter((t) => t.f.endsWith("ui/AllTabs.tsx") && /styles\.(chipNumber|more)\b/.test(t.tag));
+    expect(capped1).toHaveLength(2);
     for (const t of capped1) expect(t.tag, t.f).toMatch(capped);
   });
 

@@ -393,21 +393,25 @@ on the desktop (also for shells a phone started while no window is open).
   rows in view are drawn, so a hundred tabs open as fast as ten.
 - **Tabs** (a sheet over the pane: a tap on the tab switcher, a hold on it,
   *This pane › Tabs*). Its header has + (the *New tab* sheet) and ✕; under it
-  the pane's computer's tabs in its order. A row has the program's logo, the
-  tab's name (cut in the middle; its folder under it only when two tabs share a
-  name) and its state's mark unless it is idle; the tab on screen is on a
-  lighter ground, and a tab of several panes lists them under it, indented
-  (*pane 1 · pnpm dev*). A tap on a row goes to its pane (the one on screen
-  only closes the sheet). A tab or a pane slides left over its own *Close*.
-  From six tabs, *Filter tabs* sits under the title and a split tab says *2
-  panes* on its line instead of listing them. Hold a tab and drag it among the
-  computer's tabs, pinned or not, or hold a pane row and drag it among the
-  tab's panes, to reorder the desktop window's tabs (the tab bar follows, ⌃⇧← /
-  ⌃⇧→ order; a pinned tab stays among the pinned and a grouped one in its
-  group, other windows' places are refused) or the panes (each pane exchanging
-  its place in the split layout with the ones it passes), with a small
-  vibration when it lifts. The whole list only: a searched one has no drag.
-  Screen readers get *Close*, *Move up* and *Move down* on each row. A desktop
+  the pane's computer's tabs in its order. A row has the program's logo (a
+  split tab: the split mark), the tab's name (cut in the middle; its folder
+  under it only when two tabs share a name) and its state's mark unless it is
+  idle; the tab on screen is on a lighter ground. A tab of several panes has a
+  button per pane on its line, each with its program's logo (bright for the pane
+  on screen) and its state's mark; past four panes, the first three and *+N*,
+  which carries the most urgent mark among the panes it hides. A tap on *+N*
+  unfolds every pane, numbered, under the row; its chevron
+  (*Fold panes*) folds them. A tap on a row
+  goes to its pane (the one on screen only closes the sheet), a tap on a pane's
+  button to that pane. A tab slides left over its own *Close*; a hold on a
+  pane's button closes that pane. From six tabs, *Filter tabs* sits under the
+  title. Hold a tab and drag it among the computer's tabs, pinned or not, to
+  reorder the desktop window's tabs (the tab bar follows, ⌃⇧← / ⌃⇧→ order; a
+  pinned tab stays among the pinned and a grouped one in its group, other
+  windows' places are refused), with a small vibration when it lifts. The whole
+  list only: a searched one has no drag. Screen readers get *Close*, *Move up*
+  and *Move down* on each row, and *Close*, *Move left* and *Move right* on
+  each pane (the pane exchanging its place in the split layout). A desktop
   without the `move` feature shows no drag; a view-only phone, neither drag nor
   *Close*.
 - **Computers** (a page: the computer in Home's header, or Settings › *All
