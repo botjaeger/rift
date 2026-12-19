@@ -8,6 +8,12 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.46.3 — 2026-12-19
+
+### Fixed
+
+- **A starting agent spins** — While Claude Code or another agent is still loading and has drawn nothing yet, its tab shows the spinner instead of looking idle.
+
 ## 0.46.2 — 2026-12-19
 
 ### Fixed

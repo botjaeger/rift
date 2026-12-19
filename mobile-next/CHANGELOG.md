@@ -6,6 +6,19 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.13.0 · update 1 — 2026-12-19
+
+A clearer Tabs sheet: a split tab shows its panes on its own line.
+
+### Improved
+
+- **Tabs** — Each tab is one line with its program's mark. A split tab shows
+  a button for each pane on that line, with the pane's state; past four
+  panes, the first three and +N, which unfolds them all. Tap a pane to open
+  it, hold it to close it.
+- **Failed** — The failed mark is now a circled "!", so it no longer looks
+  like Close.
+
 ## 0.13.0 — 2026-12-18
 
 Try every kind of notification from Settings.
