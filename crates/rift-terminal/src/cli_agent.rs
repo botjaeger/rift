@@ -36,9 +36,10 @@ pub enum Event {
     ToolComplete,
     /// It asks to run a tool (`permission_request`).
     PermissionRequest,
-    /// It waits at its prompt (`idle_prompt`) or for an answer
-    /// (`agent_needs_input`, any other Notification).
+    /// It waits for an answer (`agent_needs_input`).
     NeedsInput,
+    /// It has sat at its prompt a while (`idle_prompt`): it asks nothing.
+    IdlePrompt,
     /// Its turn ended (`stop`).
     Stop,
     /// Its turn ended on an error (`stop_failure`).
@@ -94,7 +95,8 @@ pub fn parse(body: &str) -> Result<Option<Message>, ()> {
         "prompt_submit" => Event::PromptSubmit,
         "tool_complete" => Event::ToolComplete,
         "permission_request" => Event::PermissionRequest,
-        "idle_prompt" | "agent_needs_input" => Event::NeedsInput,
+        "agent_needs_input" => Event::NeedsInput,
+        "idle_prompt" => Event::IdlePrompt,
         "stop" => Event::Stop,
         "stop_failure" => Event::StopFailure,
         "session_end" => Event::SessionEnd,
@@ -126,9 +128,11 @@ impl Message {
                 .to_string()
         };
         match self.event {
-            Event::SessionStart | Event::PromptSubmit | Event::ToolComplete | Event::SessionEnd => {
-                String::new()
-            }
+            Event::SessionStart
+            | Event::PromptSubmit
+            | Event::ToolComplete
+            | Event::IdlePrompt
+            | Event::SessionEnd => String::new(),
             Event::PermissionRequest => first(&[&self.summary], "Wants your approval"),
             Event::NeedsInput => first(&[&self.summary], "Waiting for your input."),
             Event::Stop => first(&[&self.response], "Task completed."),
@@ -284,6 +288,18 @@ mod tests {
             .unwrap();
         assert_eq!(m.event, Event::SessionEnd);
         assert_eq!(m.alert_text(), "");
+    }
+
+    #[test]
+    fn an_idle_prompt_is_no_request() {
+        let m = parse(r#"{"v":1,"agent":"claude","event":"idle_prompt","summary":"Claude is waiting for your input"}"#)
+            .unwrap()
+            .unwrap();
+        assert_eq!(m.event, Event::IdlePrompt);
+        let m = parse(r#"{"v":1,"agent":"claude","event":"agent_needs_input"}"#)
+            .unwrap()
+            .unwrap();
+        assert_eq!(m.event, Event::NeedsInput);
     }
 
     #[test]

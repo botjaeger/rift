@@ -194,6 +194,13 @@ pub fn agent_title_working(title: &str) -> bool {
     })
 }
 
+/// A coding agent's own "waiting for your input" notice: Claude Code
+/// sends it after a minute at its prompt (`idle_prompt`). It asks nothing:
+/// the turn already ended, so it is no request.
+pub fn agent_idle_notice(text: &str) -> bool {
+    text.to_lowercase().contains("is waiting for your input")
+}
+
 /// A coding agent's name for its session: its title without the leading
 /// status mark (`✳`, `◇`, `✦`, a half-filled circle or a braille spinner
 /// frame).
@@ -809,6 +816,13 @@ mod tests {
             classify("Claude is waiting for your input"),
             Meaning::Request
         );
+        // an agent's minute-idle notice asks nothing
+        assert!(agent_idle_notice(
+            "Claude Code Claude is waiting for your input"
+        ));
+        assert!(!agent_idle_notice(
+            "Claude needs your permission to use Bash"
+        ));
         assert_eq!(
             classify("Approval requested: rm -rf build"),
             Meaning::Request

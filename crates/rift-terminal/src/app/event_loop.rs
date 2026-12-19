@@ -391,7 +391,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Some((_, tab)) = self.find_tab_of_pane(pane)
                     && let Some(p) = tab.pane_mut(pane)
                 {
-                    p.last_output = Some(std::time::Instant::now());
+                    let now = std::time::Instant::now();
+                    p.last_output = Some(now);
+                    p.screen_activity.output(now, p.session.inputs());
                 }
                 if let Some((idx, tab)) = self.find_tab_of_pane(pane) {
                     if idx == active_idx {

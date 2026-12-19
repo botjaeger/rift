@@ -975,6 +975,11 @@ impl App {
                 );
                 let _ = writeln!(
                     out,
+                    "    activity {:?} title={:?}",
+                    p.screen_activity, p.title
+                );
+                let _ = writeln!(
+                    out,
                     "    progress={}",
                     crate::progress::dump(crate::progress::of_pane(p).map(|r| r.progress))
                 );

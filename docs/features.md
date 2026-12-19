@@ -1241,16 +1241,23 @@ selects the block. The list keeps the newest 200.
 - **Coding agents**: Claude Code, Codex, OpenCode, Gemini CLI and
   Antigravity (`agy`) are recognized from the running command; their notifications show the agent's
   badge (the Claude mark for Claude Code). No standard says a program is
-  busy, so an agent works (its tab spins) only while it says so: its title
-  leads with `◐ ◓ ◑ ◒` (Claude Code), a braille spinner frame (Codex) or `✦`
-  (Gemini CLI), or it reports OSC 9;4 progress (normal or indeterminate).
-  Otherwise it is idle at its own prompt: Claude Code's `✳ …`, Gemini CLI's
-  `◇ …`, Codex's bare project name, OpenCode's `OC | …` (which never says it
-  works). Antigravity says nothing of its state, so it works only while its
-  screen changed in the last 1.5 s. While an agent sits at its prompt its
-  block shows the muted `❯`, not the spinner. A full-screen program (vim,
-  htop, less) spins only on the same signals; a plain command spins while it
-  runs. ⌃C at an empty prompt makes no block, even under another
+  busy, so an agent or a full-screen program works (its tab spins) only on a
+  signal that holds now, the strongest first: its Rift plugin (working from
+  a prompt or tool to the turn's stop); OSC 9;4 progress (normal or
+  indeterminate); its title (`✳ …`, `◇ …` mean idle at once; `◐ ◓ ◑ ◒`, a
+  braille frame or `✦` mean working, but only while the screen moves);
+  any other title of an agent that titles its state is idle; else, for a
+  program with no such signal, the screen alone. The screen moves when
+  output not caused by your input arrived in the last 2 s (output within
+  300 ms of a key is its echo, and a key ends the run before it). On its
+  own it is work only after 250 ms of changes (one redraw, a program
+  opening, is not) and until 30 s on end (then a live display: htop, a
+  clock); Antigravity, which never titles its state, works for as long as
+  its screen animates. No
+  signal, no mark: Codex's bare project name, OpenCode's `OC | …`, vim or
+  htop left open show no spinner. While an agent sits at its prompt its
+  block shows the muted `❯`, not the spinner. A plain command spins while
+  it runs. ⌃C at an empty prompt makes no block, even under another
   integration that marks it as a command (iTerm2's bare `133;C`, then
   `D;130`). The wording sorts notifications into waiting (permission, approval,
   input), error, or task completed. Words match whole (`incomplete` is not
@@ -1296,9 +1303,11 @@ commands (*Copy*), once ever (`agent-plugin-hint` in the data directory).
 
 | Event | Hook | Rift |
 |---|---|---|
-| `session_start`, `prompt_submit`, `tool_complete` | SessionStart, UserPromptSubmit, PostToolUse | the tab spins (working); no alert |
+| `session_start` | SessionStart | at its prompt (the title tells the rest); no alert |
+| `prompt_submit`, `tool_complete` | UserPromptSubmit, PostToolUse | the tab spins (working) until the turn's stop or the agent's title is back at its prompt, whichever comes first (a title still spinning after the stop does not count); no alert |
 | `permission_request` | PermissionRequest | waiting; "Claude Code · needs your approval", the summary below |
-| `idle_prompt`, `agent_needs_input` | Notification (Claude Code) | waiting; "… · needs your input" |
+| `agent_needs_input` | Notification (Claude Code) | waiting; "… · needs your input" |
+| `idle_prompt` | Notification (Claude Code) | nothing: a minute at its prompt asks nothing |
 | `stop` | Stop | done; "… · task done", the answer below |
 | `stop_failure` | StopFailure (Claude Code) | error; "… · error", the error below |
 | `session_end` | SessionEnd (Claude Code) | the agent quit: its state and open request are cleared; no alert |

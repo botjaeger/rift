@@ -1421,6 +1421,13 @@ impl App {
                 .map(|b| b.id);
             p.agent_run = Some(crate::agent_status::AgentRun::new(agent, block));
         }
+        // an agent idle at its prompt asks nothing (its finish was already
+        // told): no "needs you" mark for it
+        if agent.is_some()
+            && rift_core::notifications::agent_idle_notice(&format!("{title} {body}"))
+        {
+            return;
+        }
         let cfg = &self.config.notifications;
         let attention = cfg.needs_attention.then_some(Event::Attention);
         let (kind, event, phrase) = match classify(&format!("{title} {body}")) {

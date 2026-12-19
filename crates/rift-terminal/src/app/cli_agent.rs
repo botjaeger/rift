@@ -32,12 +32,20 @@ impl App {
             }
             return;
         }
+        // a session that starts sits at its prompt (its title tells the
+        // rest); a minute idle at the prompt asks nothing
         let state = match m.event {
-            Said::SessionStart | Said::PromptSubmit | Said::ToolComplete => AgentState::Working,
-            Said::PermissionRequest | Said::NeedsInput => AgentState::Waiting,
-            Said::Stop => AgentState::Done,
-            Said::StopFailure => AgentState::Error,
-            Said::SessionEnd => return,
+            Said::SessionStart => None,
+            Said::PromptSubmit | Said::ToolComplete => Some(AgentState::Working),
+            Said::PermissionRequest | Said::NeedsInput => Some(AgentState::Waiting),
+            Said::Stop => Some(AgentState::Done),
+            Said::StopFailure => Some(AgentState::Error),
+            Said::IdlePrompt | Said::SessionEnd => {
+                if let Some(w) = &self.win.window {
+                    w.request_redraw();
+                }
+                return;
+            }
         };
         let block = p
             .session
@@ -55,11 +63,11 @@ impl App {
         }
         if let Some(r) = p.agent_run.as_mut() {
             r.plugin = true;
-            r.reported = Some(state);
+            r.reported = state;
         }
         // the agent moved on: a request it raised is answered, even with
         // nothing typed in the pane (answered elsewhere, or timed out)
-        if state != AgentState::Waiting {
+        if state != Some(AgentState::Waiting) {
             for a in self.attention.iter_mut() {
                 if a.pane == pane && a.kind == AttentionKind::Request {
                     a.inputs = u64::MAX;
@@ -69,7 +77,11 @@ impl App {
         let cfg = &self.config.notifications;
         let detail = m.alert_text();
         let (kind, event) = match m.event {
-            Said::SessionStart | Said::PromptSubmit | Said::ToolComplete | Said::SessionEnd => {
+            Said::SessionStart
+            | Said::PromptSubmit
+            | Said::ToolComplete
+            | Said::IdlePrompt
+            | Said::SessionEnd => {
                 if let Some(w) = &self.win.window {
                     w.request_redraw();
                 }

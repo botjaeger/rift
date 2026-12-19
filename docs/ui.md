@@ -201,9 +201,10 @@ removes both within a moment.
   line naming that pane (`atlas · Needs you`). Agents are known by their
   command (`claude`, `codex`, `opencode`, `gemini`, after env assignments,
   `npx`/`bunx` and wrappers) or their own notification. An agent or a
-  full-screen program spins only while it says it works (`◐`, a braille
-  spinner or `✦` leading its title, or OSC 9;4 progress); OpenCode never
-  does, and vim or htop left open show no spinner. A working agent counts
+  full-screen program spins only on a signal that holds now (its plugin,
+  OSC 9;4 progress, a working title over a moving screen, else a screen
+  moving on its own for under 30 s; rules in features.md); vim or htop left
+  open show no spinner. A working agent counts
   as running even when its start was lost (reattached after a restart). Tabs carry no agent
   brand marks; notification toasts and the popover do.
 - Classic: the active tab joins the pane below (same ground, no rule) with

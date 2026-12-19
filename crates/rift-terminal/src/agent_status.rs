@@ -21,6 +21,7 @@
 
 use rift_core::BlockId;
 use rift_core::notifications::Agent;
+use std::time::{Duration, Instant};
 
 /// What an agent in a pane is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +155,12 @@ pub fn step(run: Option<AgentRun>, seen: Observed) -> (Option<AgentRun>, Option<
             // is answered once something is typed (no open request)
             match (seen.open_request, r.reported) {
                 (true, _) => AgentState::Waiting,
+                // a working report outlived its turn (a background task's
+                // tool finished after the stop, a compaction while idle):
+                // the agent's title says it sits at its prompt
+                (false, Some(AgentState::Working | AgentState::Waiting)) if seen.idle_title => {
+                    AgentState::Done
+                }
                 (false, Some(AgentState::Waiting)) => AgentState::Working,
                 (false, Some(state)) => state,
                 (false, None) if seen.idle_title => AgentState::Done,
@@ -178,7 +185,9 @@ pub fn step(run: Option<AgentRun>, seen: Observed) -> (Option<AgentRun>, Option<
         // holds until its stop or session_end
         (None, _) => match (seen.open_request, r.reported) {
             (true, _) => AgentState::Waiting,
-            (false, Some(AgentState::Working | AgentState::Waiting)) => AgentState::Working,
+            (false, Some(AgentState::Working | AgentState::Waiting)) if !seen.idle_title => {
+                AgentState::Working
+            }
             (false, _) if seen.viewed => return (None, None),
             (false, Some(AgentState::Error)) => AgentState::Error,
             (false, _) => AgentState::Done,
@@ -191,6 +200,94 @@ pub fn step(run: Option<AgentRun>, seen: Observed) -> (Option<AgentRun>, Option<
             state,
         }),
     )
+}
+
+/// A screen changed this recently is moving (a program at work animates).
+pub const MOVING_FOR: Duration = Duration::from_secs(2);
+/// Output this soon after your input is its echo, not work.
+pub const ECHO_FOR: Duration = Duration::from_millis(300);
+/// A screen must keep changing this long to count as work on its own: one
+/// redraw (a program opening, a resize) is no animation.
+pub const SUSTAINED_FOR: Duration = Duration::from_millis(250);
+/// Moving this long with no other signal: a live display (htop, a clock),
+/// not work.
+pub const LIVE_AFTER: Duration = Duration::from_secs(30);
+
+/// A pane's screen activity: the one signal every program gives. Output
+/// that answers your input (its echo) does not count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Activity {
+    /// Last output not caused by input.
+    last: Option<Instant>,
+    /// Start of the current unbroken run of such output.
+    since: Option<Instant>,
+    /// Last time output followed new input.
+    echo: Option<Instant>,
+    /// The session's input count at the last output.
+    inputs: u64,
+}
+
+impl Activity {
+    /// Output arrived at `now`; `inputs` is the session's input count.
+    pub fn output(&mut self, now: Instant, inputs: u64) {
+        if inputs != self.inputs {
+            // your input ends the run before it: what follows answers you
+            self.inputs = inputs;
+            self.echo = Some(now);
+            self.last = None;
+            self.since = None;
+            return;
+        }
+        if self.echo.is_some_and(|e| now.duration_since(e) < ECHO_FOR) {
+            return;
+        }
+        if self
+            .last
+            .is_none_or(|l| now.duration_since(l) >= MOVING_FOR)
+        {
+            self.since = Some(now);
+        }
+        self.last = Some(now);
+    }
+
+    /// The screen moved in the last [`MOVING_FOR`].
+    pub fn moving(&self, now: Instant) -> bool {
+        self.last
+            .is_some_and(|l| now.saturating_duration_since(l) < MOVING_FOR)
+    }
+
+    /// Moving on its own: changing for at least [`SUSTAINED_FOR`] (an
+    /// animation, not one redraw), and not for so long that it is a live
+    /// display.
+    pub fn working(&self, now: Instant) -> bool {
+        self.animating(now)
+            && self
+                .since
+                .is_some_and(|s| now.saturating_duration_since(s) < LIVE_AFTER)
+    }
+
+    /// Changing for at least [`SUSTAINED_FOR`] and still moving, however
+    /// long: a known agent that animates while it works (one that never
+    /// titles its state) is no live display.
+    pub fn animating(&self, now: Instant) -> bool {
+        self.moving(now)
+            && self
+                .since
+                .zip(self.last)
+                .is_some_and(|(s, l)| l.saturating_duration_since(s) >= SUSTAINED_FOR)
+    }
+}
+
+/// Whether the agent works by its Rift plugin's word (`None`: no plugin
+/// report, or a request whose answer only the title shows): working from a
+/// prompt or tool to the turn's stop, never once `idle_title` says it sits
+/// at its prompt.
+pub fn plugin_works(run: Option<AgentRun>, idle_title: bool) -> Option<bool> {
+    match run.filter(|r| r.plugin)?.reported? {
+        AgentState::Working => Some(!idle_title),
+        AgentState::Waiting => None,
+        AgentState::Done | AgentState::Error => Some(false),
+    }
 }
 
 /// The status a tab shows for its panes' agents: the most urgent one
@@ -285,10 +382,13 @@ mod tests {
         let running = block(5, true, None, CLAUDE);
         let mut run = AgentRun::new(Agent::ClaudeCode, Some(5));
         let mut s = seen(Some(running), Some(running));
-        // the title says idle, the plugin says it works
-        s.idle_title = true;
+        // the plugin says it works and so does the title
         run.reported = Some(AgentState::Working);
         assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Working);
+        // a working report that outlived its turn (a tool finished after the
+        // stop, a compaction while idle): the idle title wins
+        s.idle_title = true;
+        assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Done);
         // the title says busy, the plugin says its turn is done / failed
         s.idle_title = false;
         run.reported = Some(AgentState::Done);
@@ -313,6 +413,67 @@ mod tests {
     }
 
     #[test]
+    fn activity_ignores_echo_and_turns_live_after_a_while() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut a = Activity::default();
+        assert!(!a.working(t0));
+        // startup output, then your key and its echo: no work
+        a.output(at(0), 0);
+        a.output(at(10), 0);
+        a.output(at(600), 0);
+        assert!(a.working(at(700)));
+        a.output(at(0), 1);
+        a.output(at(100), 1);
+        assert!(!a.moving(at(150)));
+        // one redraw on its own moves the screen but is no work
+        a.output(at(1000), 1);
+        assert!(a.moving(at(1100)));
+        assert!(!a.working(at(1100)));
+        // it keeps changing: working, then still after 2 s
+        a.output(at(1300), 1);
+        a.output(at(1600), 1);
+        assert!(a.working(at(1650)));
+        assert!(!a.moving(at(3700)));
+        // a new run, moving past 30 s: live, not working
+        let mut ms = 5000;
+        while ms <= 40_000 {
+            a.output(at(ms), 1);
+            ms += 500;
+        }
+        assert!(a.moving(at(40_100)));
+        assert!(!a.working(at(40_100)));
+        // an agent animating a long turn is still at work
+        assert!(a.animating(at(40_100)));
+        // a pause starts a fresh run
+        a.output(at(45_000), 1);
+        a.output(at(45_600), 1);
+        assert!(a.working(at(45_700)));
+    }
+
+    #[test]
+    fn the_plugin_decides_the_spinner_over_a_stale_title() {
+        let mut run = AgentRun::new(Agent::ClaudeCode, Some(5));
+        // no plugin: the title decides
+        run.reported = Some(AgentState::Done);
+        assert_eq!(plugin_works(Some(run), false), None);
+        run.plugin = true;
+        // its turn stopped, the title still spins (compaction while idle)
+        assert_eq!(plugin_works(Some(run), false), Some(false));
+        run.reported = Some(AgentState::Error);
+        assert_eq!(plugin_works(Some(run), false), Some(false));
+        // working, until the title is back at its prompt
+        run.reported = Some(AgentState::Working);
+        assert_eq!(plugin_works(Some(run), false), Some(true));
+        assert_eq!(plugin_works(Some(run), true), Some(false));
+        // a request: the title tells
+        run.reported = Some(AgentState::Waiting);
+        assert_eq!(plugin_works(Some(run), false), None);
+        run.reported = None;
+        assert_eq!(plugin_works(Some(run), false), None);
+    }
+
+    #[test]
     fn a_plugin_run_without_shell_integration_works_until_it_stops() {
         // no running block to anchor to (no shell integration in the pane)
         let mut run = AgentRun::new(Agent::ClaudeCode, None);
@@ -324,6 +485,13 @@ mod tests {
         // an answered request works on
         run.reported = Some(AgentState::Waiting);
         assert_eq!(step(Some(run), s).1.unwrap().state, AgentState::Working);
+        // back at its prompt (its title says so): no spinner
+        s.idle_title = true;
+        assert_ne!(
+            step(Some(run), s).1.map(|x| x.state),
+            Some(AgentState::Working)
+        );
+        s.idle_title = false;
         // its stop: done until seen, then gone (session_end drops the run)
         run.reported = Some(AgentState::Done);
         s.viewed = false;

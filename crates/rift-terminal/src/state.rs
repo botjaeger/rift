@@ -1340,8 +1340,11 @@ pub struct PaneState {
     /// Output arrived while its tab was not viewed (`TabState::mark_activity`).
     pub activity: bool,
     /// When its program last wrote output: an agent that never titles its
-    /// state works only while its screen changes (`signals_work`).
+    /// state works only while its screen changes (`works`).
     pub last_output: Option<std::time::Instant>,
+    /// Output not caused by your input (`agent_status::Activity`): the
+    /// working signal every program gives.
+    pub screen_activity: crate::agent_status::Activity,
     /// Rich input over the running program (`crate::composer`).
     pub composer: crate::composer::Composer,
     /// Its program exited and the pane stays (`close_on_exit`): the exit
@@ -1479,6 +1482,7 @@ impl PaneState {
             agent_status: None,
             activity: false,
             last_output: None,
+            screen_activity: Default::default(),
             composer: Default::default(),
             exited: None,
             history: Default::default(),
@@ -1581,8 +1585,8 @@ impl PaneState {
     /// spin). A coding agent that sits at its own prompt waiting for you
     /// still runs as a command, but is not working: no spinner (Warp).
     /// No standard says a program is busy, so a coding agent or a
-    /// full-screen program (vim, htop, OpenCode) works only while it says
-    /// so ([`Self::signals_work`]).
+    /// full-screen program (vim, htop, OpenCode) works only on a signal
+    /// that holds right now ([`Self::works`]); no signal, no mark.
     pub fn running(&self) -> bool {
         if self.exited.is_some() {
             return false;
@@ -1592,11 +1596,10 @@ impl PaneState {
         let agent = {
             let blocks = self.session.blocks.lock().unwrap();
             if !blocks.any_running() {
-                // an agent whose command block is gone (reattached after a
-                // restart, the replay too short to hold its start): its
-                // working title and a foreground job still say it runs
-                return rift_core::notifications::agent_title_working(&self.title)
-                    && self.session.has_foreground_job();
+                // a program whose command block is gone (reattached after a
+                // restart, the replay too short to hold its start): a
+                // foreground job and its signals say it works
+                return self.session.has_foreground_job() && self.works(None);
             }
             // the typed command names the agent (no process lookup: this
             // runs every frame)
@@ -1618,32 +1621,63 @@ impl PaneState {
         !agent_title_idle(&self.title)
     }
 
-    /// `agent` (or a full-screen program) works: it says so
-    /// (`signals_work`), or, for an agent that never titles its state
-    /// (Antigravity), its screen changed in the last moments: it animates
-    /// while it works and is still at its prompt.
+    /// A coding agent or full-screen program works, by the strongest
+    /// signal it gives: its Rift plugin, a running progress report, its
+    /// title (a working title needs a moving screen too; any other title
+    /// of an agent that titles its state is idle), else the screen alone
+    /// (moving, and not for so long that it is a live display). No signal:
+    /// not working.
     fn works(&self, agent: Option<rift_core::notifications::Agent>) -> bool {
-        self.signals_work()
-            || agent.is_some_and(|a| {
-                !a.titles_its_state()
-                    && self
-                        .last_output
-                        .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1500))
-            })
+        use rift_core::notifications::{agent_title_idle, agent_title_working};
+        let now = std::time::Instant::now();
+        if let Some(works) = self.plugin_works() {
+            return works;
+        }
+        if self.progress_runs() {
+            return true;
+        }
+        if agent_title_idle(&self.title) {
+            return false;
+        }
+        if agent_title_working(&self.title) {
+            // a working title over a still screen is stale
+            return self.screen_activity.moving(now);
+        }
+        // an agent that titles its state said it is not working (Codex's
+        // bare project name, OpenCode's `OC | …`)
+        match agent {
+            Some(a) if a.titles_its_state() => return false,
+            // a known agent that says nothing of its state animates while
+            // it works, for as long as the turn takes
+            Some(_) => return self.screen_activity.animating(now),
+            None => {}
+        }
+        // no signal but the screen: moving, and not a live display
+        self.screen_activity.working(now)
     }
 
-    /// The program says it works: a coding agent's working title
-    /// (`agent_title_working`) or an OSC 9;4 progress report that runs
-    /// (normal or indeterminate; not paused or failed).
-    fn signals_work(&self) -> bool {
+    /// What the agent's Rift plugin says (`cli_agent`), when it reported a
+    /// state: working only between a prompt or tool and the turn's stop,
+    /// and never once the agent's title is back at its prompt. A title left
+    /// spinning after the turn (a compaction while idle) or a tool that
+    /// finished after the stop does not spin the tab.
+    fn plugin_works(&self) -> Option<bool> {
+        crate::agent_status::plugin_works(
+            self.agent_run,
+            rift_core::notifications::agent_title_idle(&self.title),
+        )
+    }
+
+    /// The program reports progress that runs (OSC 9;4 normal or
+    /// indeterminate; not paused or failed).
+    fn progress_runs(&self) -> bool {
         use rift_core::ProgressState;
-        rift_core::notifications::agent_title_working(&self.title)
-            || self.session.progress.lock().unwrap().is_some_and(|r| {
-                matches!(
-                    r.progress.state,
-                    ProgressState::Normal | ProgressState::Indeterminate
-                )
-            })
+        self.session.progress.lock().unwrap().is_some_and(|r| {
+            matches!(
+                r.progress.state,
+                ProgressState::Normal | ProgressState::Indeterminate
+            )
+        })
     }
 
     /// Any command runs in this pane, working or not (the tab's Elapsed
