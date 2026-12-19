@@ -4609,7 +4609,7 @@ assert 'title="⠐ Claude Code"' in busy and "running=true" in busy, busy[:2000]
 # a braille spinner frame while working
 (sw / "agent-bin").mkdir(exist_ok=True)
 fake_codex = sw / "agent-bin" / "codex"
-fake_codex.write_text("#!/bin/sh\nprintf \"\\033]0;$1\\007\"\ntouch \"$(dirname \"$0\")/ready\"\nsleep 3\n")
+fake_codex.write_text("#!/bin/sh\nprintf \"\\033]0;$1\\007› \"\ntouch \"$(dirname \"$0\")/ready\"\nsleep 3\n")
 fake_codex.chmod(0o755)
 codex_idle = agent_run("codex-idle", "", f"{fake_codex} shift")
 assert 'title="shift"' in codex_idle and "running=false" in codex_idle, codex_idle[:2000]
@@ -4622,7 +4622,7 @@ assert "agent=Codex agent_state=working" in codex_busy, codex_busy[:2000]
 # works) and a full-screen program spin only on a working signal (a working
 # title or OSC 9;4 progress); a plain command spins
 fake_opencode = sw / "agent-bin" / "opencode"
-fake_opencode.write_text("#!/bin/sh\nprintf \"\\033]0;OC | Project\\007\"\ntouch \"$(dirname \"$0\")/ready\"\nsleep 3\n")
+fake_opencode.write_text("#!/bin/sh\nprintf \"\\033]0;OC | Project\\007> \"\ntouch \"$(dirname \"$0\")/ready\"\nsleep 3\n")
 fake_opencode.chmod(0o755)
 oc_idle = agent_run("opencode-idle", "", str(fake_opencode))
 assert ("running=false" in oc_idle and "agent=OpenCode agent_state=done" in oc_idle), oc_idle[:2000]
@@ -4633,6 +4633,14 @@ full_busy = agent_run("fullscreen-busy", "",
 assert "alt=true" in full_busy and "running=true" in full_busy, full_busy[:2000]
 plain = agent_run("plain-busy", "", "sleep 3")
 assert "running=true" in plain, plain[:2000]
+# an agent still loading (started, nothing drawn, no title yet) works: a
+# slow Claude Code start showed a blank pane and no mark
+fake_loading = sw / "agent-bin" / "claude"
+fake_loading.write_text("#!/bin/sh\ntouch \"$(dirname \"$0\")/ready\"\nsleep 3\n")
+fake_loading.chmod(0o755)
+loading = agent_run("agent-loading", "", str(fake_loading))
+assert ("running=true" in loading and "agent=Claude_Code agent_state=working" in loading), \
+    loading[:2000]
 
 # agent tabs: a (fake) `claude` on PATH works, then sends Claude Code's
 # permission notification (OSC 777) and waits; it finishes in a background

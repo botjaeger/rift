@@ -1598,7 +1598,9 @@ impl PaneState {
             if !blocks.any_running() {
                 // a program whose command block is gone (reattached after a
                 // restart, the replay too short to hold its start): a
-                // foreground job and its signals say it works
+                // foreground job and its signals say it works (`works`
+                // locks the blocks itself)
+                drop(blocks);
                 return self.session.has_foreground_job() && self.works(None);
             }
             // the typed command names the agent (no process lookup: this
@@ -1624,7 +1626,8 @@ impl PaneState {
     /// A coding agent or full-screen program works, by the strongest
     /// signal it gives: its Rift plugin, a running progress report, its
     /// title (a working title needs a moving screen too; any other title
-    /// of an agent that titles its state is idle), else the screen alone
+    /// of an agent that titles its state is idle; an agent still loading,
+    /// nothing drawn yet, works), else the screen alone
     /// (moving, and not for so long that it is a live display). No signal:
     /// not working.
     fn works(&self, agent: Option<rift_core::notifications::Agent>) -> bool {
@@ -1646,6 +1649,8 @@ impl PaneState {
         // an agent that titles its state said it is not working (Codex's
         // bare project name, OpenCode's `OC | …`)
         match agent {
+            // still loading: nothing drawn yet (its prompt always shows)
+            Some(_) if self.loading() => return true,
             Some(a) if a.titles_its_state() => return false,
             // a known agent that says nothing of its state animates while
             // it works, for as long as the turn takes
@@ -1666,6 +1671,20 @@ impl PaneState {
             self.agent_run,
             rift_core::notifications::agent_title_idle(&self.title),
         )
+    }
+
+    /// The running command is still loading: started, nothing drawn yet (a
+    /// coding agent's prompt always shows something).
+    fn loading(&self) -> bool {
+        let from = {
+            let blocks = self.session.blocks.lock().unwrap();
+            blocks
+                .last()
+                .filter(|b| matches!(b.state, rift_core::BlockState::Running { .. }))
+                .and_then(|b| b.output_start)
+        };
+        // the blocks lock is released: the reader takes the terminal first
+        from.is_some_and(|from| self.session.drew_nothing(from))
     }
 
     /// The program reports progress that runs (OSC 9;4 normal or

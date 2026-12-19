@@ -1989,6 +1989,30 @@ impl Session {
             .collect()
     }
 
+    /// A command whose output starts at absolute line `from` has drawn
+    /// nothing yet: no visible character from `from` to the cursor, or, while
+    /// a full-screen program runs, on its whole screen (a program loading).
+    pub fn drew_nothing(&self, from: rift_core::block::AbsLine) -> bool {
+        use alacritty_terminal::index::{Column, Line};
+        use alacritty_terminal::term::TermMode;
+        let term = self.term.lock();
+        let grid = term.grid();
+        let (top, bottom) = if term.mode().contains(TermMode::ALT_SCREEN) {
+            (0, grid.screen_lines() as i64 - 1)
+        } else {
+            let scrolled = self.scrolled.load(Ordering::Acquire) as i64;
+            (from as i64 - scrolled, i64::from(grid.cursor.point.line.0))
+        };
+        let top = top.max(-(grid.history_size() as i64));
+        // the cursor went above the output's start: the program moved it
+        // there to draw, so it is no longer loading
+        top <= bottom
+            && (top..=bottom).all(|line| {
+                let row = &grid[Line(line as i32)];
+                (0..grid.columns()).all(|c| matches!(row[Column(c)].c, ' ' | '\0'))
+            })
+    }
+
     /// The screen's last non-empty line at or above the cursor and at or
     /// below absolute line `from` (a running command's latest output: `from`
     /// is its first output line, so the prompt and the command are never

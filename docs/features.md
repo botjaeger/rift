@@ -1246,7 +1246,9 @@ selects the block. The list keeps the newest 200.
   a prompt or tool to the turn's stop); OSC 9;4 progress (normal or
   indeterminate); its title (`✳ …`, `◇ …` mean idle at once; `◐ ◓ ◑ ◒`, a
   braille frame or `✦` mean working, but only while the screen moves);
-  any other title of an agent that titles its state is idle; else, for a
+  an agent still loading (its command started, nothing drawn yet: its
+  prompt always shows something) works; any other title of an agent that
+  titles its state is idle; else, for a
   program with no such signal, the screen alone. The screen moves when
   output not caused by your input arrived in the last 2 s (output within
   300 ms of a key is its echo, and a key ends the run before it). On its
