@@ -8,6 +8,13 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.46.2 — 2026-12-19
+
+### Fixed
+
+- **Tabs no longer spin for an idle agent** — A new Claude Code or Codex session, a background task finishing after the answer, or a compaction while idle no longer leaves the tab's spinner going. A full-screen program with nothing to say about its state spins only while its screen is animating on its own, and a clock or htop left open stops spinning after 30 seconds.
+- **Yellow only when you are asked** — Claude Code's "waiting for your input" after a minute at its prompt no longer marks the tab as needing you. Permission requests and the agent's own questions still do.
+
 ## 0.46.1 — 2026-12-18
 
 ### Fixed
