@@ -5684,6 +5684,7 @@ mod tests {
             from_editor: false,
             background: false,
             skip_cols: 0,
+            full_screen: false,
         }
     }
 

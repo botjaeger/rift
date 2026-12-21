@@ -132,7 +132,7 @@ impl Pane {
         for (end, event) in self.scanner.scan(bytes) {
             self.advance(&bytes[start..end]);
             start = end;
-            if matches!(event, Event::List(_)) && end > repaint {
+            if matches!(event, Event::List(_) | Event::Full(_)) && end > repaint {
                 continue;
             }
             self.on_event(event, now);
@@ -207,6 +207,7 @@ impl Pane {
                 self.marks.on_list(list, self.scrolled, oldest, now);
                 self.marks.select(&keys);
             }
+            Event::Full(rows) => self.marks.on_full_list(&rows, self.scrolled),
             Event::Clear => self.marks.clear(),
             Event::Erase => {
                 if !self.alt_screen() {
@@ -214,7 +215,11 @@ impl Pane {
                     self.marks.on_erase(self.scrolled);
                 }
             }
-            Event::Screen => {}
+            Event::Screen => {
+                if self.alt_screen() {
+                    self.marks.on_full_screen();
+                }
+            }
         }
     }
 
@@ -692,6 +697,7 @@ mod tests {
             ms: 26,
             state,
             command: command.into(),
+            full: false,
         };
         let list = [
             b(0, Some(0), 'd', "echo ok"),
@@ -722,6 +728,34 @@ mod tests {
         let last = p.marks.list.back().unwrap();
         assert_eq!((last.command.as_str(), last.exit), ("ls", Some(0)));
         assert_eq!(p.row_text((last.prompt - p.oldest_abs()) as usize), "$ ls");
+    }
+
+    /// A block whose program showed the alternate screen is known as one:
+    /// from the desktop's word after its list (a repaint only), and from the
+    /// live bytes while it runs.
+    #[test]
+    fn a_full_screen_programs_block_is_known_from_the_list_and_live() {
+        let full = |p: &Pane| p.marks.list.iter().map(|b| b.full).collect::<Vec<_>>();
+        let list = b"$ ls\r\na\r\n$ claude\r\n$ \x1b]6974;1;0,1,2,0,3,d,ls;2,3,3,0,9,d,claude;3,,,,0,p,\x1b\\";
+        let mut p = Pane::new(40, 10);
+        let mut bytes = list.to_vec();
+        bytes.extend_from_slice(b"\x1b]6974;f;2\x1b\\");
+        p.feed_repaint(&bytes);
+        assert_eq!(full(&p), [false, true, false]);
+        // in the live bytes the word is a program's own: it changes nothing
+        p.feed(b"\x1b]6974;f;0\x1b\\");
+        assert_eq!(full(&p), [false, true, false]);
+        // a malformed word is dropped; the list still counts
+        let mut q = Pane::new(40, 10);
+        let mut bytes = list.to_vec();
+        bytes.extend_from_slice(b"\x1b]6974;f;2;x\x1b\\");
+        q.feed_repaint(&bytes);
+        assert_eq!(full(&q), [false, false, false]);
+        // live: the alternate screen while a command runs, not at a prompt
+        let mut r = Pane::new(40, 10);
+        r.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07vim\r\n\x1b]133;C\x07\x1b[?1049hfile\x1b[?1049l\x1b]133;D;0\x07");
+        r.feed(b"\x1b]133;A\x07$ \x1b[?1049h\x1b[?1049l");
+        assert_eq!(full(&r), [true, false]);
     }
 
     /// A program that prints the desktop's block list itself (`printf

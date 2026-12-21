@@ -372,6 +372,8 @@ pub struct MarkedBlock {
     pub ms: u64,
     pub state: char,
     pub command: String,
+    /// Its program showed the alternate screen while it ran.
+    pub full: bool,
 }
 
 /// What builds the list for a repaint carrying `history` rows of history.
@@ -385,12 +387,17 @@ pub type MarksFn = dyn Fn(usize) -> Vec<u8> + Send + Sync;
 /// parser takes them: a program that moved the cursor up before its shell's
 /// mark leaves a block whose rows are not, and one such entry would drop
 /// the whole list.
+///
+/// After it, `OSC 6974 ; f ; <prompt> ; <prompt> … ST` names the listed
+/// blocks whose program drew full screen, by their prompt rows: a phone
+/// before it ignores the OSC (its version is not `1`), so the list itself
+/// stays as every phone parses it.
 pub fn block_marks(blocks: &[MarkedBlock], history: usize) -> Vec<u8> {
     let opt = |v: Option<i64>| v.map(|v| v.to_string()).unwrap_or_default();
     let top = -i64::try_from(history).unwrap_or(i64::MAX);
-    let mut entries: Vec<String> = blocks
+    let kept: Vec<&MarkedBlock> = blocks.iter().filter(|b| b.prompt >= top).collect();
+    let mut entries: Vec<String> = kept
         .iter()
-        .filter(|b| b.prompt >= top)
         .map(|b| {
             let output = b.output.map(|o| o.max(b.prompt));
             let end = output.and_then(|o| b.end.map(|e| e.max(o)));
@@ -416,6 +423,7 @@ pub fn block_marks(blocks: &[MarkedBlock], history: usize) -> Vec<u8> {
         .collect();
     let skip = entries.len().saturating_sub(MAX_MARKS);
     entries.drain(..skip);
+    let kept = &kept[skip..];
     let mut len: usize = entries.iter().map(|e| e.len() + 1).sum();
     let mut first = 0;
     while len > MAX_MARKS_BYTES && first < entries.len() {
@@ -431,6 +439,14 @@ pub fn block_marks(blocks: &[MarkedBlock], history: usize) -> Vec<u8> {
         out.push_str(e);
     }
     out.push_str("\x1b\\");
+    let full: Vec<String> = kept[first..]
+        .iter()
+        .filter(|b| b.full)
+        .map(|b| b.prompt.to_string())
+        .collect();
+    if !full.is_empty() {
+        let _ = write!(out, "\x1b]{MARKS_OSC};f;{}\x1b\\", full.join(";"));
+    }
     out.into_bytes()
 }
 
@@ -2029,7 +2045,25 @@ mod marks_tests {
             ms: 26,
             state,
             command: command.into(),
+            full: false,
         }
+    }
+
+    #[test]
+    fn full_screen_blocks_follow_the_list_in_an_osc_of_their_own() {
+        let full = |prompt: i64| MarkedBlock {
+            full: true,
+            ..block(prompt, 'd', "claude")
+        };
+        let list = [full(-50), block(-6, 'd', "ls"), full(-4), full(-2)];
+        let osc = String::from_utf8(block_marks(&list, 10)).unwrap();
+        // the list as before, then only the kept full-screen blocks' prompts
+        let (head, tail) = osc.split_once("\x1b\\").unwrap();
+        assert!(head.starts_with("\x1b]6974;1;-6,"), "{head:?}");
+        assert_eq!(tail, "\x1b]6974;f;-4;-2\x1b\\");
+        // none full screen: no second OSC
+        let plain = String::from_utf8(block_marks(&list[1..2], 10)).unwrap();
+        assert_eq!(plain.matches("\x1b]").count(), 1);
     }
 
     #[test]

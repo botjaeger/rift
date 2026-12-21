@@ -277,7 +277,7 @@ impl Cells {
             return None;
         }
         if let Some(c) = &self.chrome
-            && c.header_under(y).is_some_and(|b| y >= b.header_y)
+            && c.header_under(y).is_some_and(|b| y >= b.band_y)
         {
             return c.cell_at(pane, self, x, y);
         }
@@ -916,6 +916,7 @@ pub fn draw(
     layer.rect([0.0, 0.0], [view_w, view_h], pal.bg, 0.0);
     if let Some(chrome) = &cells.chrome {
         crate::chrome::draw_grounds(chrome, pal, scroll_y, view_w, view_h, scene);
+        crate::chrome::draw_notes(chrome, pal, engine, cells, scroll_y, view_h, scene);
     }
     let mut rows = Vec::with_capacity(last.saturating_sub(first));
     let (tint, current_ink) = (find_tint(pal), find_ink(pal));

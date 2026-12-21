@@ -473,8 +473,14 @@ on the desktop (also for shells a phone started while no window is open).
   keeps it (its `scrollback`, at most 5,000 rows sent when the pane opens), a
   long result readable from its first line to its last, a full-screen program
   (vim, htop) at the phone's size in the same view. Output shorter than the screen sits at its bottom, over the message
-  box. Each command is a block: a hairline over it, the command with its result
-  and time, then its output. A pane opens at its newest output and stays there
+  box. Each command is a block in the desktop's block anatomy: a hairline over
+  it, the command on a band after its gutter mark (green `❯` after exit 0,
+  red ✕ after a failure or ⌃C, an accent ring while it runs) with its result
+  and time at the right (`exit 1 · 4.80s`, the elapsed time in the accent
+  while it runs), then its output; a failed or interrupted block has the
+  error wash. A full-screen program's block that left no rows (`claude`,
+  `vim`) says *full screen · no output kept*. The shell's open prompt at the
+  end is not drawn: the message box is the input. A pane opens at its newest output and stays there
   as output arrives; scrolled up it stays put and ↓ (*Newest output*) in the
   bottom right corner goes back to the newest line. A tap on output puts the keyboard away (a program with its own keys
   takes the tap as a click or a keystroke instead). A hold selects the word

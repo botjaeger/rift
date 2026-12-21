@@ -1418,7 +1418,17 @@ read-only.
   ```text
   ESC ] 6974 ; 1 ; <block> ; <block> … ESC \
   <block> = prompt,output,end,exit,ms,state,command
+  ESC ] 6974 ; f ; <prompt> ; <prompt> … ESC \
   ```
+
+  The second OSC, right after the list and only when one applies, names
+  the listed blocks whose program showed the alternate screen while it ran
+  (`claude`, `vim`), by their `prompt` rows: the phone says so under such a
+  block when it left no rows. A phone before it ignores it (its version is
+  not `1`); a phone that follows the live bytes also marks a running block
+  itself when the alternate screen comes. It counts only within the
+  repaint, as the list does, with the list's bounds (4000 rows, each within
+  ±10 000 000); a malformed one is dropped.
 
   `1` is the format's version (another is ignored). Rows are relative to the
   screen's first row (negative: in the history), only rows the repaint

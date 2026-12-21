@@ -73,6 +73,9 @@ pub struct Block {
     pub duration: Duration,
     /// Picked on the phone (a tap on its header).
     pub selected: bool,
+    /// Its program showed the alternate screen while it ran: the rows it
+    /// left hold little or nothing of what it showed.
+    pub full: bool,
 }
 
 impl Block {
@@ -143,6 +146,9 @@ pub enum Event {
         exit: Option<i32>,
     },
     List(Vec<Listed>),
+    /// The listed blocks whose program drew full screen, by their prompt
+    /// rows (`OSC 6974 ; f ; …`, right after the list).
+    Full(Vec<i64>),
     /// `CSI 3 J` (`clear`): the desktop drops its blocks with the history
     /// (Rift's soft clear), and so does the phone.
     Clear,
@@ -292,6 +298,9 @@ impl Scanner {
 
 fn parse_osc(body: &[u8]) -> Option<Event> {
     if let Some(rest) = body.strip_prefix(OSC_MARKS) {
+        if let Some(rows) = rest.strip_prefix(b"f;") {
+            return parse_full(rows).map(Event::Full);
+        }
         return parse_list(rest).map(Event::List);
     }
     let rest = body.strip_prefix(b"133;")?;
@@ -444,6 +453,24 @@ pub fn parse_list(body: &[u8]) -> Option<Vec<Listed>> {
     Some(list)
 }
 
+/// The full-screen word's prompt rows, split by `;`: at most [`MAX_LIST`],
+/// each within the list's bounds; None when any is malformed.
+pub fn parse_full(body: &[u8]) -> Option<Vec<i64>> {
+    let s = std::str::from_utf8(body).ok()?;
+    let mut rows = Vec::new();
+    for f in s.split(';').filter(|f| !f.is_empty()) {
+        if rows.len() >= MAX_LIST {
+            return None;
+        }
+        let v: i64 = f.parse().ok()?;
+        if v.abs() > MAX_ROW {
+            return None;
+        }
+        rows.push(v);
+    }
+    Some(rows)
+}
+
 /// The blocks of one pane, oldest first.
 #[derive(Debug, Default, Clone)]
 pub struct Marks {
@@ -477,6 +504,29 @@ impl Marks {
             started: None,
             duration: Duration::ZERO,
             selected: false,
+            full: false,
+        }
+    }
+
+    /// The alternate screen came while the newest block runs (a live
+    /// stream: the desktop's list says so of the blocks before it).
+    pub fn on_full_screen(&mut self) {
+        if let Some(last) = self.list.back_mut()
+            && last.state == State::Running
+        {
+            last.full = true;
+        }
+    }
+
+    /// The desktop's word on which listed blocks drew full screen, by their
+    /// prompt rows relative to `base` (as [`Marks::on_list`] takes them).
+    pub fn on_full_list(&mut self, rows: &[i64], base: u64) {
+        let rows: std::collections::HashSet<i64> = rows.iter().copied().collect();
+        for b in &mut self.list {
+            let rel = b.prompt as i64 - base as i64;
+            if rows.contains(&rel) {
+                b.full = true;
+            }
         }
     }
 
@@ -985,6 +1035,7 @@ mod tests {
                         },
                         state: ['p', 'r', 'd'][rng.below(3) as usize],
                         command,
+                        full: rng.below(3) == 0,
                     }
                 })
                 .collect();
@@ -993,12 +1044,22 @@ mod tests {
                 assert!(list.iter().all(|b| b.prompt < -10_000), "round {round}");
                 continue;
             }
-            // the scanner finds it as one list, also fed byte by byte
+            // the scanner finds it as one list (and the full-screen word
+            // after it), also fed byte by byte
             let whole = events(&osc);
-            assert_eq!(whole.len(), 1, "round {round}");
             let Event::List(got) = &whole[0] else {
                 panic!("round {round}: {whole:?}")
             };
+            let full: Vec<i64> = list[list.len() - got.len()..]
+                .iter()
+                .filter(|b| b.full)
+                .map(|b| b.prompt)
+                .collect();
+            match &whole[1..] {
+                [] => assert!(full.is_empty(), "round {round}"),
+                [Event::Full(rows)] => assert_eq!(rows, &full, "round {round}"),
+                other => panic!("round {round}: {other:?}"),
+            }
             let mut s = Scanner::default();
             let mut split = Vec::new();
             let mut at = 0;
@@ -1010,7 +1071,9 @@ mod tests {
             assert_eq!(split, whole, "round {round}");
             // the newest blocks, each as the desktop has it, first line only
             let sent = &list[list.len() - got.len()..];
-            assert!(got.len() <= MAX_MARKS && osc.len() <= MAX_MARKS_BYTES + 16);
+            let list_len = osc.windows(2).position(|w| w == b"\x1b\\").unwrap() + 2;
+            assert!(got.len() <= MAX_MARKS && list_len <= MAX_MARKS_BYTES + 16);
+            assert!(osc.len() - list_len <= 16 + MAX_MARKS * 21);
             assert!(!got.is_empty());
             for (b, g) in sent.iter().zip(got) {
                 assert_eq!((g.prompt, g.exit, g.ms), (b.prompt, b.exit, b.ms));
