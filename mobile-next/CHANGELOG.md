@@ -6,6 +6,24 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.14.0 — 2026-12-21
+
+Commands look like the blocks on your Mac.
+
+### Improved
+
+- **Blocks** — Each command sits on its own band with a mark: a green ❯
+  when it worked, a red ✕ when it failed or you stopped it, and a spinner
+  while it runs. The program's name is in the accent colour. A failed
+  command shows its exit code next to its time, on a red tint.
+- **Running time** — A running command counts its time up at the end of
+  its band.
+- **Full-screen programs** — A command such as Claude Code or vim, which
+  leaves nothing in the history, says "full screen · no output kept" under
+  its band, so it no longer looks empty.
+- **No second prompt** — The shell's waiting prompt is no longer drawn
+  under the last block: the command box is where you type.
+
 ## 0.13.0 · update 1 — 2026-12-19
 
 A clearer Tabs sheet: a split tab shows its panes on its own line.

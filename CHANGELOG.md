@@ -8,6 +8,12 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.47.0 — 2026-12-21
+
+### Improved
+
+- **Blocks on the phone** — Rift now tells the phone which commands ran full screen (Claude Code, vim, less), so the phone app 0.14.0 can say that such a command left no output in the history.
+
 ## 0.46.3 — 2026-12-19
 
 ### Fixed
