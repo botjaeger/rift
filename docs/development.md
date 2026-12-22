@@ -95,6 +95,8 @@ What differs there:
   their full path, and `conpty.dll` loads only from Rift's folder or System32.
 - A Rift run as administrator keeps its shells in its own process and does
   not talk to an ordinary Rift, nor that one to it (`sys::is_elevated_apart`).
+  It saves no session, leaves the crash marker alone and starts no phone
+  gateway: those are the ordinary Rift's, which may be open beside it.
 - Installed shells: PowerShell 7, Windows PowerShell, Command Prompt, Git
   Bash and each WSL distribution become profiles (`profiles::discover`),
   shown in the ⌄ menu with the program's own icon (`shell_icon.rs`).

@@ -243,7 +243,7 @@ impl App {
             return;
         }
         self.global_hotkey = None; // drop unregisters the old key
-        if spec.is_empty() || !self.persist_session || self.win.window.is_none() || self.headless {
+        if spec.is_empty() || !self.main_launch || self.win.window.is_none() || self.headless {
             return;
         }
         let proxy = self.proxy.clone();

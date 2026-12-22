@@ -588,8 +588,15 @@ pub struct App {
     saved_focus: Option<Vec<PaneId>>,
     /// Aliases/functions/builtins probed from the user's shell (background).
     shell_env: Option<Arc<rift_core::shell_env::ShellEnv>>,
-    /// Session file is read/written (off for scripts).
+    /// Session file is read/written (off for scripts, and for a Rift run as
+    /// administrator).
     persist_session: bool,
+    /// Not a script (or one with `RIFT_PERSIST_SESSION`): may take the global
+    /// hotkey and finish an update.
+    main_launch: bool,
+    /// Windows: run as administrator, apart from the ordinary Rift
+    /// (`rift_core::sys::is_elevated_apart`).
+    admin_apart: bool,
     /// New shells may run in the session service (`durable_sessions`, and
     /// a scripted run only with `RIFT_PERSIST_SESSION`: tests leave no
     /// service behind).
@@ -1207,11 +1214,16 @@ impl App {
         // used to overwrite it)
         let persist_session =
             script.is_none() || std::env::var_os("RIFT_PERSIST_SESSION").is_some();
-        let durable_allowed = persist_session;
-        // the session service belongs to the ordinary Rift: a shell of a Rift
-        // run as administrator stays in its own process
+        // the session service, the session file and the phone gateway belong
+        // to the ordinary Rift, which may be open too: one run as
+        // administrator keeps its shells in its own process and saves nothing
         #[cfg(windows)]
-        let durable_allowed = durable_allowed && !rift_core::sys::is_elevated_apart(None);
+        let admin_apart = rift_core::sys::is_elevated_apart(None);
+        #[cfg(not(windows))]
+        let admin_apart = false;
+        let main_launch = persist_session;
+        let persist_session = persist_session && !admin_apart;
+        let durable_allowed = persist_session;
         App {
             win: Box::new(WindowState::new(true)),
             parked: Vec::new(),
@@ -1289,6 +1301,8 @@ impl App {
             saved_focus: None,
             shell_env: None,
             persist_session,
+            main_launch,
+            admin_apart,
             durable_allowed,
             elevated: rift_core::sys::is_elevated(),
             permissions_probing: false,

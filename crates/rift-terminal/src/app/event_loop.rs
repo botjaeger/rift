@@ -31,7 +31,8 @@ impl ApplicationHandler<UserEvent> for App {
         // did the last run end on purpose? A marker left by a process that is
         // gone says it crashed (a scripted run only when asked: tests reuse
         // their scratch directories)
-        let crash_check = !self.headless || std::env::var_os("RIFT_CRASH_CHECK").is_some();
+        let crash_check =
+            (!self.headless || std::env::var_os("RIFT_CRASH_CHECK").is_some()) && !self.admin_apart;
         let crashed = crash_check && rift_core::session_state::previous_run_crashed();
         if crash_check {
             rift_core::session_state::mark_running();

@@ -794,6 +794,7 @@ impl App {
             self.remote.status = None;
             self.remote.status_mtime = None;
             if self.config.remote_access
+                && !self.admin_apart
                 && self
                     .remote
                     .spawned

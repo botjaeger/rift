@@ -891,7 +891,7 @@ impl App {
         let launch = crate::updater::launch();
         // a scripted run persists (owns session.toml) only under
         // RIFT_PERSIST_SESSION, so it counts as a plain launch then
-        self.persist_session && !launch.relaunched && launch.restore.is_none()
+        self.main_launch && !launch.relaunched && launch.restore.is_none()
     }
 
     /// The first frame is on screen: confirm the start after the planned

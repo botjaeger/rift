@@ -35,7 +35,7 @@ Rift for Windows is out of beta: it updates itself, keeps your shells running wh
 - **Folders on Windows** — Tabs are named after the folder you change to, `~\` works in profiles, and folder colours match however the path is written.
 - **Exit codes in PowerShell** — A failed command shows its own exit code.
 - **Links on Windows** — A click opens documents only; programs, scripts and unknown files are shown in Explorer, and network paths printed by a program are ignored.
-- **Rift as administrator on Windows** — Its shells stay apart from those of an ordinary Rift window.
+- **Rift as administrator on Windows** — Its shells stay apart from those of an ordinary Rift window, and it no longer replaces that window's saved tabs or starts the phone gateway with administrator rights.
 - **Signing out of Windows** — The next launch no longer takes it for a crash. Closing the console Rift was started from no longer closes Rift.
 - **Settings on Windows** — Notifications offers to flash the taskbar button instead of a Dock icon, previews no longer show macOS window buttons, and the Cloudflare tunnel, which needs macOS or Linux, is hidden.
 - **Resizing on Windows** — Blocks keep their own output when a narrower window wraps long lines, and no empty block appears.
