@@ -1,13 +1,19 @@
-//! Command blocks drawn over the pane's rows (the "Rift Paper" Terminal
-//! boards, `.rp-cmdblock`): a dim `❯ ` and the whole command, wrapped to the
-//! view; at the first row's right end what it came to (a green ring while it
-//! runs, a red ✕ and the exit code when it failed, then its duration, dim);
-//! the output below on the same left edge; a 1 pt hairline between blocks. A
-//! selected block is a shade lighter with an accent "Selected". A
+//! Command blocks drawn over the pane's rows, in the desktop's block anatomy
+//! (DESIGN.md § Block anatomy; the "Blocks" boards): a 1 pt hairline over
+//! each block, then the command on a band at least 28 pt tall, wrapped to
+//! the view, after its gutter mark (a green `❯` after exit 0, a red ✕ after
+//! a failure or ⌃C, an accent ring while it runs, a dim `❯` with no status);
+//! at the first row's right end what it came to (`exit 1 · 4.80s`, `^C 130
+//! · 1.20s`, the duration; the elapsed time in the accent while it runs);
+//! the output below; a failed or interrupted block on the error wash. A
+//! full-screen program's block that left no rows says so in one dim line.
+//! A selected block is a shade lighter with an accent "Selected". A
 //! full-screen program's own screen draws no block chrome.
 //!
 //! [`layout`] places the rows: a block's prompt rows give way to its header
-//! (the shell's prompt is not drawn, as on the desktop), its output follows;
+//! (the shell's prompt is not drawn, as on the desktop; nor is the open
+//! prompt at the end, where the phone's command line is the input), its
+//! output follows;
 //! [`Chrome::row_y`] / [`Chrome::row_at`] map document rows to points and
 //! back, so selection, find and scrolling follow the layout. Within a
 //! header, [`Chrome::spot`] / [`Chrome::cell_at`] map the command as drawn
@@ -28,9 +34,25 @@ use crate::render::{Cells, Marked, PAD_X, Palette};
 use crate::select::Cell;
 use crate::term::Pane;
 
-/// Space above a block's header (`--sm`) and under its output (`--md`).
-pub const PAD_TOP: f32 = 8.0;
+/// Space between a block's hairline and its band (the desktop's
+/// `BLOCK_GAP`), and under its output (`--md`).
+pub const PAD_TOP: f32 = 4.0;
 pub const PAD_BOTTOM: f32 = 12.0;
+/// The band's least height (the desktop's `HEADER_MIN`): the command's rows
+/// sit in its middle, with at least `BAND_PAD_MIN` above and under them.
+pub const BAND_MIN: f32 = 28.0;
+const BAND_PAD_MIN: f32 = 4.0;
+/// The band's shade (`band`: the ground 7 % toward the text) and a selected
+/// block's (`selected_band`, 10 %).
+pub const BAND: f32 = 0.07;
+pub const SELECTED_BAND: f32 = 0.10;
+/// The error wash behind a failed or interrupted block: `error` at 10 %.
+pub const WASH: f32 = 0.10;
+/// What a full-screen program's block says when it left no rows.
+pub const FULL_SCREEN: &str = "full screen · no output kept";
+/// Cells the elapsed time of a running block keeps free (`2m 05s` and
+/// more).
+const LIVE_CELLS: usize = 7;
 /// Between the command and the end column (`--md`), and between the end
 /// column's parts.
 pub const END_GAP: f32 = 12.0;
@@ -97,24 +119,48 @@ pub struct Placed {
     pub inserted: bool,
     pub header_y: f32,
     pub header_h: f32,
+    /// The band the command's rows sit on: its top and height.
+    pub band_y: f32,
+    pub band_h: f32,
     /// The command's rows; the end column is beside the first, or (`below`,
     /// a narrow view) on a row of its own under the last.
     pub lines: Vec<Line>,
     pub below: bool,
     pub command: String,
-    /// The exit code of a failed command, and the duration of a done one.
+    /// The exit code of a failed or interrupted command, and the duration of
+    /// a done one.
     pub code: Option<i32>,
     pub took: Option<String>,
+    /// It ended with exit 0 (the green mark); a done block with no status
+    /// has none.
+    pub ok: bool,
+    /// When a running block started, on the phone's clock.
+    pub started: Option<std::time::Instant>,
+    /// The top of the line a full-screen program's block says it left no
+    /// rows with.
+    pub note_y: Option<f32>,
 }
 
 /// What the end column is made of, left to right.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Part<'a> {
     Selected,
-    Ring,
-    Cross,
+    /// `exit 1` or `^C 130`, in the error colour.
     Code(i32),
+    /// The muted `·` between the code and the duration.
+    Dot,
     Took(&'a str),
+    /// A running block's elapsed time, in the accent (drawn from its start).
+    Live,
+}
+
+/// What the end column says of exit `code`: `exit 1`, `^C 130` after ⌃C.
+pub fn code_label(code: i32) -> String {
+    if code == crate::blocks::EXIT_INTERRUPTED {
+        format!("^C {code}")
+    } else {
+        format!("exit {code}")
+    }
 }
 
 /// The end column's parts and their widths.
@@ -124,25 +170,18 @@ fn parts<'a>(
     code: Option<i32>,
     took: Option<&'a str>,
     cells: &Cells,
-) -> [Option<(Part<'a>, f32)>; 4] {
-    let mark = cells.font_size * MARK;
-    let digits = |n: i32| {
-        let sign = usize::from(n < 0);
-        (sign + n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1) as f32 * cells.width
-    };
+) -> [Option<(Part<'a>, f32)>; 5] {
+    let w = |n: usize| n as f32 * cells.width;
     [
         // "Selected" in Geist, at most 0.55 em a letter
         selected.then(|| {
             let em = cells.font_size * SELECTED_SCALE;
             (Part::Selected, SELECTED.len() as f32 * em * 0.55)
         }),
-        if state == State::Running {
-            Some((Part::Ring, mark))
-        } else {
-            code.map(|_| (Part::Cross, mark))
-        },
-        code.map(|c| (Part::Code(c), digits(c))),
-        took.map(|t| (Part::Took(t), t.chars().count() as f32 * cells.width)),
+        code.map(|c| (Part::Code(c), w(code_label(c).chars().count()))),
+        code.filter(|_| took.is_some()).map(|_| (Part::Dot, w(1))),
+        took.map(|t| (Part::Took(t), w(t.chars().count()))),
+        (state == State::Running).then(|| (Part::Live, w(LIVE_CELLS))),
     ]
 }
 
@@ -178,10 +217,15 @@ impl Placed {
         if self.state == State::Running {
             said.push("running".into());
         }
-        if let Some(code) = self.code {
-            said.push(format!("failed, exit code {code}"));
+        match self.code {
+            Some(crate::blocks::EXIT_INTERRUPTED) => said.push("interrupted".into()),
+            Some(code) => said.push(format!("failed, exit code {code}")),
+            None => {}
         }
         said.extend(self.took.clone());
+        if self.note_y.is_some() {
+            said.push(FULL_SCREEN.replace(" · ", ", "));
+        }
         said.retain(|s| !s.is_empty());
         said.join(", ")
     }
@@ -268,8 +312,9 @@ fn cells_of(c: char) -> usize {
     char_width(c).unwrap_or(0)
 }
 
-/// `command` after the `❯ ` in rows `cols` cells wide: broken after a space,
-/// or within a word longer than a row; a space at a row's end hangs.
+/// `command` after the gutter mark in rows `cols` cells wide, every row
+/// starting past the mark: broken after a space, or within a word longer
+/// than a row; a space at a row's end hangs.
 fn wrap(command: &str, cols: usize) -> Vec<Line> {
     let whole = |col| Line {
         bytes: 0..command.len(),
@@ -299,9 +344,9 @@ fn wrap(command: &str, cols: usize) -> Vec<Line> {
             line.bytes.end = at;
             lines.push(Line {
                 bytes: at..command.len(),
-                col: 0,
+                col: LEAD_CELLS,
             });
-            x -= from;
+            x = LEAD_CELLS + x - from;
         }
         x += w;
     }
@@ -403,12 +448,12 @@ impl Chrome {
         last.is_some_and(|b| b.header && b.state == State::Running && shows(b))
     }
 
-    /// The block whose header is under document point `y`.
+    /// The block whose header (its band) is under document point `y`.
     pub fn header_under(&self, y: f32) -> Option<&Placed> {
         let i = self.blocks.partition_point(|b| b.top <= y);
         self.blocks[..i]
             .last()
-            .filter(|b| b.header && y < b.header_y + b.header_h)
+            .filter(|b| b.header && y < b.band_y + b.band_h)
     }
 
     /// Where a header draws cell `cell` (its left edge, or `after` it), in
@@ -441,9 +486,10 @@ impl Chrome {
     /// The cell a header draws at `x` points from the view's left and `y`
     /// from the document's top; None off the headers.
     pub fn cell_at(&self, pane: &Pane, cells: &Cells, x: f32, y: f32) -> Option<Cell> {
-        let b = self.header_under(y).filter(|b| y >= b.header_y)?;
+        let b = self.header_under(y).filter(|b| y >= b.band_y)?;
         let glyphs = b.glyphs(pane)?;
-        let line = ((y - b.header_y) / cells.height).floor() as usize;
+        // the band's space over and under the rows belongs to the nearest
+        let line = ((y - b.header_y) / cells.height).floor().max(0.0) as usize;
         let line = line.min(b.lines.len() - 1);
         let col = ((x - PAD_X) / cells.width).floor().max(0.0) as usize;
         let from = glyphs.partition_point(|g| g.line < line);
@@ -507,6 +553,10 @@ impl Chrome {
             b.top += gap;
             b.bottom += gap;
             b.header_y += gap;
+            b.band_y += gap;
+            if let Some(n) = &mut b.note_y {
+                *n += gap;
+            }
             b.hairline &= b.row != fresh;
         }
         self.end += gap;
@@ -562,17 +612,38 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
             .max(p);
         raw(&mut c, &mut y, row, p);
         let top = y;
-        let hairline = !c.blocks.is_empty() || p > 0;
+        let output = b.output.and_then(doc).filter(|_| b.state != State::Prompt);
+        let open = output.is_none() && i + 1 == list.len();
+        let hairline = !open && (!c.blocks.is_empty() || p > 0);
         if hairline {
             y += 1.0;
         }
-        y += PAD_TOP;
-        let output = b.output.and_then(doc).filter(|_| b.state != State::Prompt);
         let Some(o) = output else {
-            // the shell's prompt, as it is
             let header_y = y;
-            raw(&mut c, &mut y, p, next);
-            y += PAD_BOTTOM;
+            if open {
+                // the open prompt at the end: the command line under the
+                // view is the input, so its rows (to the one input starts
+                // on) are not drawn; what a program printed under it shows
+                let to = b
+                    .input
+                    .and_then(|(abs, _)| doc(abs))
+                    .map_or(p + 1, |r| r + 1)
+                    .clamp(p, next);
+                if to > p {
+                    c.segs.push(Seg {
+                        row: p,
+                        y,
+                        h: 0.0,
+                        n: to - p,
+                    });
+                }
+                raw(&mut c, &mut y, to, next);
+            } else {
+                // a prompt left behind (an empty Enter), as it is
+                y += PAD_TOP;
+                raw(&mut c, &mut y, p, next);
+                y += PAD_BOTTOM;
+            }
             c.blocks.push(Placed {
                 id: b.id,
                 state: b.state,
@@ -587,15 +658,21 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
                 inserted: false,
                 header_y,
                 header_h: 0.0,
+                band_y: header_y,
+                band_h: 0.0,
                 lines: Vec::new(),
                 below: false,
                 command: String::new(),
                 code: None,
                 took: None,
+                ok: false,
+                started: None,
+                note_y: None,
             });
             row = next;
             continue;
         };
+        y += PAD_TOP;
         // output on the prompt's own row: the header goes above that row
         let inserted = o <= p;
         let o = if inserted {
@@ -608,7 +685,7 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
             _ => next,
         }
         .clamp(o, next.max(o));
-        let code = b.exit.filter(|_| b.failed());
+        let code = b.exit.filter(|_| b.failed() || b.interrupted());
         let took = b.took();
         let end_w: f32 = parts(b.selected, b.state, code, took.as_deref(), cells)
             .iter()
@@ -622,16 +699,19 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
         let below = beside < MIN_COMMAND;
         let lines = wrap(&b.command, if below { fits(avail) } else { beside });
         let header_h = (lines.len() + usize::from(below)) as f32 * h;
+        let band_h = (header_h + 2.0 * BAND_PAD_MIN).max(BAND_MIN);
+        let band_y = y;
+        // the prompt row's run is the whole band: a tap on it is the header
         if !inserted {
             c.segs.push(Seg {
                 row: p,
                 y,
-                h: header_h,
+                h: band_h,
                 n: 1,
             });
         }
-        let header_y = y;
-        y += header_h;
+        let header_y = y + (band_h - header_h) / 2.0;
+        y += band_h;
         if o > p + 1 {
             c.segs.push(Seg {
                 row: p + 1,
@@ -641,6 +721,12 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
             });
         }
         raw(&mut c, &mut y, o, end);
+        // a full-screen program that left no rows: one line says so
+        let note_y = (b.full && b.state == State::Done && end <= o).then(|| {
+            let at = y;
+            y += h;
+            at
+        });
         y += PAD_BOTTOM;
         c.blocks.push(Placed {
             id: b.id,
@@ -658,11 +744,16 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
             inserted,
             header_y,
             header_h,
+            band_y,
+            band_h,
             lines,
             below,
             command: b.command.clone(),
             code,
             took,
+            ok: b.state == State::Done && b.exit == Some(0),
+            started: b.started.filter(|_| b.state == State::Running),
+            note_y,
         });
         row = end;
     }
@@ -678,17 +769,23 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
 pub struct Ink {
     pub hairline: Color,
     pub lift: Color,
+    pub band: Color,
+    pub selected_band: Color,
+    pub wash: Color,
 }
 
 pub fn ink(pal: &Palette) -> Ink {
     Ink {
         hairline: pal.dim.with_alpha(HAIRLINE),
         lift: pal.bg.mix(pal.fg, LIFT),
+        band: pal.bg.mix(pal.fg, BAND),
+        selected_band: pal.bg.mix(pal.fg, SELECTED_BAND),
+        wash: pal.error.with_alpha(WASH),
     }
 }
 
-/// Grounds behind the blocks in view: the selected lift, the hairlines
-/// (full width, under the text).
+/// Grounds behind the blocks in view: the selected lift or the error wash,
+/// the hairlines, the command bands (full width, under the text).
 pub fn draw_grounds(
     chrome: &Chrome,
     pal: &Palette,
@@ -707,10 +804,49 @@ pub fn draw_grounds(
         let (top, bottom) = (b.top - scroll_y, b.bottom - scroll_y);
         if b.selected {
             layer.rect([0.0, top], [view_w, bottom - top], ink.lift, 0.0);
+        } else if b.code.is_some() {
+            layer.rect([0.0, top], [view_w, bottom - top], ink.wash, 0.0);
         }
         if b.hairline {
             layer.rect([0.0, top], [view_w, 1.0], ink.hairline, 0.0);
         }
+        if b.header {
+            let band = if b.selected {
+                ink.selected_band
+            } else {
+                ink.band
+            };
+            layer.rect([0.0, b.band_y - scroll_y], [view_w, b.band_h], band, 0.0);
+        }
+    }
+}
+
+/// The line a full-screen program's block says it left no rows with, for
+/// the blocks in view.
+pub fn draw_notes(
+    chrome: &Chrome,
+    pal: &Palette,
+    engine: &mut TextEngine,
+    cells: &Cells,
+    scroll_y: f32,
+    view_h: f32,
+    scene: &mut Scene,
+) {
+    for y in chrome
+        .blocks
+        .iter()
+        .filter_map(|b| b.note_y.map(|y| y - scroll_y))
+        .filter(|y| *y + cells.height > 0.0 && *y < view_h)
+    {
+        let buf = shaped_text(
+            engine,
+            &[(FULL_SCREEN, pal.dim)],
+            cells.font_size,
+            cells.height,
+            mono_family(),
+            400,
+        );
+        scene.layer(0).text(buf, PAD_X, y, pal.dim);
     }
 }
 
@@ -746,8 +882,22 @@ fn shaped_text(
     })
 }
 
-/// The text of a header's row `line`: a dim `❯ `, then the command in the
-/// text colour, or (`marked`, by byte) in a mark's ink.
+/// The gutter mark a header's first row starts with: `❯` green after exit
+/// 0, dim with no status; None where geometry draws it (the ✕ after a
+/// failure or ⌃C, the ring while it runs).
+fn lead_ink(b: &Placed, pal: &Palette) -> Option<Color> {
+    if b.code.is_some() || b.state == State::Running {
+        None
+    } else if b.ok {
+        Some(pal.success)
+    } else {
+        Some(pal.dim)
+    }
+}
+
+/// The text of a header's row `line`: the gutter (its `❯`, or the room a
+/// drawn mark takes), then the command in the text colour, or (`marked`,
+/// by byte) in a mark's ink.
 fn line_runs<'a>(
     b: &'a Placed,
     line: usize,
@@ -756,23 +906,41 @@ fn line_runs<'a>(
 ) -> Vec<(&'a str, Color)> {
     let l = &b.lines[line];
     let mut runs = Vec::new();
-    if line == 0 {
-        runs.push((LEAD, pal.dim));
+    match lead_ink(b, pal) {
+        Some(ink) if line == 0 => runs.push((LEAD, ink)),
+        _ => runs.push(("  ", pal.fg)),
     }
+    let plain = command_runs(b, pal);
     let mut from = l.bytes.start;
     let on_line = |m: &&(usize, Color)| l.bytes.contains(&m.0);
     for &(at, ink) in marked.iter().filter(on_line) {
         let next = b.command[at..].chars().next().map_or(0, char::len_utf8);
-        if from < at {
-            runs.push((&b.command[from..at], pal.fg));
-        }
+        plain(&mut runs, from, at);
         runs.push((&b.command[at..at + next], ink));
         from = at + next;
     }
-    if from < l.bytes.end {
-        runs.push((&b.command[from..l.bytes.end], pal.fg));
-    }
+    plain(&mut runs, from, l.bytes.end);
     runs
+}
+
+/// The command's bytes `from..to` unmarked: the program (its first word)
+/// in the accent, as the desktop's header draws it, the rest in the text
+/// colour.
+fn command_runs<'a>(
+    b: &'a Placed,
+    pal: &Palette,
+) -> impl Fn(&mut Vec<(&'a str, Color)>, usize, usize) {
+    let program = b.command.find(' ').unwrap_or(b.command.len());
+    let (accent, fg) = (pal.accent, pal.fg);
+    move |runs, from, to| {
+        let split = program.clamp(from, to.max(from));
+        if from < split {
+            runs.push((&b.command[from..split], accent));
+        }
+        if split < to {
+            runs.push((&b.command[split..to], fg));
+        }
+    }
 }
 
 /// `runs` as pieces, each with the column it starts at: a wide character, or
@@ -872,12 +1040,31 @@ pub fn draw_header(
             scene.layer(0).text(buf, x, y + line as f32 * h, pal.fg);
         }
     }
-    let y = y + b.end_line() as f32 * h;
-    let mid = y + h / 2.0;
+    // the gutter mark drawn as geometry, so every font draws it, in the
+    // first cell: the ring while it runs, the ✕ after a failure or ⌃C
     let k = size * MARK / 14.0;
+    let (cx, mid) = (PAD_X + cells.width / 2.0, y + h / 2.0);
+    let layer = scene.layer(0);
+    if b.state == State::Running {
+        // three quarters round
+        let r = 5.0 * k;
+        let steps = 24;
+        let at = |i: usize| {
+            let a = (i as f32 / steps as f32 * 1.5 - 0.5 + turn * 2.0) * std::f32::consts::PI;
+            [cx + r * a.cos(), mid + r * a.sin()]
+        };
+        for i in 0..steps {
+            layer.line(at(i), at(i + 1), 1.2 * k, pal.accent);
+        }
+    } else if b.code.is_some() {
+        let d = 3.5 * k;
+        let stroke = 1.2 * k;
+        layer.line([cx - d, mid - d], [cx + d, mid + d], stroke, pal.error);
+        layer.line([cx - d, mid + d], [cx + d, mid - d], stroke, pal.error);
+    }
+    let y = y + b.end_line() as f32 * h;
     for (part, x, w) in b.end(cells, view_w) {
         let layer = scene.layer(0);
-        let cx = x + w / 2.0;
         let (text, color) = match part {
             Part::Selected => {
                 let size = size * SELECTED_SCALE;
@@ -885,30 +1072,19 @@ pub fn draw_header(
                 layer.text(buf, x, y, pal.accent);
                 continue;
             }
-            // geometry, so every font draws them
-            Part::Ring => {
-                // three quarters round
-                let r = 5.0 * k;
-                let steps = 24;
-                let at = |i: usize| {
-                    let a =
-                        (i as f32 / steps as f32 * 1.5 - 0.5 + turn * 2.0) * std::f32::consts::PI;
-                    [cx + r * a.cos(), mid + r * a.sin()]
-                };
-                for i in 0..steps {
-                    layer.line(at(i), at(i + 1), 1.2 * k, pal.success);
-                }
-                continue;
-            }
-            Part::Cross => {
-                let d = 3.5 * k;
-                let stroke = 1.2 * k;
-                layer.line([cx - d, mid - d], [cx + d, mid + d], stroke, pal.error);
-                layer.line([cx - d, mid + d], [cx + d, mid - d], stroke, pal.error);
-                continue;
-            }
-            Part::Code(c) => (c.to_string(), pal.error),
+            Part::Code(c) => (code_label(c), pal.error),
+            Part::Dot => ("·".to_string(), pal.dim),
             Part::Took(t) => (t.to_string(), pal.dim),
+            Part::Live => {
+                // its room is the widest time it shows: the text keeps to
+                // the right edge
+                let Some(at) = b.started else { continue };
+                let text = crate::blocks::format_duration(at.elapsed());
+                let x = x + w - text.chars().count() as f32 * cells.width;
+                let buf = shaped_text(engine, &[(&text, pal.accent)], size, h, mono_family(), 400);
+                layer.text(buf, x, y, pal.accent);
+                continue;
+            }
         };
         let buf = shaped_text(engine, &[(&text, color)], size, h, mono_family(), 400);
         layer.text(buf, x, y, color);
@@ -987,13 +1163,21 @@ pub(crate) mod tests {
         assert_eq!(c.blocks.len(), 8);
         let b = &c.blocks;
         let took = |i: usize| Part::Took(b[i].took.as_deref().unwrap());
-        // a success: its duration alone; failed: the ✕ and its code first
+        // a success: its duration alone; failed: `exit 1 · ` first
         assert_eq!(kinds(&b[0]), [took(0)]);
-        assert_eq!(kinds(&b[3]), [Part::Cross, Part::Code(1), took(3)]);
-        // selected, interrupted (no failure), running (the ring alone)
+        assert_eq!(kinds(&b[3]), [Part::Code(1), Part::Dot, took(3)]);
+        // selected; interrupted (`^C 130 · `); running (its elapsed time)
         assert_eq!(kinds(&b[4]), [Part::Selected, took(4)]);
-        assert_eq!(kinds(&b[6]), [took(6)]);
-        assert_eq!(kinds(&b[7]), [Part::Ring]);
+        assert_eq!(kinds(&b[6]), [Part::Code(130), Part::Dot, took(6)]);
+        assert_eq!(kinds(&b[7]), [Part::Live]);
+        assert_eq!(code_label(1), "exit 1");
+        assert_eq!(code_label(130), "^C 130");
+        // the gutter: green ❯ after exit 0; the ✕ and the ring are drawn
+        let pal = Palette::default();
+        assert_eq!(lead_ink(&b[0], &pal), Some(pal.success));
+        assert_eq!(lead_ink(&b[3], &pal), None);
+        assert_eq!(lead_ink(&b[6], &pal), None);
+        assert_eq!(lead_ink(&b[7], &pal), None);
         // its ring turns only while it is in view
         let (top, under) = (b[7].header_y, b[7].header_y + b[7].header_h);
         assert!(c.ring_shows(top - 5.0, under + 5.0));
@@ -1013,7 +1197,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_a_selected_block_has_a_ground_of_its_own() {
+    fn every_command_has_a_band_and_a_failed_or_interrupted_one_the_wash() {
         let pal = Palette::default();
         let rects = |select: bool| {
             let p = fed(7, select);
@@ -1023,33 +1207,69 @@ pub(crate) mod tests {
             let quads = &scene.layer(0).quads;
             (
                 quads.iter().filter(|q| q.size[1] == 1.0).count(),
-                quads.iter().filter(|q| q.size[1] > 1.0).count(),
+                quads.iter().filter(|q| q.size[1] == BAND_MIN).count(),
+                quads.iter().filter(|q| q.size[1] > BAND_MIN).count(),
             )
         };
-        // two commands ended in error: no wash behind them
-        assert_eq!(rects(false), (7, 0));
-        assert_eq!(rects(true), (7, 1), "the selected one's lift");
+        // seven hairlines, eight bands; `cargo biuld` failed and `sleep 40`
+        // was interrupted: the wash behind both
+        assert_eq!(rects(false), (7, 8, 2));
+        assert_eq!(rects(true), (7, 8, 3), "the selected one's lift");
+        let i = ink(&pal);
+        assert_eq!(i.band, pal.bg.mix(pal.fg, 0.07));
+        assert_eq!(i.wash, pal.error.with_alpha(0.10));
     }
 
     #[test]
-    fn a_header_is_a_dim_mark_and_the_command_in_the_text_colour() {
+    fn a_header_is_its_mark_the_program_in_the_accent_and_the_rest() {
         let pal = Palette::default();
         let p = fed(1, false);
         let c = layout(&p, &cells(), SHORT).unwrap();
         assert_eq!(
             line_runs(&c.blocks[0], 0, &pal, &[]),
-            [("❯ ", pal.dim), ("echo ok", pal.fg)]
+            [("❯ ", pal.success), ("echo", pal.accent), (" ok", pal.fg)]
         );
         // a mark's ink on one character of it
         assert_eq!(
-            line_runs(&c.blocks[0], 0, &pal, &[(5, pal.accent)]),
+            line_runs(&c.blocks[0], 0, &pal, &[(5, pal.error)]),
             [
-                ("❯ ", pal.dim),
-                ("echo ", pal.fg),
-                ("o", pal.accent),
+                ("❯ ", pal.success),
+                ("echo", pal.accent),
+                (" ", pal.fg),
+                ("o", pal.error),
                 ("k", pal.fg)
             ]
         );
+    }
+
+    #[test]
+    fn the_open_prompt_at_the_end_is_not_drawn() {
+        let mut p = fed(2, false);
+        p.feed(b"\r\n\x1b]133;D;0\x07\x1b]133;A\x07~/code/project1 % ");
+        let c = layout(&p, &cells(), SHORT).unwrap();
+        let last = c.blocks.last().unwrap();
+        assert_eq!(last.state, State::Prompt);
+        assert!(!last.header && !last.hairline);
+        assert!(c.hidden(last.row), "its rows are not drawn");
+        assert_eq!(last.bottom, last.top, "and take no room");
+        assert_eq!(c.doc_height(), c.blocks[c.blocks.len() - 2].bottom);
+    }
+
+    #[test]
+    fn a_full_screen_programs_block_says_it_left_no_rows() {
+        let mut p = Pane::new(60, 30);
+        p.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07claude\r\n\x1b]133;C;cmdline_url=claude\x07\x1b[?1049hTUI\x1b[?1049l\x1b]133;D;0\x07");
+        // a plain command with no output says nothing
+        ran(&mut p, "$ ", "true", "", 0);
+        let c = layout(&p, &cells(), SHORT).unwrap();
+        let b = &c.blocks;
+        assert!(b[0].note_y.is_some(), "claude: full screen, no rows");
+        assert!(b[1].note_y.is_none());
+        // the line sits under the band, the block's padding under it
+        let n = b[0].note_y.unwrap();
+        assert_eq!(n, b[0].band_y + b[0].band_h);
+        assert_eq!(b[0].bottom, n + cells().height + PAD_BOTTOM);
+        assert!(b[0].label().ends_with("full screen, no output kept"));
     }
 
     #[test]
@@ -1087,6 +1307,7 @@ pub(crate) mod tests {
             format!("cargo biuld, failed, exit code 1, {}", took(3))
         );
         assert_eq!(said(4), format!("git status, selected, {}", took(4)));
+        assert_eq!(said(6), format!("sleep 40, interrupted, {}", took(6)));
         assert_eq!(said(7), "cargo test, running");
     }
 
@@ -1103,14 +1324,18 @@ pub(crate) mod tests {
                 assert_eq!(c.row_at(y + 1.0), r, "row {r}");
             }
         }
-        // the first block starts the document, 8 pt over its header
+        // the first block starts the document, 4 pt over its band, the
+        // command's row in the band's middle
         assert_eq!(c.blocks[0].top, 0.0);
-        assert_eq!(c.blocks[0].header_y, 8.0);
-        // a block: hairline, 8 pt, header, output right under it, 12 pt
+        assert_eq!(c.blocks[0].band_y, 4.0);
+        assert_eq!(c.blocks[0].header_y, 4.0 + 5.0);
+        // a block: hairline, 4 pt, the 28 pt band, output right under it, 12 pt
         let b = &c.blocks[1];
-        assert_eq!(b.header_y - b.top, 1.0 + 8.0);
-        assert_eq!(c.row_y(b.out) - b.header_y, 18.0);
-        assert_eq!(b.bottom - b.top, 1.0 + 8.0 + 18.0 + 18.0 + 12.0);
+        assert_eq!(b.band_y - b.top, 1.0 + 4.0);
+        assert_eq!(b.band_h, 28.0);
+        assert_eq!(c.row_y(b.out) - b.band_y, 28.0);
+        assert_eq!(b.bottom - b.top, 1.0 + 4.0 + 28.0 + 18.0 + 12.0);
+        assert_eq!(c.header_under(b.band_y + 1.0).map(|h| h.id), Some(b.id));
         assert_eq!(c.header_under(b.header_y + 2.0).map(|h| h.id), Some(b.id));
         assert!(c.header_under(c.row_y(b.out) + 1.0).is_none());
         // the document ends with its last block
@@ -1140,7 +1365,11 @@ pub(crate) mod tests {
                 assert_eq!(shown, command, "{font}");
                 let rows = b.lines.len() + usize::from(b.below);
                 assert_eq!(b.header_h, rows as f32 * cs.height);
-                assert_eq!(c.row_y(b.out), b.header_y + b.header_h);
+                // the band holds the rows, 4 pt or more over and under them
+                assert!(b.band_h >= BAND_MIN && b.band_h >= b.header_h + 8.0);
+                assert!(b.header_y >= b.band_y + 4.0);
+                assert!(b.header_y + b.header_h <= b.band_y + b.band_h - 4.0 + 0.01);
+                assert_eq!(c.row_y(b.out), b.band_y + b.band_h);
                 // and none is drawn under the end column, nor past the inset
                 let end = b.end(&cs, 390.0)[0].1;
                 let limit = if b.below {
@@ -1164,7 +1393,8 @@ pub(crate) mod tests {
             .into_iter()
             .map(|l| (l.bytes, l.col))
             .collect();
-        assert_eq!(words, [(0..5, 2), (5..10, 0), (10..14, 0)]);
+        // every row starts past the gutter mark
+        assert_eq!(words, [(0..5, 2), (5..10, 2), (10..14, 2)]);
     }
 
     #[test]

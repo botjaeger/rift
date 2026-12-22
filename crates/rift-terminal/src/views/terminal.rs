@@ -94,9 +94,10 @@ fn cards() -> bool {
     CARDS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Block content indent (spec `block-indent`): output and the command row's
-/// gutter start this far in from the block's left edge.
-pub const BLOCK_INDENT: f32 = 14.0;
+/// Content indent (spec `block-indent`): every row of the normal screen and
+/// the command row's gutter start this far in from the pane's content edge,
+/// on the same left edge as the command line's chips and chevron.
+pub const BLOCK_INDENT: f32 = crate::views::editor::PAD_X;
 /// The hairline above each block (spec: 1 px).
 const HAIRLINE: f32 = 1.0;
 /// Gap between the hairline and the block's command row (spec `block-gap`).
@@ -3339,18 +3340,6 @@ pub fn render(
     let show_cursor = term.mode().contains(TermMode::SHOW_CURSOR) && !grid.editor_owns_cursor;
     let cursor_abs = scrolled + cursor.point.line.0.max(0) as u64;
     let sel_range = term.selection.as_ref().and_then(|s| s.to_range(&term));
-    // an open (running) block ends at its last used row, the cursor row or
-    // the last non-blank line, not at the bottom of the blank screen tail
-    let live_end = live_end(&term, scrolled);
-
-    // a block's output rows are indented; the live prompt's are not
-    let in_block = |abs: u64| {
-        blocks
-            .iter()
-            .find(|b| abs >= b.prompt_start && abs < b.end.unwrap_or(live_end))
-            .is_some_and(|b| !matches!(b.state, BlockState::Prompt))
-    };
-
     // which block a display line belongs to
     let owner = |dl: &DisplayLine| -> Option<BlockId> {
         match dl {
@@ -3424,10 +3413,12 @@ pub fn render(
                         .find(|b| b.background && b.output_start == Some(*abs))
                         .map_or(0, |b| b.skip_cols)
                 };
-                let content_x = if !alt_screen && in_block(*abs) {
-                    grid.x + BLOCK_INDENT
-                } else {
+                // the normal screen lines up with the command line, in a
+                // block or not; a full-screen program has the pane's edge
+                let content_x = if alt_screen {
                     grid.x
+                } else {
+                    grid.x + BLOCK_INDENT
                 } - skip as f32 * grid.cell_w;
                 out.rows.push(RowInfo {
                     y,
@@ -5684,6 +5675,7 @@ mod tests {
             from_editor: false,
             background: false,
             skip_cols: 0,
+            full_screen: false,
         }
     }
 

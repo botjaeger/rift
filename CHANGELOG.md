@@ -29,6 +29,17 @@ Rift for Windows is out of beta: it updates itself, keeps your shells running wh
 
 - **Doubled window buttons on Windows** — While Rift's window was active, Windows drew its own minimise, maximise and close buttons faintly over Rift's. They are gone.
 - **Gateway on Windows** — A gateway that dials a relay no longer stalls when the connection is slow.
+## 0.47.1 — 2026-12-22
+
+### Fixed
+
+- **Text lines up with the command line** — Everything in a pane now starts on the same left edge as the command line under it. Before, text outside a block sat further left than the blocks and the input. Full-screen programs still use the pane's whole width.
+
+## 0.47.0 — 2026-12-21
+
+### Improved
+
+- **Blocks on the phone** — Rift now tells the phone which commands ran full screen (Claude Code, vim, less), so the phone app 0.14.0 can say that such a command left no output in the history.
 
 ## 0.46.3 — 2026-12-19
 

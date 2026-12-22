@@ -88,6 +88,9 @@ pub struct Block {
     /// (the prompt the output landed after).
     pub background: bool,
     pub skip_cols: usize,
+    /// The command's program showed the alternate screen while it ran
+    /// ([`BlockStore::mark_full_screen`]).
+    pub full_screen: bool,
 }
 
 impl Block {
@@ -335,8 +338,20 @@ impl BlockStore {
             from_editor: false,
             background: false,
             skip_cols: 0,
+            full_screen: false,
         });
         self.next_id += 1;
+    }
+
+    /// The alternate screen came while the newest block runs: its program
+    /// drew full screen, so its rows in the history hold little or nothing
+    /// of what it showed (the phone says so under the block).
+    pub fn mark_full_screen(&mut self) {
+        if let Some(last) = self.blocks.back_mut()
+            && matches!(last.state, BlockState::Running { .. })
+        {
+            last.full_screen = true;
+        }
     }
 
     /// Input reached the shell's terminal: typed into a running command, it
@@ -447,6 +462,7 @@ impl BlockStore {
                 replayed: self.replaying,
                 finished_at: Some(wall),
                 from_editor: false,
+                full_screen: false,
                 background: true,
                 skip_cols: skip,
             };

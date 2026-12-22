@@ -2945,6 +2945,7 @@ fn marked_blocks(store: &BlockStore, scrolled: u64) -> Vec<crate::stream::Marked
                 ms,
                 state,
                 command: b.command.clone(),
+                full: b.full_screen,
             }
         })
         .collect()
@@ -3074,6 +3075,17 @@ fn feed_aside(
     feed_with(parser, scanner, bytes, ctx, false)
 }
 
+/// Whether `bytes` hold a request for the alternate screen (DECSET 1049,
+/// 1047 or 47). A request split over two reads is not seen here; the mode
+/// change after the read catches that one.
+fn enters_alt_screen(bytes: &[u8]) -> bool {
+    const ENTER: [&[u8]; 3] = [b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h"];
+    bytes
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == 0x1b && ENTER.iter().any(|seq| bytes[i..].starts_with(seq)))
+}
+
 fn feed_with(
     parser: &mut vte::ansi::Processor,
     scanner: &mut OscScanner,
@@ -3128,6 +3140,13 @@ fn feed_with(
             }
             abs.saw_clear_saved
         };
+        // a quick program can show and leave the alternate screen in one
+        // read: the bytes tell that, the mode only tells the end state
+        if (!was_alt && term.mode().contains(TermMode::ALT_SCREEN))
+            || enters_alt_screen(&bytes[start..seg.end])
+        {
+            ctx.blocks.lock().unwrap().mark_full_screen();
+        }
         if was_alt && !term.mode().contains(TermMode::ALT_SCREEN) {
             ctx.graphics.lock().unwrap().drop_alt();
             let mut progress = ctx.progress.lock().unwrap();
@@ -4098,6 +4117,36 @@ mod tests {
             1,
             "block pruned on alt screen"
         );
+    }
+
+    #[test]
+    fn a_command_that_shows_the_alternate_screen_is_marked_full_screen() {
+        let c = ctx(20, 6);
+        let mut p = vte::ansi::Processor::new();
+        let mut s = OscScanner::new();
+        let run = |cmd: &str, out: &str| {
+            format!("\x1b]133;A\x07$ \x1b]133;B\x07{cmd}\r\n\x1b]133;C\x07{out}\x1b]133;D;0\x07")
+        };
+        // a full-screen program, then a plain one
+        feed(
+            &mut p,
+            &mut s,
+            run("vim", "\x1b[?1049hvim\x1b[?1049l").as_bytes(),
+            &c,
+        );
+        feed(&mut p, &mut s, run("ls", "a\r\n").as_bytes(), &c);
+        // the alternate screen at a waiting prompt marks nothing
+        feed(
+            &mut p,
+            &mut s,
+            b"\x1b]133;A\x07$ \x1b[?1049h\x1b[?1049l",
+            &c,
+        );
+        let b = c.blocks.lock().unwrap().snapshot();
+        let full: Vec<bool> = b.iter().map(|b| b.full_screen).collect();
+        assert_eq!(full, [true, false, false]);
+        let marked = marked_blocks(&c.blocks.lock().unwrap(), 0);
+        assert_eq!(marked.iter().map(|m| m.full).collect::<Vec<_>>(), full);
     }
 
     #[test]
@@ -5157,9 +5206,9 @@ mod tests {
     #[test]
     fn a_fresh_stream_names_the_blocks_after_its_repaint() {
         let script = concat!(
-            "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007echo ok\\r\\n\\033]133;C;cmdline_url=echo%20ok\\007ok\\r\\n\\033]133;D;0\\007';",
-            "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007false\\r\\n\\033]133;C;cmdline_url=false\\007\\033]133;D;1\\007';",
-            "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007sleep 40\\r\\n\\033]133;C;cmdline_url=sleep%2040\\007^C\\r\\n\\033]133;D;130\\007';",
+            "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007echo ok\\033]133;C;cmdline_url=echo%20ok\\007\\r\\nok\\r\\n\\033]133;D;0\\007';",
+            "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007false\\033]133;C;cmdline_url=false\\007\\r\\n\\033]133;D;1\\007';",
+            "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007sleep 40\\033]133;C;cmdline_url=sleep%2040\\007\\r\\n^C\\r\\n\\033]133;D;130\\007';",
             "printf '%b' '\\033]133;A\\007$ \\033]133;B\\007';",
             "exec sleep 5"
         );
@@ -5187,8 +5236,11 @@ mod tests {
                 panic!("a fresh start")
             };
             let text = String::from_utf8_lossy(&repaint).into_owned();
+            // the last prompt can come in a later read than the three done
+            // blocks: wait for it too
             if let Some(at) = text.find("\x1b]6974;1;")
                 && text.matches(",d,").count() == 3
+                && text[at..].contains(",p,")
             {
                 break text[at..].to_string();
             }
@@ -5198,10 +5250,12 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
-        // rows from the screen's top: the four prompts on rows 0, 2, 3, 5
-        assert!(marks.starts_with("\x1b]6974;1;0,1,2,0,"), "{marks:?}");
-        assert!(marks.contains(",d,echo%20ok;2,3,3,1,"), "{marks:?}");
-        assert!(marks.contains(",d,false;3,4,5,130,"), "{marks:?}");
+        // rows from the screen's top: the four prompts on rows 0, 2, 3, 5;
+        // 133;C comes before the line break, so a read that splits the echo
+        // from it is not taken for a background job's output
+        assert!(marks.starts_with("\x1b]6974;1;0,0,2,0,"), "{marks:?}");
+        assert!(marks.contains(",d,echo%20ok;2,2,3,1,"), "{marks:?}");
+        assert!(marks.contains(",d,false;3,3,5,130,"), "{marks:?}");
         assert!(marks.contains(",d,sleep%2040;5,,,,0,p,\x1b\\"), "{marks:?}");
         assert!(marks.ends_with("\x1b\\"));
     }

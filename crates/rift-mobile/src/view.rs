@@ -1196,10 +1196,11 @@ mod tests {
         );
         assert_eq!(said[1], None, "the prompt's second row is not drawn");
         assert_eq!(said[2].as_deref(), Some("out"));
-        assert_eq!(said[3].as_deref(), Some("$"));
+        // the open prompt is not drawn: the message box is the input
+        assert_eq!(said[3], None);
         assert!(said[4..].iter().all(Option::is_none), "nor the blank ones");
         // its element reaches to the next row's top: never empty for a drawn row
-        for r in (0..4).filter(|&r| said[r].is_some()) {
+        for r in (0..3).filter(|&r| said[r].is_some()) {
             assert!(g.row_y(r + 1) - g.row_y(r) >= g.row_h(r));
         }
     }

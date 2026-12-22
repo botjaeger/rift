@@ -257,6 +257,7 @@ mod tests {
             from_editor: true,
             background: false,
             skip_cols: 0,
+            full_screen: false,
         }
     }
 
