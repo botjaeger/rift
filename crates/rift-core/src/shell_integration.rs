@@ -8,6 +8,7 @@ pub const RIFT_PS1: &str = include_str!("../../../shell/rift.ps1");
 pub const RIFT_CMD: &str = include_str!("../../../shell/rift.cmd");
 const BASHRC: &str = include_str!("../../../shell/rift-bashrc");
 const BASHRC_CHILD: &str = include_str!("../../../shell/rift-bashrc-child");
+#[cfg(windows)]
 const WSL_START: &str = include_str!("../../../shell/rift-wsl-start");
 const ZSHENV: &str = include_str!("../../../shell/zdotdir/.zshenv");
 const ZPROFILE: &str = include_str!("../../../shell/zdotdir/.zprofile");

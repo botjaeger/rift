@@ -80,19 +80,17 @@ impl App {
     /// Start a Rift as administrator whose first tab runs profile `name`.
     /// Windows asks first; that wait is not on this thread.
     fn open_as_admin(&mut self, name: String) {
-        if self.headless {
-            log::info!("headless: not starting {name} as administrator");
-            return;
-        }
         #[cfg(windows)]
-        {
+        if !self.headless {
             let proxy = self.proxy.clone();
             std::thread::spawn(move || {
                 if let Err(e) = crate::elevate::start(&["--admin-profile", &name]) {
                     let _ = proxy.send_event(UserEvent::PtyNotice(format!("{name}: {e}")));
                 }
             });
+            return;
         }
+        log::info!("headless: not starting {name} as administrator");
     }
 
     pub(super) fn open_launch(&mut self, launch: PaneLaunch, how: ProfileOpen) {

@@ -21,6 +21,10 @@ pub(super) fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant
     }
 }
 
+/// Between a headless window's frames on Windows (`App::draw_hidden`): two
+/// fit between a script's steps.
+const HIDDEN_FRAME: Duration = Duration::from_millis(20);
+
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.win.window.is_some() {
@@ -342,39 +346,7 @@ impl ApplicationHandler<UserEvent> for App {
                 ..
             } => self.on_left(state, event_loop, &window),
             WindowEvent::MouseWheel { delta, .. } => self.on_wheel(delta, &window),
-            WindowEvent::RedrawRequested => {
-                self.redraw(&window);
-                self.update_dock_badge();
-                // a launch configuration's pane whose first prompt arrived
-                // while its wakeup was coalesced: drawing cleared the flag,
-                // so no wakeup follows; its commands go now
-                let pending: Vec<PaneId> = self.pending_commands.keys().copied().collect();
-                for pane in pending {
-                    self.flush_pending_commands(pane);
-                }
-                // likewise a command that ended in a coalesced wakeup: offer
-                // its correction now (once per block: `correction_checked`)
-                // and save its transcript (once per block: `transcript_saved`)
-                let shown: Vec<PaneId> = self
-                    .win
-                    .tabs
-                    .get(self.win.active)
-                    .map(|t| t.panes.iter().map(|p| p.session.id).collect())
-                    .unwrap_or_default();
-                for pane in shown {
-                    self.check_correction(pane);
-                    self.save_transcript_if_changed(pane);
-                }
-                // hit rects are rebuilt per frame: a dialog or menu that just
-                // opened under a still mouse gets the right shape
-                self.update_cursor_icon(&window);
-                self.update_a11y(&window);
-                if self.win.any_running {
-                    // the running spinner animates; paced so back-to-back
-                    // frames never starve the reader thread of the terminal
-                    self.request_output_frame();
-                }
-            }
+            WindowEvent::RedrawRequested => self.on_redraw(&window),
             _ => {}
         }
     }
@@ -908,6 +880,7 @@ impl ApplicationHandler<UserEvent> for App {
         });
         composer_due = earliest(composer_due, self.tick_try_samples(composer_now));
         select_due = earliest(select_due, composer_due);
+        select_due = earliest(select_due, self.draw_hidden());
         if self.script.is_some() {
             self.drive_script(event_loop);
             if let Some(due) = self.script.as_ref().and_then(|s| s.due()) {
@@ -956,6 +929,60 @@ impl ApplicationHandler<UserEvent> for App {
 }
 
 impl App {
+    /// Draw the window and what follows from a frame.
+    fn on_redraw(&mut self, window: &Window) {
+        self.redraw(window);
+        self.update_dock_badge();
+        // a launch configuration's pane whose first prompt arrived
+        // while its wakeup was coalesced: drawing cleared the flag,
+        // so no wakeup follows; its commands go now
+        let pending: Vec<PaneId> = self.pending_commands.keys().copied().collect();
+        for pane in pending {
+            self.flush_pending_commands(pane);
+        }
+        // likewise a command that ended in a coalesced wakeup: offer
+        // its correction now (once per block: `correction_checked`)
+        // and save its transcript (once per block: `transcript_saved`)
+        let shown: Vec<PaneId> = self
+            .win
+            .tabs
+            .get(self.win.active)
+            .map(|t| t.panes.iter().map(|p| p.session.id).collect())
+            .unwrap_or_default();
+        for pane in shown {
+            self.check_correction(pane);
+            self.save_transcript_if_changed(pane);
+        }
+        // hit rects are rebuilt per frame: a dialog or menu that just
+        // opened under a still mouse gets the right shape
+        self.update_cursor_icon(window);
+        self.update_a11y(window);
+        if self.win.any_running {
+            // the running spinner animates; paced so back-to-back
+            // frames never starve the reader thread of the terminal
+            self.request_output_frame();
+        }
+    }
+
+    /// Windows never asks a hidden window to paint, so a headless run draws
+    /// its windows on a beat of its own. Returns when the next one is due.
+    fn draw_hidden(&mut self) -> Option<Instant> {
+        if !cfg!(windows) || !self.headless {
+            return None;
+        }
+        let mut next = None;
+        self.each_window(|app| {
+            let Some(window) = app.win.window.clone() else {
+                return;
+            };
+            if app.win.last_frame.elapsed() >= HIDDEN_FRAME {
+                app.on_redraw(&window);
+            }
+            next = earliest(next, Some(app.win.last_frame + HIDDEN_FRAME));
+        });
+        next
+    }
+
     /// The window's paced output frame, tooltip and selection edge scroll:
     /// each repaints when due; returns when they are next due.
     fn frame_deadlines(&mut self) -> (Option<Instant>, Option<Instant>, Option<Instant>) {

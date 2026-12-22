@@ -372,7 +372,8 @@ The command list is the module comment of `crates/rift-terminal/src/script.rs`.
 
 **`--headless`** (debugging and testing only; needs `--script`). The window
 is created but never shown or focused, so you can keep working while a script
-runs and your typing cannot land in it. `shot` still renders offscreen and
+runs and your typing cannot land in it. `shot` still renders offscreen (Windows
+paints no hidden window, so there Rift draws it every 20 ms) and
 `dump` reports `headless=true window_visible=Some(false)`. The run uses a
 private clipboard (copy, paste and `dump`'s `clipboard=` never touch the
 system clipboard). It does not open links (a toast says `Headless: …`
@@ -472,7 +473,7 @@ downloaded). The app's updater reads
    equal the Cargo.toml version).
 2. The tag runs `.github/workflows/release.yml`: the validation workflow
    alongside the package builds — Rift.app/DMG/tarball for Apple silicon
-   (`macos-14`; Intel Macs are not supported after v0.35.0), the `.deb`, AppImage
+   (`macos-15`; Intel Macs are not supported after v0.35.0), the `.deb`, AppImage
    and tarball for Linux. Once validation and all package builds pass,
    `latest.json` is written by `scripts/release-manifest.py` from the
    downloaded artifacts (version,

@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             gates: fmt clippy test doc docs mobile-core release
           - os: ubuntu-24.04
             gates: fmt clippy test doc shell docs mobile site release

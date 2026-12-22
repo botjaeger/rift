@@ -5,8 +5,7 @@ usage: python scripts/windows-smoke.py [target/release/rift-terminal.exe]
 
 Drives PowerShell, Command Prompt and Git Bash (when installed) through
 `--script` in scratch config and data directories and reads the state dumps.
-A window shows for some 25 s per shell (headless runs draw no frames on
-Windows, and the command line needs them): do not type meanwhile.
+No window shows (`--headless`); each shell takes some 25 s.
 """
 import os
 import re
@@ -114,7 +113,10 @@ quit
         RIFT_NO_NOTIFY="1",
     )
     done = subprocess.run(
-        [binary, "--script", str(root / "t.rift")], env=env, timeout=120, check=False
+        [binary, "--script", str(root / "t.rift"), "--headless"],
+        env=env,
+        timeout=120,
+        check=False,
     )
     problems = []
 
