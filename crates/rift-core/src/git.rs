@@ -112,7 +112,9 @@ fn parse_status(text: &str) -> Option<GitInfo> {
                 v.into()
             };
         } else if let Some(v) = line.strip_prefix("# branch.ab ") {
-            let mut n = v.split(' ').map(|n| n[1..].parse().unwrap_or(0));
+            let mut n = v
+                .split(' ')
+                .map(|n| n.get(1..).and_then(|n| n.parse().ok()).unwrap_or(0));
             info.ahead = n.next().unwrap_or(0);
             info.behind = n.next().unwrap_or(0);
         } else if line.starts_with(['1', '2', 'u', '?']) {

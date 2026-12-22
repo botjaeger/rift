@@ -1664,7 +1664,8 @@ fn complete_path(token: &str, cwd: Option<&str>, dirs_only: bool) -> Vec<(Comple
         None if windows_syntax() => "\\",
         None => "/",
     };
-    let base = if let Some(path) = crate::wsl::in_scope(&token[..=token.rfind('/').unwrap_or(0)]) {
+    let typed_dir = token.rfind('/').map_or("", |i| &token[..=i]);
+    let base = if let Some(path) = crate::wsl::in_scope(typed_dir) {
         PathBuf::from(path)
     } else if let Some(drive) = crate::sys::msys_drive_path(dir_part) {
         PathBuf::from(drive)
@@ -2968,6 +2969,23 @@ mod tests {
             out.iter()
                 .any(|c| c.source == "shell" && c.insert == "checkout")
         );
+    }
+}
+
+#[cfg(test)]
+mod word_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_or_non_ascii_word_lists_files() {
+        let dir = std::env::temp_dir().join(format!("rift-comp-word-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("élan.txt"), "").unwrap();
+        for line in ["cat ", "cat é"] {
+            let got = complete(line, line.len(), &[], &[], dir.to_str());
+            assert!(got.iter().any(|c| c.insert == "élan.txt"), "{line:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
