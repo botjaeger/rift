@@ -251,7 +251,8 @@ impl App {
             crate::win_frame::install(&window);
             if self.strip_shown() {
                 let scale = window.scale_factor() as f32;
-                let w = window.inner_size().width as f32 / scale;
+                let size = window.inner_size();
+                let w = size.width as f32 / scale;
                 let bar = tabbar::bar_h();
                 crate::win_frame::set_regions(
                     &window,
@@ -262,6 +263,11 @@ impl App {
                         controls: Vec::new(),
                     },
                 );
+                // the caption's height went to the client area: without this
+                // a restored window is that much taller each time
+                if !window.is_maximized() && window.fullscreen().is_none() {
+                    crate::win_frame::request_inner_size(&window, size);
+                }
             }
         }
         // the drop-down window shows when it slides in

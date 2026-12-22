@@ -153,6 +153,9 @@ pub struct BlockStore {
     /// When `submitted` was: a shell that never sends 133;C (cmd.exe) has
     /// its command's time measured from the submission to the next prompt.
     submitted_at: Option<Instant>,
+    /// The commands after `submitted` that went to the shell with it, each
+    /// for a prompt of its own (cmd.exe: [`BlockStore::stamp_submit_lines`]).
+    submitted_next: std::collections::VecDeque<String>,
     /// A background block is open before the waiting prompt: more output
     /// before the next prompt extends it.
     background_open: bool,
@@ -270,8 +273,12 @@ impl BlockStore {
             self.submitted_at.take()
         };
         self.background_open = false;
-        self.answer_pending = false;
+        // PowerShell and cmd leave `PS C:\> ^C` behind: rows of the prompt
+        let interrupted = std::mem::take(&mut self.answer_pending) && cfg!(windows);
         self.line_typed = false;
+        let next = submitted
+            .as_ref()
+            .and_then(|_| self.submitted_next.pop_front());
         let after_resize = std::mem::take(&mut self.resized_at_prompt);
         if let Some(last) = self.blocks.back_mut()
             && last.state == BlockState::Prompt
@@ -299,7 +306,7 @@ impl BlockStore {
                     // empty enter / redrawn prompt: move the anchor. A redraw
                     // after a resize keeps the earlier anchor, so the
                     // reflowed old prompt above it stays in the hidden range
-                    if !(after_resize && abs > last.prompt_start) {
+                    if !((after_resize || interrupted) && abs > last.prompt_start) {
                         last.prompt_start = abs;
                     }
                     last.command_start = None;
@@ -341,6 +348,10 @@ impl BlockStore {
             full_screen: false,
         });
         self.next_id += 1;
+        if next.is_some() {
+            self.submitted = next;
+            self.submitted_at = Some(now);
+        }
     }
 
     /// The alternate screen came while the newest block runs: its program
@@ -474,6 +485,39 @@ impl BlockStore {
         prompt.command_start = Some((line, col));
     }
 
+    /// PowerShell's line editor draws a command where its prompt was, over a
+    /// background job's output there: when the output of that command starts
+    /// (`abs`) no lower than the row the prompt had moved to, the row above
+    /// is the command's, not the job's.
+    fn reclaim_background_row(&mut self, abs: AbsLine) {
+        let n = self.blocks.len();
+        if n < 2
+            || !self.blocks[n - 2].background
+            || self.blocks[n - 1].state != BlockState::Prompt
+            || self.blocks[n - 1].prompt_start < abs
+        {
+            return;
+        }
+        let row = abs.saturating_sub(1);
+        self.blocks[n - 1].prompt_start = row;
+        let job = &mut self.blocks[n - 2];
+        job.end = job.end.map(|end| end.min(row));
+        if job.end <= job.output_start {
+            self.blocks.remove(n - 2);
+        }
+    }
+
+    /// The waiting prompt was drawn again on row `line`, below its old one,
+    /// which stays in the prompt's (hidden) rows.
+    pub fn move_input(&mut self, line: AbsLine) {
+        if let Some(last) = self.blocks.back_mut()
+            && last.state == BlockState::Prompt
+            && let Some((row, _)) = &mut last.command_start
+        {
+            *row = line;
+        }
+    }
+
     /// Mark every finished block as replayed from a transcript, giving each
     /// its saved duration, directory and exact command (`meta` oldest
     /// first) — the replayed screen text flattens newlines. Matched from the
@@ -536,6 +580,7 @@ impl BlockStore {
         command: &str,
     ) {
         self.has_activity |= !command.trim().is_empty();
+        self.submitted_next.clear();
         self.stamp_context(cwd, remote, branch);
         if self
             .blocks
@@ -545,6 +590,20 @@ impl BlockStore {
             self.submitted = Some(command.to_string());
             self.submitted_at = Some(self.now());
         }
+    }
+
+    /// [`Self::stamp_submit`] for a shell that runs each line of `text` as a
+    /// command with a prompt of its own (cmd.exe): one block per command.
+    pub fn stamp_submit_lines(
+        &mut self,
+        cwd: Option<String>,
+        remote: bool,
+        branch: Option<String>,
+        text: &str,
+    ) {
+        let mut commands = cmd_commands(text).into_iter();
+        self.stamp_submit(cwd, remote, branch, &commands.next().unwrap_or_default());
+        self.submitted_next = commands.collect();
     }
 
     /// A command was submitted at the prompt and the shell has not started
@@ -572,6 +631,7 @@ impl BlockStore {
         self.line_typed = false;
         let submitted = self.submitted.take();
         self.submitted_at = None;
+        self.reclaim_background_row(abs);
         if let Some(last) = self.blocks.back_mut()
             && last.state == BlockState::Prompt
         {
@@ -761,6 +821,42 @@ impl BlockStore {
             .rev()
             .find(|b| b.output_start.is_some_and(|o| o <= abs) && b.end.is_none_or(|e| abs < e))
     }
+}
+
+/// The commands cmd.exe reads from the lines of `text`: a line each, but one
+/// that ends in `^` or opens a `(` goes on until it closes. Empty lines are
+/// left out (each would only draw the prompt again).
+pub fn cmd_commands(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut command = String::new();
+    let mut depth = 0i32;
+    for line in text.lines() {
+        if !command.is_empty() {
+            command.push('\n');
+        }
+        command.push_str(line);
+        let (mut quoted, mut escaped) = (false, false);
+        for c in line.chars() {
+            match c {
+                _ if escaped => {
+                    escaped = false;
+                    continue;
+                }
+                '"' => quoted = !quoted,
+                '^' if !quoted => escaped = true,
+                '(' if !quoted => depth += 1,
+                ')' if !quoted => depth = (depth - 1).max(0),
+                _ => {}
+            }
+        }
+        if depth == 0 && !escaped && !command.trim().is_empty() {
+            out.push(std::mem::take(&mut command));
+        }
+    }
+    if !command.trim().is_empty() {
+        out.push(command);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1064,6 +1160,69 @@ mod tests {
     }
 
     #[test]
+    fn a_command_drawn_over_background_output_takes_its_row() {
+        let mut s = BlockStore::default();
+        s.on_prompt_start(4);
+        s.on_command_start(4, 9);
+        // two rows of a job; the next command is drawn over the first
+        s.on_background_output(6, 0, true);
+        assert_eq!(s.last().unwrap().prompt_start, 6);
+        s.on_output_start(5, "date".into());
+        assert_eq!(s.blocks.len(), 1);
+        assert_eq!(s.last().unwrap().prompt_start, 4);
+        // drawn below the job's output, as on Unix: both stay
+        s.on_done(6, Some(0));
+        s.on_prompt_start(6);
+        s.on_command_start(6, 9);
+        s.on_background_output(8, 0, true);
+        s.on_output_start(9, "date".into());
+        assert_eq!(s.blocks.len(), 3);
+        assert_eq!(s.last().unwrap().prompt_start, 8);
+    }
+
+    #[test]
+    fn cmd_runs_each_line_as_a_block_of_its_own() {
+        assert_eq!(cmd_commands("echo a\n\necho b"), ["echo a", "echo b"]);
+        assert_eq!(
+            cmd_commands("for %i in (1 2) do (\necho %i\n)\necho \"(\"\necho a ^\nb"),
+            [
+                "for %i in (1 2) do (\necho %i\n)",
+                "echo \"(\"",
+                "echo a ^\nb"
+            ]
+        );
+
+        let mut s = BlockStore::default();
+        s.on_prompt_start(0);
+        s.on_command_start(0, 5);
+        s.stamp_submit_lines(None, false, None, "echo a\necho b");
+        s.on_prompt_start(3);
+        s.on_command_start(3, 5);
+        assert!(s.submit_pending(), "the second line waits at its prompt");
+        s.on_prompt_start(6);
+        assert!(!s.submit_pending());
+        let all: Vec<_> = s
+            .blocks
+            .iter()
+            .map(|b| (&*b.command, b.output_start, b.end))
+            .collect();
+        assert_eq!(
+            all,
+            [
+                ("echo a", Some(1), Some(3)),
+                ("echo b", Some(4), Some(6)),
+                ("", None, None)
+            ]
+        );
+        // a new submission forgets lines an interrupt left behind
+        s.on_command_start(6, 5);
+        s.stamp_submit_lines(None, false, None, "one\ntwo");
+        s.stamp_submit(None, false, None, "three");
+        s.on_prompt_start(9);
+        assert!(!s.submit_pending());
+    }
+
+    #[test]
     fn a_line_typed_past_the_editor_is_a_command_not_background_output() {
         let bg = |s: &BlockStore| s.blocks.iter().filter(|b| b.background).count();
         let mut s = BlockStore::default();
@@ -1096,12 +1255,12 @@ mod tests {
         s.on_background_output(6, 0, true);
         assert_eq!(bg(&s), 2, "armed again at the new prompt");
         // typed into a running command it is type-ahead's business, not this
-        s.on_output_start(6, "sleep 1".into());
+        s.on_output_start(7, "sleep 1".into());
         s.note_line_input();
-        s.on_done(7, Some(0));
-        s.on_prompt_start(7);
-        s.on_command_start(7, 18);
-        s.on_background_output(8, 0, true);
+        s.on_done(8, Some(0));
+        s.on_prompt_start(8);
+        s.on_command_start(8, 18);
+        s.on_background_output(9, 0, true);
         assert_eq!(bg(&s), 3);
     }
 

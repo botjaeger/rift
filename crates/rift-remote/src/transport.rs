@@ -191,16 +191,46 @@ pub struct Timed {
     /// The read timeout the owner set (each read waits at most the smaller
     /// of it and the time left).
     timeout: std::cell::Cell<Option<std::time::Duration>>,
+    nonblocking: std::cell::Cell<bool>,
 }
 
 impl Timed {
     pub fn new(stream: std::net::TcpStream, deadline: Instant) -> Timed {
+        Timed {
+            deadline: Some(deadline),
+            ..Timed::open_ended(stream)
+        }
+    }
+
+    /// Without a deadline.
+    pub fn open_ended(stream: std::net::TcpStream) -> Timed {
         let timeout = stream.read_timeout().ok().flatten();
         Timed {
             stream,
-            deadline: Some(deadline),
+            deadline: None,
             timeout: std::cell::Cell::new(timeout),
+            nonblocking: std::cell::Cell::new(false),
         }
+    }
+
+    pub fn set_read_timeout(&self, timeout: Option<std::time::Duration>) -> std::io::Result<()> {
+        self.timeout.set(timeout);
+        self.socket_timeout(timeout)
+    }
+
+    pub fn set_nonblocking(&self, on: bool) -> std::io::Result<()> {
+        self.nonblocking.set(on);
+        self.stream.set_nonblocking(on)
+    }
+
+    /// The socket's own read timeout. Never on Windows: a read that times out
+    /// there as data arrives can fail (`ERROR_IO_PENDING`) and lose it, so
+    /// `read` waits for data first and then reads what is there.
+    fn socket_timeout(&self, timeout: Option<std::time::Duration>) -> std::io::Result<()> {
+        if cfg!(windows) {
+            return Ok(());
+        }
+        self.stream.set_read_timeout(timeout)
     }
 }
 
@@ -213,13 +243,21 @@ impl std::ops::Deref for Timed {
 
 impl Read for Timed {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut wait = self.timeout.get();
         if let Some(deadline) = self.deadline {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(std::io::Error::from(ErrorKind::TimedOut));
             }
-            let wait = self.timeout.get().map_or(left, |t| t.min(left));
-            self.stream.set_read_timeout(Some(wait))?;
+            wait = Some(wait.map_or(left, |t| t.min(left)));
+            self.socket_timeout(wait)?;
+        }
+        if cfg!(windows)
+            && !self.nonblocking.get()
+            && let Some(wait) = wait
+            && !crate::sys::readable(&self.stream, wait)
+        {
+            return Err(std::io::Error::from(ErrorKind::TimedOut));
         }
         self.stream.read(buf)
     }
@@ -236,17 +274,23 @@ impl Write for Timed {
 
 impl Socket for Timed {
     fn set_read_timeout(&self, timeout: Option<std::time::Duration>) -> std::io::Result<()> {
-        self.timeout.set(timeout);
-        self.stream.set_read_timeout(timeout)
+        Timed::set_read_timeout(self, timeout)
     }
     fn end_deadline(&mut self) {
         if self.deadline.take().is_some() {
-            let _ = self.stream.set_read_timeout(self.timeout.get());
+            let _ = self.socket_timeout(self.timeout.get());
         }
     }
 }
 
-impl Socket for tungstenite::stream::MaybeTlsStream<std::net::TcpStream> {
+/// The TCP socket under a dialed connection ([`Timed`] on Windows for how it
+/// waits).
+#[cfg(not(windows))]
+pub type DialedTcp = std::net::TcpStream;
+#[cfg(windows)]
+pub type DialedTcp = Timed;
+
+impl Socket for tungstenite::stream::MaybeTlsStream<DialedTcp> {
     fn set_read_timeout(&self, timeout: Option<std::time::Duration>) -> std::io::Result<()> {
         use tungstenite::stream::MaybeTlsStream;
         #[allow(unreachable_patterns)]

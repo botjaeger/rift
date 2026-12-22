@@ -71,8 +71,11 @@ function global:prompt {
 # (on by default in every interactive PowerShell 5.1+).
 if (Get-Command PSConsoleHostReadLine -ErrorAction SilentlyContinue) {
     # Rift ends a command with LF on macOS and Linux (CR on Windows): .NET
-    # reads LF as Ctrl+Enter, which PSReadLine would take as a new line
-    try { Set-PSReadLineKeyHandler -Chord 'Ctrl+Enter' -Function AcceptLine } catch {}
+    # reads LF as Ctrl+Enter, which PSReadLine would take as a new line. On
+    # Windows it is one: between the lines of a longer command
+    $__riftLf = if ($env:OS -eq 'Windows_NT') { 'AddLine' } else { 'AcceptLine' }
+    try { Set-PSReadLineKeyHandler -Chord 'Ctrl+Enter' -Function $__riftLf } catch {}
+    try { if ($__riftLf -eq 'AddLine') { Set-PSReadLineKeyHandler -Chord 'Ctrl+j' -Function AddLine } } catch {}
     $global:__RiftOrigReadLine = $function:PSConsoleHostReadLine
     function global:PSConsoleHostReadLine {
         $line = & $global:__RiftOrigReadLine

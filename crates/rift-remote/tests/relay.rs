@@ -10,7 +10,7 @@ use rift_remote::protocol::{
 };
 use rift_remote::registry::{self, RelayState, Via};
 use rift_remote::relay::{Leg, Relay, RelayConfig, serve_relay};
-use rift_remote::transport::{self, Channel, HandshakeError, Recv};
+use rift_remote::transport::{self, Channel, HandshakeError, Recv, Timed};
 use rift_remote::{Config, Gateway, Input, InputError, Page, Source, SourceError, serve};
 use serde_json::{Value, json};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tungstenite::{Message, WebSocket};
 
-type Ws = WebSocket<TcpStream>;
+type Ws = WebSocket<Timed>;
 
 /// A gateway key ([7; 32]) and its routing id; [8; 32] and [9; 32] for others.
 const K7: [u8; 32] = [7; 32];
@@ -59,7 +59,7 @@ fn open_with(
         let name = tungstenite::http::HeaderName::from_bytes(k.as_bytes()).unwrap();
         req.headers_mut().insert(name, v.parse().unwrap());
     }
-    let ws = tungstenite::client(req, stream)
+    let ws = tungstenite::client(req, Timed::open_ended(stream))
         .map(|(ws, _)| ws)
         .map_err(|e| match e {
             tungstenite::HandshakeError::Failure(e) => e,
@@ -828,7 +828,7 @@ impl Env {
         relay: SocketAddr,
         key: &[u8; 32],
         pair: Option<&str>,
-    ) -> Result<Channel<TcpStream>, HandshakeError> {
+    ) -> Result<Channel<Timed>, HandshakeError> {
         let ws = open(relay, &format!("/connect?id={}", self.id)).unwrap();
         let hello = ClientHello {
             v: 2,
@@ -851,7 +851,7 @@ impl Env {
     }
 }
 
-fn recv(ch: &mut Channel<TcpStream>) -> Value {
+fn recv(ch: &mut Channel<Timed>) -> Value {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         assert!(Instant::now() < deadline, "no message within 5 s");
@@ -863,7 +863,7 @@ fn recv(ch: &mut Channel<TcpStream>) -> Value {
     }
 }
 
-fn recv_t(ch: &mut Channel<TcpStream>, t: &str) -> Value {
+fn recv_t(ch: &mut Channel<Timed>, t: &str) -> Value {
     loop {
         let v = recv(ch);
         if v["t"] == t {
@@ -872,7 +872,7 @@ fn recv_t(ch: &mut Channel<TcpStream>, t: &str) -> Value {
     }
 }
 
-fn ch_closed(ch: &mut Channel<TcpStream>, within: Duration) -> bool {
+fn ch_closed(ch: &mut Channel<Timed>, within: Duration) -> bool {
     let deadline = Instant::now() + within;
     while Instant::now() < deadline {
         match ch.recv() {

@@ -6,6 +6,7 @@
 /// ([`crate::completion_cache`]).
 use crate::completion_cache::Stamp;
 use crate::completion_specs::{self, ArgKind};
+use crate::shell_env::ShellKind;
 use crate::shell_quote::{escape_char, is_quote, is_separator, syntax, windows_syntax};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -85,7 +86,15 @@ pub(crate) fn unescape_word(token: &str) -> String {
     while let Some(c) = chars.next() {
         match (quote, c) {
             (None, _) if is_quote(c) => quote = Some(c),
+            // '' in a PowerShell string is one quote
+            (Some('\''), '\'') if esc == '`' && chars.clone().next() == Some('\'') => {
+                chars.next();
+                out.push('\'');
+            }
             (Some(q), _) if c == q => quote = None,
+            // a bracket PowerShell's cmdlets take literally
+            (Some('\''), '`')
+                if esc == '`' && chars.clone().next().is_some_and(|n| "[]".contains(n)) => {}
             (None, _) if c == esc => {
                 if let Some(n) = chars.next() {
                     out.push(n);
@@ -143,7 +152,7 @@ pub fn escape_command(s: &str) -> Option<String> {
     let word = escape_word(s)?;
     if windows_syntax() {
         // PowerShell takes a quoted first word for text
-        return (syntax() == crate::shell_env::ShellKind::Cmd || word == s).then_some(word);
+        return (syntax() == ShellKind::Cmd || word == s).then_some(word);
     }
     let Some((name, _)) = s.split_once('=') else {
         return Some(word);
@@ -180,6 +189,38 @@ static PATH_CACHE: LazyLock<Mutex<HashMap<OsString, PathScan>>> =
 /// The interactive shell's `$PATH` from its probe ([`crate::shell_env`]):
 /// rc files extend it (`PNPM_HOME`, nvm).
 static SHELL_PATH: Mutex<Option<OsString>> = Mutex::new(None);
+
+/// The commands of a Windows shell that are no files (sorted), from its
+/// probe; before one, its built-ins.
+static SHELL_NAMES: Mutex<Vec<(ShellKind, Arc<Vec<String>>)>> = Mutex::new(Vec::new());
+
+pub(crate) fn set_shell_names(kind: ShellKind, mut names: Vec<String>) {
+    names.sort();
+    names.dedup();
+    let mut all = SHELL_NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|(k, _)| *k != kind);
+    all.push((kind, Arc::new(names)));
+}
+
+fn shell_names(kind: ShellKind) -> Arc<Vec<String>> {
+    let known = SHELL_NAMES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map(|(_, names)| names.clone());
+    known.unwrap_or_else(|| {
+        set_shell_names(kind, crate::shell_env::builtin_names(kind));
+        shell_names(kind)
+    })
+}
+
+/// Whether PowerShell's `command` reads `[x]` in a path as a wildcard: its
+/// own cmdlets do, a program gets the name as it is.
+fn takes_wildcards(command: &str) -> bool {
+    let is = |names: &[String]| names.iter().any(|n| n.eq_ignore_ascii_case(command));
+    is(&shell_names(ShellKind::PowerShell)) || !is(&path_commands())
+}
 
 /// Record the interactive shell's `$PATH`, which [`path_commands`] then
 /// lists instead of Rift's own.
@@ -821,8 +862,20 @@ fn gather_with(
     // Names are filenames: insert them escaped so `;`, quotes or `$` in a
     // basename stay one word; names with control characters are skipped.
     if first_word && let Some(path) = path {
+        // PowerShell's cmdlets and functions and cmd's built-ins are most of
+        // what is typed there, and in no $PATH folder
+        if windows_syntax() {
+            words.extend(command_completions(&shell_names(syntax()), token));
+        }
         let cmds = path.map_or_else(path_commands, commands_on);
-        words.extend(command_completions(&cmds, token));
+        for found in command_completions(&cmds, token) {
+            if !words
+                .iter()
+                .any(|w| w.0.insert.eq_ignore_ascii_case(&found.0.insert))
+            {
+                words.push(found);
+            }
+        }
     }
 
     // spec-driven: subcommands, options, and argument generators
@@ -862,6 +915,16 @@ fn gather_with(
         && (word.contains(is_separator) || word.starts_with('.') || word.starts_with('~'))
     {
         words.extend(complete_path(&word, cwd, false));
+    }
+    if syntax() == ShellKind::PowerShell && !first_word {
+        let command = completion_specs::tokenize(seg_prefix);
+        if command.first().is_some_and(|c| takes_wildcards(c)) {
+            for (c, _) in &mut words {
+                if c.source == "path" {
+                    c.insert = c.insert.replace('[', "`[").replace(']', "`]");
+                }
+            }
+        }
     }
     Gathered {
         words,
@@ -2892,7 +2955,7 @@ mod tests {
 #[cfg(all(test, windows))]
 mod windows_tests {
     use super::*;
-    use crate::shell_env::{ShellEnv, ShellKind};
+    use crate::shell_env::ShellEnv;
     use crate::shell_quote::syntax_scope;
 
     #[test]
@@ -2900,6 +2963,7 @@ mod windows_tests {
         let dir = std::env::temp_dir().join(format!("rift-win-comp-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("my dir").join("sub")).unwrap();
         std::fs::create_dir_all(dir.join("plain")).unwrap();
+        std::fs::create_dir_all(dir.join("it's [x]").join("sub")).unwrap();
         let cwd = dir.to_str().unwrap();
         let inserts = |line: &str| -> Vec<String> {
             complete(line, line.len(), &[], &[], Some(cwd))
@@ -2918,11 +2982,16 @@ mod windows_tests {
                 [format!(r"{cwd}\plain\")]
             );
             assert!(!space_after(r"'my dir\'", true, false));
+            // brackets are wildcards to a cmdlet
+            assert_eq!(inserts("cd it"), [r"'it''s `[x`]\'"]);
+            assert_eq!(inserts(r"cd 'it''s `[x`]\'su"), [r"'it''s `[x`]\sub\'"]);
             let rows = complete("cd my", 5, &[], &[], Some(cwd));
             assert_eq!(tab_action(&rows, "my"), TabAction::Insert(0));
         }
         let _s = syntax_scope(ShellKind::Cmd);
         assert_eq!(inserts("cd my"), ["\"my dir\\\""]);
+        // the word typed is itself a command: never replaced by a far match
+        assert_eq!(inserts("cd")[0], "cd");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

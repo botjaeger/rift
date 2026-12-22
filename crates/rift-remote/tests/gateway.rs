@@ -13,7 +13,7 @@ use rift_remote::protocol::{
 };
 use rift_remote::protocol::{StreamEndReason, StreamKind, parse_stream_frame};
 use rift_remote::registry::{self, PairingLink};
-use rift_remote::transport::{self, Channel, HandshakeError, Recv};
+use rift_remote::transport::{self, Channel, HandshakeError, Recv, Timed};
 use rift_remote::{
     CompletePage, Config, DiffPage, Gateway, HistoryPage, ImageKind, Input, InputError, Key,
     KeyBase, Menu, MenuKind, OutputError, OutputPage, Page, Screen, Source, SourceError,
@@ -908,7 +908,7 @@ fn start(tweak: impl FnOnce(&mut Config)) -> Env {
     }
 }
 
-type Ch = Channel<TcpStream>;
+type Ch = Channel<Timed>;
 
 fn hello(pair: Option<&str>) -> ClientHello {
     ClientHello {
@@ -921,14 +921,14 @@ fn hello(pair: Option<&str>) -> ClientHello {
     }
 }
 
-fn ws(addr: SocketAddr) -> tungstenite::WebSocket<TcpStream> {
+fn ws(addr: SocketAddr) -> tungstenite::WebSocket<Timed> {
     let stream = TcpStream::connect(addr).unwrap();
     // the upgrade blocks (a short timeout here breaks it as Interrupted on a
     // loaded CI runner); reads after it poll every 50 ms
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
-    let ws = tungstenite::client(format!("ws://{addr}/"), stream)
+    let ws = tungstenite::client(format!("ws://{addr}/"), Timed::open_ended(stream))
         .unwrap()
         .0;
     ws.get_ref()
@@ -1278,8 +1278,9 @@ fn text_frames_close_the_connection() {
 #[test]
 fn the_handshake_has_a_deadline() {
     let env = start(|c| c.handshake_deadline = Duration::from_millis(300));
-    let mut raw = ws(env.addr);
+    // the gateway counts from the accept: before the upgrade ends here
     let t = Instant::now();
+    let mut raw = ws(env.addr);
     loop {
         assert!(t.elapsed() < Duration::from_secs(2), "still open");
         match raw.read() {

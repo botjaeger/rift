@@ -51,6 +51,9 @@ struct Ring {
     bytes: usize,
     /// Sequence number of the next byte.
     end: u64,
+    /// The terminal's sizes (cols, rows), each with the first byte after it;
+    /// the first is in effect where the chunks start.
+    sizes: VecDeque<(u64, u16, u16)>,
 }
 
 impl Ring {
@@ -65,6 +68,7 @@ impl Ring {
                 self.bytes -= b.len();
             }
         }
+        self.prune_sizes();
         (seq, bytes)
     }
 
@@ -75,6 +79,34 @@ impl Ring {
     fn clear(&mut self) {
         self.chunks.clear();
         self.bytes = 0;
+        self.prune_sizes();
+    }
+
+    fn prune_sizes(&mut self) {
+        let start = self.start();
+        while self.sizes.get(1).is_some_and(|s| s.0 <= start) {
+            self.sizes.pop_front();
+        }
+    }
+
+    fn resized(&mut self, cols: u16, rows: u16) {
+        self.sizes.push_back((self.end, cols, rows));
+        self.prune_sizes();
+    }
+
+    /// The parts of the log after `from` that were drawn at one size: its
+    /// first byte and that size.
+    fn sizes_from(&self, from: u64) -> Vec<(u64, u16, u16)> {
+        let mut out: Vec<(u64, u16, u16)> = Vec::new();
+        for &(seq, cols, rows) in &self.sizes {
+            let seq = seq.max(from);
+            // no output between two resizes: only the later one counts
+            if out.last().is_some_and(|last| last.0 == seq) {
+                out.pop();
+            }
+            out.push((seq, cols, rows));
+        }
+        out
     }
 
     /// Retained chunks after `from` (a chunk straddling it is cut), merged
@@ -485,13 +517,36 @@ fn handle(
                 from_seq: from,
                 truncated: from_seq < start,
             });
-            for (seq, at_ms, bytes) in ring.replay(from) {
-                let _ = tx.send(Out::Output {
-                    session,
-                    seq,
-                    at_ms,
-                    bytes: Arc::new(bytes),
-                });
+            // only ConPTY's repaints depend on the size
+            let mut sizes = if cfg!(windows) {
+                ring.sizes_from(from).into_iter().peekable()
+            } else {
+                Vec::new().into_iter().peekable()
+            };
+            for (mut seq, at_ms, mut bytes) in ring.replay(from) {
+                while !bytes.is_empty() {
+                    while let Some((_, cols, rows)) = sizes.next_if(|s| s.0 <= seq) {
+                        reply(Event::Size {
+                            session,
+                            cols,
+                            rows,
+                        });
+                    }
+                    let rest = match sizes.peek() {
+                        Some(s) if s.0 < seq + bytes.len() as u64 => {
+                            bytes.split_off((s.0 - seq) as usize)
+                        }
+                        _ => Vec::new(),
+                    };
+                    let next = seq + bytes.len() as u64;
+                    let _ = tx.send(Out::Output {
+                        session,
+                        seq,
+                        at_ms,
+                        bytes: Arc::new(bytes),
+                    });
+                    (seq, bytes) = (next, rest);
+                }
             }
             reply(Event::ReplayDone { session });
             let job = sh.job.lock().unwrap().clone();
@@ -516,6 +571,7 @@ fn handle(
             cell_h,
         } => {
             if let Some(sh) = shell_of(session) {
+                sh.ring.lock().unwrap().resized(cols.max(2), rows.max(2));
                 sh.pty.lock().unwrap().on_resize(WindowSize {
                     num_lines: rows.max(2),
                     num_cols: cols.max(2),
@@ -575,13 +631,15 @@ fn spawn(
     let pty = crate::session::open_pty(shell.as_deref(), &args, dir, env, ws, id)?;
     let mut reader = crate::session::pty_reader(&pty)?;
     let writer = crate::session::pty_writer(&pty)?;
+    let mut ring = Ring::default();
+    ring.resized(ws.num_cols, ws.num_lines);
     let shell = Arc::new(Shell {
         id,
         pid: crate::session::pty_pid(&pty),
         started: ipc::now_ms() / 1000,
         pty: Mutex::new(pty),
         writer: Mutex::new(writer),
-        ring: Mutex::new(Ring::default()),
+        ring: Mutex::new(ring),
         retained: AtomicUsize::new(0),
         clients: Mutex::new(Vec::new()),
         cwd: Mutex::new(None),
@@ -966,6 +1024,22 @@ mod tests {
         alive.store(false, Ordering::Release);
         finished.recv_timeout(Duration::from_secs(2)).unwrap();
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn the_ring_knows_the_size_each_part_was_drawn_at() {
+        let mut r = Ring::default();
+        r.resized(80, 24);
+        r.push(1, b"hello ".to_vec());
+        r.resized(100, 30);
+        r.resized(120, 40);
+        r.push(2, b"world".to_vec());
+        assert_eq!(r.sizes_from(0), [(0, 80, 24), (6, 120, 40)]);
+        assert_eq!(r.sizes_from(8), [(8, 120, 40)]);
+        r.clear();
+        assert_eq!(r.sizes_from(11), [(11, 120, 40)]);
+        r.resized(90, 20);
+        assert_eq!(r.sizes.len(), 1, "the size at the start is enough");
     }
 
     #[test]

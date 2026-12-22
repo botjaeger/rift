@@ -2,5 +2,7 @@
 # fixtures and include_str! sources all break on a CRLF checkout.
 * text=auto eol=lf
 vendor/** -text
+# Recorded terminal output, byte for byte.
+*.trace -text
 # cmd.exe needs CRLF in its batch files.
 shell/*.cmd text eol=crlf

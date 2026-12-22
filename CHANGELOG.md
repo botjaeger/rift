@@ -38,8 +38,15 @@ Rift for Windows is out of beta: it updates itself, keeps your shells running wh
 - **Rift as administrator on Windows** — Its shells stay apart from those of an ordinary Rift window.
 - **Signing out of Windows** — The next launch no longer takes it for a crash. Closing the console Rift was started from no longer closes Rift.
 - **Settings on Windows** — Notifications offers to flash the taskbar button instead of a Dock icon, previews no longer show macOS window buttons, and the Cloudflare tunnel, which needs macOS or Linux, is hidden.
+- **Resizing on Windows** — Blocks keep their own output when a narrower window wraps long lines, and no empty block appears.
+- **Shells restored after a crash on Windows** — Their blocks come back as they were, also when the window had been resized.
+- **Window size on Windows** — A restored window has the size it was closed with; it used to come back a title bar taller each time.
+- **Commands of several lines on Windows** — They run as one command in PowerShell; in Command Prompt each line gets a block with its own output.
+- **Tab on a command name in PowerShell and Command Prompt** — `cd` and the shell's other commands and functions are offered, not just programs.
+- **Folder names with brackets in PowerShell** — A completed name such as `[id]` works with `cd` and other cmdlets.
+- **Tidier output on Windows** — Ctrl+C at an empty prompt leaves no `^C` line behind, a command after a background job's output keeps its header, and the Files panel writes its folder with `/` like everything else.
 - **Doubled window buttons on Windows** — While Rift's window was active, Windows drew its own minimise, maximise and close buttons faintly over Rift's. They are gone.
-- **Gateway on Windows** — A gateway that dials a relay no longer stalls when the connection is slow.
+- **Gateway on Windows** — A gateway that dials a relay no longer stalls when the connection is slow, and a phone's connection no longer drops now and then for no reason.
 
 ## 0.47.1 — 2026-12-22
 

@@ -62,6 +62,14 @@ pub(crate) fn poll_fds(fds: &mut [PollFd], timeout: Duration) {
     }
 }
 
+/// Whether `s` has data (or its end, or an error) to read within `wait`.
+pub(crate) fn readable(s: &TcpStream, wait: Duration) -> bool {
+    let mut fds = [pollfd(raw(s), POLLIN)];
+    // up, not down to 0: a wait below a millisecond would spin
+    poll_fds(&mut fds, wait.max(Duration::from_millis(1)));
+    fds[0].revents != 0
+}
+
 /// Unix permission bits for files this opens. Windows files inherit the
 /// folder's ACL (the user's profile folders are private to them).
 pub(crate) trait UnixMode {

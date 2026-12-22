@@ -32,21 +32,22 @@ pub(super) struct ClosedTab {
 /// already waiting for the shell to start it: a line typed ahead of that
 /// must not relabel it, and is read back from the screen when it starts.
 pub(super) fn stamp_submit(
-    session: &Session,
+    pane: &PaneState,
     cwd: Option<String>,
     branch: Option<String>,
     cmd: &str,
 ) {
+    let session = &pane.session;
     let mut blocks = session.blocks.lock().unwrap();
     if !blocks.submit_pending() {
-        blocks.stamp_submit(
-            cwd,
-            session
-                .cwd_remote
-                .load(std::sync::atomic::Ordering::Relaxed),
-            branch,
-            cmd,
-        );
+        let remote = session
+            .cwd_remote
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if pane.shell_kind() == rift_core::shell_env::ShellKind::Cmd {
+            blocks.stamp_submit_lines(cwd, remote, branch, cmd);
+        } else {
+            blocks.stamp_submit(cwd, remote, branch, cmd);
+        }
     }
 }
 

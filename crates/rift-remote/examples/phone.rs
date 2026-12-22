@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::stream::MaybeTlsStream;
 
-type Stream = MaybeTlsStream<TcpStream>;
+type Stream = MaybeTlsStream<rift_remote::transport::DialedTcp>;
 
 /// `%XX` escapes decoded (links percent-encode `n` and `r`).
 fn percent_decode(s: &str) -> String {
@@ -252,6 +252,8 @@ fn dial(
             stream
                 .set_read_timeout(Some(Duration::from_millis(100)))
                 .unwrap();
+            #[cfg(windows)]
+            let stream = rift_remote::transport::Timed::open_ended(stream);
             let Ok((ws, _)) =
                 tungstenite::client(format!("ws://{a}/"), MaybeTlsStream::Plain(stream))
             else {

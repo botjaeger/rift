@@ -35,7 +35,7 @@
 use crate::protocol::{RelayError, RelayMsg};
 use crate::registry::{RELAY_SECRET_LEN, ROUTING_ID_LEN, ct_eq, decode_key, routing_id};
 use crate::sys::{POLLIN, POLLOUT, poll_fds, pollfd};
-use crate::transport::{self, KEY_LEN, Socket, Timed};
+use crate::transport::{self, DialedTcp, KEY_LEN, Socket, Timed};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use std::collections::{HashMap, VecDeque};
@@ -248,7 +248,7 @@ fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
 }
 
 /// A WebSocket to a relay (plain or TLS).
-pub type RelaySocket = WebSocket<MaybeTlsStream<TcpStream>>;
+pub type RelaySocket = WebSocket<MaybeTlsStream<DialedTcp>>;
 
 /// Open `path_query` on `relay` as a WebSocket client with `config`, every
 /// step (DNS, TCP, TLS, upgrade) within about `timeout`. The socket keeps
@@ -283,6 +283,8 @@ pub fn dial(
         .set_read_timeout(Some(timeout))
         .and_then(|()| stream.set_write_timeout(Some(timeout)))
         .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let stream = DialedTcp::open_ended(stream);
     let mut request = tungstenite::client::IntoClientRequest::into_client_request(
         relay.endpoint(path_query).as_str(),
     )

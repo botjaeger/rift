@@ -105,7 +105,7 @@ impl App {
                 }
             }
             Step::Resize(w, h) => {
-                let _ = window.request_inner_size(LogicalSize::new(w as f32, h as f32));
+                crate::win_frame::request_inner_size(window, LogicalSize::new(w as f32, h as f32));
             }
             Step::Move(x, y) => self.on_cursor_moved((x, y), window),
             Step::Click(x, y) => {

@@ -5,7 +5,7 @@ usage: python scripts/windows-smoke.py [target/release/rift-terminal.exe]
 
 Drives PowerShell, Command Prompt and Git Bash (when installed) through
 `--script` in scratch config and data directories and reads the state dumps.
-A window shows for some 15 s per shell (headless runs draw no frames on
+A window shows for some 25 s per shell (headless runs draw no frames on
 Windows, and the command line needs them): do not type meanwhile.
 """
 import os
@@ -46,10 +46,43 @@ def run(binary, name, program):
     fail = "exit 7" if name == "Git Bash" else "cmd /c exit 7"
     if name == "Git Bash":
         fail = f"(${{NOTHING-}}{fail})"
+    long = {
+        "PowerShell": '1..30 | % { "row $_ " + ("x" * (20 * ($_ % 12))) }',
+        "cmd": "for /L %i in (1,1,30) do @echo row %i " + "x" * 110,
+        "Git Bash": "for i in $(seq 30); do echo row $i " + "x" * 110 + "; done",
+    }[name]
     steps = f"""
 wait_prompt
 wait 1500
 key escape
+resize 1400 900
+wait 1200
+type {long}\\n
+wait 1500
+type echo aa\\n
+wait 900
+type echo bb
+key shift+enter
+type echo cc\\n
+wait 1200
+resize 700 500
+wait 1200
+resize 1400 900
+wait 1200
+resize 900 400
+wait 1200
+resize 1500 900
+wait 1200
+type echo dd\\n
+wait 900
+dump {out}/resized.txt
+type cd
+wait 700
+key tab
+wait 500
+dump {out}/cd.txt
+key escape
+key ctrl+u
 type {lines}\\n
 wait 1500
 key ctrl+shift+k
@@ -93,6 +126,16 @@ quit
         path = root / file
         return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
+    resized = re.findall(r'^\s*ListItem "(.*?)" desc=.*? value="(.*)"', dump("resized.txt"), re.M)
+    shown = [(c, v.replace("\\n", " ").split()) for c, v in resized if not c.startswith(long[:6])]
+    two = [("echo bb", ["bb"]), ("echo cc", ["cc"])]
+    if name != "cmd":  # runs each line on its own
+        two = [("echo bb\\necho cc", ["bb", "cc"])]
+    want = [("echo aa", ["aa"]), *two, ("echo dd", ["dd"])]
+    check(shown == want, f"blocks keep their output when the window is resized: {shown}")
+    check('size=Some("1500x900")' in dump("resized.txt"), "the window has the size asked for")
+    if name != "Git Bash":
+        check(re.search(r'editor="cd ?"', dump("cd.txt")), "Tab after `cd` keeps the command")
     idle, close = dump("idle.txt"), dump("close.txt")
     blocks = [l.strip() for l in idle.splitlines() if re.match(r"\s*block \d", l)]
     after = next((b for b in blocks if 'cmd="echo after"' in b), "")

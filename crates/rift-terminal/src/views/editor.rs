@@ -985,6 +985,9 @@ fn make_mono(engine: &mut TextEngine, text: &str, size: f32, weight: Weight) -> 
 }
 
 pub(crate) fn shorten_home(path: &str) -> String {
+    // one spelling everywhere: the shells report `C:/Users/…`
+    #[cfg(windows)]
+    let path = &path.replace('\\', "/");
     match rift_core::sys::under_home(path) {
         Some(rest) => format!("~{rest}"),
         None => path.to_string(),

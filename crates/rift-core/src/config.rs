@@ -1608,6 +1608,9 @@ pub fn config_path() -> Option<PathBuf> {
 pub fn tilde_path(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) if cfg!(windows) => {
+            format!("~/{}", rest.display().to_string().replace('\\', "/"))
+        }
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
     }

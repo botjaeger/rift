@@ -225,6 +225,14 @@ impl ShellEnv {
         for name in parse_function_names(func_text) {
             self.functions.insert(name);
         }
+        if self.is_windows_shell() {
+            // (`C:` is a function that changes to the drive)
+            let names = self.functions.iter().chain(&self.builtins);
+            crate::completion::set_shell_names(
+                self.shell,
+                names.filter(|n| !n.ends_with(':')).cloned().collect(),
+            );
+        }
     }
 
     /// The shell family this environment was loaded for.
@@ -682,6 +690,11 @@ pub fn correct_git_subcommand(sub: &str) -> Option<&'static str> {
 // ---------------------------------------------------------------------------
 
 /// Static builtin + reserved-word list for a shell family.
+/// The built-in commands and reserved words of `shell`.
+pub(crate) fn builtin_names(shell: ShellKind) -> Vec<String> {
+    builtins_for(shell).iter().map(|s| s.to_string()).collect()
+}
+
 fn builtins_for(shell: ShellKind) -> &'static [&'static str] {
     const POSIX: &[&str] = &[
         // builtins common to bash/zsh/sh

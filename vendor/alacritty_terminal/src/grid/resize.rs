@@ -32,6 +32,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // Use empty template cell for resetting cells due to resize.
         let template = mem::take(&mut self.cursor.template);
 
+        let above_cursor = (!pull_history && reflow && self.columns != columns).then(|| {
+            self.split_history();
+            self.lines_to_cursor()
+        });
+
         match self.lines.cmp(&lines) {
             Ordering::Less => self.grow_lines(lines, pull_history),
             Ordering::Greater => self.shrink_lines(lines),
@@ -43,6 +48,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             Ordering::Less => self.grow_columns(reflow, columns),
             Ordering::Greater => self.shrink_columns(reflow, columns),
             Ordering::Equal => (),
+        }
+
+        if let Some(above) = above_cursor {
+            self.pin_top(above);
         }
 
         // Rift: a column change rebuilds every row at full width; store the
@@ -69,6 +78,68 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         // Restore template cell.
         self.cursor.template = template;
+    }
+
+    /// Rift: end the logical line that runs from the history into the screen
+    /// at the screen's top. ConPTY keeps the screen alone, so there the top
+    /// row starts a line, which it wraps apart from what scrolled away.
+    pub fn split_history(&mut self) {
+        if self.history_size() > 0 {
+            let last = self.columns - 1;
+            let row = &mut self.raw[Line(-1)];
+            if row[Column(last)].flags().contains(Flags::WRAPLINE) {
+                row[Column(last)].flags_mut().remove(Flags::WRAPLINE);
+            }
+        }
+    }
+
+    fn starts_line(&self, line: i32) -> bool {
+        line <= -(self.history_size() as i32)
+            || !self.raw[Line(line - 1)][Column(self.columns - 1)].flags().contains(Flags::WRAPLINE)
+    }
+
+    /// Rift: how many logical lines start below the screen's top row, down to
+    /// the cursor's.
+    fn lines_to_cursor(&self) -> usize {
+        (1..=self.cursor.point.line.0).filter(|l| self.starts_line(*l)).count()
+    }
+
+    /// Rift: after a reflow, put the logical line that was the screen's top
+    /// row (`above` lines over the cursor's) back there, as ConPTY has it:
+    /// a reflow here lets longer wrapped lines push the top into the history
+    /// over blank rows at the bottom, or shorter ones pull history in. Rows
+    /// that do not fit above the cursor stay in the history.
+    fn pin_top<D>(&mut self, above: usize)
+    where
+        T: ResetDiscriminant<D>,
+        D: PartialEq,
+    {
+        let oldest = -(self.history_size() as i32);
+        let mut top = self.cursor.point.line.0;
+        let mut left = above;
+        while top > oldest && !(left == 0 && self.starts_line(top)) {
+            left -= usize::from(self.starts_line(top));
+            top -= 1;
+        }
+        let lines = self.lines as i32;
+        let moved = if top < 0 {
+            let blank = (self.cursor.point.line.0 + 1..lines)
+                .rev()
+                .take_while(|l| self.raw[Line(*l)].is_clear())
+                .count();
+            let pulled = min(top.unsigned_abs() as usize, blank);
+            self.raw.rotate(pulled as isize);
+            self.decrease_scroll_limit(pulled);
+            pulled as i32
+        } else {
+            if top > 0 {
+                self.scroll_up(&(Line(0)..Line(lines)), top as usize);
+            }
+            -top
+        };
+        for cursor in [&mut self.cursor, &mut self.saved_cursor] {
+            cursor.point.line = Line((cursor.point.line.0 + moved).clamp(0, lines - 1));
+        }
     }
 
     /// Add lines to the visible area.

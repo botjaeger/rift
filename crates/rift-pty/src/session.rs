@@ -1063,6 +1063,26 @@ impl Reader {
         marks.note_alt(seq, alt);
     }
 
+    /// Size the grid alone (the replay of output drawn at another size).
+    fn size_term(&self, size: GridSize) {
+        let mut term = self.ctx.term.lock();
+        if size.cols < 2
+            || size.rows < 2
+            || (term.columns(), term.screen_lines()) == (size.cols, size.rows)
+        {
+            return;
+        }
+        resize_term(
+            &mut term,
+            size,
+            &self.ctx.scrolled,
+            &self.ctx.blocks,
+            &self.ctx.graphics,
+            &self.ctx.marks,
+        );
+        self.ctx.stream.resize(size.cols, size.rows);
+    }
+
     /// Parse kept lines ([`crate::kept::Kept::prelude`]) and scroll them
     /// all into history: the replay then starts on an empty screen, with
     /// the cursor home, as on a fresh one.
@@ -1378,8 +1398,24 @@ impl Reader {
                             }
                         }
                         Frame::Json(body) => match serde_json::from_slice::<Ev>(&body) {
+                            // (a resume's output goes to the pane as it is)
+                            Ok(Ev::Size { cols, rows, .. }) => {
+                                if muted.load(Ordering::Acquire) {
+                                    self.size_term(GridSize {
+                                        cols: cols.into(),
+                                        rows: rows.into(),
+                                    });
+                                }
+                            }
                             Ok(Ev::ReplayDone { .. }) => {
                                 resumed = false;
+                                if cfg!(windows) {
+                                    let ws = *self.ctx.window_size.lock().unwrap();
+                                    self.size_term(GridSize {
+                                        cols: ws.num_cols.into(),
+                                        rows: ws.num_lines.into(),
+                                    });
+                                }
                                 {
                                     let mut blocks = self.ctx.blocks.lock().unwrap();
                                     blocks.set_clock(None);
@@ -2895,6 +2931,18 @@ fn kept_of_term(
     }
 }
 
+/// Whether the first `cols` columns of row `b` (a prompt) are what row `a`
+/// of the primary grid had: still there, or blank now.
+fn prompt_moved(term: &Term<EventProxy>, a: i64, b: i32, cols: usize) -> bool {
+    use alacritty_terminal::index::{Column, Line};
+    let g = term.grid();
+    a >= -(g.history_size() as i64) && a < g.screen_lines() as i64 && a != i64::from(b) && {
+        let text = |l: i32| (0..cols.min(g.columns())).map(move |c| g[Line(l)][Column(c)].c);
+        let prompt = text(b).any(|c| c != ' ');
+        prompt && (text(a as i32).all(|c| c == ' ') || text(a as i32).eq(text(b)))
+    }
+}
+
 fn resize_term(
     term: &mut Term<EventProxy>,
     size: GridSize,
@@ -2914,6 +2962,10 @@ fn resize_term(
         .then(|| term.grid().clone());
     if alt.is_some() {
         term.swap_alt();
+    }
+    // (as `resize` does there: both layouts must have the same lines)
+    if cfg!(windows) && size.cols != term.columns() {
+        term.grid_mut().split_history();
     }
     let old = RowLayout::of(term);
     term.resize(size);
@@ -3393,7 +3445,19 @@ fn feed_with(
                         ch != ' ' && ch != '\0'
                     })
             });
-        blocks.on_background_output(line, cursor.column.0, used);
+        // ConPTY repaints its screen (after a resize, or in a replay of one)
+        // with the cursor hidden, and can put the waiting prompt on another row
+        let repainting = cfg!(windows) && !term.mode().contains(TermMode::SHOW_CURSOR);
+        let prompt = blocks.last().and_then(|b| b.command_start);
+        if cfg!(windows)
+            && let Some((l, col)) = prompt.filter(|&(l, c)| c > 0 && l < line)
+            && col == cursor.column.0
+            && prompt_moved(&term, l as i64 - scrolled_cur as i64, cursor.line.0, col)
+        {
+            blocks.move_input(line);
+        } else if !repainting {
+            blocks.on_background_output(line, cursor.column.0, used);
+        }
     }
     // prune blocks and images that fell out of scrollback; the alt grid has
     // no history, so only the primary grid says what is still kept
@@ -4572,6 +4636,32 @@ mod tests {
                 abs_text(&c, b.prompt_start + 1)
             );
             assert_eq!(abs_text(&c, b.output_start.unwrap()), "one", "{rows} rows");
+        }
+    }
+
+    /// PowerShell under ConPTY, captured on Windows 11: lines that wrap in a
+    /// narrower pane, which is then widened again. ConPTY repaints its
+    /// screen from the top each time, and every block keeps its own lines.
+    #[cfg(windows)]
+    #[test]
+    fn windows_blocks_keep_their_lines_when_a_resize_wraps_them() {
+        let mut c = ctx(285, 41);
+        c.term = Arc::new(FairMutex::new(term_with(
+            285,
+            41,
+            TermConfig {
+                grow_from_history: false,
+                ..TermConfig::default()
+            },
+        )));
+        replay_trace(&c, include_bytes!("../fixtures/conpty-reflow.trace"));
+        let all = c.blocks.lock().unwrap().snapshot();
+        assert_eq!(all.len(), 5, "{all:?}");
+        for (b, first) in all.iter().zip(["row 1 x", "two", "three", "four"]) {
+            let prompt = abs_text(&c, b.prompt_start);
+            assert!(prompt.starts_with("PS C:"), "{prompt:?}");
+            let out = abs_text(&c, b.output_start.unwrap());
+            assert!(out.starts_with(first), "{out:?}");
         }
     }
 

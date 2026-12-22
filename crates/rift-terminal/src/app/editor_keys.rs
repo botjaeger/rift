@@ -30,7 +30,11 @@ fn command_bytes(pane: &PaneState, cmd: &str) -> Vec<u8> {
     // Windows: Enter is CR (ConPTY reads LF as Ctrl+J, which PowerShell and
     // cmd do not run)
     let enter = if cfg!(windows) { b'\r' } else { b'\n' };
-    let mut b = if cmd.contains('\n') && bracketed_paste_on(pane) {
+    let mut b = if pane.shell_kind() == rift_core::shell_env::ShellKind::Cmd {
+        // no command of several lines there: each runs in turn
+        let commands = rift_core::block::cmd_commands(cmd).join("\r");
+        commands.replace('\n', "\r").into_bytes()
+    } else if cmd.contains('\n') && bracketed_paste_on(pane) {
         input::bracketed_paste(cmd)
     } else {
         cmd.as_bytes().to_vec()
@@ -458,7 +462,7 @@ impl App {
                 // stamp prompt-time context onto the block for its header
                 let cwd = pane.session.cwd.lock().unwrap().clone();
                 let branch = pane.git.as_ref().map(|g| g.branch.clone());
-                stamp_submit(&pane.session, cwd, branch, &cmd);
+                stamp_submit(pane, cwd, branch, &cmd);
                 pane.prepare_program_grid();
                 pane.session.write(&command_bytes(pane, &cmd));
                 submitted = Some((pane.session.id, cmd));
@@ -734,7 +738,7 @@ impl App {
         pane.selected_block = None;
         let cwd = pane.session.cwd.lock().unwrap().clone();
         let branch = pane.git.as_ref().map(|g| g.branch.clone());
-        stamp_submit(&pane.session, cwd, branch, cmd);
+        stamp_submit(pane, cwd, branch, cmd);
         pane.prepare_program_grid();
         pane.session.write(&command_bytes(pane, cmd));
     }

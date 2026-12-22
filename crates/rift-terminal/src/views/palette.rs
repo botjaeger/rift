@@ -2429,13 +2429,10 @@ mod tests {
     fn worktree_row_says_where_the_branch_goes() {
         let main = std::path::Path::new("/src/rift");
         let rows = worktree_items(" wt-2 ", Some(main));
-        // the platform's separator inside the worktrees folder
-        let at = std::path::Path::new("/src")
-            .join("rift.worktrees")
-            .join("wt-2");
+        // shown with `/` on Windows too
         assert_eq!(
             rows[0].item.title,
-            format!("Create branch wt-2 from HEAD in {}", at.display())
+            "Create branch wt-2 from HEAD in /src/rift.worktrees/wt-2"
         );
         assert_eq!(rows[0].item.action, PaletteAction::CreateWorktree);
         assert_eq!(

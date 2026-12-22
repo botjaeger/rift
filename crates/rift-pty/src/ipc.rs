@@ -114,6 +114,14 @@ pub enum Event {
         from_seq: u64,
         truncated: bool,
     },
+    /// The replay's output from here on was drawn at this size. Windows only:
+    /// a ConPTY repaints its whole screen after each resize, which lands
+    /// right only at the size it was made for. Older windows skip it.
+    Size {
+        session: u64,
+        cols: u16,
+        rows: u16,
+    },
     /// Everything retained has been sent; later output is live.
     ReplayDone {
         session: u64,
@@ -592,6 +600,7 @@ mod tests {
 {"type":"hello","version":1,"pid":8,"features":["args"]}
 {"type":"spawned","session":3}
 {"type":"attached","session":3,"from_seq":10,"truncated":true}
+{"type":"size","session":3,"cols":100,"rows":30}
 {"type":"replay_done","session":3}
 {"type":"status","session":3,"job":"vim"}
 {"type":"status","session":3,"job":"sudo","hidden":true}
@@ -642,6 +651,11 @@ mod tests {
                 session: 3,
                 from_seq: 10,
                 truncated: true,
+            },
+            Event::Size {
+                session: 3,
+                cols: 100,
+                rows: 30,
             },
             Event::ReplayDone { session: 3 },
             Event::Status {

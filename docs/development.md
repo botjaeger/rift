@@ -104,6 +104,17 @@ What differs there:
   first prompt's block a line below its text. `RIFT_PTY_TRACE=<file>`
   records what a pane's shell sent and every resize, in the form the
   session tests replay (`fixtures/conpty-first-prompt.trace`).
+- ConPTY wraps only its own screen: the row at the top starts a line there
+  even when it goes on from the history. A resize that changes the width cuts
+  the line at the screen's top and keeps that row on top
+  (`Grid::split_history`, `pin_top`; `fixtures/conpty-reflow.trace`).
+- Such a repaint fits only the size it was made for, so the session service
+  notes the size each part of its log was drawn at and sends it with a replay
+  (`Event::Size`, Windows only).
+- A socket read that times out just as data arrives can fail on Windows and
+  lose it, so the gateway waits for data first (`transport::Timed`).
+- cmd runs each line of a longer command on its own
+  (`block::cmd_commands`): one block per line, or per `( … )` group.
 - The GPU draws through a DirectComposition visual (wgpu's
   `DxgiFromVisual`, premultiplied alpha, no redirection surface), so
   `window_opacity` shows the desktop; `window_blur` above 1 turns on

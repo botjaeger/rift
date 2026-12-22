@@ -114,6 +114,17 @@ pub fn to_physical(r: [f32; 4], scale: f32) -> [i32; 4] {
 #[cfg(windows)]
 pub use sys::{caption, install, set_backdrop, set_regions, set_theme};
 
+/// `Window::request_inner_size`, right where the strip is the caption: winit
+/// adds the height of a Windows caption that is not there.
+pub fn request_inner_size(window: &winit::window::Window, size: impl Into<winit::dpi::Size>) {
+    let size = size.into();
+    #[cfg(windows)]
+    if sys::set_client_size(window, size.to_physical(window.scale_factor())) {
+        return;
+    }
+    let _ = window.request_inner_size(size);
+}
+
 #[cfg(windows)]
 mod sys {
     use super::{Button, Caption, Hit, Regions};
@@ -214,6 +225,34 @@ mod sys {
                 );
             }
         }
+    }
+
+    /// Sizes the window for a client area of `size`; false when Windows' own
+    /// caption is on (winit's sizes are right then).
+    pub fn set_client_size(
+        window: &winit::window::Window,
+        size: winit::dpi::PhysicalSize<u32>,
+    ) -> bool {
+        let Some(hwnd) = hwnd_of(window).filter(|h| custom(*h)) else {
+            return false;
+        };
+        if window.is_maximized() {
+            window.set_maximized(false);
+        }
+        let (outer, inner) = (window.outer_size(), window.inner_size());
+        // SAFETY: as in `install`
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                (size.width + outer.width.saturating_sub(inner.width)) as i32,
+                (size.height + outer.height.saturating_sub(inner.height)) as i32,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        true
     }
 
     /// The window buttons' state for drawing them.

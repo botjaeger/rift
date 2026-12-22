@@ -272,7 +272,7 @@ impl App {
                 (w + chrome.0 + cell.0 / 2.0).round(),
                 (h + chrome.1 + cell.1 / 2.0).round(),
             );
-            let _ = window.request_inner_size(size);
+            crate::win_frame::request_inner_size(&window, size);
         };
         match arg(0).unwrap_or(0) {
             1 => {
@@ -303,7 +303,7 @@ impl App {
                     Some(0) => screen.width,
                     Some(w) => w as u32,
                 };
-                let _ = window.request_inner_size(PhysicalSize::new(w, h));
+                crate::win_frame::request_inner_size(&window, PhysicalSize::new(w, h));
             }
             5 => window.focus_window(),
             7 => window.request_redraw(),
@@ -328,7 +328,7 @@ impl App {
                 0 => {
                     window.set_maximized(false);
                     if let Some(size) = self.win.restore_size.take() {
-                        let _ = window.request_inner_size(size);
+                        crate::win_frame::request_inner_size(&window, size);
                     }
                 }
                 n => {
@@ -341,7 +341,7 @@ impl App {
                         3 => PhysicalSize::new(screen.width - frame.0, inner.height),
                         _ => PhysicalSize::new(screen.width - frame.0, screen.height - frame.1),
                     };
-                    let _ = window.request_inner_size(size);
+                    crate::win_frame::request_inner_size(&window, size);
                 }
             },
             // fullscreen: 0 leave, 1 enter, 2 toggle
@@ -358,9 +358,9 @@ impl App {
                         self.win
                             .restore_size
                             .get_or_insert(window.inner_size().to_logical(scale));
-                        let _ = window.request_inner_size(screen);
+                        crate::win_frame::request_inner_size(&window, screen);
                     } else if let Some(size) = self.win.restore_size.take() {
-                        let _ = window.request_inner_size(size);
+                        crate::win_frame::request_inner_size(&window, size);
                     }
                 } else {
                     window
