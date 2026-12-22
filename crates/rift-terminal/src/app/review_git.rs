@@ -19,9 +19,13 @@ impl App {
         let Some(root) = self.win.review.root.clone() else {
             return;
         };
-        let default = rift_core::review::default_branch_of(&root);
-        let all = rift_core::review::branches(&root).unwrap_or_default();
-        self.win.review.branch_list = Some((default, all));
+        let known = self.win.review.model().and_then(|m| m.branches.clone());
+        self.win.review.branch_list = Some(known.unwrap_or_else(|| {
+            (
+                rift_core::review::default_branch_of(&root),
+                rift_core::review::branches(&root).unwrap_or_default(),
+            )
+        }));
         self.open_palette(PaletteMode::ReviewBase);
     }
 

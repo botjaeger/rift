@@ -39,6 +39,10 @@ pub struct Listing {
 /// The explorer root for `cwd`: the enclosing repository's working tree, or
 /// `cwd` itself outside a repository.
 pub fn root_for(cwd: &Path) -> PathBuf {
+    // git2 refuses a repository inside WSL
+    if let Some(git) = crate::wsl_git::discover(cwd) {
+        return git.map_or_else(|| cwd.to_path_buf(), |g| g.root().to_path_buf());
+    }
     git2::Repository::discover(cwd)
         .ok()
         .and_then(|r| r.workdir().map(Path::to_path_buf))

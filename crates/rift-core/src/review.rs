@@ -16,6 +16,8 @@ use git2::{
     build::CheckoutBuilder,
 };
 
+use crate::wsl_git;
+
 /// Lines kept per file; the rest of a huge diff is summarized.
 pub const MAX_LINES_PER_FILE: usize = 4000;
 
@@ -105,6 +107,9 @@ pub struct Review {
     /// Set when the review compares against a branch: then `staged` is
     /// empty and the changes are not stage/unstage/revert material.
     pub base: Option<BaseInfo>,
+    /// The default branch and [`branches`], where asking again is slow (a
+    /// repository inside WSL).
+    pub branches: Option<(Option<String>, Vec<String>)>,
 }
 
 /// What the review compares the working tree with.
@@ -198,6 +203,11 @@ pub fn load_against(
     dir: &Path,
     pick: impl FnOnce(&Path) -> Base,
 ) -> Option<Result<Review, String>> {
+    if let Some(git) = wsl_git::discover(dir) {
+        let git = git?;
+        let base = pick(git.root());
+        return Some(git.load(base, true, usize::MAX));
+    }
     let repo = Repository::discover(dir).ok()?;
     let root = repo.workdir()?.to_path_buf();
     Some(match pick(&root) {
@@ -233,12 +243,18 @@ pub fn default_branch(repo: &Repository) -> Option<String> {
 
 /// The default branch of the repository containing `dir`.
 pub fn default_branch_of(dir: &Path) -> Option<String> {
+    if let Some(git) = wsl_git::discover(dir) {
+        return git?.default_branch();
+    }
     default_branch(&Repository::discover(dir).ok()?)
 }
 
 /// Every local branch, then every remote-tracking one (no `*/HEAD`), by
 /// short name, each group sorted.
 pub fn branches(dir: &Path) -> Result<Vec<String>, String> {
+    if let Some(git) = wsl_git::discover(dir) {
+        return git.ok_or("not a repository")?.branches();
+    }
     let repo = Repository::discover(dir).map_err(err)?;
     let mut out = Vec::new();
     for kind in [git2::BranchType::Local, git2::BranchType::Remote] {
@@ -290,6 +306,7 @@ fn load_branch(repo: &Repository, root: PathBuf, name: &str) -> Result<Review, S
             name: name.to_string(),
             merge_base: base.to_string(),
         }),
+        branches: None,
     })
 }
 
@@ -298,6 +315,9 @@ fn load_branch(repo: &Repository, root: PathBuf, name: &str) -> Result<Review, S
 /// rest are never diffed: thousands of untracked files stay cheap): a
 /// paired phone's list of changes.
 pub fn load_list(dir: &Path, max_files: usize) -> Option<Result<Review, String>> {
+    if let Some(git) = wsl_git::discover(dir) {
+        return Some(git?.load(Base::Uncommitted, false, max_files));
+    }
     let repo = Repository::discover(dir).ok()?;
     let root = repo.workdir()?.to_path_buf();
     Some(load_repo(&repo, root, false, max_files))
@@ -308,6 +328,9 @@ pub fn load_list(dir: &Path, max_files: usize) -> Option<Result<Review, String>>
 /// diffing that path alone; `Ok(None)` when it has none. `None` outside a
 /// repository. No `source`.
 pub fn load_file(dir: &Path, path: &str, staged: bool) -> Option<Result<Option<FileDiff>, String>> {
+    if let Some(git) = wsl_git::discover(dir) {
+        return Some(git?.load_file(path, staged));
+    }
     let repo = Repository::discover(dir).ok()?;
     repo.workdir()?;
     let file = || {
@@ -358,6 +381,7 @@ fn load_repo(
         staged,
         unstaged,
         base: None,
+        branches: None,
     })
 }
 
@@ -392,7 +416,7 @@ fn path_str(p: Option<&Path>) -> Option<String> {
 /// so `HunkId::swapped` of a forward id matches the reversed diff's hunk.
 /// `source` (repository, new side is the working tree) loads each modified
 /// file's new side for the panel. The first `max` files only.
-fn collect_as(
+pub(crate) fn collect_as(
     diff: &Diff<'_>,
     reversed: bool,
     source: Option<(&Repository, bool)>,
@@ -520,25 +544,28 @@ fn new_side(repo: &Repository, delta: &git2::DiffDelta<'_>, workdir: bool) -> Op
         return None;
     }
     let file = delta.new_file();
-    let bytes = if workdir {
-        let full = repo.workdir()?.join(file.path()?);
-        let meta = full.symlink_metadata().ok()?;
-        if !meta.is_file() || meta.len() > MAX_SOURCE_BYTES as u64 {
-            return None;
-        }
-        std::fs::read(full).ok()?
-    } else {
-        let blob = repo.find_blob(file.id()).ok()?;
-        if blob.size() > MAX_SOURCE_BYTES {
-            return None;
-        }
-        blob.content().to_vec()
-    };
-    if bytes.contains(&0) {
+    if workdir {
+        return file_lines(&repo.workdir()?.join(file.path()?));
+    }
+    source_lines(repo.find_blob(file.id()).ok()?.content())
+}
+
+/// [`source_lines`] of a working-tree file.
+pub(crate) fn file_lines(full: &Path) -> Option<Vec<String>> {
+    let meta = full.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_SOURCE_BYTES as u64 {
+        return None;
+    }
+    source_lines(&std::fs::read(full).ok()?)
+}
+
+/// A file's text as lines; `None` for a large or binary one.
+pub(crate) fn source_lines(bytes: &[u8]) -> Option<Vec<String>> {
+    if bytes.len() > MAX_SOURCE_BYTES || bytes.contains(&0) {
         return None;
     }
     Some(
-        String::from_utf8_lossy(&bytes)
+        String::from_utf8_lossy(bytes)
             .lines()
             .map(str::to_string)
             .collect(),
@@ -616,6 +643,9 @@ pub enum Op {
 /// Apply `op` to `path` (repository-relative), to one hunk when `hunk` is
 /// set, else to the whole file.
 pub fn apply(root: &Path, op: Op, path: &str, hunk: Option<HunkId>) -> Result<(), String> {
+    if let Some(git) = wsl_git::at(root) {
+        return git.apply(op, path, hunk);
+    }
     let repo = Repository::open(root).map_err(err)?;
     match hunk {
         None => apply_file(&repo, op, path),
@@ -771,6 +801,12 @@ fn apply_untracked_hunk(
     }
 }
 
+pub(crate) fn cut_hunk() -> String {
+    format!(
+        "this hunk is cut at {MAX_LINES_PER_FILE} lines; stage, unstage or revert the whole file"
+    )
+}
+
 /// Diff options for one file's hunk write: limited to `path` (literally, no
 /// glob), reversed when the write undoes the change.
 fn hunk_options(op: Op, path: &str) -> DiffOptions {
@@ -825,9 +861,7 @@ fn apply_hunk(repo: &Repository, op: Op, path: &str, id: HunkId) -> Result<(), S
         return Err("the change moved; refreshed".into());
     };
     if hunk.partial {
-        return Err(format!(
-            "this hunk is cut at {MAX_LINES_PER_FILE} lines; stage, unstage or revert the whole file"
-        ));
+        return Err(cut_hunk());
     }
     #[cfg(test)]
     tests::between_check_and_apply();
