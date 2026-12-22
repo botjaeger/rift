@@ -362,10 +362,12 @@ mod tests {
                 .spawn()
                 .and_then(|mut c| {
                     use std::io::Write;
-                    c.stdin
+                    // a hook that stays quiet may exit before it reads this
+                    let _ = c
+                        .stdin
                         .take()
                         .unwrap()
-                        .write_all(br#"{"session_id":"s","last_assistant_message":"hi"}"#)?;
+                        .write_all(br#"{"session_id":"s","last_assistant_message":"hi"}"#);
                     c.wait_with_output()
                 })
                 .unwrap();
