@@ -8,6 +8,12 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.47.1 — 2026-12-22
+
+### Fixed
+
+- **Text lines up with the command line** — Everything in a pane now starts on the same left edge as the command line under it. Before, text outside a block sat further left than the blocks and the input. Full-screen programs still use the pane's whole width.
+
 ## 0.47.0 — 2026-12-21
 
 ### Improved
