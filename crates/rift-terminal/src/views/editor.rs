@@ -424,6 +424,8 @@ pub fn render(
     // unknown command words: wavy-ish red underline (Warp error highlight)
     if let Some(env) = shell_env
         && config.error_underline
+        // Windows mixes shells whose commands differ
+        && (!cfg!(windows) || env.shell() == pane.shell_kind())
     {
         for range in rift_core::shell_env::first_command_word_ranges(buffer) {
             let word = &buffer[range.clone()];
@@ -983,14 +985,10 @@ fn make_mono(engine: &mut TextEngine, text: &str, size: f32, weight: Weight) -> 
 }
 
 pub(crate) fn shorten_home(path: &str) -> String {
-    // `/Users/ann2` is not under `/Users/ann`
-    if let Ok(home) = rift_core::sys::home_var()
-        && let Some(rest) = path.strip_prefix(&home)
-        && (rest.is_empty() || rest.starts_with('/'))
-    {
-        return format!("~{rest}");
+    match rift_core::sys::under_home(path) {
+        Some(rest) => format!("~{rest}"),
+        None => path.to_string(),
     }
-    path.to_string()
 }
 
 #[cfg(test)]

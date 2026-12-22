@@ -16,6 +16,9 @@ pub enum Format {
     Zsh,
     Bash,
     Fish,
+    /// PSReadLine's: a line per command, a backtick at the end of each line
+    /// that goes on.
+    PowerShell,
 }
 
 /// zsh "metafies" bytes ≥ 0x80: 0x83 followed by `byte ^ 0x20`.
@@ -174,6 +177,39 @@ fn unescape_fish(s: &str) -> String {
     out
 }
 
+/// Parse PSReadLine's `ConsoleHost_history.txt`, oldest first.
+pub fn parse_powershell_history(raw: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for line in String::from_utf8_lossy(raw).lines() {
+        if let Some(more) = line.strip_suffix('`') {
+            cur.push_str(more);
+            cur.push('\n');
+            continue;
+        }
+        cur.push_str(line);
+        let cmd = std::mem::take(&mut cur);
+        if !cmd.trim().is_empty() {
+            out.push(cmd.trim().to_string());
+        }
+    }
+    out
+}
+
+/// The history file and format of a Windows shell; an empty path: it keeps
+/// none (cmd).
+fn windows_source(shell: &str, appdata: &Path) -> Option<(PathBuf, Format)> {
+    use crate::shell_env::ShellKind;
+    match ShellKind::from_program(shell) {
+        ShellKind::PowerShell => Some((
+            appdata.join("Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"),
+            Format::PowerShell,
+        )),
+        ShellKind::Cmd => Some((PathBuf::new(), Format::Bash)),
+        _ => None,
+    }
+}
+
 /// History file and format for `shell` (a program path or name; a login
 /// shell's leading `-` is ignored). `histfile` ($HISTFILE) applies to bash
 /// and zsh only; `xdg_data` ($XDG_DATA_HOME) to fish. Other shells fall
@@ -184,7 +220,7 @@ pub fn source_for(
     histfile: Option<&Path>,
     xdg_data: Option<&Path>,
 ) -> (PathBuf, Format) {
-    let base = shell.rsplit('/').next().unwrap_or(shell);
+    let base = crate::profiles::basename(shell);
     let base = base.trim_start_matches('-');
     let histfile_or = |default: &str| {
         histfile
@@ -225,6 +261,7 @@ fn read_tail(path: &Path, max: u64, format: Format) -> std::io::Result<Vec<u8>> 
         Format::Fish => line.starts_with(b"- cmd: "),
         Format::Zsh => is_extended_entry_start(&String::from_utf8_lossy(line)),
         Format::Bash => is_bash_timestamp(&String::from_utf8_lossy(line)),
+        Format::PowerShell => true,
     };
     // plain-format zsh and untimestamped bash have no entry markers: every
     // line is an entry
@@ -263,7 +300,9 @@ pub fn load_shell_history(shell: &str, cap: usize) -> Vec<String> {
     };
     let histfile = env_path("HISTFILE");
     let xdg_data = env_path("XDG_DATA_HOME");
-    let (path, format) = source_for(shell, &home, histfile.as_deref(), xdg_data.as_deref());
+    let windows = env_path("APPDATA").and_then(|a| windows_source(shell, &a));
+    let (path, format) = windows
+        .unwrap_or_else(|| source_for(shell, &home, histfile.as_deref(), xdg_data.as_deref()));
     load_from(&path, format, MAX_READ, cap)
 }
 
@@ -275,6 +314,7 @@ fn load_from(path: &Path, format: Format, max: u64, cap: usize) -> Vec<String> {
         Format::Zsh => parse_zsh_history(&raw),
         Format::Bash => parse_bash_history(&raw),
         Format::Fish => parse_fish_history(&raw),
+        Format::PowerShell => parse_powershell_history(&raw),
     };
     // dedupe keeping the LAST occurrence (most recent position)
     let mut seen = std::collections::HashSet::new();
@@ -302,6 +342,14 @@ mod tests {
         assert!(!import_allowed(true, None));
         assert!(!import_allowed(true, Some(OsStr::new("0"))));
         assert!(import_allowed(true, Some(OsStr::new("1"))));
+    }
+
+    #[test]
+    fn powershell_history() {
+        assert_eq!(
+            parse_powershell_history(b"ls\r\nif (1) {`\r\n  2`\r\n}\r\n\r\npwd\r\n"),
+            ["ls", "if (1) {\n  2\n}", "pwd"]
+        );
     }
 
     #[test]

@@ -120,11 +120,18 @@ pub fn resolve_rules(rules: &[TabColorRule], home: Option<&str>) -> Vec<TabColor
 /// The rule colour for a tab in `cwd`: the rule with the deepest matching
 /// `dir` wins (`~/work/prod` over `~/work`). `home` expands `~`.
 pub fn for_dir(rules: &[TabColorRule], cwd: &str, home: Option<&str>) -> Option<TabColor> {
-    let cwd = cwd.trim_end_matches('/');
+    // Windows: folders in any case, with either separator
+    let plain = |s: &str| match cfg!(windows) {
+        true => s.replace('\\', "/").to_lowercase(),
+        false => s.to_string(),
+    };
+    let cwd = plain(cwd);
+    let home = home.map(plain);
+    let (cwd, home) = (cwd.trim_end_matches('/'), home.as_deref());
     rules
         .iter()
         .filter_map(|r| {
-            let dir = r.dir.trim();
+            let dir = plain(r.dir.trim());
             let dir = match (dir.strip_prefix('~'), home) {
                 (Some(rest), Some(h)) if rest.is_empty() || rest.starts_with('/') => {
                     format!("{}{rest}", h.trim_end_matches('/'))

@@ -343,7 +343,7 @@ impl App {
         if (self.win.editor_active || self.composing_pane().is_some())
             && let Some(id) = self.active_pane_id()
             && self.pane_read_only(id)
-            && input::app_action(event, self.win.modifiers, &self.keymap).is_none()
+            && self.pane_action(event).is_none()
             && !input::editor_key(event, self.win.modifiers).is_some_and(|k| k.only_moves())
         {
             if !event.released {
@@ -410,7 +410,7 @@ impl App {
                 return;
             }
         }
-        if let Some(action) = input::app_action(event, self.win.modifiers, &self.keymap)
+        if let Some(action) = self.pane_action(event)
             // Meta+. is Meta only where Option is (macOS: `option_as_meta`);
             // otherwise ⌥. types what Option composes
             && !(action == AppAction::InsertLastArgument
@@ -438,6 +438,13 @@ impl App {
                 }
                 log::debug!("key action: {action:?} (mods {:?})", self.win.modifiers);
                 self.handle_action(action, event_loop);
+                // the next Ctrl+C interrupts again
+                if cfg!(windows)
+                    && action == AppAction::Copy
+                    && input::clipboard_chord(event, self.win.modifiers).is_some()
+                {
+                    self.drop_selection();
+                }
                 return;
             }
         }
@@ -498,6 +505,44 @@ impl App {
             if target == id && self.latency_log {
                 self.latency_probe = Some((Instant::now(), false));
             }
+        }
+    }
+
+    /// The app action of a key pressed in a pane. Windows: Ctrl+C copies only
+    /// a selection (else it interrupts), and Ctrl+V pastes only into Rift's
+    /// own editor (else it is the program's key).
+    pub(super) fn pane_action(&self, event: &input::KeyPress) -> Option<AppAction> {
+        let mods = self.win.modifiers;
+        input::bound_action(event, mods, &self.keymap).or_else(|| {
+            let action = input::app_action(event, mods, &self.keymap)?;
+            let editing = self.win.editor_active || self.composing_pane().is_some();
+            let selected = || {
+                let pane = self.win.tabs.get(self.win.active).and_then(|t| t.active());
+                let typed = pane.is_some_and(|p| p.editor.selected_text().is_some());
+                (editing && typed) || self.selection_text().is_some()
+            };
+            match action {
+                AppAction::Copy => selected(),
+                AppAction::Paste => editing,
+                _ => true,
+            }
+            .then_some(action)
+        })
+    }
+
+    /// Clear the active pane's selection, in its output and its editor.
+    pub(super) fn drop_selection(&mut self) {
+        if let Some(pane) = self
+            .win
+            .tabs
+            .get_mut(self.win.active)
+            .and_then(|t| t.active_mut())
+        {
+            pane.clear_selection();
+            pane.editor.anchor = None;
+        }
+        if let Some(w) = &self.win.window {
+            w.request_redraw();
         }
     }
 

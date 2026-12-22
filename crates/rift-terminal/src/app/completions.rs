@@ -1,6 +1,7 @@
 //! Completions and the ghost suggestion: the worker, its answers, accepting one.
 
 use super::*;
+use rift_core::shell_quote::syntax_scope;
 
 /// What the completion thread completes: one editor state and the
 /// histories and directory it is completed against.
@@ -24,6 +25,8 @@ pub(super) struct CompletionRequest {
     /// The pane shell's `$PATH` as its hooks last reported it (`rift-use`
     /// changes it); `None`: the probed shell's.
     path: Option<String>,
+    /// How the pane's shell reads the line.
+    kind: rift_core::shell_env::ShellKind,
     /// The user's shell program, when its own completions are asked too
     /// (`shell_completions`, a local pane).
     shell: Option<String>,
@@ -66,6 +69,7 @@ impl CompletionRequest {
         &self,
         g: rift_core::completion::Gathered,
     ) -> Vec<rift_core::completion::Completion> {
+        let _syntax = syntax_scope(self.kind);
         let ranked = command_history::ranked(
             &self.command_history,
             self.last_command.as_ref(),
@@ -87,6 +91,7 @@ impl CompletionRequest {
     /// Rift's own candidates: the whole answer, or the first part while the
     /// user's shell or the remote machine is asked.
     fn run(&self) -> Answer {
+        let _syntax = syntax_scope(self.kind);
         // the whole word around the cursor is completed (zsh without
         // `complete_in_word`); `accept_completion` replaces that same span
         let end = rift_core::completion::token_end(&self.buffer, self.cursor);
@@ -151,12 +156,13 @@ impl SlowCompletion {
             end,
             source,
         } = self;
+        let _syntax = syntax_scope(req.kind);
         match source {
             SlowSource::Shell(shell, q) => {
                 let items = rift_core::shell_complete::complete(
                     &shell,
                     &q,
-                    rift_core::shell_complete::BUDGET,
+                    rift_core::shell_complete::budget(&shell),
                 );
                 gathered.add(&items, "shell");
                 req.finish(gathered)
@@ -315,6 +321,8 @@ impl App {
             self.win.completion.close();
             return;
         };
+        let kind = pane.shell_kind();
+        let _syntax = syntax_scope(kind);
         let buffer = pane.editor.buffer.clone();
         let cursor = pane.editor.cursor;
         // several carets: no completion menu or ghost (they act at one)
@@ -392,6 +400,7 @@ impl App {
             ignored: self.ignored.snapshot(),
             cwd,
             path,
+            kind,
             shell,
             remote,
         };
@@ -447,6 +456,18 @@ impl App {
             self.completion_pending = None;
             self.win.completion.close();
         }
+    }
+
+    /// The active pane's shell reads the command line, for as long as the
+    /// returned guard lives.
+    pub(super) fn pane_syntax(&self) -> rift_core::shell_quote::SyntaxScope {
+        syntax_scope(
+            self.win
+                .tabs
+                .get(self.win.active)
+                .and_then(|t| t.active())
+                .map_or(rift_core::shell_env::ShellKind::Bash, |p| p.shell_kind()),
+        )
     }
 
     /// Keys that read the menu or ghost (Tab, ⌃→) must see the answer to
@@ -560,6 +581,7 @@ impl App {
         if self.win.completion.history_menu.is_some() {
             return;
         }
+        let _syntax = self.pane_syntax();
         self.win.completion_buffer = buffer.to_string();
         self.win.completion_cursor = cursor;
         // the history pane owns the line while it is open
@@ -696,6 +718,7 @@ impl App {
     /// line: from where the menu Tab opened says it starts (else the word
     /// at the cursor) to the word's end.
     pub(super) fn menu_span(&self) -> Option<(usize, usize)> {
+        let _syntax = self.pane_syntax();
         let p = self.win.tabs.get(self.win.active)?.active()?;
         let (buffer, cursor) = (&p.editor.buffer, p.editor.cursor);
         let start = match &self.win.completion.tab {
@@ -716,6 +739,7 @@ impl App {
         {
             return;
         }
+        let _syntax = self.pane_syntax();
         let as_you_type = self.config.completions_open_while_typing;
         let Some(pane) = self
             .win
@@ -764,6 +788,7 @@ impl App {
     /// the first row selected. Only on a line with text and one caret
     /// without a selection.
     pub(super) fn open_completions(&mut self) {
+        let _syntax = self.pane_syntax();
         let Some(pane) = self
             .win
             .tabs
@@ -993,6 +1018,8 @@ impl App {
             return;
         }
         if let Some(env) = env
+            // Windows mixes shells whose commands differ
+            && (!cfg!(windows) || env.shell() == p.shell_kind())
             && let Some(fix) = env.suggest_correction(&cmd)
             && fix != cmd
         {
@@ -1040,6 +1067,7 @@ impl App {
             .rev()
             .cloned()
             .collect();
+        let kind = pn.shell_kind();
         let cwd = pn.session.local_cwd();
         // the pane's own $PATH (`rift-use`, a venv), as the desktop menu uses;
         // a pane on another machine gets none (an empty one): this machine's
@@ -1060,6 +1088,7 @@ impl App {
         let spawned = std::thread::Builder::new()
             .name("remote-complete".into())
             .spawn(move || {
+                let _syntax = syntax_scope(kind);
                 let mut page = crate::remote::complete_page(
                     &line,
                     cursor,

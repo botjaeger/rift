@@ -724,7 +724,11 @@ fn post(url: &str, headers: &[&str], body: &str) -> Result<String, String> {
         .iter()
         .any(|p| url.starts_with(p));
     let protos = if local { "=http" } else { "=https" };
-    let mut cmd = Command::new("curl");
+    // Windows: its own curl, whatever is earlier on PATH
+    let system = std::env::var_os("SystemRoot")
+        .filter(|_| cfg!(windows))
+        .map(|r| std::path::Path::new(&r).join(r"System32\curl.exe"));
+    let mut cmd = Command::new(system.unwrap_or_else(|| "curl".into()));
     cmd.args(["-q", "-sS", "--max-time", POST_TIMEOUT_SECS])
         .args(["--connect-timeout", CONNECT_TIMEOUT_SECS])
         .args(["--proto", protos, "--proto-redir", protos]);

@@ -217,7 +217,7 @@ impl App {
                 MenuKind::Docker => Some(
                     pn.docker
                         .as_ref()
-                        .map(remote_docker)
+                        .map(|d| remote_docker(d, pn.shell_kind()))
                         .ok_or("no compose project"),
                 ),
                 MenuKind::Elapsed => Some(

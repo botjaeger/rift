@@ -437,6 +437,13 @@ fn parse_osc(buf: &[u8]) -> Option<Marker> {
             && matches!(rest.first(), None | Some(b'/' | b'\\'))
         {
             path.remove(0);
+            // cmd's: one spelling, as every other shell reports it
+            if cfg!(windows) {
+                path = path.replace('\\', "/");
+            }
+        }
+        if crate::sys::is_network_path(&path) {
+            return None;
         }
         return Some(Marker::Cwd {
             path,
@@ -695,7 +702,14 @@ mod tests {
         for (url, want) in [
             ("file://PC/C:/Users/maya/my%20dir", "C:/Users/maya/my dir"),
             ("file://PC/d:", "d:"),
-            ("file://PC/C:%5CUsers", "C:\\Users"),
+            (
+                "file://PC/C:%5CUsers",
+                if cfg!(windows) {
+                    "C:/Users"
+                } else {
+                    "C:\\Users"
+                },
+            ),
             // not a drive: kept as it came
             ("file://h/CD:/x", "/CD:/x"),
             ("file://h/C:x", "/C:x"),

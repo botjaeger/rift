@@ -15,20 +15,32 @@ Rift for Windows is out of beta: it updates itself, keeps your shells running wh
 ### New
 
 - **Updates on Windows** — Rift checks for a new version like the other builds, downloads the zip, verifies it and restarts into it; a version that fails to start is rolled back.
-- **Shells that outlive Rift on Windows** — With `durable_sessions` (on by default) your shells keep running when Rift quits or restarts, and a new window reattaches them where they were.
+- **Shells that outlive Rift on Windows** — With `durable_sessions` (on by default) your shells keep running while Rift updates or if it crashes, and the new window reattaches them where they were.
 - **Phone app and `rift-terminal ctl` on Windows** — Pair a phone with a Windows computer, and drive windows from the command line.
 - **The `rift` command on Windows** — Install it from the palette; it is a `rift.cmd` in your WindowsApps folder.
-
+- **Ctrl+C and Ctrl+V on Windows** — Ctrl+C copies when text is selected and interrupts otherwise; Ctrl+V pastes at the command line. Running programs still get Ctrl+V, and Ctrl+Shift+C / V work as before.
+- **Completions and history in PowerShell** — Tab completes commands, parameters and paths, and your earlier PowerShell commands are in Rift's history.
 - **Window size follows the screen** — With no window size configured, a new window is 89% of its screen wide and 60% high, centred, instead of a fixed 1180 x 760.
 - **Pane title in PowerShell on Windows** — A pane header shows the folder instead of PowerShell's own executable path.
 - **Notifications and sounds on Windows** — Desktop notifications appear as Windows toasts, the notification sounds and the bell play (Windows' own sounds are the defaults), instead of silently doing nothing.
-- **Launch at login on Windows** — The setting now works: Rift is added to or removed from your startup apps.
+- **Launch at login on Windows** — The setting now works: Rift is added to or removed from your startup apps, and turning it off in Task Manager shows here too.
 - **Window blur setting on Windows** — Settings > Appearance has a Window blur toggle (Windows' acrylic has no radius, so no slider); off lets Window opacity show the desktop.
 
 ### Fixed
 
+- **Commands in Git Bash** — The first letter of a command no longer goes missing.
+- **Clearing blocks on Windows** — Old output no longer comes back after Clear blocks.
+- **Closing a pane on Windows** — Rift asks first when a program is still running in PowerShell, Command Prompt or Git Bash.
+- **Names with spaces and symbols on Windows** — Dropped files, folder and branch picks and completions are quoted for the shell you use, so PowerShell and Command Prompt read them right and nothing in a name can run.
+- **Folders on Windows** — Tabs are named after the folder you change to, `~\` works in profiles, and folder colours match however the path is written.
+- **Exit codes in PowerShell** — A failed command shows its own exit code.
+- **Links on Windows** — A click opens documents only; programs, scripts and unknown files are shown in Explorer, and network paths printed by a program are ignored.
+- **Rift as administrator on Windows** — Its shells stay apart from those of an ordinary Rift window.
+- **Signing out of Windows** — The next launch no longer takes it for a crash. Closing the console Rift was started from no longer closes Rift.
+- **Settings on Windows** — Notifications offers to flash the taskbar button instead of a Dock icon, previews no longer show macOS window buttons, and the Cloudflare tunnel, which needs macOS or Linux, is hidden.
 - **Doubled window buttons on Windows** — While Rift's window was active, Windows drew its own minimise, maximise and close buttons faintly over Rift's. They are gone.
 - **Gateway on Windows** — A gateway that dials a relay no longer stalls when the connection is slow.
+
 ## 0.47.1 — 2026-12-22
 
 ### Fixed

@@ -117,6 +117,8 @@ fn end_service(s: &mut UnixStream, path: &std::path::Path) -> bool {
             return false;
         }
     }
+    #[cfg(windows)]
+    rift_core::sys::kill_tree(pid);
     // its socket, not its pid: an exited process its parent has not reaped
     // yet still answers kill(pid, 0)
     let deadline = Instant::now() + RETIRE_WAIT;

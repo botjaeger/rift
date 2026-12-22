@@ -172,7 +172,13 @@ fn cmdline(config: &Options) -> String {
     let shell = config.shell.as_ref().unwrap_or(&default_shell);
 
     let mut cmd = String::new();
-    cmd.push_str(&shell.program);
+    // Rift: unquoted, `C:\Program Files\x.exe` runs `C:\Program.exe` if there
+    // is one
+    if shell.program.contains(' ') && !shell.program.contains('"') {
+        push_escaped_arg(&mut cmd, &shell.program);
+    } else {
+        cmd.push_str(&shell.program);
+    }
 
     for arg in &shell.args {
         cmd.push(' ');

@@ -1208,6 +1208,10 @@ impl App {
         let persist_session =
             script.is_none() || std::env::var_os("RIFT_PERSIST_SESSION").is_some();
         let durable_allowed = persist_session;
+        // the session service belongs to the ordinary Rift: a shell of a Rift
+        // run as administrator stays in its own process
+        #[cfg(windows)]
+        let durable_allowed = durable_allowed && !rift_core::sys::is_elevated_apart(None);
         App {
             win: Box::new(WindowState::new(true)),
             parked: Vec::new(),

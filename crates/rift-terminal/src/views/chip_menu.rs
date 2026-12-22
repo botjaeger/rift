@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use rift_core::docker::{ComposeInfo, Container, Health};
 use rift_core::runtimes::Runtime;
+use rift_core::shell_env::ShellKind;
+use rift_core::shell_quote;
 
 use rift_core::{Color, Theme};
 use rift_pty::PaneId;
@@ -251,7 +253,7 @@ pub fn remote_runtimes(
         .into_iter()
         .map(|r| RuntimeVersion {
             current: active.as_deref() == Some(r.version.as_str()),
-            command: command(&ChipAction::Use(r.command(tool))),
+            command: r.command(tool),
             source: r.source.clone(),
             version: r.version,
         })
@@ -288,7 +290,7 @@ pub fn remote_pr(pr: &rift_core::github::PrInfo) -> rift_remote::protocol::ChipD
 /// A paired phone's Docker chip menu: the containers as the desktop's table
 /// lists them (running ones first), each with the command that follows its
 /// logs.
-pub fn remote_docker(info: &ComposeInfo) -> rift_remote::protocol::ChipDetail {
+pub fn remote_docker(info: &ComposeInfo, shell: ShellKind) -> rift_remote::protocol::ChipDetail {
     use rift_remote::protocol::{ChipDetail, ComposeContainer};
     let mut containers: Vec<&Container> = info.containers.iter().collect();
     containers.sort_by_key(|c| !c.running());
@@ -304,7 +306,11 @@ pub fn remote_docker(info: &ComposeInfo) -> rift_remote::protocol::ChipDetail {
                 ports: c.ports.clone(),
                 uptime: c.uptime(),
                 health: c.health.map(|h| h.label().to_string()),
-                logs: command(&ChipAction::Logs(info.dir.clone(), c.service.clone())),
+                logs: command(
+                    shell,
+                    &ChipAction::Logs(info.dir.clone(), c.service.clone()),
+                )
+                .unwrap_or_default(),
             })
             .collect(),
     }
@@ -568,22 +574,22 @@ fn checkout_ok(name: &str) -> bool {
         && !name.contains(|c: char| c.is_whitespace() || "~^:?*[\\".contains(c))
 }
 
-/// The shell command a picked row runs.
-pub fn command(action: &ChipAction) -> String {
-    let q = crate::input::shell_quote;
-    match action {
+/// The command a picked row runs in a `kind` shell; `None` when that shell
+/// cannot take the row's name literally.
+pub fn command(kind: ShellKind, action: &ChipAction) -> Option<String> {
+    let q = |s: &str| shell_quote::quote(kind, s);
+    Some(match action {
         ChipAction::Cd(n) if n == ".." => "cd ..".into(),
-        // `./` keeps a name starting with `-` from reading as an option
-        ChipAction::Cd(n) => format!("cd {}", q(&format!("./{n}"))),
-        ChipAction::Checkout(b) => format!("git checkout {}", q(b)),
-        ChipAction::Create(b) => format!("git checkout -b {}", q(b)),
+        ChipAction::Cd(n) => shell_quote::cd_into(kind, n)?,
+        ChipAction::Checkout(b) => format!("git checkout {}", q(b)?),
+        ChipAction::Create(b) => format!("git checkout -b {}", q(b)?),
         ChipAction::Use(cmd) => cmd.clone(),
         ChipAction::Logs(dir, service) => format!(
             "docker compose --project-directory {} logs --follow --tail 200 {}",
-            q(&dir.to_string_lossy()),
-            q(service)
+            q(&dir.to_string_lossy())?,
+            q(service)?
         ),
-    }
+    })
 }
 
 /// Draw the menu over or under its chip in a window `[w, h]`, `top_min`
@@ -881,7 +887,7 @@ mod tests {
             project,
             containers,
             ..
-        } = remote_docker(&info)
+        } = remote_docker(&info, ShellKind::Zsh)
         else {
             panic!("a docker menu");
         };
@@ -908,7 +914,11 @@ mod tests {
         // the command is the desktop menu's own, names shell-quoted
         assert_eq!(
             containers[1].logs,
-            command(&ChipAction::Logs(info.dir.clone(), "wor'ker".into()))
+            command(
+                ShellKind::Zsh,
+                &ChipAction::Logs(info.dir.clone(), "wor'ker".into())
+            )
+            .unwrap()
         );
         assert!(containers[1].logs.starts_with(
             "docker compose --project-directory '/Users/me/my flow' logs --follow --tail 200 "
@@ -949,9 +959,14 @@ mod tests {
         assert_eq!(labels(&m), ["-odd", "Docs"]);
         m.set_query(".g".into());
         assert_eq!(labels(&m), [".git"]);
-        assert_eq!(command(&m.results()[0].action), "cd ./.git");
-        assert_eq!(command(&ChipAction::Cd("my dir".into())), "cd './my dir'");
-        assert_eq!(command(&ChipAction::Cd("..".into())), "cd ..");
+        let run = |a: &ChipAction| command(ShellKind::Zsh, a).unwrap();
+        assert_eq!(run(&m.results()[0].action), "cd ./.git");
+        assert_eq!(run(&ChipAction::Cd("my dir".into())), "cd './my dir'");
+        assert_eq!(run(&ChipAction::Cd("..".into())), "cd ..");
+        assert_eq!(
+            command(ShellKind::Cmd, &ChipAction::Checkout("a%b%c".into())),
+            None
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1071,7 +1086,10 @@ mod tests {
         let r = m.results();
         assert_eq!(r[0].label, "feature/x");
         assert_eq!(r[1].action, ChipAction::Create("feat".into()));
-        assert_eq!(command(&r[1].action), "git checkout -b feat");
+        assert_eq!(
+            command(ShellKind::Zsh, &r[1].action).as_deref(),
+            Some("git checkout -b feat")
+        );
         // an exact name, or one with a space, offers no creation
         m.set_query("main".into());
         assert_eq!(m.results().len(), 1);

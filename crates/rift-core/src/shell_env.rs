@@ -28,11 +28,14 @@ pub enum ShellKind {
     Zsh,
     Bash,
     Fish,
+    PowerShell,
+    /// The Windows Command Prompt.
+    Cmd,
 }
 
 impl ShellKind {
     /// Classify by the basename of a shell program path. Anything that is not
-    /// recognisably zsh or fish is treated as a POSIX/bash-compatible shell.
+    /// recognisably another shell is treated as a POSIX/bash-compatible one.
     pub fn from_program(shell_program: &str) -> ShellKind {
         let base = shell_program
             .rsplit(['/', '\\'])
@@ -43,6 +46,10 @@ impl ShellKind {
             ShellKind::Zsh
         } else if base.contains("fish") {
             ShellKind::Fish
+        } else if cfg!(windows) && (base.starts_with("pwsh") || base.starts_with("powershell")) {
+            ShellKind::PowerShell
+        } else if cfg!(windows) && (base == "cmd" || base == "cmd.exe") {
+            ShellKind::Cmd
         } else {
             ShellKind::Bash
         }
@@ -164,7 +171,12 @@ impl ShellEnv {
     ///
     /// Intended to be called off the UI thread.
     pub fn load(shell_program: &str) -> ShellEnv {
-        Self::load_with_timeout(shell_program, Duration::from_secs(3))
+        // PowerShell reads its profile and every module's command list
+        let secs = match ShellKind::from_program(shell_program) {
+            ShellKind::PowerShell => 20,
+            _ => 3,
+        };
+        Self::load_with_timeout(shell_program, Duration::from_secs(secs))
     }
 
     /// [`ShellEnv::load`] with an explicit probe timeout (exposed for tests).
@@ -240,6 +252,9 @@ impl ShellEnv {
         if word.contains('$') || word.contains('`') {
             return true;
         }
+        if self.is_windows_shell() {
+            return self.is_known_windows(word);
+        }
         if self.aliases.contains_key(word)
             || self.functions.contains(word)
             || self.builtins.contains(word)
@@ -252,6 +267,31 @@ impl ShellEnv {
         self.path_commands()
             .binary_search_by(|c| c.as_str().cmp(word))
             .is_ok()
+    }
+
+    fn is_windows_shell(&self) -> bool {
+        matches!(self.shell, ShellKind::PowerShell | ShellKind::Cmd)
+    }
+
+    /// [`is_known`](Self::is_known) for PowerShell and cmd: names in any
+    /// case, `\` paths, extensions left out.
+    fn is_known_windows(&self, word: &str) -> bool {
+        // an expression (`{`, `[Math]::Pi`, `42`, `'text'`), not a command
+        if !word.starts_with(|c: char| c.is_alphabetic() || "_.~\\/".contains(c)) {
+            return true;
+        }
+        if word.contains(['/', '\\']) || word.starts_with(['.', '~']) || word.ends_with(':') {
+            return path_word_is_executable(word);
+        }
+        let bare = crate::sys::command_name(word);
+        self.builtins
+            .iter()
+            .chain(&self.functions)
+            .any(|n| n.eq_ignore_ascii_case(word))
+            || self
+                .path_commands()
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(bare))
     }
 
     /// Warp-style alias expansion for the word ending at (or just before)
@@ -359,23 +399,44 @@ fn probe_script(shell: ShellKind) -> &'static str {
             "echo __RIFT_ENV_PROBE_START__; alias; echo __RIFT_ENV_PROBE_FUNCS__; functions -n; \
              echo __RIFT_ENV_PROBE_PATH__; string join : $PATH"
         }
+        // aliases go with the functions: expanding `ls` to `Get-ChildItem`
+        // as it is typed helps nobody
+        ShellKind::PowerShell => {
+            "'__RIFT_ENV_PROBE_START__'; '__RIFT_ENV_PROBE_FUNCS__'; \
+             (Get-Command -CommandType Alias,Function,Cmdlet).Name; \
+             '__RIFT_ENV_PROBE_PATH__'; $env:PATH"
+        }
+        ShellKind::Cmd => "",
     }
 }
 
 /// Spawn the shell, run the probe script, and return its stdout — or `None` on
 /// spawn failure or timeout. The deadline covers descendant-held pipes too.
 fn run_probe(shell_program: &str, shell: ShellKind, timeout: Duration) -> Option<String> {
+    if shell == ShellKind::Cmd {
+        return None;
+    }
     let mut cmd = Command::new(shell_program);
     // Match panes' login-shell PATH setup on macOS.
     if cfg!(target_os = "macos") {
         cmd.arg("-l");
     }
-    if shell != ShellKind::Fish {
-        cmd.arg("-i");
+    match shell {
+        ShellKind::Fish => {}
+        ShellKind::PowerShell => {
+            cmd.args(["-NoLogo", "-NonInteractive"]);
+        }
+        _ => {
+            cmd.arg("-i");
+        }
     }
-    cmd.arg("-c")
-        .arg(probe_script(shell))
-        .env("RIFT_ENV_PROBE", "1");
+    cmd.arg(if shell == ShellKind::PowerShell {
+        "-Command"
+    } else {
+        "-c"
+    })
+    .arg(probe_script(shell))
+    .env("RIFT_ENV_PROBE", "1");
     let output = crate::process::output(&mut cmd, None, timeout, 1 << 20).ok()?;
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -386,6 +447,7 @@ pub fn parse_aliases(shell: ShellKind, text: &str) -> Vec<(String, String)> {
         ShellKind::Zsh => parse_zsh_aliases(text),
         ShellKind::Bash => parse_bash_aliases(text),
         ShellKind::Fish => parse_fish_aliases(text),
+        ShellKind::PowerShell | ShellKind::Cmd => Vec::new(),
     }
 }
 
@@ -728,6 +790,58 @@ fn builtins_for(shell: ShellKind) -> &'static [&'static str] {
         ShellKind::Bash => BASH.get_or_init(|| [POSIX, BASH_EXTRA].concat()).as_slice(),
         ShellKind::Zsh => ZSH.get_or_init(|| [POSIX, ZSH_EXTRA].concat()).as_slice(),
         ShellKind::Fish => FISH,
+        ShellKind::PowerShell => &[
+            "begin",
+            "break",
+            "catch",
+            "class",
+            "continue",
+            "data",
+            "do",
+            "dynamicparam",
+            "else",
+            "elseif",
+            "end",
+            "enum",
+            "exit",
+            "filter",
+            "finally",
+            "for",
+            "foreach",
+            "function",
+            "if",
+            "in",
+            "param",
+            "process",
+            "return",
+            "switch",
+            "throw",
+            "trap",
+            "try",
+            "until",
+            "using",
+            "while",
+            "cd",
+            "cls",
+            "clear",
+            "copy",
+            "del",
+            "dir",
+            "echo",
+            "ls",
+            "move",
+            "pwd",
+            "rm",
+            "set",
+            "type",
+        ],
+        ShellKind::Cmd => &[
+            "assoc", "break", "call", "cd", "chdir", "cls", "color", "copy", "date", "del", "dir",
+            "echo", "endlocal", "erase", "exit", "for", "ftype", "goto", "if", "md", "mkdir",
+            "mklink", "move", "path", "pause", "popd", "prompt", "pushd", "rd", "rem", "ren",
+            "rename", "rmdir", "set", "setlocal", "shift", "start", "time", "title", "type", "ver",
+            "verify", "vol",
+        ],
     }
 }
 
@@ -801,7 +915,10 @@ fn is_path_like(word: &str) -> bool {
 /// expanded against `$HOME`; relative paths resolve against the process cwd
 /// (best effort — the editor does not track the pane's cwd here).
 fn path_word_is_executable(word: &str) -> bool {
-    let expanded = if let Some(rest) = word.strip_prefix("~/") {
+    let expanded = if let Some(rest) = word
+        .strip_prefix("~/")
+        .or_else(|| word.strip_prefix("~\\").filter(|_| cfg!(windows)))
+    {
         match crate::sys::home_var() {
             Ok(home) => format!("{home}/{rest}"),
             Err(_) => return false,
@@ -809,6 +926,15 @@ fn path_word_is_executable(word: &str) -> bool {
     } else {
         word.to_string()
     };
+    // Windows runs `.\build` for build.cmd: the pane's own folder decides
+    if cfg!(windows) && !std::path::Path::new(&expanded).is_absolute() {
+        return true;
+    }
+    if cfg!(windows) && std::path::Path::new(&expanded).extension().is_none() {
+        return ["exe", "cmd", "bat", "ps1", "com"]
+            .iter()
+            .any(|e| std::path::Path::new(&expanded).with_extension(e).is_file());
+    }
     std::fs::metadata(&expanded)
         .map(|m| crate::sys::is_executable(std::path::Path::new(&expanded), &m))
         .unwrap_or(false)
@@ -938,6 +1064,21 @@ mod tests {
         assert_eq!(ShellKind::from_program("bash"), ShellKind::Bash);
         assert_eq!(ShellKind::from_program("sh"), ShellKind::Bash);
         assert_eq!(ShellKind::from_program("-zsh"), ShellKind::Zsh);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_shell_kinds() {
+        assert_eq!(
+            ShellKind::from_program("C:\\Windows\\System32\\cmd.exe"),
+            ShellKind::Cmd
+        );
+        assert_eq!(ShellKind::from_program("cmdr"), ShellKind::Bash);
+        assert_eq!(
+            ShellKind::from_program("PowerShell.exe"),
+            ShellKind::PowerShell
+        );
+        assert_eq!(ShellKind::from_program("pwsh"), ShellKind::PowerShell);
     }
 
     /// An iTerm2 shell integration in `.zshrc` prints its OSC 1337 reports

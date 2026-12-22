@@ -41,8 +41,17 @@ __rift_pct() {
 
 # OSC 7 wants a percent-encoded path.
 __rift_report_cwd() {
-    local REPLY
-    __rift_pct "$PWD"
+    local REPLY dir=$PWD
+    # Git Bash and Cygwin: the folder as Windows names it (`/c/Users` is
+    # `C:/Users`, `/tmp` is elsewhere), asked for once per directory
+    if [[ $OSTYPE == msys* || $OSTYPE == cygwin* ]]; then
+        if [[ $PWD != "${__rift_pwd-}" ]]; then
+            __rift_pwd=$PWD
+            __rift_win_pwd=$(cygpath -m "$PWD" 2>/dev/null) || __rift_win_pwd=$PWD
+        fi
+        dir=/${__rift_win_pwd#/}
+    fi
+    __rift_pct "$dir"
     printf '\e]7;file://%s%s\a' "${HOSTNAME:-localhost}" "$REPLY"
 }
 

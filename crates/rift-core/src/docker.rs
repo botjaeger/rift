@@ -190,6 +190,9 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// the Finder has a short PATH).
 fn find_docker() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
+    if cfg!(windows) {
+        return crate::profiles::on_path("docker", Some(&path));
+    }
     std::env::split_paths(&path)
         .chain([
             "/usr/local/bin".into(),

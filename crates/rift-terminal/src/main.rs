@@ -218,6 +218,13 @@ fn main() {
     // main thread blocked longer than a moment is written down
     stall::start();
     stall::busy(stall::Phase::Running);
+    // the window does not end with the console it was started from (closing
+    // that console, or Ctrl+C there, ends every process attached to it)
+    #[cfg(all(windows, not(debug_assertions)))]
+    // SAFETY: a plain call; without a console it changes nothing
+    unsafe {
+        windows_sys::Win32::System::Console::FreeConsole();
+    }
     let mut builder = EventLoop::<app::UserEvent>::with_user_event();
     #[cfg(target_os = "macos")]
     if headless {

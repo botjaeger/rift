@@ -41,6 +41,10 @@ ASSETS = {
     "windows-x86_64": ("Rift-{v}-windows-x86_64.zip", "zip"),
 }
 
+# Rift up to 0.47 refuses a manifest with an unknown kind in `assets`: these
+# go in `more_assets`, which it reads past
+NEW_KINDS = {"zip"}
+
 
 def protocol(ipc_rs: Path) -> int:
     m = re.search(r"pub const PROTOCOL_VERSION: u32 = (\d+);", ipc_rs.read_text())
@@ -86,15 +90,16 @@ def manifest(version, artifacts: Path, base_url=None, allow_missing=False,
     date, notes = section
     base_url = (base_url or f"{RELEASES}/download/v{version}").rstrip("/")
     files = {p.name: p for p in artifacts.rglob("*") if p.is_file()}
-    assets = {}
+    assets, more = {}, {}
     for key, (pattern, kind) in ASSETS.items():
         name = pattern.format(v=version)
         if name not in files:
             if allow_missing:
                 continue
             raise SystemExit(f"error: {name} not found under {artifacts}")
-        assets[key] = {"url": f"{base_url}/{name}", "sha256": sha256(files[name]), "kind": kind}
-    if not assets:
+        into = more if kind in NEW_KINDS else assets
+        into[key] = {"url": f"{base_url}/{name}", "sha256": sha256(files[name]), "kind": kind}
+    if not assets and not more:
         raise SystemExit(f"error: no assets for {version} under {artifacts}")
     return {
         "version": version,
@@ -103,6 +108,7 @@ def manifest(version, artifacts: Path, base_url=None, allow_missing=False,
         "notes": notes,
         "url": f"{RELEASES}/tag/v{version}",
         "assets": assets,
+        **({"more_assets": more} if more else {}),
     }
 
 
@@ -113,9 +119,10 @@ def verify(path: Path, artifacts: Path, base_url=None):
     version = m.get("version", "")
     base_url = (base_url or f"{RELEASES}/download/v{version}").rstrip("/")
     files = {p.name: p for p in artifacts.rglob("*") if p.is_file()}
-    if not m.get("assets"):
+    listed = {**m.get("assets", {}), **m.get("more_assets", {})}
+    if not listed:
         raise SystemExit(f"error: {path} lists no assets")
-    for key, a in m["assets"].items():
+    for key, a in listed.items():
         name = a["url"].rsplit("/", 1)[-1]
         if a["url"] != f"{base_url}/{name}":
             raise SystemExit(f"error: {key}: {a['url']} is not under {base_url}")
@@ -151,7 +158,9 @@ def self_test():
                      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
                      "kind": "dmg"}, a
         assert m["assets"]["linux-x86_64"]["kind"] == "appimage", m
-        assert m["assets"]["windows-x86_64"]["kind"] == "zip", m
+        # apart from the kinds every released version reads
+        assert "windows-x86_64" not in m["assets"], m
+        assert m["more_assets"]["windows-x86_64"]["kind"] == "zip", m
         # an Intel Mac DMG left in the folder is not offered
         assert "macos-x86_64" not in m["assets"], m
         # a version without a changelog section (even with its asset), or a
@@ -189,7 +198,7 @@ def main():
         return
     if sys.argv[1:2] == ["--verify"] and len(sys.argv) == 4:
         m = verify(Path(sys.argv[2]), Path(sys.argv[3]))
-        print(f"{sys.argv[2]}: {m['version']}, {len(m['assets'])} assets verified")
+        print(f"{sys.argv[2]}: {m['version']}, {len(m['assets']) + len(m.get('more_assets', {}))} assets verified")
         return
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("version")
@@ -200,7 +209,7 @@ def main():
     a = ap.parse_args()
     m = manifest(a.version, a.artifacts, a.base_url, a.allow_missing)
     a.output.write_text(json.dumps(m, indent=2) + "\n")
-    print(f"wrote {a.output}: {m['version']}, {', '.join(m['assets'])}")
+    print(f"wrote {a.output}: {m['version']}, {', '.join([*m['assets'], *m.get('more_assets', {})])}")
 
 
 if __name__ == "__main__":

@@ -1085,13 +1085,9 @@ pub fn pipe_items(query: &str, output: &str) -> Vec<MatchedItem> {
 /// The shell command that runs `command` with `file` as its stdin. The
 /// output is never interpolated into the command line, only the (quoted)
 /// path of a private file holding it.
-pub fn pipe_command(command: &str, file: &str, shell: &str) -> String {
-    let quoted = crate::input::shell_quote(file);
-    if shell.ends_with("fish") {
-        format!("begin; {command}; end < {quoted}")
-    } else {
-        format!("( {command} ) < {quoted}")
-    }
+pub fn pipe_command(command: &str, file: &str, shell: &str) -> Option<String> {
+    let kind = rift_core::shell_env::ShellKind::from_program(shell);
+    rift_core::shell_quote::with_input(kind, command, file)
 }
 
 /// Fuzzy-rank items + recent history against the query.
@@ -2471,9 +2467,9 @@ mod tests {
         );
         assert_eq!(rows[3].item.title, "$(rm -rf ~)");
         assert!(rows.iter().all(|r| r.item.action == PaletteAction::RunPipe));
-        let cmd = pipe_command("grep x | wc -l", "/tmp/rift pipe/1.txt", "/bin/zsh");
+        let cmd = pipe_command("grep x | wc -l", "/tmp/rift pipe/1.txt", "/bin/zsh").unwrap();
         assert_eq!(cmd, "( grep x | wc -l ) < '/tmp/rift pipe/1.txt'");
-        let fish = pipe_command("wc -l", "/tmp/p.txt", "/opt/homebrew/bin/fish");
+        let fish = pipe_command("wc -l", "/tmp/p.txt", "/opt/homebrew/bin/fish").unwrap();
         assert_eq!(fish, "begin; wc -l; end < /tmp/p.txt");
     }
 

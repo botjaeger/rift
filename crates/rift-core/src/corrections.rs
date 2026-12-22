@@ -49,8 +49,9 @@ pub fn correct(f: &Failed) -> Option<String> {
     git_set_upstream(&words, output)
         .or_else(|| git_did_you_mean(f.command, &words, output))
         .or_else(|| cd_typo(&words, output, f.cwd))
-        .or_else(|| chmod_script(f, &words, output))
-        .or_else(|| sudo_retry(f, &words, output))
+        // Windows has no execute bit and no sudo
+        .or_else(|| (!cfg!(windows)).then(|| chmod_script(f, &words, output))?)
+        .or_else(|| (!cfg!(windows)).then(|| sudo_retry(f, &words, output))?)
 }
 
 /// The last `max` bytes of `s` (on a char boundary).
@@ -262,8 +263,11 @@ mod tests {
     const BASH_EXEC: &str = include_str!("../testdata/corrections/bash-exec-denied.txt");
     #[cfg(unix)]
     const ZSH_EXEC: &str = include_str!("../testdata/corrections/zsh-exec-denied.txt");
+    #[cfg(unix)]
     const MKDIR: &str = include_str!("../testdata/corrections/mkdir-denied.txt");
+    #[cfg(unix)]
     const REDIRECT: &str = include_str!("../testdata/corrections/bash-redirect-denied.txt");
+    #[cfg(unix)]
     const NODE: &str = include_str!("../testdata/corrections/node-eacces.txt");
 
     fn fix(command: &str, exit: i32, output: &str, cwd: Option<&Path>) -> Option<String> {
@@ -413,6 +417,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // Windows is offered no sudo
+    #[cfg(unix)]
     #[test]
     fn sudo_for_a_denied_command() {
         assert_eq!(

@@ -73,7 +73,7 @@ on the desktop (also for shells a phone started while no window is open).
   lease that lapses 8 s after the phone's last renewal), so the phone scrolls
   the program's document itself; the window in use gives the program its own
   size back.
-- **Cloudflare tunnel** (`remote_tunnel`, *Use a Cloudflare tunnel instead*; no server needed): the gateway
+- **Cloudflare tunnel** (`remote_tunnel`, *Use a Cloudflare tunnel instead*; no server needed; macOS and Linux): the gateway
   runs a relay on a loopback port of this computer and gives it a public
   address with a Cloudflare quick tunnel (`cloudflared tunnel --url`,
   free, no account), then registers there instead of at `remote_relay`.

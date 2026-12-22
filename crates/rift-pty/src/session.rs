@@ -12,6 +12,8 @@ use alacritty_terminal::tty;
 use alacritty_terminal::vte;
 use alacritty_terminal::vte::ansi::Rgb;
 
+#[cfg(windows)]
+use rift_core::shell_env::ShellKind;
 use rift_core::{BlockStore, Marker, OscScanner, Progress};
 
 use crate::abs_term::AbsTerm;
@@ -449,6 +451,9 @@ pub struct Session {
     observer: Observer,
     /// The Term's setting, for a capture's own.
     ambiguous_wide: AtomicBool,
+    /// The shell clears its screen with ^L (all but cmd).
+    #[cfg(windows)]
+    clears_with_ctrl_l: bool,
 }
 
 impl Drop for Session {
@@ -652,9 +657,75 @@ pub(crate) fn pty_pid(pty: &tty::Pty) -> u32 {
     return pty.child_pid();
 }
 
-/// Windows: ConPTY does not tell the console's foreground process.
+/// Windows: ConPTY does not tell the console's foreground process, so the
+/// job is the newest process the shell started that still runs (its name
+/// without `.exe`). A program left in the background counts too;
+/// [`Session::has_foreground_job`] rules it out at a waiting prompt.
 #[cfg(windows)]
-pub(crate) fn foreground_job_name(_pty: &tty::Pty) -> Option<String> {
+pub(crate) fn foreground_job_name(pty: &tty::Pty) -> Option<String> {
+    newest_child(&process_table(), pty.child_pid())
+}
+
+/// Every process as (pid, parent pid, executable name), oldest snapshot
+/// 250 ms: each pane asks, some of them every frame.
+#[cfg(windows)]
+fn process_table() -> Arc<Vec<(u32, u32, String)>> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    type Table = Arc<Vec<(u32, u32, String)>>;
+    static CACHE: Mutex<Option<(std::time::Instant, Table)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, table)) = cache.as_ref()
+        && at.elapsed() < std::time::Duration::from_millis(250)
+    {
+        return table.clone();
+    }
+    let mut table = Vec::new();
+    // SAFETY: a snapshot handle closed below; the entry says its own size
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap != INVALID_HANDLE_VALUE {
+            let mut e: PROCESSENTRY32W = std::mem::zeroed();
+            e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snap, &mut e) != 0;
+            while more {
+                let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+                table.push((
+                    e.th32ProcessID,
+                    e.th32ParentProcessID,
+                    String::from_utf16_lossy(&e.szExeFile[..len]),
+                ));
+                more = Process32NextW(snap, &mut e) != 0;
+            }
+            CloseHandle(snap);
+        }
+    }
+    let table = Arc::new(table);
+    *cache = Some((std::time::Instant::now(), table.clone()));
+    table
+}
+
+/// The last listed child of `shell`, by name without `.exe`. A shell that is
+/// only a launcher (Git's `bin\bash.exe` starts `usr\bin\bash.exe`) hands
+/// over to the child of its own name.
+#[cfg(windows)]
+fn newest_child(table: &[(u32, u32, String)], shell: u32) -> Option<String> {
+    let name_of = |pid| table.iter().find(|p| p.0 == pid).map(|p| p.2.as_str());
+    let mut shell = shell;
+    for _ in 0..3 {
+        let child = table.iter().rev().find(|(pid, parent, name)| {
+            *parent == shell && *pid != shell && !name.eq_ignore_ascii_case("conhost.exe")
+        })?;
+        let bash = |n: &str| n.eq_ignore_ascii_case("bash.exe");
+        if bash(&child.2) && name_of(shell).is_some_and(bash) {
+            shell = child.0;
+            continue;
+        }
+        return Some(rift_core::profiles::basename(&child.2).to_lowercase());
+    }
     None
 }
 
@@ -1545,6 +1616,11 @@ impl Session {
         // its commands have left the service's ring
         let reattached = matches!(service, Some(ServiceTarget::Attach(_)));
 
+        #[cfg(windows)]
+        let clears_with_ctrl_l = shell
+            .as_deref()
+            .is_none_or(|s| ShellKind::from_program(s) != ShellKind::Cmd);
+
         // the shell: a local PTY, or one owned by the session service
         let (backend, writer, source) = match service {
             None => {
@@ -1762,6 +1838,8 @@ impl Session {
             feed_ctx: ctx,
             observer,
             ambiguous_wide: AtomicBool::new(ambiguous_wide),
+            #[cfg(windows)]
+            clears_with_ctrl_l,
         })
     }
 
@@ -1927,6 +2005,25 @@ impl Session {
     /// Foreground job other than the shell (name may be empty when the OS
     /// will not tell): `vim`, `cargo build`, `ssh`, …
     fn foreground_job(&self) -> Option<String> {
+        // Windows lists the shell's children: at a waiting prompt they run
+        // in the background, and a cmdlet runs in the shell itself, as no
+        // child (`try_lock`: a caller may hold the blocks)
+        #[cfg(windows)]
+        if let Ok(blocks) = self.blocks.try_lock() {
+            match blocks.last().map(|b| &b.state) {
+                // (cmd never says that a command started)
+                Some(rift_core::BlockState::Prompt) if !blocks.submit_pending() => return None,
+                Some(rift_core::BlockState::Prompt | rift_core::BlockState::Running { .. }) => {
+                    drop(blocks);
+                    return Some(self.backend_job().unwrap_or_default());
+                }
+                _ => {}
+            }
+        }
+        self.backend_job()
+    }
+
+    fn backend_job(&self) -> Option<String> {
         match &self.backend {
             Backend::Local(pty) => foreground_job_name(pty),
             Backend::Service { job, .. } => job.lock().unwrap().clone(),
@@ -2101,6 +2198,32 @@ impl Session {
                     .request(crate::ipc::Request::ClearHistory { session });
             }
         });
+        // ConPTY keeps its own copy of the screen and paints the cleared
+        // rows again with the next output: the shell clears it too, at its
+        // prompt (^L; cmd has no such key)
+        #[cfg(windows)]
+        {
+            let waiting = {
+                let mut blocks = self.blocks.lock().unwrap();
+                let waiting = matches!(
+                    blocks.last().map(|b| &b.state),
+                    Some(rift_core::BlockState::Prompt)
+                ) && !blocks.submit_pending();
+                if waiting {
+                    // the prompt comes back on the first row, unmarked
+                    let top = self.scrolled.load(Ordering::Acquire);
+                    blocks.on_prompt_start(top);
+                    blocks.on_command_start(top, 0);
+                    blocks.expect_answer();
+                }
+                waiting
+            };
+            if waiting && self.clears_with_ctrl_l {
+                self.write(b"\x0c");
+            } else if waiting {
+                self.write(b"cls\r");
+            }
+        }
     }
 
     /// Follow this pane's output as a byte stream (protocol feature
@@ -6021,6 +6144,8 @@ mod tests {
             feed_ctx: Arc::new(ctx(80, 24)),
             observer: Arc::new(|_, _| {}),
             ambiguous_wide: AtomicBool::new(false),
+            #[cfg(windows)]
+            clears_with_ctrl_l: true,
         };
         assert_eq!(rows(), 24);
         // the reader is mid-parse (holds the term lock) while the window resizes
@@ -6546,5 +6671,28 @@ mod tests {
             }
             s.terminate();
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_job_tests {
+    use super::newest_child;
+
+    #[test]
+    fn the_job_is_the_shells_newest_child() {
+        let p = |pid, parent, name: &str| (pid, parent, name.to_string());
+        let mut table = vec![p(10, 1, "powershell.exe"), p(11, 10, "conhost.exe")];
+        assert_eq!(newest_child(&table, 10), None);
+        table.push(p(12, 10, "ping.exe"));
+        table.push(p(13, 12, "other.exe"));
+        assert_eq!(newest_child(&table, 10).as_deref(), Some("ping"));
+        // Git's launcher bash
+        let bash = [
+            p(20, 1, "bash.exe"),
+            p(21, 20, "bash.exe"),
+            p(22, 21, "vim.exe"),
+        ];
+        assert_eq!(newest_child(&bash, 20).as_deref(), Some("vim"));
+        assert_eq!(newest_child(&bash[..2], 20), None);
     }
 }

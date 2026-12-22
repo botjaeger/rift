@@ -266,6 +266,6 @@ impl App {
             return true;
         }
         // shortcuts (⌘W closes it) fall through; plain typing is swallowed
-        input::app_action(event, mods, &self.keymap).is_none()
+        self.pane_action(event).is_none()
     }
 }

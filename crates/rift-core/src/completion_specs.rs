@@ -11,6 +11,8 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use crate::shell_quote::{escape_char, is_quote};
 use std::sync::Arc;
 
 /// What a positional argument at some spec level should be completed against.
@@ -1321,6 +1323,7 @@ pub fn segment_start(prefix: &str) -> usize {
     let mut i = 0;
     let mut start = 0;
     let mut quote: Option<u8> = None;
+    let esc = escape_char();
     while i < b.len() {
         let c = b[i];
         match quote {
@@ -1331,11 +1334,11 @@ pub fn segment_start(prefix: &str) -> usize {
                 i += 1;
             }
             None => match c {
-                b'\'' | b'"' => {
+                _ if is_quote(char::from(c)) => {
                     quote = Some(c);
                     i += 1;
                 }
-                b'\\' => i += 2,
+                _ if char::from(c) == esc => i += 2,
                 b';' | b'\n' => {
                     i += 1;
                     start = i;
@@ -1371,6 +1374,7 @@ pub fn tokenize(input: &str) -> Vec<String> {
     let mut has = false;
     let mut quote: Option<char> = None;
     let mut chars = input.chars();
+    let esc = escape_char();
     while let Some(c) = chars.next() {
         match quote {
             Some(q) => {
@@ -1382,11 +1386,11 @@ pub fn tokenize(input: &str) -> Vec<String> {
                 has = true;
             }
             None => match c {
-                '\'' | '"' => {
+                _ if is_quote(c) => {
                     quote = Some(c);
                     has = true;
                 }
-                '\\' => {
+                _ if c == esc => {
                     if let Some(n) = chars.next() {
                         cur.push(n);
                         has = true;

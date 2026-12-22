@@ -104,9 +104,36 @@ jobs:
             target/*.tar.gz
           if-no-files-found: error
 
+  windows:
+    name: Windows x86_64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install mingw-w64 and zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 zip
+
+      - name: Install Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-pc-windows-gnu
+
+      - name: Build the zip
+        run: packaging/make-windows-zip.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: target/*.zip
+          if-no-files-found: error
+
   manifest:
     name: latest.json
-    needs: [validate, macos, linux]
+    needs: [validate, macos, linux, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

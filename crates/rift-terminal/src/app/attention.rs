@@ -671,7 +671,12 @@ impl App {
             S::DockBounce => {
                 self.try_bounce = Some(Instant::now() + TRY_BOUNCE_AFTER);
                 self.toast(format!(
-                    "Switch to another app: the Dock icon bounces in {} s",
+                    "Switch to another app: {} in {} s",
+                    if cfg!(windows) {
+                        "the taskbar button flashes"
+                    } else {
+                        "the Dock icon bounces"
+                    },
                     TRY_BOUNCE_AFTER.as_secs()
                 ));
                 return;

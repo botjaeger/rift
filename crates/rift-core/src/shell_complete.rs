@@ -34,9 +34,19 @@ use std::time::{Duration, Instant};
 pub const SERVER_ZSH: &str = include_str!("../../../shell/complete.zsh");
 pub const SERVER_BASH: &str = include_str!("../../../shell/complete.bash");
 pub const SERVER_FISH: &str = include_str!("../../../shell/complete.fish");
+pub const SERVER_PS1: &str = include_str!("../../../shell/complete.ps1");
 
 /// Time a request may take, start-up included; a later answer is dropped.
 pub const BUDGET: Duration = Duration::from_millis(300);
+
+/// [`BUDGET`] for `program`'s shell: PowerShell loads a module the first time
+/// one of its commands is completed.
+pub fn budget(program: &str) -> Duration {
+    match ShellKind::from_program(program) {
+        ShellKind::PowerShell => Duration::from_millis(1500),
+        _ => BUDGET,
+    }
+}
 /// Matches kept from one reply.
 pub const MAX_ITEMS: usize = 400;
 /// Bytes kept of one word or description; a longer line is cut there.
@@ -74,9 +84,11 @@ pub type Item = (String, String);
 /// qualifiers such as `*(e:…:)` and `${(e)…}` flags run code when a
 /// completer expands the word) or is too long.
 pub fn query(kind: ShellKind, buffer: &str, end: usize, cwd: &str) -> Option<Query> {
-    if end > buffer.len() || !buffer.is_char_boundary(end) {
+    // cmd completes file names alone, which Rift lists
+    if kind == ShellKind::Cmd || end > buffer.len() || !buffer.is_char_boundary(end) {
         return None;
     }
+    let _syntax = crate::shell_quote::syntax_scope(kind);
     let line = &buffer[..end];
     if line.len() > MAX_LINE
         || line.chars().any(char::is_control)
@@ -99,7 +111,10 @@ pub fn query(kind: ShellKind, buffer: &str, end: usize, cwd: &str) -> Option<Que
         return None;
     }
     let word = crate::completion::unescape_word(token);
-    if word.contains('/') || word.starts_with('.') || word.starts_with('~') {
+    if word.contains(crate::shell_quote::is_separator)
+        || word.starts_with('.')
+        || word.starts_with('~')
+    {
         return None;
     }
     let mut words = before;
@@ -361,6 +376,11 @@ impl Completer {
                 // (where completions are often set up) run too
                 cmd.args(["-i", "-c", SERVER_FISH]);
             }
+            ShellKind::PowerShell => {
+                cmd.args(["-NoLogo", "-NonInteractive", "-Command", SERVER_PS1]);
+            }
+            // never asked (`query`)
+            ShellKind::Cmd => {}
         }
         cmd.env("RIFT_COMPLETE_SHELL", "1")
             .env_remove("RIFT_COMPLETE_FPATH");

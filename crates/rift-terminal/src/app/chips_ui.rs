@@ -113,6 +113,10 @@ impl App {
     /// Open a chip's menu for `pane` (focusing it).
     pub(super) fn open_chip_menu(&mut self, pane: PaneId, kind: crate::views::chip_menu::ChipKind) {
         use crate::views::chip_menu::{ChipKind, ChipMenu};
+        // no version manager it knows runs on Windows: nothing to pick
+        if cfg!(windows) && matches!(kind, ChipKind::Php | ChipKind::Python) {
+            return;
+        }
         let target = ClickTarget::Chip(pane, kind.chip());
         let Some(anchor) = self
             .win
@@ -167,16 +171,20 @@ impl App {
         let at_prompt = self
             .find_tab_of_pane(menu.pane)
             .and_then(|(_, tab)| tab.pane(menu.pane))
-            .is_some_and(|p| {
+            .filter(|p| {
                 matches!(
                     p.session.blocks.lock().unwrap().last().map(|b| &b.state),
                     Some(BlockState::Prompt)
                 )
-            });
-        if at_prompt {
-            self.submit_to(menu.pane, &crate::views::chip_menu::command(&item.action));
-        } else {
+            })
+            .map(|p| p.shell_kind());
+        let Some(kind) = at_prompt else {
             self.toast("The pane is running a command".into());
+            return;
+        };
+        match crate::views::chip_menu::command(kind, &item.action) {
+            Some(line) => self.submit_to(menu.pane, &line),
+            None => self.toast_error("The shell cannot take this name: type the command".into()),
         }
     }
 

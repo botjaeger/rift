@@ -476,8 +476,10 @@ pub fn render(
         } else {
             Weight::NORMAL
         };
-        let label =
-            super::palette::elide_to(engine, &item.label, font, FONT_SANS, rect[2] - 42.0 - kw);
+        // (half a pixel more: the widest label fits its menu exactly, and
+        // rounding must not cut it)
+        let room = rect[2] - 42.0 - kw + 0.5;
+        let label = super::palette::elide_to(engine, &item.label, font, FONT_SANS, room);
         layer.text(
             sans(engine, &label, font, weight),
             rect[0] + 32.0,

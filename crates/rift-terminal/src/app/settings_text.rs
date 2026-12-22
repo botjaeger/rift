@@ -139,13 +139,18 @@ impl App {
                 } else {
                     let home = rift_core::sys::home_os().map(std::path::PathBuf::from);
                     let dir = match (t.strip_prefix('~'), &home) {
-                        (Some(rest), Some(h)) if rest.is_empty() || rest.starts_with('/') => {
-                            h.join(rest.trim_start_matches('/'))
+                        (Some(rest), Some(h))
+                            if rest.is_empty() || rest.starts_with(std::path::is_separator) =>
+                        {
+                            h.join(rest.trim_start_matches(std::path::is_separator))
                         }
                         _ => std::path::PathBuf::from(t),
                     };
                     if !dir.is_absolute() {
-                        return Err(format!("{t} is not a full path (start it with / or ~)"));
+                        let start = if cfg!(windows) { r"C:\" } else { "/" };
+                        return Err(format!(
+                            "{t} is not a full path (start it with {start} or ~)"
+                        ));
                     }
                     if !dir.is_dir() {
                         return Err(format!("{t} is not a folder"));

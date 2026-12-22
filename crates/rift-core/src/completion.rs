@@ -6,6 +6,7 @@
 /// ([`crate::completion_cache`]).
 use crate::completion_cache::Stamp;
 use crate::completion_specs::{self, ArgKind};
+use crate::shell_quote::{escape_char, is_quote, is_separator, syntax, windows_syntax};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
@@ -28,16 +29,17 @@ pub fn current_token(buffer: &str, cursor: usize) -> (usize, &str) {
     let mut start = 0;
     let mut quote: Option<char> = None;
     let mut escaped = false;
+    let esc = escape_char();
     for (i, c) in before.char_indices() {
         if escaped {
             escaped = false;
         } else if quote == Some(c) {
             quote = None;
         } else if quote.is_some() {
-            escaped = c == '\\' && quote == Some('"');
-        } else if c == '\\' {
+            escaped = c == esc && quote == Some('"');
+        } else if c == esc {
             escaped = true;
-        } else if c == '\'' || c == '"' {
+        } else if is_quote(c) {
             quote = Some(c);
         } else if c.is_whitespace() || "|;&<>()".contains(c) {
             start = i + c.len_utf8();
@@ -54,6 +56,7 @@ pub fn token_end(buffer: &str, cursor: usize) -> usize {
     let (start, _) = current_token(buffer, cursor);
     let mut quote: Option<char> = None;
     let mut escaped = false;
+    let esc = escape_char();
     for (i, c) in buffer[start..].char_indices() {
         let at = start + i;
         if escaped {
@@ -61,10 +64,10 @@ pub fn token_end(buffer: &str, cursor: usize) -> usize {
         } else if quote == Some(c) {
             quote = None;
         } else if quote.is_some() {
-            escaped = c == '\\' && quote == Some('"');
-        } else if c == '\\' {
+            escaped = c == esc && quote == Some('"');
+        } else if c == esc {
             escaped = true;
-        } else if c == '\'' || c == '"' {
+        } else if is_quote(c) {
             quote = Some(c);
         } else if at >= cursor && (c.is_whitespace() || "|;&<>()".contains(c)) {
             return at;
@@ -78,18 +81,19 @@ pub(crate) fn unescape_word(token: &str) -> String {
     let mut out = String::with_capacity(token.len());
     let mut quote: Option<char> = None;
     let mut chars = token.chars();
+    let esc = escape_char();
     while let Some(c) = chars.next() {
         match (quote, c) {
-            (None, '\'' | '"') => quote = Some(c),
+            (None, _) if is_quote(c) => quote = Some(c),
             (Some(q), _) if c == q => quote = None,
-            (None, '\\') => {
+            (None, _) if c == esc => {
                 if let Some(n) = chars.next() {
                     out.push(n);
                 }
             }
             // inside "…" a backslash escapes only `$ ` " \` and newline
             // (bash, zsh and fish alike); before anything else it is literal
-            (Some('"'), '\\') => match chars.clone().next() {
+            (Some('"'), '\\') if esc == '\\' => match chars.clone().next() {
                 Some(n) if "$`\"\\\n".contains(n) => {
                     chars.next();
                     out.push(n);
@@ -102,12 +106,16 @@ pub(crate) fn unescape_word(token: &str) -> String {
     out
 }
 
-/// Backslash-escape `s` as one bash/zsh/fish word. A leading `~/` stays
+/// Backslash-escape `s` as one bash/zsh/fish word (PowerShell and cmd, under
+/// their [`crate::shell_quote::syntax_scope`]: quoted). A leading `~/` stays
 /// unescaped so it still expands. `None` for control characters, which no
 /// form portable across the three shells can carry.
 pub fn escape_word(s: &str) -> Option<String> {
     if s.chars().any(char::is_control) {
         return None;
+    }
+    if windows_syntax() {
+        return crate::shell_quote::quote(syntax(), s);
     }
     let (lead, rest) = match s.strip_prefix("~/") {
         Some(rest) => ("~/", rest),
@@ -133,6 +141,10 @@ pub fn escape_word(s: &str) -> Option<String> {
 /// keyword is what someone typing them means.
 pub fn escape_command(s: &str) -> Option<String> {
     let word = escape_word(s)?;
+    if windows_syntax() {
+        // PowerShell takes a quoted first word for text
+        return (syntax() == crate::shell_env::ShellKind::Cmd || word == s).then_some(word);
+    }
     let Some((name, _)) = s.split_once('=') else {
         return Some(word);
     };
@@ -250,7 +262,7 @@ pub fn scan_path_commands(path: &std::ffi::OsStr) -> Vec<String> {
                 .map(|m| crate::sys::is_executable(&e.path(), &m))
                 .unwrap_or(false);
             if is_exec && let Some(n) = e.file_name().to_str() {
-                names.push(n.to_string());
+                names.push(crate::sys::command_name(n).to_string());
             }
         }
     }
@@ -357,7 +369,10 @@ impl MenuMatch {
 /// (char indices, for highlighting): an exact or prefix match ignoring
 /// ASCII case, else a subsequence when `query` has a letter or digit.
 pub fn menu_match(cand: &str, query: &str) -> Option<(MenuMatch, Vec<usize>)> {
-    if let Some(found) = menu_match_raw(cand, query) {
+    // (a quote before the insert is no part of what is typed)
+    if !windows_syntax()
+        && let Some(found) = menu_match_raw(cand, query)
+    {
         return Some(found);
     }
     // a word typed with quotes or backslashes (`"./my`, `My\ Dir`) against
@@ -368,7 +383,12 @@ pub fn menu_match(cand: &str, query: &str) -> Option<(MenuMatch, Vec<usize>)> {
     let mut at = Vec::with_capacity(cand.len());
     let mut chars = cand.chars().enumerate();
     while let Some((i, c)) = chars.next() {
-        if c == '\\' {
+        if windows_syntax() {
+            if !is_quote(c) {
+                literal.push(c);
+                at.push(i);
+            }
+        } else if c == '\\' {
             if let Some((j, n)) = chars.next() {
                 literal.push(n);
                 at.push(j);
@@ -378,7 +398,7 @@ pub fn menu_match(cand: &str, query: &str) -> Option<(MenuMatch, Vec<usize>)> {
             at.push(i);
         }
     }
-    if typed == query && literal == cand {
+    if typed == query && literal == cand && !windows_syntax() {
         return None;
     }
     menu_match_raw(&literal, &typed).map(|(kind, hits)| {
@@ -624,7 +644,8 @@ pub fn menu_tab(rows: &[(&str, MenuMatch)], query: &str) -> Option<(String, bool
 /// path goes on) or `=` (a value follows), and the menu does not open as
 /// you type.
 pub fn space_after(result: &str, at_end: bool, as_you_type: bool) -> bool {
-    at_end && !as_you_type && !result.ends_with('/') && !result.ends_with('=')
+    let path = result.trim_end_matches(|c| windows_syntax() && is_quote(c));
+    at_end && !as_you_type && !path.ends_with(is_separator) && !result.ends_with('=')
 }
 
 /// Whether ⏎ accepts the selected row (`selected`) instead of running the
@@ -635,7 +656,11 @@ pub fn enter_accepts(as_you_type: bool, typed: &str, selected: Option<&str>) -> 
     if !as_you_type {
         return selected.is_some();
     }
-    selected.is_none_or(|s| typed != s && s.strip_suffix('/').is_none_or(|bare| typed != bare))
+    selected.is_none_or(|s| {
+        typed != s
+            && s.strip_suffix(is_separator)
+                .is_none_or(|bare| typed != bare)
+    })
 }
 
 /// Order of the sources at equal [`Match`]: command names, subcommands,
@@ -833,7 +858,9 @@ fn gather_with(
 
     // paths: token that looks like one
     let word = unescape_word(token);
-    if generic_paths && (word.contains('/') || word.starts_with('.') || word.starts_with('~')) {
+    if generic_paths
+        && (word.contains(is_separator) || word.starts_with('.') || word.starts_with('~'))
+    {
         words.extend(complete_path(&word, cwd, false));
     }
     Gathered {
@@ -980,7 +1007,7 @@ impl Gathered {
     /// Whether the word being completed looks like a path (`/`, `.`, `~`).
     pub fn path_like(&self) -> bool {
         let w = &self.typed;
-        w.contains('/') || w.starts_with('.') || w.starts_with('~')
+        w.contains(is_separator) || w.starts_with('.') || w.starts_with('~')
     }
 
     /// Rank the words and append the history lines (see [`complete`]).
@@ -1288,12 +1315,14 @@ fn script_exists(word: &str, cwd: &str) -> bool {
 fn resolve(word: &str, cwd: &str) -> Option<PathBuf> {
     if word.is_empty()
         || word.contains(['$', '*', '?', '[', '{', '`', ':', '<', '>', '&'])
-        || (word.starts_with('~') && word != "~" && !word.starts_with("~/"))
+        || (word.starts_with('~') && word.len() > 1 && !word[1..].starts_with(is_separator))
     {
         return None;
     }
     Some(match word.strip_prefix('~') {
-        Some(rest) => PathBuf::from(crate::sys::home_os()?).join(rest.trim_start_matches('/')),
+        Some(rest) => {
+            PathBuf::from(crate::sys::home_os()?).join(rest.trim_start_matches(is_separator))
+        }
         None => PathBuf::from(cwd).join(word),
     })
 }
@@ -1351,7 +1380,11 @@ fn with_history(
 fn command_completions(cmds: &[String], token: &str) -> Vec<(Completion, Match)> {
     const MAX: usize = 12;
     let typed = unescape_word(token);
-    if typed.is_empty() || typed.contains('/') || typed.starts_with('.') || typed.starts_with('~') {
+    if typed.is_empty()
+        || typed.contains(is_separator)
+        || typed.starts_with('.')
+        || typed.starts_with('~')
+    {
         return Vec::new();
     }
     let start = cmds.partition_point(|c| c.as_str() < typed.as_str());
@@ -1528,21 +1561,32 @@ fn complete_path(token: &str, cwd: Option<&str>, dirs_only: bool) -> Vec<(Comple
     // Expand only "~/…": expansion must not change the basename, or the
     // orig_dir arithmetic below breaks (bare "~" expanding to $HOME made
     // file_part longer than the token itself → slice-index underflow panic).
-    let expanded = if let Some(rest) = token.strip_prefix("~/") {
+    let expanded = if let Some(rest) = token
+        .strip_prefix('~')
+        .filter(|r| r.starts_with(is_separator))
+    {
         match crate::sys::home_var() {
-            Ok(home) => format!("{home}/{rest}"),
+            Ok(home) => format!("{home}/{}", &rest[1..]),
             Err(_) => token.to_string(),
         }
     } else {
         token.to_string()
     };
 
-    let (dir_part, file_part) = match expanded.rfind('/') {
+    let (dir_part, file_part) = match expanded.rfind(is_separator) {
         Some(i) => (&expanded[..=i], &expanded[i + 1..]),
         None => ("", expanded.as_str()),
     };
 
-    let base = if dir_part.starts_with('/') {
+    // a folder ends in the separator being typed
+    let sep = match token.rfind(is_separator) {
+        Some(i) => &token[i..=i],
+        None if windows_syntax() => "\\",
+        None => "/",
+    };
+    let base = if let Some(drive) = crate::sys::msys_drive_path(dir_part) {
+        PathBuf::from(drive)
+    } else if dir_part.starts_with('/') {
         PathBuf::from(dir_part)
     } else {
         PathBuf::from(cwd).join(dir_part)
@@ -1576,7 +1620,7 @@ fn complete_path(token: &str, cwd: Option<&str>, dirs_only: bool) -> Vec<(Comple
                     insert: escape_word(&format!(
                         "{orig_dir}{}{}",
                         it.name,
-                        if it.is_dir { "/" } else { "" }
+                        if it.is_dir { sep } else { "" }
                     ))?,
                     description: if it.is_dir {
                         "directory".into()
@@ -2842,5 +2886,79 @@ mod tests {
             out.iter()
                 .any(|c| c.source == "shell" && c.insert == "checkout")
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use crate::shell_env::{ShellEnv, ShellKind};
+    use crate::shell_quote::syntax_scope;
+
+    #[test]
+    fn powershell_paths_complete_with_backslashes_and_quotes() {
+        let dir = std::env::temp_dir().join(format!("rift-win-comp-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("my dir").join("sub")).unwrap();
+        std::fs::create_dir_all(dir.join("plain")).unwrap();
+        let cwd = dir.to_str().unwrap();
+        let inserts = |line: &str| -> Vec<String> {
+            complete(line, line.len(), &[], &[], Some(cwd))
+                .into_iter()
+                .map(|c| c.insert)
+                .collect()
+        };
+        {
+            let _s = syntax_scope(ShellKind::PowerShell);
+            assert_eq!(inserts(r"cd .\pl"), [r".\plain\"]);
+            assert_eq!(inserts(r"cd ./pl"), ["./plain/"]);
+            assert_eq!(inserts("cd my"), [r"'my dir\'"]);
+            assert_eq!(inserts(r"cd 'my dir\'su"), [r"'my dir\sub\'"]);
+            assert_eq!(
+                inserts(&format!(r"cd {cwd}\pl")),
+                [format!(r"{cwd}\plain\")]
+            );
+            assert!(!space_after(r"'my dir\'", true, false));
+            let rows = complete("cd my", 5, &[], &[], Some(cwd));
+            assert_eq!(tab_action(&rows, "my"), TabAction::Insert(0));
+        }
+        let _s = syntax_scope(ShellKind::Cmd);
+        assert_eq!(inserts("cd my"), ["\"my dir\\\""]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn commands_are_known_without_their_extension_in_any_case() {
+        let cmds = scan_path_commands(OsStr::new(r"C:\Windows\System32"));
+        assert!(cmds.iter().any(|c| c.eq_ignore_ascii_case("where")));
+        let env = ShellEnv::load_with_timeout("cmd.exe", Duration::from_secs(5));
+        for w in [
+            "DIR",
+            "cls",
+            "where",
+            "Where.exe",
+            r"C:\Windows\System32\cmd.exe",
+        ] {
+            assert!(env.is_known(w), "{w}");
+        }
+        assert!(!env.is_known("definitely-not-a-command-xyz"));
+    }
+
+    #[test]
+    fn powershell_lists_its_commands_and_completes_parameters() {
+        let env = ShellEnv::load("powershell.exe");
+        for w in ["get-childitem", "ls", "{", "$x", "Where-Object"] {
+            assert!(env.is_known(w), "{w}");
+        }
+        assert!(!env.is_known("Get-Nothing-Xyz"));
+        let line = "Get-ChildItem -Rec";
+        let q =
+            crate::shell_complete::query(ShellKind::PowerShell, line, line.len(), r"C:\").unwrap();
+        let mut c = crate::shell_complete::Completer::new("powershell.exe");
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut got = Vec::new();
+        while got.is_empty() && Instant::now() < until {
+            got = c.complete(&q, Duration::from_secs(2));
+        }
+        assert!(got.iter().any(|(w, _)| w == "-Recurse"), "{got:?}");
     }
 }

@@ -150,7 +150,8 @@ macOS). The keys follow Warp's Windows and Linux defaults where Warp has the
 action and the chord is free in Rift; otherwise Warp's own pattern (⌘X →
 Ctrl+Shift+X, ⇧⌘X → Ctrl+Alt+X when Ctrl+Shift+X is taken, ⌥⌘X →
 Ctrl+Alt+X) or the Windows Terminal / browser key. No plain Ctrl+letter is
-taken: those stay the shell's (Ctrl+A, Ctrl+E, Ctrl+K, Ctrl+R, Ctrl+W …).
+taken: those stay the shell's (Ctrl+A, Ctrl+E, Ctrl+K, Ctrl+R, Ctrl+W …),
+except Ctrl+C and Ctrl+V on Windows (below).
 The ⌃⇧ chords in the tables above (Ctrl+Shift+T new tab, Ctrl+Shift+D
 split …) apply on every platform.
 
@@ -206,6 +207,8 @@ Warp, VS Code and Windows Terminal there:
 | Ctrl+← / Ctrl+→ (Shift selects) | ⌥← / ⌥→ | Command line: by word (⌥ works too); Ctrl+→ at the end takes a word of the ghost text |
 | Ctrl+Backspace / Ctrl+Delete | ⌥⌫ / ⌥⌦ | Command line: delete a word |
 | Ctrl+Z / Ctrl+Shift+Z | ⌘Z / ⇧⌘Z | Command line: undo / redo |
+| Ctrl+C (Windows only) | ⌘C | Copy the selected text and clear the selection; with nothing selected it interrupts, as everywhere |
+| Ctrl+V (Windows only) | ⌘V | Paste at Rift's command line and in its text fields; a running program gets the key itself |
 
 The other Ctrl+letters at the prompt stay the shell's (Ctrl+A, Ctrl+E, Ctrl+K,
 Ctrl+U, Ctrl+W …). With AltGr (Windows reports it as Ctrl+Alt) a key that

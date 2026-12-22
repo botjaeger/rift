@@ -344,7 +344,11 @@ mod tests {
             [
                 Marker::Done { exit: None },
                 Marker::Cwd {
-                    path: r"C:\Users\ann\my dir".into(),
+                    path: if cfg!(windows) {
+                        "C:/Users/ann/my dir".into()
+                    } else {
+                        r"C:\Users\ann\my dir".into()
+                    },
                     host: String::new()
                 },
                 Marker::PromptStart,

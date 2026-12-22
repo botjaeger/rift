@@ -36,6 +36,11 @@ fn command_bytes(pane: &PaneState, cmd: &str) -> Vec<u8> {
         cmd.as_bytes().to_vec()
     };
     b.push(enter);
+    // Git Bash: MSYS can lose the first byte that reaches it after a prompt.
+    // Ctrl+E (to the line's end) does nothing there, lost or not
+    if cfg!(windows) && rift_core::profiles::basename(&pane.program).eq_ignore_ascii_case("bash") {
+        b.insert(0, 0x05);
+    }
     b
 }
 
@@ -156,6 +161,7 @@ impl App {
                         let p = self.win.tabs.get(self.win.active)?.active()?;
                         p.editor.buffer.get(start..).map(str::to_string)
                     });
+                    let _syntax = self.pane_syntax();
                     if rift_core::completion::enter_accepts(
                         self.config.completions_open_while_typing,
                         typed.as_deref().unwrap_or_default(),

@@ -977,6 +977,13 @@ impl App {
                 true,
             );
         }
+        #[cfg(windows)]
+        if self.handles_update_marker()
+            && update::pending_path().is_none_or(|m| !m.exists())
+            && let Ok(exe) = std::env::current_exe()
+        {
+            update::remove_leftovers(&exe);
+        }
         if let Some(file) = &launch.restore {
             // validated in take_env: a restart file
             let _ = std::fs::remove_file(file);

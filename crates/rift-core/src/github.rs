@@ -52,6 +52,9 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// Finder has a short PATH).
 fn find_gh() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
+    if cfg!(windows) {
+        return crate::profiles::on_path("gh", Some(&path));
+    }
     std::env::split_paths(&path)
         .chain(["/opt/homebrew/bin".into(), "/usr/local/bin".into()])
         .map(|d| d.join("gh"))

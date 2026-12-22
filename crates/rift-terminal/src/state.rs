@@ -1581,6 +1581,11 @@ impl PaneState {
         }
     }
 
+    /// The syntax a command line for this pane's program is written in.
+    pub fn shell_kind(&self) -> rift_core::shell_env::ShellKind {
+        rift_core::shell_env::ShellKind::from_program(&self.program)
+    }
+
     /// A command runs in this pane and is working (its tab and title bar
     /// spin). A coding agent that sits at its own prompt waiting for you
     /// still runs as a command, but is not working: no spinner (Warp).

@@ -54,7 +54,7 @@ fn local_path_of(target: &str) -> Option<std::path::PathBuf> {
     }
     // percent-decode (file:// URLs only; plain paths keep a literal '%')
     if target.len() == rest.len() {
-        return Some(rest.into());
+        return (!rift_core::sys::is_network_path(rest)).then(|| rest.into());
     }
     let b = rest.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -79,7 +79,7 @@ fn local_path_of(target: &str) -> Option<std::path::PathBuf> {
     {
         return Some(drive.into());
     }
-    Some(path.into())
+    (!rift_core::sys::is_network_path(&path)).then(|| path.into())
 }
 
 /// `C:\…` or `C:/…`: an absolute path on a Windows drive.
@@ -155,8 +155,33 @@ fn opens_as_program(path: &std::path::Path) -> bool {
     {
         return true;
     }
+    // Windows runs many more kinds of file than any list names (`.py`,
+    // `.settingcontent-ms`, whatever an installed program registered): only
+    // known documents open there
+    if cfg!(windows) && !path.is_dir() && !is_document(path) {
+        return true;
+    }
     // an execute bit (Unix), a PATHEXT extension (Windows)
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && rift_core::sys::is_executable(path, &m))
+}
+
+/// A file whose kind shows something and runs nothing, on Windows.
+fn is_document(path: &std::path::Path) -> bool {
+    const DOCUMENTS: &[&str] = &[
+        "txt", "md", "markdown", "log", "json", "jsonl", "yaml", "yml", "toml", "ini", "cfg",
+        "conf", "csv", "tsv", "xml", "html", "htm", "pdf", "rtf", "doc", "docx", "xls", "xlsx",
+        "ppt", "pptx", "odt", "ods", "odp", "epub", "png", "jpg", "jpeg", "gif", "webp", "bmp",
+        "svg", "ico", "tif", "tiff", "avif", "heic", "mp3", "wav", "flac", "ogg", "m4a", "mp4",
+        "mov", "mkv", "webm", "avi", "zip", "7z", "tar", "gz", "xz", "zst", "rs", "go", "c", "h",
+        "cpp", "hpp", "cs", "java", "kt", "swift", "ts", "tsx", "jsx", "css", "scss", "sql",
+        "lock", "diff", "patch",
+    ];
+    let kind = |p: &std::path::Path| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| DOCUMENTS.contains(&e.to_ascii_lowercase().as_str()))
+    };
+    kind(path) && !rift_core::sys::canonicalize(path).is_ok_and(|real| !kind(&real))
 }
 
 /// Show `path` in the file manager without running it.
@@ -166,7 +191,9 @@ pub(super) fn reveal_external(path: &std::path::Path) -> Result<(), String> {
         ("open", vec!["-R".into(), path.as_os_str().to_owned()]);
     // Explorer with the item selected (one argument: `/select,<path>`)
     #[cfg(windows)]
-    let (opener, args): (&str, Vec<std::ffi::OsString>) = ("explorer", {
+    let explorer = rift_core::sys::system_program("explorer.exe");
+    #[cfg(windows)]
+    let (opener, args): (&str, Vec<std::ffi::OsString>) = (&explorer.to_string_lossy(), {
         let mut arg = std::ffi::OsString::from("/select,");
         arg.push(path.as_os_str());
         vec![arg]
@@ -198,7 +225,9 @@ fn open_external(target: &str) -> Result<(), String> {
     // Explorer hands a document or a web link to its default app (programs
     // never get here: `opens_as_program` reveals them instead)
     #[cfg(windows)]
-    let opener = "explorer";
+    let explorer = rift_core::sys::system_program("explorer.exe");
+    #[cfg(windows)]
+    let opener = &*explorer.to_string_lossy();
     #[cfg(all(unix, not(target_os = "macos")))]
     let opener = "xdg-open";
     open_external_with(target, opener)
@@ -230,7 +259,7 @@ fn open_external_with(target: &str, opener: &str) -> Result<(), String> {
 /// `path` as printed in output that ran in `dir` (`remote`: on another host,
 /// so nothing resolves) -> the existing local file it names.
 fn resolve_output_path(dir: Option<&str>, remote: bool, path: &str) -> Option<String> {
-    if remote {
+    if remote || rift_core::sys::is_network_path(path) {
         return None;
     }
     let resolved = if let Some(rest) = path.strip_prefix("~/") {
@@ -671,7 +700,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("tool");
         std::fs::write(&exe, "#!/bin/sh\n").unwrap();
-        assert!(!opens_as_program(&exe));
+        // (on Windows a file of no known kind is one)
+        assert_eq!(opens_as_program(&exe), cfg!(windows));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

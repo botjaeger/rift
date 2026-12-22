@@ -199,53 +199,137 @@ pub fn set_launch_at_login(on: bool) -> io::Result<()> {
     }
 }
 
-/// Windows: the login item is a `Rift` value under
-/// `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, written with the
-/// system's `reg.exe`.
+/// Windows: the login item is a `Rift` value under the user's `Run` key.
+/// Turning it off in Task Manager leaves that value and marks it in
+/// `StartupApproved`.
 #[cfg(windows)]
 mod win_run {
     use std::io;
-    use std::process::{Command, Stdio};
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegDeleteKeyValueW,
+        RegGetValueW, RegSetKeyValueW,
+    };
 
-    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const APPROVED: &str =
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
-    fn reg() -> Command {
-        let system = std::env::var_os("SystemRoot")
-            .map(|r| std::path::Path::new(&r).join("System32").join("reg.exe"));
-        let mut c = Command::new(system.unwrap_or_else(|| "reg.exe".into()));
-        c.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        rift_core::sys::no_window(&mut c);
-        c
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+
+    /// The `Rift` value of `key`, when there is one of the type.
+    fn read(key: &str, kind: u32) -> Option<Vec<u8>> {
+        let mut buf = vec![0u8; 4096];
+        let mut len = buf.len() as u32;
+        // SAFETY: nul-terminated names; `len` is the buffer's size
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                wide(key).as_ptr(),
+                wide("Rift").as_ptr(),
+                kind,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+            )
+        };
+        buf.truncate(len as usize);
+        (r == ERROR_SUCCESS).then_some(buf)
+    }
+
+    fn delete(key: &str) -> io::Result<()> {
+        // SAFETY: nul-terminated names
+        let r = unsafe {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide("Rift").as_ptr())
+        };
+        match r {
+            ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
+            e => Err(io::Error::from_raw_os_error(e as i32)),
+        }
+    }
+
+    fn command() -> io::Result<String> {
+        Ok(format!("\"{}\"", std::env::current_exe()?.display()))
+    }
+
+    /// `command` starts this Rift at login: not another copy of it, and not
+    /// turned off (an odd first byte) in Task Manager.
+    pub(super) fn starts(value: Option<&str>, approved: Option<&[u8]>, command: &str) -> bool {
+        let off = approved.and_then(|a| a.first()).is_some_and(|b| b & 1 == 1);
+        !off && value.is_some_and(|v| {
+            v.trim_matches('"')
+                .eq_ignore_ascii_case(command.trim_matches('"'))
+        })
     }
 
     pub fn enabled() -> Option<bool> {
-        reg()
-            .args(["query", KEY, "/v", "Rift"])
-            .status()
-            .ok()
-            .map(|s| s.success())
+        let value = read(RUN, RRF_RT_REG_SZ).map(|b| {
+            let units: Vec<u16> = b
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .take_while(|c| *c != 0)
+                .collect();
+            String::from_utf16_lossy(&units)
+        });
+        let approved = read(APPROVED, RRF_RT_REG_BINARY);
+        Some(starts(
+            value.as_deref(),
+            approved.as_deref(),
+            &command().ok()?,
+        ))
     }
 
     pub fn set(on: bool) -> io::Result<()> {
-        let status = if on {
-            let exe = std::env::current_exe()?;
-            reg()
-                .args(["add", KEY, "/v", "Rift", "/t", "REG_SZ", "/f", "/d"])
-                .arg(format!("\"{}\"", exe.display()))
-                .status()?
-        } else {
-            // a value that is not there is already off
-            if enabled() == Some(false) {
-                return Ok(());
-            }
-            reg().args(["delete", KEY, "/v", "Rift", "/f"]).status()?
+        delete(APPROVED)?;
+        if !on {
+            return delete(RUN);
+        }
+        let data = wide(&command()?);
+        // SAFETY: nul-terminated names and data of the given size
+        let r = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                wide(RUN).as_ptr(),
+                wide("Rift").as_ptr(),
+                REG_SZ,
+                data.as_ptr().cast(),
+                (data.len() * 2) as u32,
+            )
         };
-        if status.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!("reg.exe exited with {status}")))
+        match r {
+            ERROR_SUCCESS => Ok(()),
+            e => Err(io::Error::from_raw_os_error(e as i32)),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::starts;
+
+        /// Writes this user's own startup entry: run by hand, where Rift has
+        /// none.
+        #[test]
+        #[ignore = "writes the user's startup entry"]
+        fn the_startup_entry_round_trips() {
+            assert_eq!(super::enabled(), Some(false));
+            super::set(true).unwrap();
+            assert_eq!(super::enabled(), Some(true));
+            super::set(false).unwrap();
+            assert_eq!(super::enabled(), Some(false));
+        }
+
+        #[test]
+        fn only_this_copy_left_on_starts_at_login() {
+            let me = "\"C:\\Apps\\Rift.exe\"";
+            assert!(starts(Some("\"c:\\apps\\rift.exe\""), None, me));
+            assert!(starts(Some(me), Some(&[2, 0, 0]), me));
+            assert!(!starts(Some(me), Some(&[3, 0, 0]), me));
+            assert!(!starts(Some("\"C:\\Old\\Rift.exe\""), None, me));
+            assert!(!starts(None, None, me));
         }
     }
 }

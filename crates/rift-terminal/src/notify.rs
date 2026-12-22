@@ -15,6 +15,9 @@ fn spawn(cmd: &str, args: &[&str]) {
 /// [`spawn`] with `env` added: a value that reaches a script through its
 /// environment is never part of its text.
 fn spawn_with(cmd: &str, args: &[&str], env: &[(&str, &str)]) {
+    #[cfg(windows)]
+    let mut c = Command::new(rift_core::sys::system_program(cmd));
+    #[cfg(not(windows))]
     let mut c = Command::new(cmd);
     c.args(args)
         .envs(env.iter().copied())

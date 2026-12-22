@@ -1529,7 +1529,7 @@ pushed only when it changes. The script driver's `dump` prints it.
 ## Global hotkey
 
 `global_hotkey` is empty (off) by default; `global_hotkey = "alt+space"`
-registers a system-wide shortcut (macOS; X11 on Linux): from any app it brings Rift forward, and when Rift is already the
+registers a system-wide shortcut (macOS; Windows; X11 on Linux): from any app it brings Rift forward, and when Rift is already the
 focused app it hides it (bringing forward the window that last had focus).
 Scripted runs never register one.
 

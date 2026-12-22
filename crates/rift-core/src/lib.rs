@@ -39,6 +39,7 @@ pub mod session_state;
 pub mod shell_complete;
 pub mod shell_env;
 pub mod shell_integration;
+pub mod shell_quote;
 pub mod shell_widget;
 pub mod ssh;
 pub mod sys;

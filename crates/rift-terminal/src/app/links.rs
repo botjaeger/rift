@@ -177,7 +177,7 @@ impl App {
                         });
                         let mut argv = std::iter::once(program)
                             .chain(resolved.args)
-                            .map(|s| input::shell_quote(&s))
+                            .map(|s| rift_core::shell_quote::posix(&s))
                             .collect::<Vec<_>>()
                             .join(" ");
                         if !resolved.env.is_empty() {

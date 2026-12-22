@@ -59,7 +59,13 @@ Releases carry a download, `Rift-VERSION-windows-x86_64.zip` (`Rift.exe` and the
 `packaging/make-windows-zip.sh`, run by `scripts/release-local.sh`): built
 with mingw-w64, the icon and version embedded by `crates/rift-terminal/build.rs`
 (`windres`) and not signed (SmartScreen asks once); `latest.json` lists it as
-`windows-x86_64`, kind `zip`.
+`windows-x86_64`, kind `zip`, under `more_assets`: Rift up to 0.47 refuses a
+manifest with a kind it does not know in `assets`.
+
+`python scripts/windows-smoke.py` drives PowerShell, Command Prompt and Git
+Bash in a real window on a Windows computer (blocks, exit codes, clear,
+completion, the close question). It is no gate: Wine has no ConPTY.
+
 What differs there:
 
 - Shells: the default is PowerShell 7 (`pwsh`), else Windows PowerShell,
@@ -68,7 +74,27 @@ What differs there:
   default execution policy refuses to load a `.ps1` file); cmd gets them
   through its `PROMPT` (`shell/rift.cmd`, `cmd /k call`; no exit status,
   and a command's time runs from its submission to the next prompt).
-  Enter is sent as CR.
+  Enter is sent as CR. A command for Git Bash starts with Ctrl+E: ConPTY
+  can drop the first byte sent to it, and that one is harmless to lose.
+- What Rift writes into a command line (a dropped file, a chip's `cd`, a
+  completion, block output piped to a command) is quoted for the shell that
+  reads it (`rift_core::shell_quote`). cmd has no way to write some names
+  literally (a `"`, two `%`): those are refused.
+- WSL is a plain terminal for now: a distribution runs without Rift's
+  shell hooks, so it has no command blocks, completions or working directory.
+- `shell/complete.ps1` answers completions in PowerShell; PSReadLine's
+  history file is where its history is imported from.
+- A pane's foreground program comes from the process list (no process groups).
+- ConPTY does not tell whether a program turned echo off, so a password
+  prompt is known by its text alone (`Password:`, `Enter passphrase …:`).
+- Paths read from output that name a network share or a device
+  (`\\server\x`) are never opened or looked up: Windows would sign in to that
+  server. Only known kinds of document open on a click; anything else is
+  shown in Explorer.
+- Windows' own tools (`explorer`, `powershell`, `taskkill`, `curl`) run by
+  their full path, and `conpty.dll` loads only from Rift's folder or System32.
+- A Rift run as administrator keeps its shells in its own process and does
+  not talk to an ordinary Rift, nor that one to it (`sys::is_elevated_apart`).
 - Installed shells: PowerShell 7, Windows PowerShell, Command Prompt, Git
   Bash and each WSL distribution become profiles (`profiles::discover`),
   shown in the ⌄ menu with the program's own icon (`shell_icon.rs`).
@@ -96,7 +122,7 @@ What differs there:
   zip is unpacked with Windows' own `tar`, its digest taken with `certutil`,
   and the relaunch/rollback helper is a hidden PowerShell script
   (`update::HELPER_PS`, same protocol as the shell helper of the other
-  platforms).
+  platforms). Backups still in use then are removed at a later launch.
 - The `rift` command is a `rift.cmd` shim in
   `%LOCALAPPDATA%\Microsoft\WindowsApps` (symlinks need privileges); only a
   file carrying its `:: rift-cli-shim` line is ever replaced.

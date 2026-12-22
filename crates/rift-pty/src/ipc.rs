@@ -348,7 +348,10 @@ pub fn my_uid() -> u32 {
 #[cfg(windows)]
 pub fn peer_uid(s: &crate::uds::UnixStream) -> Option<u32> {
     let pid = peer_pid(s)?;
-    same_user(pid).then_some(0)
+    // a Rift run as administrator and an ordinary one are apart: neither
+    // types into the other's shells
+    let elevated = rift_core::sys::is_elevated_apart;
+    (same_user(pid) && elevated(Some(pid)) == elevated(None)).then_some(0)
 }
 
 /// Process id at the other end of an AF_UNIX socket (`SIO_AF_UNIX_GETPEERPID`,

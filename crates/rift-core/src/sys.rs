@@ -54,10 +54,34 @@ pub fn kill_group(child: &Child) {
     kill_tree(child.id());
 }
 
+/// Windows' own program `name` (`taskkill.exe`) by its full path, never one
+/// earlier on `PATH`.
+#[cfg(windows)]
+pub fn system_program(name: &str) -> std::path::PathBuf {
+    let Some(root) = std::env::var_os("SystemRoot") else {
+        return name.into();
+    };
+    let root = Path::new(&root);
+    match name {
+        "explorer.exe" => root.join(name),
+        "powershell.exe" => root.join(r"System32\WindowsPowerShell\v1.0").join(name),
+        _ => root.join("System32").join(name),
+    }
+}
+
+/// Windows: `path` names a network share or a device. Only looking at it
+/// signs in to that server with the user's account, so a path read from
+/// output is dropped before anything opens it.
+pub fn is_network_path(path: &str) -> bool {
+    let b = path.as_bytes();
+    let sep = |i: usize| matches!(b.get(i), Some(b'/' | b'\\'));
+    cfg!(windows) && sep(0) && (sep(1) || b.get(1) == Some(&b'?'))
+}
+
 /// Windows: forcibly stop process `pid` and every process under it.
 #[cfg(windows)]
 pub fn kill_tree(pid: u32) {
-    let mut cmd = Command::new("taskkill");
+    let mut cmd = Command::new(system_program("taskkill.exe"));
     cmd.args(["/T", "/F", "/PID", &pid.to_string()])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -134,6 +158,45 @@ pub fn is_elevated() -> bool {
     false
 }
 
+/// Windows: process `pid` holds the administrator half of a UAC-split sign-in
+/// (`None` for this process). False with UAC off, where there is one half,
+/// and when it cannot be read, as from the other half.
+#[cfg(windows)]
+pub fn is_elevated_apart(pid: Option<u32>) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TOKEN_QUERY, TokenElevationType, TokenElevationTypeFull,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: plain Win32 calls; both handles are closed, the buffer is the
+    // documented i32
+    unsafe {
+        let pid = pid.unwrap_or_else(|| GetCurrentProcessId());
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let mut token: HANDLE = std::ptr::null_mut();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token) != 0;
+        CloseHandle(process);
+        if !opened {
+            return false;
+        }
+        let (mut kind, mut size) = (0i32, 0u32);
+        let read = GetTokenInformation(
+            token,
+            TokenElevationType,
+            (&raw mut kind).cast(),
+            4,
+            &mut size,
+        );
+        CloseHandle(token);
+        read != 0 && kind == TokenElevationTypeFull
+    }
+}
+
 /// The home directory as `$HOME` gives it. Windows sets no `HOME` (Git Bash
 /// and MSYS do, to the same place): the user's profile folder there.
 pub fn home_os() -> Option<std::ffi::OsString> {
@@ -155,6 +218,22 @@ pub fn home_var() -> Result<String, std::env::VarError> {
         Some(h) => h.into_string().map_err(std::env::VarError::NotUnicode),
         None => Err(std::env::VarError::NotPresent),
     }
+}
+
+/// What follows the home directory in `path` (empty for home itself), `None`
+/// outside it: `/Users/ann2` is not under `/Users/ann`. Windows compares in
+/// any case and with either separator.
+pub fn under_home(path: &str) -> Option<&str> {
+    let home = home_var().ok()?;
+    let head = path.get(..home.len())?;
+    let same = if cfg!(windows) {
+        let plain = |s: &str| s.replace('\\', "/").to_lowercase();
+        plain(head) == plain(&home)
+    } else {
+        head == home
+    };
+    let rest = &path[home.len()..];
+    (same && (rest.is_empty() || rest.starts_with(std::path::is_separator))).then_some(rest)
 }
 
 /// `std::fs::rename` that replaces `to`. On Windows a file another process
@@ -246,6 +325,52 @@ pub fn hostname() -> String {
     }
 }
 
+/// The extensions a Windows shell runs a command by, without their dot.
+#[cfg(windows)]
+fn pathext() -> &'static [String] {
+    static EXTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    EXTS.get_or_init(|| {
+        std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
+            .split(';')
+            .filter_map(|e| e.strip_prefix('.'))
+            .map(str::to_string)
+            .chain(["ps1".to_string()])
+            .collect()
+    })
+}
+
+/// An executable file's name as a command line gives it: Windows leaves out
+/// the extension (`git.exe` runs as `git`).
+pub fn command_name(file: &str) -> &str {
+    #[cfg(windows)]
+    if let Some((stem, ext)) = file.rsplit_once('.')
+        && !stem.is_empty()
+        && pathext().iter().any(|e| e.eq_ignore_ascii_case(ext))
+    {
+        return stem;
+    }
+    file
+}
+
+/// Git Bash's name for a drive (`/c/Users`) as Windows opens it
+/// (`C:/Users`); `None` for any other path, and on other systems.
+pub fn msys_drive_path(path: &str) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let mut c = path.strip_prefix('/')?.chars();
+    let drive = c.next().filter(char::is_ascii_alphabetic)?;
+    let rest = c.as_str();
+    (rest.is_empty() || rest.starts_with('/')).then(|| {
+        format!(
+            "{}:{}",
+            drive.to_ascii_uppercase(),
+            if rest.is_empty() { "/" } else { rest }
+        )
+    })
+}
+
 /// Whether `path` (with metadata `meta`, symlinks followed) is a command a
 /// shell would run: an execute bit on Unix, a `PATHEXT` extension on Windows.
 pub fn is_executable(path: &Path, meta: &Metadata) -> bool {
@@ -263,12 +388,7 @@ pub fn is_executable(path: &Path, meta: &Metadata) -> bool {
         let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
             return false;
         };
-        let pathext =
-            std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD;.PS1".into());
-        pathext
-            .split(';')
-            .filter_map(|e| e.strip_prefix('.'))
-            .any(|e| e.eq_ignore_ascii_case(ext))
+        pathext().iter().any(|e| e.eq_ignore_ascii_case(ext))
     }
 }
 

@@ -188,7 +188,9 @@ alt_screen_padding = true         # false: a full-screen program (vim, htop) get
                                   # padding at all, split panes too
 window_opacity = 0.5              # window ground opacity, clamped 0.01–1.0 (Warp 1–100 %; overlays and prompt chips stay opaque)
 window_blur = 20                  # macOS: blur behind a translucent window, 1–64 px (1 = none); Windows 11: above 1 = acrylic backdrop (turn it off to see the desktop through the window)
-window_width = 1180.0             # size of a window opened without a saved frame
+window_width = 1180.0             # size of a window opened without a saved frame; unset (the
+                                  # default): 89 % of the screen's width, 60 % of its height,
+                                  # centred
 window_height = 760.0             # (logical px, at least 320 × 200; ⌘N copies its window's)
 launch_mode = "default"           # default (as saved) | maximized | fullscreen: every new window
 always_on_top = false             # new windows float above other apps' windows
@@ -313,7 +315,7 @@ remote_relay  = "wss://rift-relay.playhaws.com"
                                   # packaging/relay.Dockerfile hosts one;
                                   # scripts/relay-local.sh runs a temporary one
                                   # on this machine and sets this key
-remote_tunnel = false             # Cloudflare tunnel: a relay on this computer
+remote_tunnel = false             # (macOS, Linux) Cloudflare tunnel: a relay on this computer
                                   # behind a Cloudflare quick tunnel (needs
                                   # cloudflared); replaces remote_relay while on.
                                   # New address each start: phones pair again
@@ -829,7 +831,8 @@ args = ["--noprofile"]
   Command Prompt gets command blocks and the working directory from its
   `PROMPT` (Rift starts it as `cmd.exe /k call <data dir>\rift.cmd`, which
   keeps your own `PROMPT` text inside the markers); cmd cannot report an exit
-  status, so its blocks show none.
+  status, so its blocks show none. A WSL distribution runs as a plain
+  terminal: no command blocks, completions or working directory yet.
 - **Hiding one:** `hidden = true` keeps a profile in the file but out of the
   + menu and the palette; `default_profile` may still name it.
 - **Backup:** the first time Rift rewrites a config.toml it did not just

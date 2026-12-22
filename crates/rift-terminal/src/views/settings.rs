@@ -2622,11 +2622,13 @@ impl Form<'_> {
             );
             let mid = strip[1] + strip[3] / 2.0;
             let mut x = strip[0] + 10.0;
-            for _ in 0..3 {
-                self.layer.circle([x + 5.0, mid], 10.0, lift(theme, 0.2));
-                x += 17.0;
+            if !cfg!(windows) {
+                for _ in 0..3 {
+                    self.layer.circle([x + 5.0, mid], 10.0, lift(theme, 0.2));
+                    x += 17.0;
+                }
+                x += 4.0;
             }
-            x += 4.0;
             for item in left {
                 super::toolbar_editor::draw_mark(
                     self.layer,
@@ -4520,10 +4522,13 @@ fn connection_settings(form: &mut Form, config: &Config, view: &RemoteView, blin
         },
     );
     // the tunnel's relay has no address to edit
-    if !config.remote_tunnel {
+    if !config.remote_tunnel || cfg!(windows) {
         relay_row(form, config, view, blink_on);
     }
-    tunnel_rows(form, config, view);
+    // it runs cloudflared through /bin/sh
+    if !cfg!(windows) {
+        tunnel_rows(form, config, view);
+    }
     let y = form.y;
     form.toggle_desc(
         y,
@@ -6733,6 +6738,8 @@ fn notifications_page(form: &mut Form, config: &Config) {
         y,
         if cfg!(target_os = "macos") {
             "Bounce the Dock icon"
+        } else if cfg!(windows) {
+            "Flash the taskbar button"
         } else {
             "Mark the window urgent"
         },
@@ -6883,12 +6890,20 @@ fn notifications_page(form: &mut Form, config: &Config) {
             as_(&banner, &others),
         ),
         (
-            "Dock",
-            "The Dock icon bounces; progress fills the Dock icon (the bell: Ring below)",
-            as_(
-                &card,
-                &[(S::DockBounce, "Bounce"), (S::DockProgress, "Progress")],
-            ),
+            if cfg!(windows) { "Taskbar" } else { "Dock" },
+            if cfg!(windows) {
+                "The taskbar button flashes (the bell: Ring below)"
+            } else {
+                "The Dock icon bounces; progress fills the Dock icon (the bell: Ring below)"
+            },
+            if cfg!(windows) {
+                as_(&card, &[(S::DockBounce, "Flash")])
+            } else {
+                as_(
+                    &card,
+                    &[(S::DockBounce, "Bounce"), (S::DockProgress, "Progress")],
+                )
+            },
         ),
         (
             "Status toasts",
@@ -7606,7 +7621,9 @@ fn mini_window(form: &mut Form, m: [f32; 4], t: &Theme) {
         .rect([m[0] + 1.0, m[1] + 1.0], [m[2] - 2.0, sh], chrome, 4.0);
     form.layer
         .rect([m[0] + 1.0, m[1] + sh], [m[2] - 2.0, 1.0], t.border, 0.0);
-    for i in 0..3 {
+    // Windows' buttons are at the right end, past what the preview shows
+    let dots = if cfg!(windows) { 0 } else { 3 };
+    for i in 0..dots {
         form.layer.circle(
             [m[0] + 9.0 + i as f32 * 7.0, m[1] + 1.0 + sh / 2.0],
             4.5,
@@ -7614,7 +7631,7 @@ fn mini_window(form: &mut Form, m: [f32; 4], t: &Theme) {
         );
     }
     let tab_w = ((m[2] - 34.0) / 2.6).min(64.0);
-    let tx = m[0] + 31.0;
+    let tx = m[0] + if dots == 0 { 9.0 } else { 31.0 };
     form.layer.rect([tx, m[1] + 1.0], [tab_w, sh], ground, 0.0);
     form.layer
         .rect([tx, m[1] + 1.0], [tab_w, 1.5], t.accent, 0.0);

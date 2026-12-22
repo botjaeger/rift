@@ -578,6 +578,12 @@ impl BlockStore {
             last.from_editor = submitted.is_some();
             last.command = submitted.unwrap_or(command);
             last.output_start = Some(abs);
+            // ConPTY hands markers on before it draws a cleared screen: a
+            // prompt marked where the cursor was before is above the output
+            if last.prompt_start > abs {
+                last.prompt_start = abs.saturating_sub(1);
+                last.command_start = Some((last.prompt_start, 0));
+            }
             last.state = BlockState::Running { started: now };
         }
     }

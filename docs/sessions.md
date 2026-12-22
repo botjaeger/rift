@@ -236,7 +236,7 @@ signed manifest.
   one window installs at a time (*Another window is updating Rift*);
   closing or quitting the window meanwhile waits for the update (*Rift is
   updating… it quits when the update is done*). Leftovers of an
-  interrupted install are cleared at the next one.
+  interrupted install are cleared at the next one (Windows: at the next launch).
 - Every window restarts: Rift writes the rollback marker, saves every
   window's layout to its restart file and starts the relaunch helper (any
   failure there puts the old version back and changes nothing else), then

@@ -164,9 +164,10 @@ impl App {
             .unwrap_or_else(|| {
                 rift_core::shell_integration::resolve_shell(self.config.shell.as_deref())
             });
-        let shell = rift_core::profiles::basename(&program).to_string();
-        let line = palette::pipe_command(&command, &file.to_string_lossy(), &shell);
-        self.submit_to(pane, &line);
+        match palette::pipe_command(&command, &file.to_string_lossy(), &program) {
+            Some(line) => self.submit_to(pane, &line),
+            None => self.toast_error("The shell cannot read the output's temporary file".into()),
+        }
     }
 
     /// Pipe input lives on this computer, so only a local writable prompt

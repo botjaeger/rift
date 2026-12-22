@@ -1,6 +1,9 @@
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, KeyLocation, ModifiersState, NamedKey};
 
+use rift_core::shell_env::ShellKind;
+use rift_core::shell_quote::quote;
+
 /// A key press decoupled from winit's `KeyEvent` (which cannot be
 /// constructed outside winit) so the script driver can synthesize input
 /// through the exact same routing as real keyboard events.
@@ -513,8 +516,35 @@ pub fn action_from_name(name: &str) -> Option<AppAction> {
     })
 }
 
-/// Resolve a key press through the (config-driven) keymap.
+/// The app action of a key press: the (config-driven) keymap's, and on
+/// Windows Ctrl+C / Ctrl+V as copy / paste where the keymap leaves them free.
+/// A pane asks [`bound_action`] and decides about those two itself.
 pub fn app_action(
+    event: &KeyPress,
+    mods: ModifiersState,
+    keymap: &rift_core::Keymap,
+) -> Option<AppAction> {
+    bound_action(event, mods, keymap).or_else(|| {
+        cfg!(windows)
+            .then(|| clipboard_chord(event, mods))
+            .flatten()
+    })
+}
+
+/// Windows' own copy and paste keys.
+pub fn clipboard_chord(event: &KeyPress, mods: ModifiersState) -> Option<AppAction> {
+    let Key::Character(s) = &event.logical_key else {
+        return None;
+    };
+    match s.to_ascii_lowercase().as_str() {
+        "c" if mods == ModifiersState::CONTROL => Some(AppAction::Copy),
+        "v" if mods == ModifiersState::CONTROL => Some(AppAction::Paste),
+        _ => None,
+    }
+}
+
+/// Resolve a key press through the (config-driven) keymap alone.
+pub fn bound_action(
     event: &KeyPress,
     mods: ModifiersState,
     keymap: &rift_core::Keymap,
@@ -1030,35 +1060,16 @@ pub fn paste_submits_lines(text: &str) -> bool {
     text.contains(['\n', '\r'])
 }
 
-/// Quote `s` for a POSIX shell or fish when it contains anything but safe
-/// path characters (dropped files, pasted paths): single quotes, each `'`
-/// and `\` written outside them (`'\''`, `'\\'`), since fish reads `\'` and
-/// `\\` inside single quotes as escapes. The phone quotes alike
-/// (mobile-next/src/chips.ts `shellQuote`).
-pub fn shell_quote(s: &str) -> String {
-    let safe = |c: char| c.is_ascii_alphanumeric() || "/._-+,:@%~=".contains(c);
-    if !s.is_empty() && s.chars().all(safe) {
-        return s.to_string();
-    }
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('\'');
-    for c in s.chars() {
-        match c {
-            '\'' => out.push_str("'\\''"),
-            '\\' => out.push_str("'\\\\'"),
-            c => out.push(c),
-        }
-    }
-    out.push('\'');
-    out
-}
-
-/// Files as one shell line: each path quoted, separated and followed by a
-/// space (a drop, or files copied in the file manager and pasted).
-pub fn paths_text(paths: &[std::path::PathBuf]) -> String {
+/// Files as one line for a `kind` shell: each path quoted, separated and
+/// followed by a space (a drop, or files copied in the file manager and
+/// pasted).
+pub fn paths_text(kind: ShellKind, paths: &[std::path::PathBuf]) -> String {
     let mut text = String::new();
     for p in paths {
-        text.push_str(&shell_quote(&p.to_string_lossy()));
+        let p = p.to_string_lossy();
+        // nothing runs until Enter, so a name the shell cannot take
+        // literally is typed all the same
+        text.push_str(&quote(kind, &p).unwrap_or_else(|| format!("\"{p}\"")));
         text.push(' ');
     }
     text
@@ -1067,8 +1078,8 @@ pub fn paths_text(paths: &[std::path::PathBuf]) -> String {
 /// What pasting copied files types: their paths, images included (Claude
 /// Code and Codex attach an image from its pasted path; the clipboard's own
 /// image of a copied file is only its icon). `None`: no files.
-pub fn pasted_files_text(paths: &[std::path::PathBuf]) -> Option<String> {
-    (!paths.is_empty()).then(|| paths_text(paths))
+pub fn pasted_files_text(kind: ShellKind, paths: &[std::path::PathBuf]) -> Option<String> {
+    (!paths.is_empty()).then(|| paths_text(kind, paths))
 }
 
 /// The press a paired phone's key (`rift_remote::Key`, docs/remote-protocol.md)
@@ -1385,6 +1396,11 @@ mod tests {
         } else {
             ca
         };
+        let c = KeyPress::new(ch("c"), None, Some(ch("c")));
+        let ctrl = ModifiersState::CONTROL;
+        assert_eq!(bound_action(&c, ctrl, &km), None);
+        assert_eq!(clipboard_chord(&c, ctrl), Some(AppAction::Copy));
+        assert_eq!(clipboard_chord(&c, ctrl | ModifiersState::ALT), None);
         assert_eq!(app_action(&euro, mods, &km_e), None);
         assert_eq!(editor_key(&euro, mods), Some(EditorKey::Insert("€".into())));
         let t = KeyPress::new(ch("t"), None, Some(ch("t")));
@@ -1717,34 +1733,23 @@ mod tests {
     }
 
     #[test]
-    fn shell_quoting() {
-        assert_eq!(shell_quote("/tmp/a.txt"), "/tmp/a.txt");
-        assert_eq!(shell_quote("/tmp/my file"), "'/tmp/my file'");
-        assert_eq!(shell_quote("it's"), "'it'\\''s'");
-        assert_eq!(shell_quote(""), "''");
-        // fish reads \\ and \' inside single quotes as escapes: both go outside
-        assert_eq!(shell_quote("a\\b"), "'a'\\\\'b'");
-        assert_eq!(shell_quote("end\\"), "'end'\\\\''");
-        assert_eq!(shell_quote("x\\'y"), "'x'\\\\''\\''y'");
-    }
-
-    #[test]
     fn pasted_files_type_their_paths() {
         use std::path::PathBuf;
         let p = |s: &str| PathBuf::from(s);
         assert_eq!(
-            pasted_files_text(&[p("/Users/me/notes.txt")]).as_deref(),
+            pasted_files_text(ShellKind::Zsh, &[p("/Users/me/notes.txt")]).as_deref(),
             Some("/Users/me/notes.txt ")
         );
         assert_eq!(
-            pasted_files_text(&[p("/tmp/my file.pdf"), p("/tmp/shot.PNG")]).as_deref(),
+            pasted_files_text(ShellKind::Zsh, &[p("/tmp/my file.pdf"), p("/tmp/shot.PNG")])
+                .as_deref(),
             Some("'/tmp/my file.pdf' /tmp/shot.PNG ")
         );
         assert_eq!(
-            pasted_files_text(&[p("/tmp/shot.png")]).as_deref(),
+            pasted_files_text(ShellKind::Zsh, &[p("/tmp/shot.png")]).as_deref(),
             Some("/tmp/shot.png ")
         );
-        assert_eq!(pasted_files_text(&[]), None);
+        assert_eq!(pasted_files_text(ShellKind::Zsh, &[]), None);
     }
 
     #[test]

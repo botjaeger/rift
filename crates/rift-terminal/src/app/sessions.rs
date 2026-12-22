@@ -880,12 +880,24 @@ impl App {
 
     /// New tab titled `title` that runs `command` at its first prompt (a
     /// normal block: ssh prompts and output stay visible and interactive).
-    pub(super) fn open_tab_running(&mut self, title: &str, command: String) {
+    pub(super) fn open_tab_running(
+        &mut self,
+        title: &str,
+        command: impl FnOnce(rift_core::shell_env::ShellKind) -> Option<String>,
+    ) {
         self.spawn_tab_at(None);
         if let Some(tab) = self.win.tabs.get_mut(self.win.active) {
             tab.custom_title = Some(title.to_string());
             let pane = tab.active_pane;
-            self.pending_commands.insert(pane, vec![command]);
+            let kind = tab
+                .active()
+                .map_or(rift_core::shell_env::ShellKind::Bash, |p| p.shell_kind());
+            match command(kind) {
+                Some(c) => {
+                    self.pending_commands.insert(pane, vec![c]);
+                }
+                None => self.toast_error("This shell can't take the command".into()),
+            }
         }
         self.save_session();
     }

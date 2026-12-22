@@ -32,7 +32,12 @@ function global:__RiftCwdUrl {
 function global:prompt {
     # first: any command below resets $?
     $ok = $?
-    $code = if ($ok) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }
+    # $LASTEXITCODE stays from the last program: a failed cmdlet leaves a new
+    # error record and the old code, and has no code of its own (1)
+    $code = if ($ok) { 0 }
+        elseif ($global:LASTEXITCODE -and ($global:LASTEXITCODE -ne $global:__RiftCodeBefore -or
+            [object]::ReferenceEquals($global:__RiftErrorBefore, $global:Error[0]))) { $global:LASTEXITCODE }
+        else { 1 }
     $e = $global:__RiftEsc
     $b = $global:__RiftBel
     $out = ''
@@ -47,11 +52,12 @@ function global:prompt {
     # profile set is left alone)
     try {
         $title = $Host.UI.RawUI.WindowTitle
-        if ($title -match '(^|[\\/])(powershell|pwsh)(\.exe)?$') {
+        if ($title -match '(^|[\\/])(powershell|pwsh)(\.exe)?$' -or $title -eq $global:__RiftTitle) {
             $dir = $ExecutionContext.SessionState.Path.CurrentLocation.Path
             $home_ = $HOME.TrimEnd('\','/')
             if ($home_ -and $dir.StartsWith($home_, [StringComparison]::OrdinalIgnoreCase)) { $dir = '~' + $dir.Substring($home_.Length) }
-            $out += "$e]0;$($dir -replace '\\','/')$b"
+            $global:__RiftTitle = $dir -replace '\\','/'
+            $out += "$e]0;$($global:__RiftTitle)$b"
         }
     } catch {}
     $out += "$e]133;A$b"
@@ -70,6 +76,10 @@ if (Get-Command PSConsoleHostReadLine -ErrorAction SilentlyContinue) {
     $global:__RiftOrigReadLine = $function:PSConsoleHostReadLine
     function global:PSConsoleHostReadLine {
         $line = & $global:__RiftOrigReadLine
+        $global:__RiftErrorBefore = $global:Error[0]
+        $global:__RiftCodeBefore = $global:LASTEXITCODE
+        # Ctrl+C or an empty line: nothing runs, so no block
+        if ([string]::IsNullOrWhiteSpace($line)) { return $line }
         [Console]::Write("$($global:__RiftEsc)]133;C;cmdline_url=$([uri]::EscapeDataString($line))$($global:__RiftBel)")
         $line
     }

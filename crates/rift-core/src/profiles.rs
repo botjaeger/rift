@@ -650,7 +650,7 @@ pub fn find_program(
     on_path(c, path_var).map(|p| p.to_string_lossy().into_owned())
 }
 
-fn on_path(name: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
+pub(crate) fn on_path(name: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
     // Windows: `pwsh` is `pwsh.exe` (any PATHEXT extension)
     let names: Vec<String> = if cfg!(windows) && Path::new(name).extension().is_none() {
         std::env::var("PATHEXT")
@@ -671,7 +671,13 @@ fn on_path(name: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
 fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
     match home {
         Some(h) if path == "~" => h.to_path_buf(),
-        Some(h) if path.starts_with("~/") => h.join(path[2..].trim_start_matches('/')),
+        Some(h)
+            if path
+                .strip_prefix('~')
+                .is_some_and(|r| r.starts_with(std::path::is_separator)) =>
+        {
+            h.join(path[2..].trim_start_matches(std::path::is_separator))
+        }
         _ => PathBuf::from(path),
     }
 }

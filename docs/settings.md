@@ -300,7 +300,7 @@ with `…`); the row grows to fit.
   everything also lands in the inbox*.
   - Alerts: `Notifications` master toggle, `Notification cards` toggle,
     `Toast duration` stepper (s, 2–60), `Bounce the Dock icon` (Linux: `Mark
-    the window urgent`; `request_attention`) toggle.
+    the window urgent`, Windows: `Flash the taskbar button`; `request_attention`) toggle.
   - Desktop notifications: Rift's icon beside `macOS permission` with a
     status pill (`Allowed`, `Off`, `Not asked yet`) and `Allow…` (not asked
     yet: macOS asks) or `Open System Settings` (its Notifications page for
@@ -323,7 +323,8 @@ with `…`); the row grows to fit.
     cards` (`Program`, `Update ready`), the same three as banners (the
     desktop banner, also while Rift is in front), `Dock` (`Bounce` 3 s
     later, for Rift to be in the background; `Progress` fills the Dock
-    badge 10 % to 100 % over 4 s, then clears) and `Status toasts`
+    badge 10 % to 100 % over 4 s, then clears; on Windows `Taskbar` with
+    `Flash` alone) and `Status toasts`
     (`Success`, `Error`). Each is shown the real way with its sound while
     sounds are on; an alert lands in the inbox read, its Rerun only says it
     works, and the sample update card's click only says what a real one
@@ -428,7 +429,7 @@ with `…`); the row grows to fit.
     and ⌘V fill it; Enter saves a valid `ws://`/`wss://` URL, an invalid one
     stays with a toast; Esc cancels; Tab or a click elsewhere saves; Rift's
     public relay by default; not shown while the tunnel replaces it); `Use a
-    Cloudflare tunnel instead` — the `remote_tunnel` switch; on, a checklist
+    Cloudflare tunnel instead` (not on Windows) — the `remote_tunnel` switch; on, a checklist
     follows: `cloudflared` (`Installed · <path>` with a green check, or `Not
     installed` with an `Install` button when Homebrew is present, else
     `Download`) and `Tunnel` (`Starting…`, `Waiting for cloudflared`, `Ready

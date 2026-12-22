@@ -8,8 +8,8 @@
 //! {"version": "0.2.0", "date": "2026-11-01", "protocol": 1,
 //!  "notes": "…", "url": "https://github.com/…/releases/tag/v0.2.0",
 //!  "assets": {"macos-aarch64": {"url": "…dmg", "sha256": "…", "kind": "dmg"},
-//!             "linux-x86_64":  {"url": "…AppImage", "sha256": "…", "kind": "appimage"},
-//!             "windows-x86_64": {"url": "…zip", "sha256": "…", "kind": "zip"}}}
+//!             "linux-x86_64":  {"url": "…AppImage", "sha256": "…", "kind": "appimage"}},
+//!  "more_assets": {"windows-x86_64": {"url": "…zip", "sha256": "…", "kind": "zip"}}}
 //! ```
 //!
 //! Next to it, `latest.json.sig` holds the base64 Ed25519 signature of
@@ -139,6 +139,10 @@ pub struct Manifest {
     pub url: String,
     #[serde(default)]
     pub assets: BTreeMap<String, Asset>,
+    /// Assets of a kind that Rift up to 0.47 does not know: it refuses a
+    /// whole manifest with one in `assets`, and reads past this field.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub more_assets: BTreeMap<String, Asset>,
 }
 
 /// What the last check found.
@@ -290,7 +294,7 @@ pub fn validate(m: &Manifest, allow_file: bool) -> Result<(), String> {
     if !valid_release_version(&m.version) {
         return Err(format!("malformed manifest: version {:?}", m.version));
     }
-    for (key, a) in &m.assets {
+    for (key, a) in m.assets.iter().chain(&m.more_assets) {
         if !asset_url_allowed(&a.url, allow_file) {
             return Err(format!("malformed manifest: {key} url {:?}", a.url));
         }
@@ -346,7 +350,7 @@ pub fn asset_key(os: &str, arch: &str) -> String {
 
 /// This platform's asset, if the release has one.
 pub fn asset_for<'a>(m: &'a Manifest, key: &str) -> Option<&'a Asset> {
-    m.assets.get(key)
+    m.assets.get(key).or_else(|| m.more_assets.get(key))
 }
 
 /// Whether the release's session service speaks `current` (running shells
@@ -1369,6 +1373,25 @@ pub fn sweep(dir: &Path, target: &InstallTarget) {
     }
 }
 
+/// Windows: remove the copies earlier updates left beside the installed `exe`
+/// because something still ran from them. Those still in use stay. Call only
+/// while no update is pending: its backup is one of them.
+#[cfg(windows)]
+pub fn remove_leftovers(exe: &Path) {
+    let Some(folder) = exe.parent().filter(|_| {
+        exe.file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("Rift.exe"))
+    }) else {
+        return;
+    };
+    for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        if name.starts_with(".rift-old.") || name == "rift.exe.failed" {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 /// Install the verified `file` (a DMG or AppImage) as `version` over
 /// `target`: stage the new app next to the old one, check it reports
 /// `version`, then swap them. On any error the old app is left in place.
@@ -1692,31 +1715,37 @@ $e = $env:RIFT_UH_PID, $env:RIFT_UH_TARGET, $env:RIFT_UH_OLD, $env:RIFT_UH_EXE, 
 $procId = [int]$e[0]; $target = $e[1]; $old = $e[2]; $exe = $e[3]; $marker = $e[4]; $failed = $e[5]; $log = $e[6]
 $argv = @(ConvertFrom-Json $env:RIFT_UH_ARGS | ForEach-Object { $_ })
 Get-ChildItem Env:RIFT_UH_* | Remove-Item
-if ((Test-Path $log) -and ((Get-Item $log).Length -gt 1048576)) { Clear-Content $log }
-$quoted = @($argv | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } })
+if ((Test-Path -LiteralPath $log) -and ((Get-Item -LiteralPath $log).Length -gt 1048576)) { Clear-Content -LiteralPath $log }
+# backslashes before a quote, or at the end of a quoted word, count double
+$quoted = @($argv | ForEach-Object {
+    if ($_ -match '[\s"]' -or $_ -eq '') { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $_ }
+})
+# not Start-Process: it reads [ and ] in the path as a pattern
 function Launch {
-    if ($quoted.Count -gt 0) { Start-Process -FilePath $exe -ArgumentList $quoted -PassThru }
-    else { Start-Process -FilePath $exe -PassThru }
+    $s = New-Object Diagnostics.ProcessStartInfo $exe, ($quoted -join ' ')
+    $s.UseShellExecute = $false
+    [Diagnostics.Process]::Start($s)
 }
 Wait-Process -Id $procId -Timeout 60
 if (Get-Process -Id $procId) {
-    Add-Content $log "rift update: process $procId did not exit; not relaunching"
+    Add-Content -LiteralPath $log "rift update: process $procId did not exit; not relaunching"
     exit 1
 }
 $child = Launch
 $i = 0
-while (Test-Path $marker) {
-    if ($child.HasExited) {
-        Move-Item -Force $marker $failed
-        if (Test-Path $marker) { exit 0 }
-        if (Test-Path $old) {
-            Remove-Item -Force "$target.failed"
-            Move-Item -Force $target "$target.failed"
-            Move-Item -Force $old $target
-            if (Test-Path $target) { Remove-Item -Force "$target.failed" }
-            elseif (Test-Path "$target.failed") { Move-Item -Force "$target.failed" $target }
+while (Test-Path -LiteralPath $marker) {
+    # none at all: Windows refused to start it (blocked, not a program)
+    if ($null -eq $child -or $child.HasExited) {
+        Move-Item -Force -LiteralPath $marker $failed
+        if (Test-Path -LiteralPath $marker) { exit 0 }
+        if (Test-Path -LiteralPath $old) {
+            Remove-Item -Force -LiteralPath "$target.failed"
+            Move-Item -Force -LiteralPath $target "$target.failed"
+            Move-Item -Force -LiteralPath $old $target
+            if (Test-Path -LiteralPath $target) { Remove-Item -Force -LiteralPath "$target.failed" }
+            elseif (Test-Path -LiteralPath "$target.failed") { Move-Item -Force -LiteralPath "$target.failed" $target }
         }
-        Add-Content $log 'rift update: the new version exited before confirming; rolled back'
+        Add-Content -LiteralPath $log 'rift update: the new version exited before confirming; rolled back'
         Launch | Out-Null
         exit 0
     }
@@ -1767,7 +1796,7 @@ pub fn spawn_helper(
     let mut cmd = {
         use std::os::windows::process::CommandExt;
         let argv = serde_json::to_string(args).map_err(std::io::Error::other)?;
-        let mut cmd = std::process::Command::new("powershell.exe");
+        let mut cmd = std::process::Command::new(crate::sys::system_program("powershell.exe"));
         cmd.args([
             "-NoProfile",
             "-NonInteractive",
@@ -1874,7 +1903,7 @@ mod windows_tests {
 
     #[test]
     fn the_helper_rolls_back_a_version_that_exits_unconfirmed() {
-        let d = scratch("helper");
+        let d = scratch("helper [1]");
         let (current, old) = (d.join("Rift.exe"), d.join(".Rift-old.exe"));
         std::fs::write(&current, b"new").unwrap();
         std::fs::write(&old, b"old").unwrap();
@@ -1919,6 +1948,53 @@ mod windows_tests {
                 .unwrap()
                 .contains("rolled back")
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_version_windows_refuses_to_start_is_rolled_back() {
+        let d = scratch("refused");
+        let (current, old) = (d.join("Rift.exe"), d.join(".Rift-old.exe"));
+        // not a program: CreateProcess fails
+        std::fs::write(&current, b"new").unwrap();
+        std::fs::write(&old, b"old").unwrap();
+        let (marker, failed, log) = (d.join("pending"), d.join("failed"), d.join("log"));
+        std::fs::write(&marker, b"{}").unwrap();
+        let status = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", HELPER_PS])
+            .env("RIFT_UH_PID", "4294967")
+            .env("RIFT_UH_TARGET", &current)
+            .env("RIFT_UH_OLD", &old)
+            .env("RIFT_UH_EXE", &current)
+            .env("RIFT_UH_MARKER", &marker)
+            .env("RIFT_UH_FAILED", &failed)
+            .env("RIFT_UH_LOG", &log)
+            .env("RIFT_UH_ARGS", "[]")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(std::fs::read(&current).unwrap(), b"old");
+        assert!(failed.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn leftover_backups_are_removed_and_the_app_stays() {
+        let d = scratch("leftovers");
+        let gone = [
+            ".Rift-old.exe",
+            ".Rift-old.12.exe",
+            ".Rift-old.exe.34",
+            "Rift.exe.failed",
+        ];
+        for f in gone.iter().chain(&["Rift.exe", "notes.txt"]) {
+            std::fs::write(d.join(f), b"x").unwrap();
+        }
+        remove_leftovers(&d.join("Rift.exe"));
+        for f in gone {
+            assert!(!d.join(f).exists(), "{f}");
+        }
+        assert!(d.join("Rift.exe").exists() && d.join("notes.txt").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 

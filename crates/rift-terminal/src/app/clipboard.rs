@@ -168,14 +168,24 @@ impl App {
         self.clipboard().and_then(|cb| cb.get_text().ok())
     }
 
+    /// The shell that reads what is pasted into the active pane.
+    fn active_shell_kind(&self) -> rift_core::shell_env::ShellKind {
+        self.win
+            .tabs
+            .get(self.win.active)
+            .and_then(|t| t.active())
+            .map_or(rift_core::shell_env::ShellKind::Bash, |p| p.shell_kind())
+    }
+
     pub(super) fn paste_from_clipboard(&mut self) {
         if self.headless && !self.fault_clipboard {
-            match input::pasted_files_text(&self.headless_files) {
+            match input::pasted_files_text(self.active_shell_kind(), &self.headless_files) {
                 Some(paths) => self.paste_paths(&paths),
                 None => self.paste_text(&self.headless_clipboard.clone()),
             }
             return;
         }
+        let kind = self.active_shell_kind();
         let Some(cb) = self.clipboard() else {
             return;
         };
@@ -185,7 +195,7 @@ impl App {
             .get()
             .file_list()
             .ok()
-            .and_then(|paths| input::pasted_files_text(&paths))
+            .and_then(|paths| input::pasted_files_text(kind, &paths))
         {
             self.paste_paths(&text);
             return;
@@ -385,7 +395,7 @@ impl App {
 
     /// Files dropped on the window: their shell-quoted paths are pasted.
     pub(super) fn drop_file(&mut self, path: &std::path::Path) {
-        let text = input::paths_text(&[path.to_path_buf()]);
+        let text = input::paths_text(self.active_shell_kind(), &[path.to_path_buf()]);
         self.paste_paths(&text);
     }
 }

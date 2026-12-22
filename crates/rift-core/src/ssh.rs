@@ -16,6 +16,9 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use crate::shell_env::ShellKind;
+use crate::shell_quote;
+
 /// Marks the lines the installer adds, so it never adds them twice.
 pub const RC_MARKER: &str = "# rift-shell-integration";
 
@@ -242,13 +245,34 @@ impl SshProfile {
 
     /// The command that runs the integration installer on the host (the
     /// script is fed on stdin, so nothing is interpolated remotely).
-    pub fn install_command(&self, script: &Path) -> String {
+    pub fn install_command(&self, kind: ShellKind, script: &Path) -> Option<String> {
+        if matches!(kind, ShellKind::PowerShell | ShellKind::Cmd) {
+            // cmd's `<` hands the script on byte for byte; PowerShell has
+            // none, and its pipe ends lines with CRLF
+            let word = |s: &str| shell_quote::quote(ShellKind::Cmd, s);
+            let mut parts = vec!["ssh".to_string()];
+            for a in &self.args {
+                parts.push(word(a)?);
+            }
+            parts.extend(["--".into(), word(&self.host)?, "sh -s <".into()]);
+            parts.push(word(&script.to_string_lossy())?);
+            let line = parts.join(" ");
+            return Some(if kind == ShellKind::Cmd {
+                line
+            } else {
+                format!("cmd /c '{}'", line.replace('\'', "''"))
+            });
+        }
         let mut parts = vec!["ssh".to_string()];
         parts.extend(self.args.iter().map(|a| quote(a)));
         parts.push("--".into());
         parts.push(quote(&self.host));
         parts.push("sh -s".into());
-        format!("{} < {}", parts.join(" "), quote(&script.to_string_lossy()))
+        Some(format!(
+            "{} < {}",
+            parts.join(" "),
+            quote(&script.to_string_lossy())
+        ))
     }
 }
 
@@ -375,8 +399,14 @@ mod tests {
                 .ends_with("-- '-oProxyCommand=touch /tmp/pwn'")
         );
         assert_eq!(
-            p.install_command(Path::new("/tmp/i s.sh")),
+            p.install_command(ShellKind::Bash, Path::new("/tmp/i s.sh"))
+                .unwrap(),
             "ssh -p 2222 -o 'ProxyJump=a b' -- me@host sh -s < '/tmp/i s.sh'"
+        );
+        assert_eq!(
+            p.install_command(ShellKind::PowerShell, Path::new("C:\\i s.sh"))
+                .unwrap(),
+            "cmd /c 'ssh -p 2222 -o \"ProxyJump=a b\" -- \"me@host\" sh -s < \"C:\\i s.sh\"'"
         );
     }
 

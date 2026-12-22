@@ -135,9 +135,9 @@ mod sys {
         HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS, PostMessageW,
         SC_CLOSE, SM_CXPADDEDBORDER, SM_CYFRAME, STYLESTRUCT, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
-        SetWindowPos, ShowWindow, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
-        WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
-        WM_NCRBUTTONUP, WM_STYLECHANGING, WM_SYSCOMMAND, WS_SYSMENU,
+        SetWindowPos, ShowWindow, WM_ENDSESSION, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY,
+        WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
+        WM_NCMOUSEMOVE, WM_NCRBUTTONUP, WM_STYLECHANGING, WM_SYSCOMMAND, WS_SYSMENU,
     };
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -502,6 +502,11 @@ mod sys {
                         RedrawWindow(hwnd, std::ptr::null(), std::ptr::null_mut(), RDW_INVALIDATE);
                         return 0;
                     }
+                }
+                // Windows signs out or restarts and ends this process next: the
+                // next launch must not take it for a crash
+                WM_ENDSESSION if wparam != 0 => {
+                    rift_core::session_state::mark_clean_exit();
                 }
                 WM_NCDESTROY => {
                     RemoveWindowSubclass(hwnd, Some(proc), SUBCLASS_ID);
