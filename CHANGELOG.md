@@ -40,7 +40,8 @@ Rift for Windows is out of beta: it updates itself, keeps your shells running wh
 - **Settings on Windows** — Notifications offers to flash the taskbar button instead of a Dock icon, previews no longer show macOS window buttons, and the Cloudflare tunnel, which needs macOS or Linux, is hidden.
 - **Resizing on Windows** — Blocks keep their own output when a narrower window wraps long lines, and no empty block appears.
 - **Shells restored after a crash on Windows** — Their blocks come back as they were, also when the window had been resized.
-- **Window size on Windows** — A restored window has the size it was closed with; it used to come back a title bar taller each time.
+- **Closing shells on Windows** — A shell that ends closes its pane and leaves no console host behind, and the background session service ends once its last shell has; it used to run on for ever, also after an update.
+- **Window size on Windows** — A window closed while minimised comes back where it was. A restored window has the size it was closed with; it used to come back a title bar taller each time.
 - **Commands of several lines on Windows** — They run as one command in PowerShell; in Command Prompt each line gets a block with its own output.
 - **Tab on a command name in PowerShell and Command Prompt** — `cd` and the shell's other commands and functions are offered, not just programs.
 - **Folder names with brackets in PowerShell** — A completed name such as `[id]` works with `cd` and other cmdlets.

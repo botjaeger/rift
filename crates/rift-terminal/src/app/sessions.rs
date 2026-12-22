@@ -51,6 +51,17 @@ pub(super) fn stamp_submit(
     }
 }
 
+impl WindowState {
+    /// The window's frame for the session file: a minimised one's from before.
+    pub(super) fn frame_to_save(&self) -> Option<rift_core::session_state::SavedWindow> {
+        let w = self.window.as_deref()?;
+        if !cfg!(windows) || w.is_minimized() != Some(true) {
+            self.normal_frame.set(App::window_frame(w));
+        }
+        self.normal_frame.get()
+    }
+}
+
 impl App {
     pub(super) fn spawn_session(
         &mut self,
@@ -540,7 +551,7 @@ impl App {
         SavedWindowTabs {
             tabs,
             active: win.active,
-            window: win.window.as_deref().and_then(Self::window_frame),
+            window: win.frame_to_save(),
             groups,
             name: win.name.clone(),
         }

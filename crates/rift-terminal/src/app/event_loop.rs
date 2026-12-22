@@ -207,11 +207,16 @@ impl ApplicationHandler<UserEvent> for App {
                     gpu.resize(size.width, size.height);
                 }
                 self.win.resized_at = Some(Instant::now());
+                let _ = self.win.frame_to_save();
                 #[cfg(target_os = "macos")]
                 place_traffic_lights(&window);
                 // full screen entered or left (`tab_bar = "hide_fullscreen"`)
                 self.sync_window_buttons();
                 window.request_redraw();
+            }
+            #[cfg(windows)]
+            WindowEvent::Moved(_) => {
+                let _ = self.win.frame_to_save();
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 window.request_redraw();

@@ -115,6 +115,9 @@ What differs there:
   (`Event::Size`, Windows only).
 - A socket read that times out just as data arrives can fail on Windows and
   lose it, so the gateway waits for data first (`transport::Timed`).
+- A console outlives its shell until it is closed, and its output pipe with
+  it: the vendored backend closes it when the shell exits, which is how the
+  pane and the session service learn of the exit.
 - cmd runs each line of a longer command on its own
   (`block::cmd_commands`): one block per line, or per `( … )` group.
 - The GPU draws through a DirectComposition visual (wgpu's

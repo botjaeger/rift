@@ -828,6 +828,9 @@ struct WindowState {
     fullscreen_op: bool,
     window_pos: Option<(f64, f64)>,
     restore_size: Option<winit::dpi::LogicalSize<f64>>,
+    /// The frame last seen while not minimised (Windows gives a minimised
+    /// window no size and a place off the screen).
+    normal_frame: std::cell::Cell<Option<rift_core::session_state::SavedWindow>>,
     /// The hit rects under the pointer (folded indices into `hits`) and how
     /// often a change of them repainted: hover styling follows the mouse.
     hover_sig: u64,
@@ -1135,6 +1138,7 @@ impl WindowState {
             fullscreen_op: false,
             window_pos: None,
             restore_size: None,
+            normal_frame: std::cell::Cell::new(None),
             hover_sig: 0,
             block_spans: Vec::new(),
             hover_repaints: 0,

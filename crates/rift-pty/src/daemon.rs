@@ -776,6 +776,43 @@ mod tests {
         }
     }
 
+    /// The service ends once its shells have: a console host left behind by
+    /// one that exited (or was closed) kept its output open for ever.
+    #[cfg(windows)]
+    #[test]
+    fn a_shell_that_ends_leaves_the_service() {
+        let state = Arc::new(State::default());
+        let start = |args: &[&str]| {
+            spawn(
+                &state,
+                Some("cmd.exe".into()),
+                args.iter().map(|a| a.to_string()).collect(),
+                None,
+                vec![],
+                80,
+                24,
+                8,
+                16,
+            )
+            .unwrap()
+        };
+        let gone = |what: &str| {
+            let t = Instant::now();
+            while !state.shells.lock().unwrap().is_empty() {
+                assert!(t.elapsed() < Duration::from_secs(20), "{what}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let id = start(&[]);
+        let sh = state.shells.lock().unwrap()[&id].clone();
+        std::io::Write::write_all(&mut *sh.writer.lock().unwrap(), b"exit\r").unwrap();
+        gone("`exit` ends the session");
+        let id = start(&[]);
+        let pid = state.shells.lock().unwrap()[&id].pid;
+        hang_up(pid);
+        gone("a closed pane's session ends");
+    }
+
     #[test]
     fn info_does_not_deadlock_against_the_reader_lock_order() {
         let sh = Arc::new(test_shell());

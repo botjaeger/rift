@@ -3,10 +3,11 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io::{Error, Result};
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::IntoRawHandle;
+use std::os::windows::io::{AsRawHandle, IntoRawHandle};
+use std::sync::{Arc, Mutex};
 use std::{mem, ptr};
 
-use windows_sys::Win32::Foundation::{HANDLE, S_OK};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, S_OK};
 use windows_sys::Win32::System::Console::{
     COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole,
 };
@@ -18,9 +19,10 @@ use windows_sys::core::{HRESULT, PWSTR};
 use windows_sys::{s, w};
 
 use windows_sys::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, EXTENDED_STARTUPINFO_PRESENT,
+    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
     InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION,
     STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute,
+    WaitForSingleObject,
 };
 
 use crate::event::{OnResize, WindowSize};
@@ -94,9 +96,21 @@ impl ConptyApi {
 }
 
 /// RAII Pseudoconsole.
+///
+/// Rift: shared with the thread that closes it once the shell exits; `None`
+/// from then on.
 pub struct Conpty {
-    pub handle: HPCON,
+    handle: Arc<Mutex<Option<HPCON>>>,
     api: ConptyApi,
+}
+
+/// Rift: close the console unless it is closed already. The lock is not held
+/// meanwhile: closing waits for the reader, which may wait for whoever resizes.
+fn close(handle: &Mutex<Option<HPCON>>, close: ClosePseudoConsoleFn) {
+    let taken = handle.lock().unwrap().take();
+    if let Some(handle) = taken {
+        unsafe { close(handle) }
+    }
 }
 
 impl Drop for Conpty {
@@ -105,7 +119,7 @@ impl Drop for Conpty {
         // conout pipe has already been dropped by this point.
         //
         // See PR #3084 and https://docs.microsoft.com/en-us/windows/console/closepseudoconsole.
-        unsafe { (self.api.close)(self.handle) }
+        close(&self.handle, self.api.close);
     }
 }
 
@@ -127,8 +141,10 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
     let result = unsafe {
         (api.create)(
             window_size.into(),
-            conin_pty_handle.into_raw_handle() as HANDLE,
-            conout_pty_handle.into_raw_handle() as HANDLE,
+            // Rift: ours are closed on return (the console has its own copies):
+            // the output pipe never ended while we held its write end
+            conin_pty_handle.as_raw_handle() as HANDLE,
+            conout_pty_handle.as_raw_handle() as HANDLE,
             0,
             &mut pty_handle as *mut _,
         )
@@ -253,7 +269,18 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
     };
 
     let child_watcher = ChildExitWatcher::new(proc_info.hProcess)?;
-    let conpty = Conpty { handle: pty_handle as HPCON, api };
+    let conpty = Conpty { handle: Arc::new(Mutex::new(Some(pty_handle as HPCON))), api };
+
+    // Rift: the console outlives its shell until it is closed, and the output
+    // pipe with it: close it when the shell exits, so the reader meets the end
+    let (console, close_fn) = (conpty.handle.clone(), conpty.api.close);
+    let process = proc_info.hProcess as usize;
+    unsafe { CloseHandle(proc_info.hThread) };
+    std::thread::Builder::new().name("conpty-exit".into()).spawn(move || {
+        // the exit watcher never closes this handle
+        unsafe { WaitForSingleObject(process as HANDLE, INFINITE) };
+        close(&console, close_fn);
+    })?;
 
     Ok(Pty::new(conpty, conout, conin, child_watcher))
 }
@@ -317,8 +344,14 @@ fn add_windows_env_key_value_to_block(block: &mut Vec<u16>, key: &OsStr, value: 
 
 impl OnResize for Conpty {
     fn on_resize(&mut self, window_size: WindowSize) {
-        let result = unsafe { (self.api.resize)(self.handle, window_size.into()) };
-        assert_eq!(result, S_OK);
+        let handle = self.handle.lock().unwrap();
+        if let Some(handle) = *handle {
+            let result = unsafe { (self.api.resize)(handle, window_size.into()) };
+            // Rift: it fails when the console just ended with its shell
+            if result != S_OK {
+                warn!("cannot resize the console: {result:#x}");
+            }
+        }
     }
 }
 
