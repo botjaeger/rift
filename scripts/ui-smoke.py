@@ -10772,7 +10772,7 @@ for ps_layout in ("cards", "classic"):
 ba = scratch / "block-anatomy"
 BA_DARK = {"success": "#1ca05a", "error": "#ff8272", "accent": "#19aad8", "band": "#141416",
            "selected_band": "#1e1e1e", "hairline": "#1c1c1f", "wash": "#ff82721a", "lift": "#1a1a1d"}
-def ba_run(name, layout, steps):
+def ba_run(name, layout, steps, extra_env=None):
     d = ba / name
     (d / "cfg/rift").mkdir(parents=True)
     (d / "cfg/rift/config.toml").write_text(
@@ -10790,7 +10790,8 @@ def ba_run(name, layout, steps):
     ba_env = {k: v for k, v in env.items() if k != "RIFT_SCRIPT_CLASSIC"}
     with (d / "log.txt").open("w") as log:
         rc = subprocess.run([str(binary), "--script", str(d / "t.rift"), "--headless"],
-                            env=dict(ba_env, XDG_CONFIG_HOME=str(d / "cfg"), XDG_DATA_HOME=str(d / "data")),
+                            env=dict(ba_env, XDG_CONFIG_HOME=str(d / "cfg"), XDG_DATA_HOME=str(d / "data"),
+                                     **(extra_env or {})),
                             stdout=log, stderr=log, timeout=120).returncode
     assert rc == 0, died(f"block-anatomy {name} run failed", d / "log.txt")
     return lambda dump: (d / f"{dump}.txt").read_text()
@@ -10857,12 +10858,12 @@ for layout, r in ba_out.items():
     line_h = float(re.search(r"line_h=([\d.]+)", idle)[1])
     heads = [h for k, _, h in ba_slots(idle) if k == "H"]
     assert heads and all(abs(h - (5.0 + max(28.0, line_h))) < 0.05 for h in heads), (layout, heads, line_h)
-    # the right column ends 14 px inside the band in every pane width (the
+    # the right column ends 16 px inside the band in every pane width (the
     # copy and menu buttons, 64 px, come first while selected or pointed at)
     for dump in ("idle", "split", "narrow"):
         pads = re.findall(r"^    anatomy header \d+ .* pad=(\d+) ", r(dump), re.M)
-        assert pads and set(pads) == {"14"}, (layout, dump, pads)
-    assert " pad=78 " in ba_header(sel, sleep) and " pad=14 " in ba_header(sel, fail), \
+        assert pads and set(pads) == {"16"}, (layout, dump, pads)
+    assert " pad=80 " in ba_header(sel, sleep) and " pad=16 " in ba_header(sel, fail), \
         (layout, ba_anatomy(sel))
 # Cards draws every block exactly as Classic does
 for dump in ("running", "idle", "selected", "two", "split", "narrow"):
@@ -10972,13 +10973,41 @@ for layout in ("cards", "classic"):
     r = ba_run(f"{layout}-click", layout, okapi_steps + [
         f"click {gx + 300:.1f} {hy + hh - 3:.1f}", "wait 300", "move 5 5", "dump OUT/header.txt",
         "key escape", "wait 200",
-        f"dblclick {gx + 14 + cell_w * 2:.1f} {oy + 4:.1f}", "wait 300", f"key {P}+c", "wait 200",
+        f"dblclick {gx + 16 + cell_w * 2:.1f} {oy + 4:.1f}", "wait 300", f"key {P}+c", "wait 200",
         "dump OUT/word.txt", "quit"])
     assert ba_slots(r("header"))[hi] == slots[hi], (layout, "the same layout as the first run")
     okapi = ba_blocks(r("header"))["echo okapi"]
     assert re.search(rf"selected_block=Some\({okapi}\)", r("header")), (layout, re.findall(r"selected_block=\S+", r("header")))
     clip = next(l for l in r("word").splitlines() if l.startswith("clipboard="))
     assert json.loads(clip[len("clipboard="):]) == "okapi", (layout, clip)
+
+# block-anatomy edge: text outside a block (what the shell printed before its
+# first prompt), a block's output and the command line share one left edge,
+# 16 px in, in a split too
+ba_home = scratch / "block-anatomy-home"
+ba_home.mkdir()
+for rc_file in (".bashrc", ".bash_profile"):
+    (ba_home / rc_file).write_text("echo before-any-block\n")
+for layout in ("cards", "classic"):
+    r = ba_run(f"{layout}-edge", layout, [
+        "resize 1100 700", "wait_prompt", "type echo zebra\\n", "wait 700", "move 5 5",
+        "dump OUT/one.txt", "key cmd+d", "wait 1200", "move 5 5", "dump OUT/split.txt", "quit"],
+        extra_env={"HOME": str(ba_home)})
+    one = r("one")
+    assert "    | before-any-block" in one and "    | zebra" in one, (layout, one[-600:])
+    for dump, panes in (("one", 1), ("split", 2)):
+        t = r(dump)
+        geo = re.findall(r"^    geometry cell_w=([\d.]+) .* rows=\[([^\]]*)\]$", t, re.M)
+        grids = [float(x) for x in re.findall(r"^    grid x=([\d.]+)", t, re.M)]
+        assert len(geo) == len(grids) == panes, (layout, dump, geo, grids)
+        for (_, rows), gx in zip(geo, grids):
+            xs = [float(row.split("@")[1]) for row in rows.split()]
+            assert xs and all(abs(x - gx - 16) < 0.06 for x in xs), (layout, dump, gx, rows)
+        assert dump != "one" or len(geo[0][1].split()) >= 2, (layout, geo)
+        # the input's text starts one 13 px cell and 11 px after its chevron
+        text_x = float(re.search(r"^editor_anchor=\(([\d.]+)", t, re.M)[1])
+        assert any(abs(text_x - float(cw) - 11 - gx - 16) < 0.6
+                   for (cw, _), gx in zip(geo, grids)), (layout, dump, text_x, geo, grids)
 
 # block-anatomy scroll: a long scrollback reaches its exact top (its oldest
 # line on the viewport top) and its exact bottom again (the last line on

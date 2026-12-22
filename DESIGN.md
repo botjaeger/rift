@@ -189,7 +189,7 @@ One anatomy in Cards and Classic (`views/terminal.rs`):
 | Hairline above each block | 1 px `hairline` (`border` with `block_dividers`), then a 4 px gap | `HAIRLINE`, `BLOCK_GAP` |
 | Command band | `band` (`selected_band` when selected), at least 28 px (the line height when taller) | `HEADER_MIN`, `header_band_h` |
 | Gutter | 16 px, then 8 px: `❯` `success` after exit 0, `✕` `error` after a failure or `^C`, an accent spinner (9 dots, 0.8 s) while running, `❯` `text_muted` with no status; a click collapses | `GUTTER_W`, `GUTTER_GAP` |
-| Indent | 14 px | `BLOCK_INDENT` |
+| Indent | 16 px, the command line's own inset (`editor::PAD_X`): output (in a block or not), the gutter, the chips and the chevron share one left edge; a full-screen program starts at the pane's edge | `BLOCK_INDENT` |
 | Command | syntax colours (program in `accent`), cut by cells; then the context `~/path git:(branch)` 12 px `text_dim` (only where it changed, only if it fits whole), `▸ N lines hidden` when collapsed, or the filter pill in `warning` | `render_header` |
 | Status column | 12 px mono from the right edge: copy and ⋮ buttons (24 px; on hover, selection or just copied), the duration (accent while running, else `text_dim`, after a failure and `^C` too: 12 px text needs 4.5:1), a failure label in `error` and a muted `·` (`exit 1 · 26ms`, `^C 130 · 1.74s`); no *Selected* label | `header_status` |
 | Error wash | `error_wash` behind a block with a non-zero exit (130 included); none for running, exit 0 or unknown | `block_ground` |
