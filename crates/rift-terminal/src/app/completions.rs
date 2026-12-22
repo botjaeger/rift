@@ -25,6 +25,8 @@ pub(super) struct CompletionRequest {
     /// The pane shell's `$PATH` as its hooks last reported it (`rift-use`
     /// changes it); `None`: the probed shell's.
     path: Option<String>,
+    /// A WSL shell's paths on this machine.
+    wsl: Option<rift_core::wsl::View>,
     /// How the pane's shell reads the line.
     kind: rift_core::shell_env::ShellKind,
     /// The user's shell program, when its own completions are asked too
@@ -70,6 +72,7 @@ impl CompletionRequest {
         g: rift_core::completion::Gathered,
     ) -> Vec<rift_core::completion::Completion> {
         let _syntax = syntax_scope(self.kind);
+        let _wsl = rift_core::wsl::scope(self.wsl.clone());
         let ranked = command_history::ranked(
             &self.command_history,
             self.last_command.as_ref(),
@@ -92,6 +95,7 @@ impl CompletionRequest {
     /// user's shell or the remote machine is asked.
     fn run(&self) -> Answer {
         let _syntax = syntax_scope(self.kind);
+        let _wsl = rift_core::wsl::scope(self.wsl.clone());
         // the whole word around the cursor is completed (zsh without
         // `complete_in_word`); `accept_completion` replaces that same span
         let end = rift_core::completion::token_end(&self.buffer, self.cursor);
@@ -332,19 +336,14 @@ impl App {
             return;
         }
         let history = pane.editor.history.clone();
-        let path = pane
-            .session
-            .user_vars
-            .lock()
-            .unwrap()
-            .get(rift_core::osc::USER_VAR_PATH)
-            .filter(|p| !p.is_empty())
-            .cloned();
+        let path = pane.command_path();
+        let wsl = pane.wsl_view();
         let cwd = pane.session.local_cwd();
         let last_command = pane.history.last.clone();
         let pane_id = pane.session.id;
         let asks_shell = self.config.shell_completions;
-        let shell = (asks_shell && cwd.is_some()).then(|| self.pane_program(pane));
+        let shell =
+            (asks_shell && cwd.is_some() && !pane.in_wsl()).then(|| self.pane_program(pane));
         // a pane on another machine completes there over the shared
         // connection of the `ssh` it runs (the newest ssh block submitted
         // from the editor; cached until the pane's blocks change)
@@ -400,6 +399,7 @@ impl App {
             ignored: self.ignored.snapshot(),
             cwd,
             path,
+            wsl,
             kind,
             shell,
             remote,
@@ -1075,20 +1075,16 @@ impl App {
         let path = if pn.session.remote_cwd().is_some() {
             Some(String::new())
         } else {
-            pn.session
-                .user_vars
-                .lock()
-                .unwrap()
-                .get(rift_core::osc::USER_VAR_PATH)
-                .filter(|p| !p.is_empty())
-                .cloned()
+            pn.command_path()
         };
+        let wsl = pn.wsl_view();
         let reply = p.reply;
         let ignored = self.ignored.snapshot();
         let spawned = std::thread::Builder::new()
             .name("remote-complete".into())
             .spawn(move || {
                 let _syntax = syntax_scope(kind);
+                let _wsl = rift_core::wsl::scope(wsl);
                 let mut page = crate::remote::complete_page(
                     &line,
                     cursor,

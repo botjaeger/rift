@@ -6,6 +6,13 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## Unreleased
+
+### Fixed
+
+- **Windows computers** — Browse folders and open a tab in one. Folders and
+  branches with spaces or symbols work in PowerShell, Command Prompt and WSL.
+
 ## 0.14.0 — 2026-12-21
 
 Commands look like the blocks on your Mac.

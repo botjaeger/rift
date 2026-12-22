@@ -194,7 +194,8 @@ impl SshProfile {
     /// The command line typed into a new tab to connect (no connection
     /// sharing; see [`SshProfile::command_shared`]).
     pub fn command(&self) -> String {
-        self.command_shared(None)
+        self.command_shared(ShellKind::Bash, None)
+            .unwrap_or_default()
     }
 
     /// Whether the profile's own args or the user's ssh config already set
@@ -223,24 +224,31 @@ impl SshProfile {
     /// The command line typed into a new tab to connect. With `control`
     /// (from [`private_control_dir`]) ssh shares the connection through a
     /// socket there (`ControlMaster=auto`, `ControlPath=<control>/%C`,
-    /// `ControlPersist=60`), which remote completions then run over.
-    pub fn command_shared(&self, control: Option<&Path>) -> String {
+    /// `ControlPersist=60`), which remote completions then run over. `None`:
+    /// a `kind` shell cannot take one of its words.
+    pub fn command_shared(&self, kind: ShellKind, control: Option<&Path>) -> Option<String> {
+        let quote = |s: &str| match kind {
+            ShellKind::PowerShell | ShellKind::Cmd => shell_quote::quote(kind, s),
+            _ => Some(quote(s)),
+        };
         let mut parts = vec!["ssh".to_string(), "-o".into(), "SendEnv=LC_TERMINAL".into()];
         if let Some(dir) = control {
             parts.extend([
                 "-o".into(),
                 "ControlMaster=auto".into(),
                 "-o".into(),
-                quote(&format!("ControlPath={}/%C", dir.display())),
+                quote(&format!("ControlPath={}/%C", dir.display()))?,
                 "-o".into(),
                 "ControlPersist=60".into(),
             ]);
         }
-        parts.extend(self.args.iter().map(|a| quote(a)));
+        for a in &self.args {
+            parts.push(quote(a)?);
+        }
         // `--` so a host can never be read as an option
         parts.push("--".into());
-        parts.push(quote(&self.host));
-        parts.join(" ")
+        parts.push(quote(&self.host)?);
+        Some(parts.join(" "))
     }
 
     /// The command that runs the integration installer on the host (the
@@ -310,6 +318,34 @@ pub fn installer_script() -> String {
          echo \"Rift shell integration installed on $(hostname). Reconnect to use it.\"\n"
     ));
     s
+}
+
+#[cfg(test)]
+mod windows_shells {
+    use super::*;
+
+    #[test]
+    fn the_connect_line_is_quoted_for_the_shell_that_reads_it() {
+        let p = SshProfile {
+            name: "p".into(),
+            host: "me@h".into(),
+            args: vec!["-i".into(), r"C:\my keys\id".into()],
+        };
+        let line = |k| p.command_shared(k, None);
+        assert_eq!(
+            line(ShellKind::Cmd).as_deref(),
+            Some(r#"ssh -o SendEnv=LC_TERMINAL -i "C:\my keys\id" -- "me@h""#)
+        );
+        assert_eq!(
+            line(ShellKind::PowerShell).as_deref(),
+            Some(r"ssh -o SendEnv=LC_TERMINAL -i 'C:\my keys\id' -- 'me@h'")
+        );
+        let odd = SshProfile {
+            host: "%PATH%".into(),
+            ..p
+        };
+        assert_eq!(odd.command_shared(ShellKind::Cmd, None), None);
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -418,16 +454,18 @@ mod tests {
             args: vec!["-p".into(), "2222".into()],
         };
         assert_eq!(
-            p.command_shared(Some(Path::new("/d/ssh"))),
+            p.command_shared(ShellKind::Zsh, Some(Path::new("/d/ssh")))
+                .unwrap(),
             "ssh -o SendEnv=LC_TERMINAL -o ControlMaster=auto -o ControlPath=/d/ssh/%C \
              -o ControlPersist=60 -p 2222 -- me@host"
         );
         assert_eq!(
-            p.command_shared(Some(Path::new("/a b/ssh"))),
+            p.command_shared(ShellKind::Zsh, Some(Path::new("/a b/ssh")))
+                .unwrap(),
             "ssh -o SendEnv=LC_TERMINAL -o ControlMaster=auto -o 'ControlPath=/a b/ssh/%C' \
              -o ControlPersist=60 -p 2222 -- me@host"
         );
-        assert_eq!(p.command(), p.command_shared(None));
+        assert_eq!(p.command(), p.command_shared(ShellKind::Zsh, None).unwrap());
         // the profile's own sharing options are left alone
         let own = SshProfile {
             args: vec!["-o".into(), "ControlPath=~/.ssh/cm-%C".into()],

@@ -51,6 +51,7 @@ pub mod transcript;
 pub mod update;
 pub mod uri;
 pub mod watch;
+pub mod wsl;
 
 /// Tests that change the process environment (`XDG_DATA_HOME`) and those
 /// that read it hold this, one at a time.

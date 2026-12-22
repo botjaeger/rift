@@ -1,7 +1,7 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
-import { hostHome, tildePath } from "@/chips";
+import { childPath, hostHome, parentPath, tildePath } from "@/chips";
 import { canOperate, hasFeature, opensIn } from "@/fleet";
 import { cdSafe, folderChips, folderName, launchCommands, PROGRAMS, withRun, type Program } from "@/launch";
 import { fleet, useApp } from "@/runtime";
@@ -111,10 +111,8 @@ export function NewSheet({ initial }: { initial?: NewMode }) {
     setBrowseError(null);
     setBrowsed(null);
   };
-  const within = (cwd: string, dir: string) => (cwd.endsWith("/") ? cwd + dir : `${cwd}/${dir}`);
-  const above = (cwd: string) => cwd.replace(/\/[^/]+\/?$/, "") || "/";
   // a typed cd cannot carry every folder's name: those only with the folder in the open itself
-  const dirs = browsed ? browsed.dirs.filter((d) => inFolder || cdSafe(within(browsed.cwd, d))) : [];
+  const dirs = browsed ? browsed.dirs.filter((d) => inFolder || cdSafe(childPath(browsed.cwd, d))) : [];
 
   let body;
   let footer = null;
@@ -130,8 +128,8 @@ export function NewSheet({ initial }: { initial?: NewMode }) {
   else {
     const rows = browsed
       ? [
-          ...(browsed.parent ? [{ key: "..", name: "Parent folder", path: "", on: false, into: true, press: () => void look(above(browsed.cwd)) }] : []),
-          ...dirs.map((d) => ({ key: d, name: d, path: "", on: false, into: true, press: () => void look(within(browsed.cwd, d)) })),
+          ...(browsed.parent ? [{ key: "..", name: "Parent folder", path: "", on: false, into: true, press: () => void look(parentPath(browsed.cwd)) }] : []),
+          ...dirs.map((d) => ({ key: d, name: d, path: "", on: false, into: true, press: () => void look(childPath(browsed.cwd, d)) })),
         ]
       : [
           ...folders.map((f) => ({

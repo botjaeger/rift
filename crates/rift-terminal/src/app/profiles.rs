@@ -64,7 +64,41 @@ impl App {
         self.open_launch(launch, how);
     }
 
+    /// The profile `launch` names, when it is to run as administrator and
+    /// this Rift does not: a window has one set of rights, so it opens in
+    /// another Rift. Only a profile picked by name (never the default one on
+    /// its own: each new tab would ask).
+    fn admin_profile(&self, launch: &PaneLaunch) -> Option<String> {
+        let name = launch.profile.as_deref()?.trim();
+        (cfg!(windows) && !self.elevated)
+            .then(|| self.config.profiles.iter().find(|p| p.name.trim() == name))
+            .flatten()
+            .filter(|p| p.admin)
+            .map(|p| p.name.clone())
+    }
+
+    /// Start a Rift as administrator whose first tab runs profile `name`.
+    /// Windows asks first; that wait is not on this thread.
+    fn open_as_admin(&mut self, name: String) {
+        if self.headless {
+            log::info!("headless: not starting {name} as administrator");
+            return;
+        }
+        #[cfg(windows)]
+        {
+            let proxy = self.proxy.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = crate::elevate::start(&["--admin-profile", &name]) {
+                    let _ = proxy.send_event(UserEvent::PtyNotice(format!("{name}: {e}")));
+                }
+            });
+        }
+    }
+
     pub(super) fn open_launch(&mut self, launch: PaneLaunch, how: ProfileOpen) {
+        if let Some(name) = self.admin_profile(&launch) {
+            return self.open_as_admin(name);
+        }
         let resolved = match self.resolve_launch(&launch) {
             Ok(r) => r,
             Err(e) => {
@@ -193,7 +227,12 @@ impl App {
                     Some(_) => None,
                 };
                 let bold = default.as_deref() == Some(p.name.trim());
-                MenuItem::new(p.name, MenuAction::NewTabProfile(i))
+                let label = if cfg!(windows) && p.admin && !self.elevated {
+                    format!("{} (administrator)", p.name)
+                } else {
+                    p.name
+                };
+                MenuItem::new(label, MenuAction::NewTabProfile(i))
                     .bold(bold)
                     .glyph(glyph)
                     .image(image)

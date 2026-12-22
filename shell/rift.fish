@@ -14,7 +14,15 @@ set -g __rift_loaded 1
 # OSC 7 wants a percent-encoded path: `%`, spaces and control characters
 # (BEL/ESC would end or inject sequences) must not travel raw.
 function __rift_report_cwd --on-variable PWD
-    printf '\e]7;file://%s%s\a' $hostname (string escape --style=url -- $PWD)
+    set -l dir $PWD
+    set -l host $hostname
+    # a shell Rift for Windows started inside WSL (shell/rift-wsl-start)
+    if set -q RIFT_WSL
+        set dir (wslpath -m "$PWD" 2>/dev/null); or set dir (string replace -r '/$' '' -- $RIFT_WSL)$PWD
+        set dir /(string replace -r '^/' '' -- $dir)
+        set host ''
+    end
+    printf '\e]7;file://%s%s\a' "$host" (string escape --style=url -- $dir)
 end
 
 # Prompt chips: the active Python environment, and the php and

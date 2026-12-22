@@ -5256,6 +5256,16 @@ fn profile_form(
         Some(t) => form.theme_select(y, "Colour scheme", t, "profile.theme"),
         None => form.select(y, "Colour scheme", "Window theme", "profile.theme"),
     }
+    if cfg!(windows) {
+        let y = form.y;
+        form.toggle_desc(
+            y,
+            "Run as administrator",
+            "Opens in a window of its own, once Windows has asked",
+            p.admin,
+            "profile.admin",
+        );
+    }
     if let Some(e) = error {
         let lines = wrap_lines(form.engine, e, 12.0, FONT_SANS, form.card_w);
         let y = form.y + 8.0;

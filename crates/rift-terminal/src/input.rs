@@ -1062,11 +1062,14 @@ pub fn paste_submits_lines(text: &str) -> bool {
 
 /// Files as one line for a `kind` shell: each path quoted, separated and
 /// followed by a space (a drop, or files copied in the file manager and
-/// pasted).
-pub fn paths_text(kind: ShellKind, paths: &[std::path::PathBuf]) -> String {
+/// pasted). A shell inside `wsl` gets the paths it sees.
+pub fn paths_text(kind: ShellKind, wsl: bool, paths: &[std::path::PathBuf]) -> String {
     let mut text = String::new();
     for p in paths {
-        let p = p.to_string_lossy();
+        let mut p = p.to_string_lossy();
+        if wsl {
+            p = rift_core::wsl::to_posix(&p).into();
+        }
         // nothing runs until Enter, so a name the shell cannot take
         // literally is typed all the same
         text.push_str(&quote(kind, &p).unwrap_or_else(|| format!("\"{p}\"")));
@@ -1078,8 +1081,12 @@ pub fn paths_text(kind: ShellKind, paths: &[std::path::PathBuf]) -> String {
 /// What pasting copied files types: their paths, images included (Claude
 /// Code and Codex attach an image from its pasted path; the clipboard's own
 /// image of a copied file is only its icon). `None`: no files.
-pub fn pasted_files_text(kind: ShellKind, paths: &[std::path::PathBuf]) -> Option<String> {
-    (!paths.is_empty()).then(|| paths_text(kind, paths))
+pub fn pasted_files_text(
+    kind: ShellKind,
+    wsl: bool,
+    paths: &[std::path::PathBuf],
+) -> Option<String> {
+    (!paths.is_empty()).then(|| paths_text(kind, wsl, paths))
 }
 
 /// The press a paired phone's key (`rift_remote::Key`, docs/remote-protocol.md)
@@ -1737,19 +1744,23 @@ mod tests {
         use std::path::PathBuf;
         let p = |s: &str| PathBuf::from(s);
         assert_eq!(
-            pasted_files_text(ShellKind::Zsh, &[p("/Users/me/notes.txt")]).as_deref(),
+            pasted_files_text(ShellKind::Zsh, false, &[p("/Users/me/notes.txt")]).as_deref(),
             Some("/Users/me/notes.txt ")
         );
         assert_eq!(
-            pasted_files_text(ShellKind::Zsh, &[p("/tmp/my file.pdf"), p("/tmp/shot.PNG")])
-                .as_deref(),
+            pasted_files_text(
+                ShellKind::Zsh,
+                false,
+                &[p("/tmp/my file.pdf"), p("/tmp/shot.PNG")]
+            )
+            .as_deref(),
             Some("'/tmp/my file.pdf' /tmp/shot.PNG ")
         );
         assert_eq!(
-            pasted_files_text(ShellKind::Zsh, &[p("/tmp/shot.png")]).as_deref(),
+            pasted_files_text(ShellKind::Zsh, false, &[p("/tmp/shot.png")]).as_deref(),
             Some("/tmp/shot.png ")
         );
-        assert_eq!(pasted_files_text(ShellKind::Zsh, &[]), None);
+        assert_eq!(pasted_files_text(ShellKind::Zsh, false, &[]), None);
     }
 
     #[test]

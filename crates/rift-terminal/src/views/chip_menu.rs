@@ -289,8 +289,12 @@ pub fn remote_pr(pr: &rift_core::github::PrInfo) -> rift_remote::protocol::ChipD
 
 /// A paired phone's Docker chip menu: the containers as the desktop's table
 /// lists them (running ones first), each with the command that follows its
-/// logs.
-pub fn remote_docker(info: &ComposeInfo, shell: ShellKind) -> rift_remote::protocol::ChipDetail {
+/// logs (`dir`: the project's directory as the pane's shell names it).
+pub fn remote_docker(
+    info: &ComposeInfo,
+    shell: ShellKind,
+    dir: &Path,
+) -> rift_remote::protocol::ChipDetail {
     use rift_remote::protocol::{ChipDetail, ComposeContainer};
     let mut containers: Vec<&Container> = info.containers.iter().collect();
     containers.sort_by_key(|c| !c.running());
@@ -308,7 +312,7 @@ pub fn remote_docker(info: &ComposeInfo, shell: ShellKind) -> rift_remote::proto
                 health: c.health.map(|h| h.label().to_string()),
                 logs: command(
                     shell,
-                    &ChipAction::Logs(info.dir.clone(), c.service.clone()),
+                    &ChipAction::Logs(dir.to_path_buf(), c.service.clone()),
                 )
                 .unwrap_or_default(),
             })
@@ -887,7 +891,7 @@ mod tests {
             project,
             containers,
             ..
-        } = remote_docker(&info, ShellKind::Zsh)
+        } = remote_docker(&info, ShellKind::Zsh, &info.dir)
         else {
             panic!("a docker menu");
         };

@@ -177,12 +177,19 @@ impl App {
                     Some(BlockState::Prompt)
                 )
             })
-            .map(|p| p.shell_kind());
-        let Some(kind) = at_prompt else {
+            .map(|p| {
+                use crate::views::chip_menu::ChipAction;
+                let action = match item.action {
+                    ChipAction::Logs(dir, service) => ChipAction::Logs(p.shell_path(&dir), service),
+                    other => other,
+                };
+                (p.shell_kind(), action)
+            });
+        let Some((kind, action)) = at_prompt else {
             self.toast("The pane is running a command".into());
             return;
         };
-        match crate::views::chip_menu::command(kind, &item.action) {
+        match crate::views::chip_menu::command(kind, &action) {
             Some(line) => self.submit_to(menu.pane, &line),
             None => self.toast_error("The shell cannot take this name: type the command".into()),
         }

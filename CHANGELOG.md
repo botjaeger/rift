@@ -23,6 +23,8 @@ Rift for Windows is out of beta: it updates itself, keeps your shells running wh
 - **Window size follows the screen** — With no window size configured, a new window is 89% of its screen wide and 60% high, centred, instead of a fixed 1180 x 760.
 - **Pane title in PowerShell on Windows** — A pane header shows the folder instead of PowerShell's own executable path.
 - **Notifications and sounds on Windows** — Desktop notifications appear as Windows toasts, the notification sounds and the bell play (Windows' own sounds are the defaults), instead of silently doing nothing.
+- **WSL shells** — bash, zsh and fish inside WSL have command blocks, exit codes, folders, the Git branch, and completion of commands and files. New tabs open in the same Linux folder, and dropped files paste the path Linux sees.
+- **Profiles that run as administrator on Windows** — Turn on Run as administrator for a profile, and it opens in a Rift window of its own after Windows asks.
 - **Launch at login on Windows** — The setting now works: Rift is added to or removed from your startup apps, and turning it off in Task Manager shows here too.
 - **Window blur setting on Windows** — Settings > Appearance has a Window blur toggle (Windows' acrylic has no radius, so no slider); off lets Window opacity show the desktop.
 
@@ -32,6 +34,8 @@ Rift for Windows is out of beta: it updates itself, keeps your shells running wh
 - **Clearing blocks on Windows** — Old output no longer comes back after Clear blocks.
 - **Closing a pane on Windows** — Rift asks first when a program is still running in PowerShell, Command Prompt or Git Bash.
 - **Names with spaces and symbols on Windows** — Dropped files, folder and branch picks and completions are quoted for the shell you use, so PowerShell and Command Prompt read them right and nothing in a name can run.
+- **SSH profiles in Command Prompt** — Hosts, keys and other arguments with spaces or symbols work.
+- **Picks from the phone on a Windows computer** — Folders and branches with spaces or symbols are quoted for the pane's shell, and browsing folders and opening a tab in one now work.
 - **Folders on Windows** — Tabs are named after the folder you change to, `~\` works in profiles, and folder colours match however the path is written.
 - **Exit codes in PowerShell** — A failed command shows its own exit code.
 - **Links on Windows** — A click opens documents only; programs, scripts and unknown files are shown in Explorer, and network paths printed by a program are ignored.

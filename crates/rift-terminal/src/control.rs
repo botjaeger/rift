@@ -425,6 +425,10 @@ pub struct PaneInfo {
     pub last_command: Option<String>,
     pub last_exit: Option<i32>,
     pub durable: bool,
+    /// `powershell`, `cmd` or `wsl` (POSIX quoting, other paths); absent for
+    /// any other shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
     /// The pane's prompt-chip git status (absent from older windows, outside
     /// a repository, and before the window looked).
     #[serde(default, skip_serializing_if = "Option::is_none")]

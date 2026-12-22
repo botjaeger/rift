@@ -139,7 +139,7 @@ describe("the sheets' contents", () => {
     const c = src("app/chips.tsx");
     expect(c).toMatch(/<MenuRow\s+key=\{d\}/);
     expect(c).toContain("selected={here}");
-    expect(c).toContain('beside={up && cwd.startsWith("/") ? tildePath(parentPath(cwd), userHome) : undefined}');
+    expect(c).toContain('beside={up && isAbsolute(cwd) ? tildePath(parentPath(cwd), userHome) : undefined}');
     expect(c).toContain('row: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, paddingHorizontal: 20 }');
   });
 });

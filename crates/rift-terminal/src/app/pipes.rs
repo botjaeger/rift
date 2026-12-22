@@ -160,10 +160,11 @@ impl App {
             .tabs
             .iter()
             .find_map(|t| t.pane(pane))
-            .map(|p| self.pane_program(p))
-            .unwrap_or_else(|| {
-                rift_core::shell_integration::resolve_shell(self.config.shell.as_deref())
-            });
+            .map(|p| (self.pane_program(p), p.shell_path(&file)));
+        let (program, file) = program.unwrap_or_else(|| {
+            let global = rift_core::shell_integration::resolve_shell(self.config.shell.as_deref());
+            (global, file)
+        });
         match palette::pipe_command(&command, &file.to_string_lossy(), &program) {
             Some(line) => self.submit_to(pane, &line),
             None => self.toast_error("The shell cannot read the output's temporary file".into()),

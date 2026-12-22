@@ -108,6 +108,13 @@ impl App {
                 self.toggle_launch_at_login();
                 self.save_config();
             }
+            ClickTarget::SettingsToggle("profile.admin") => {
+                if let Some(i) = self.win.settings.profile_open
+                    && let Err(e) = self.edit_profile(i, |p| p.admin = !p.admin)
+                {
+                    self.win.settings.profile_error = Some(e);
+                }
+            }
             ClickTarget::SettingsToggle(id) => self.flip_setting(id),
             ClickTarget::SettingsStep(id, dir) => self.step_setting(id, *dir),
             ClickTarget::SettingsEditPrompt => {

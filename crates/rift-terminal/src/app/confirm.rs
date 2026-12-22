@@ -493,7 +493,9 @@ impl App {
                 match script {
                     Some(path) => {
                         let title = format!("install on {}", profile.name);
-                        self.open_tab_running(&title, |kind| profile.install_command(kind, &path));
+                        self.open_tab_running(&title, |p| {
+                            profile.install_command(p.shell_kind(), &p.shell_path(&path))
+                        });
                     }
                     None => self.toast_error("Could not write the installer script".into()),
                 }

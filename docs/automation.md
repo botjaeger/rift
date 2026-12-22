@@ -24,7 +24,7 @@ Named launch settings (`[[profiles]]` in config.toml, Windows Terminal
 profiles): program, arguments, start directory, environment, tab title and
 colour. The shells in `/etc/shells` are profiles too (`zsh`, `fish`, …;
 `discover_shells`); on Windows, PowerShell 7, Windows PowerShell, Command
-Prompt, Git Bash and each WSL distribution. `default_profile` is what ⌘T, + and splits open, and
+Prompt, Git Bash and each WSL distribution; `admin = true` there opens one as administrator. `default_profile` is what ⌘T, + and splits open, and
 every other new tab too (the first tab, ⌘N, links, `rift-terminal <path>`,
 `ctl open`, the phone, the drop-down window): its directory unless a folder
 was named, its title and colour. Duplicate tab keeps the source's folder,

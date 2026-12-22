@@ -120,7 +120,9 @@ fn connect(sshd: &Sshd) -> (String, Target) {
         "the scratch config sets no ControlPath"
     );
     let control = rift_core::ssh::private_control_dir(&sshd.dir.join("ssh")).unwrap();
-    let cmd = profile.command_shared(Some(&control));
+    let cmd = profile
+        .command_shared(rift_core::shell_env::ShellKind::Bash, Some(&control))
+        .unwrap();
     assert!(cmd.contains("ControlMaster=auto"), "{cmd}");
     let words = rift_core::completion_specs::tokenize(&cmd);
     let status = Command::new(&words[0])

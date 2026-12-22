@@ -1155,7 +1155,7 @@ code review panel's changed files with each file's diff.
   hidden ones (a leading `.`) left out: what the desktop's folder menu
   lists. Picking one runs `cd ..` or `cd ./<name>` (shell-quoted) as an
   ordinary `run`. With `path` (feature `dirs_path`; absolute, at most
-  1,024 bytes) it lists that folder instead, `cwd` being the folder as the
+  1,024 bytes; on Windows `C:/…`) it lists that folder instead, `cwd` being the folder as the
   system resolves it: the phone browses up and into folders before one
   `cd <cwd>`. `operate` devices only (`view` gets `ack` `forbidden`); a
   relative, missing or unreadable path answers `ack` `bad_request`.
@@ -1186,7 +1186,11 @@ code review panel's changed files with each file's diff.
 - An unknown pane answers `ack` with `error` `no_pane`. `view` devices
   may read the lists and tracked files' diffs; only `operate` devices can
   run the commands they lead to. The names come from the computer's file system and repository:
-  the app shell-quotes them and never runs one unquoted.
+  the app shell-quotes them and never runs one unquoted. A pane whose shell
+  does not read POSIX quoting says so in `topology` (`"shell":"powershell"` or
+  `"cmd"`; `"wsl"` reads POSIX quoting but names `C:/x` `/mnt/c/x` and
+  `//wsl.localhost/<name>/x` `/x`; absent otherwise); the app quotes for it, and refuses a name that
+  shell cannot take (cmd: `"`, two `%`) or a shell it does not know.
 
 ### Pull request, interpreter, Docker and Time on tab menus (feature `prompt_chips`)
 

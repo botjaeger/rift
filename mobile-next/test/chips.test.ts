@@ -287,9 +287,13 @@ describe("Change folder browsing paths", () => {
     expect(parentPath("/Users/me/code/")).toBe("/Users/me");
     expect(parentPath("/Users")).toBe("/");
     expect(parentPath("/")).toBe("/");
+    expect(parentPath("C:/Users/me")).toBe("C:/Users");
+    expect(parentPath("C:/Users")).toBe("C:/");
+    expect(parentPath("C:/")).toBe("C:/");
   });
   it("goes into a folder", () => {
     expect(childPath("/Users/me", "code")).toBe("/Users/me/code");
     expect(childPath("/", "Users")).toBe("/Users");
+    expect(childPath("C:/", "Users")).toBe("C:/Users");
   });
 });

@@ -895,16 +895,13 @@ impl App {
     pub(super) fn open_tab_running(
         &mut self,
         title: &str,
-        command: impl FnOnce(rift_core::shell_env::ShellKind) -> Option<String>,
+        command: impl FnOnce(&PaneState) -> Option<String>,
     ) {
         self.spawn_tab_at(None);
         if let Some(tab) = self.win.tabs.get_mut(self.win.active) {
             tab.custom_title = Some(title.to_string());
             let pane = tab.active_pane;
-            let kind = tab
-                .active()
-                .map_or(rift_core::shell_env::ShellKind::Bash, |p| p.shell_kind());
-            match command(kind) {
+            match tab.active().and_then(command) {
                 Some(c) => {
                     self.pending_commands.insert(pane, vec![c]);
                 }

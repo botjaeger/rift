@@ -716,6 +716,7 @@ impl Source for Fake {
                     job: None,
                     last_command: None,
                     last_exit: None,
+                    shell: None,
                     git: None,
                     chips: None,
                     waiting: None,

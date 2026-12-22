@@ -35,6 +35,10 @@ impl App {
             }
             None => None,
         };
+        self.next_launch = self
+            .first_profile
+            .take()
+            .map(|name| rift_core::profiles::PaneLaunch::profile(&name));
         self.spawn_profile_tab(folder, self.start_dir());
     }
 

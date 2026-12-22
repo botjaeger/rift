@@ -831,8 +831,16 @@ args = ["--noprofile"]
   Command Prompt gets command blocks and the working directory from its
   `PROMPT` (Rift starts it as `cmd.exe /k call <data dir>\rift.cmd`, which
   keeps your own `PROMPT` text inside the markers); cmd cannot report an exit
-  status, so its blocks show none. A WSL distribution runs as a plain
-  terminal: no command blocks, completions or working directory yet.
+  status, so its blocks show none. A WSL distribution runs your login shell
+  there (bash, zsh or fish) with command blocks and completions; a new tab
+  starts in the Linux home unless a folder was named. Its folders are
+  `//wsl.localhost/<name>/…` to Rift, shown as they read inside. A profile
+  that names a command (`-- htop`) runs it as it is.
+- **As administrator (Windows):** `admin = true` (Settings › Profiles › Run
+  as administrator) opens a profile picked from the ⌄ menu, its shortcut or
+  the palette in a Rift window of its own, once Windows has asked. As the
+  default profile, or in a launch configuration, it opens in the same window
+  without those rights.
 - **Hiding one:** `hidden = true` keeps a profile in the file but out of the
   + menu and the palette; `default_profile` may still name it.
 - **Backup:** the first time Rift rewrites a config.toml it did not just

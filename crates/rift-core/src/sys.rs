@@ -71,11 +71,15 @@ pub fn system_program(name: &str) -> std::path::PathBuf {
 
 /// Windows: `path` names a network share or a device. Only looking at it
 /// signs in to that server with the user's account, so a path read from
-/// output is dropped before anything opens it.
+/// output is dropped before anything opens it. A WSL distribution's files
+/// are on this machine.
 pub fn is_network_path(path: &str) -> bool {
     let b = path.as_bytes();
     let sep = |i: usize| matches!(b.get(i), Some(b'/' | b'\\'));
-    cfg!(windows) && sep(0) && (sep(1) || b.get(1) == Some(&b'?'))
+    cfg!(windows)
+        && sep(0)
+        && (sep(1) || b.get(1) == Some(&b'?'))
+        && !crate::wsl::is_local_share(path)
 }
 
 /// Windows: forcibly stop process `pid` and every process under it.

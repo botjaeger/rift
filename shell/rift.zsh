@@ -28,9 +28,18 @@ __rift_pct() {
 
 # OSC 7 wants a percent-encoded path.
 __rift_report_cwd() {
-    local REPLY
-    __rift_pct "$PWD"
-    printf '\e]7;file://%s%s\a' "${HOST:-localhost}" "$REPLY"
+    local REPLY dir=$PWD host=${HOST:-localhost}
+    # a shell Rift for Windows started inside WSL (shell/rift-wsl-start): the
+    # folder as Windows names it, asked for once per directory
+    if [[ -n ${RIFT_WSL-} ]]; then
+        if [[ $PWD != "${__rift_pwd-}" ]]; then
+            typeset -g __rift_pwd=$PWD __rift_win_pwd=
+            __rift_win_pwd=$(wslpath -m "$PWD" 2>/dev/null) || __rift_win_pwd=${RIFT_WSL%/}$PWD
+        fi
+        dir=/${__rift_win_pwd#/} host=
+    fi
+    __rift_pct "$dir"
+    printf '\e]7;file://%s%s\a' "$host" "$REPLY"
 }
 
 # Prompt chips: the active Python environment, and the php and

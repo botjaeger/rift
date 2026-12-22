@@ -99,6 +99,7 @@ fn fields(names: &[&str]) -> Vec<(String, Schema)> {
 /// `Profile`.
 const PROFILE_KEYS: &[&str] = &[
     "name", "command", "args", "cwd", "title", "color", "icon", "theme", "source", "hidden",
+    "admin",
 ];
 
 fn profile_schema() -> Schema {
@@ -641,6 +642,7 @@ mod tests {
         p.theme = Some("th".into());
         p.source = Some("s".into());
         p.hidden = true;
+        p.admin = true;
         p.env.insert("K".into(), "V".into());
         let toml::Value::Table(t) = toml::Value::try_from(&p).unwrap() else {
             panic!()

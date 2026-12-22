@@ -34,6 +34,16 @@ pub enum ShellKind {
 }
 
 impl ShellKind {
+    /// The name a paired phone knows it by; `None` for the shells that read
+    /// POSIX quoting.
+    pub fn wire(self) -> Option<&'static str> {
+        match self {
+            ShellKind::PowerShell => Some("powershell"),
+            ShellKind::Cmd => Some("cmd"),
+            ShellKind::Zsh | ShellKind::Bash | ShellKind::Fish => None,
+        }
+    }
+
     /// Classify by the basename of a shell program path. Anything that is not
     /// recognisably another shell is treated as a POSIX/bash-compatible one.
     pub fn from_program(shell_program: &str) -> ShellKind {

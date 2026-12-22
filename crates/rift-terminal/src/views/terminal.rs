@@ -2982,7 +2982,7 @@ fn header_context(block: &Block) -> Option<String> {
     let mut ctx = block
         .cwd
         .as_deref()
-        .map(super::editor::shorten_home)
+        .map(super::editor::shorten_cwd)
         .unwrap_or_default();
     if let Some(br) = &block.branch {
         if !ctx.is_empty() {

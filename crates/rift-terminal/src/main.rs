@@ -12,6 +12,8 @@ mod cli_agent;
 mod composer;
 mod control;
 mod dropdown;
+#[cfg(windows)]
+mod elevate;
 mod file_link;
 mod hotkey;
 mod icon;
@@ -102,6 +104,7 @@ fn main() {
     let mut links: Vec<String> = Vec::new();
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     let mut new_window = false;
+    let mut first_profile = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -171,6 +174,9 @@ fn main() {
             psn if psn.starts_with("-psn_") => {}
             // the folders below open in a new window rather than a tab
             "--new-window" => new_window = true,
+            // a profile with `admin = true`, opened by an ordinary Rift
+            // (`App::open_as_admin`)
+            "--admin-profile" => first_profile = args.next(),
             // a desktop launcher's `%U` passes local files as file:// URLs
             url if url.starts_with("file://") => match rift_core::uri::file_url_path(url) {
                 Some(p) => paths.push(p),
@@ -244,6 +250,7 @@ fn main() {
     let mut application = app::App::new(proxy, script, headless);
     // a fresh start opens its first tab in the first link's folder
     application.start_links = links;
+    application.first_profile = first_profile;
     event_loop.run_app(&mut application).expect("event loop");
     quit::LOOP_RETURNED.store(true, std::sync::atomic::Ordering::SeqCst);
     // the last commands' history entries land before the process ends

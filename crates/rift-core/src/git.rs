@@ -68,8 +68,68 @@ impl GitWorker {
 }
 
 fn query(path: &std::path::Path) -> Option<GitInfo> {
+    if let Some(cmd) = crate::wsl::command_in(path) {
+        return query_wsl(cmd);
+    }
     let repo = git2::Repository::discover(path).ok()?;
     query_repo(&repo)
+}
+
+/// The status of a repository inside a WSL distribution, from its own git:
+/// from Windows its files have another owner and no mode bits.
+fn query_wsl(mut cmd: std::process::Command) -> Option<GitInfo> {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+    cmd.args([
+        "sh",
+        "-c",
+        "git --no-optional-locks status --porcelain=v2 --branch && \
+         git --no-optional-locks diff --shortstat HEAD",
+    ]);
+    let out = crate::process::output(&mut cmd, None, LIMIT, 4 << 20).ok()?;
+    parse_status(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `git status --porcelain=v2 --branch`, then `git diff --shortstat`.
+fn parse_status(text: &str) -> Option<GitInfo> {
+    let mut info = GitInfo {
+        branch: String::new(),
+        ahead: 0,
+        behind: 0,
+        dirty: false,
+        files: 0,
+        added: 0,
+        removed: 0,
+        worktree: None,
+    };
+    let mut oid = "";
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("# branch.oid ") {
+            oid = v;
+        } else if let Some(v) = line.strip_prefix("# branch.head ") {
+            info.branch = if v == "(detached)" {
+                oid.chars().take(7).collect()
+            } else {
+                v.into()
+            };
+        } else if let Some(v) = line.strip_prefix("# branch.ab ") {
+            let mut n = v.split(' ').map(|n| n[1..].parse().unwrap_or(0));
+            info.ahead = n.next().unwrap_or(0);
+            info.behind = n.next().unwrap_or(0);
+        } else if line.starts_with(['1', '2', 'u', '?']) {
+            info.files += 1;
+        } else if line.starts_with(' ') {
+            for part in line.split(',').map(str::trim) {
+                let n = part.split(' ').next().and_then(|n| n.parse().ok());
+                if part.contains("insertion") {
+                    info.added = n.unwrap_or(0);
+                } else if part.contains("deletion") {
+                    info.removed = n.unwrap_or(0);
+                }
+            }
+        }
+    }
+    info.dirty = info.files > 0;
+    (!info.branch.is_empty()).then_some(info)
 }
 
 fn query_repo(repo: &git2::Repository) -> Option<GitInfo> {
@@ -255,6 +315,19 @@ pub fn add_worktree(cwd: &std::path::Path, branch: &str) -> Result<PathBuf, Stri
 /// checked-out one first (an unborn one included). Empty outside a
 /// repository.
 pub fn local_branches(path: &std::path::Path) -> Vec<String> {
+    if let Some(mut cmd) = crate::wsl::command_in(path) {
+        cmd.args([
+            "git",
+            "for-each-ref",
+            "--format=%(HEAD)%(refname:short)",
+            "refs/heads",
+        ]);
+        let limit = std::time::Duration::from_secs(5);
+        let Ok(out) = crate::process::output(&mut cmd, None, limit, 1 << 20) else {
+            return Vec::new();
+        };
+        return listed_branches(&String::from_utf8_lossy(&out.stdout));
+    }
     let Ok(repo) = git2::Repository::discover(path) else {
         return Vec::new();
     };
@@ -273,9 +346,43 @@ pub fn local_branches(path: &std::path::Path) -> Vec<String> {
     names
 }
 
+/// `%(HEAD)%(refname:short)` lines (`*` marks the checked-out one) in the
+/// order of [`local_branches`].
+fn listed_branches(text: &str) -> Vec<String> {
+    let mut rows: Vec<(bool, &str)> = text
+        .lines()
+        .filter_map(|l| Some((!l.starts_with('*'), l.get(1..)?)))
+        .collect();
+    rows.sort_by_key(|(other, n)| (*other, n.to_lowercase()));
+    rows.into_iter().map(|(_, n)| n.to_string()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gits_own_status_reads_as_the_chip_shows_it() {
+        let info = parse_status(
+            "# branch.oid a15bd46d9af7\n# branch.head main\n# branch.upstream origin/main\n\
+             # branch.ab +2 -1\n1 .M N... 100755 100755 100755 a b aws/x.sh\n? new file\n \
+             1 file changed, 3 insertions(+), 1 deletion(-)\n",
+        )
+        .unwrap();
+        assert_eq!(
+            (info.branch.as_str(), info.ahead, info.behind),
+            ("main", 2, 1)
+        );
+        assert_eq!((info.files, info.added, info.removed), (2, 3, 1));
+        assert!(info.dirty);
+        let clean = parse_status("# branch.oid a15bd46d9af7\n# branch.head (detached)\n").unwrap();
+        assert_eq!((clean.branch.as_str(), clean.dirty), ("a15bd46", false));
+        assert_eq!(parse_status(""), None);
+        assert_eq!(
+            listed_branches(" zeta\n*main\n Alpha\n"),
+            ["main", "Alpha", "zeta"]
+        );
+    }
 
     #[test]
     fn local_branches_put_the_current_one_first() {

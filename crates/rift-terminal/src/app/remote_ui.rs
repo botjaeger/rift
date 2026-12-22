@@ -490,11 +490,11 @@ impl App {
         if !self.config.remote_access {
             return Response::error("remote access is off");
         }
-        let (route, kind) = match self.find_tab_of_pane(pane).and_then(|(_, t)| t.pane(pane)) {
+        let (route, kind, wsl) = match self.find_tab_of_pane(pane).and_then(|(_, t)| t.pane(pane)) {
             Some(p) if p.session.read_only() => {
                 return Response::error(pane_life::READ_ONLY_TOAST.to_lowercase());
             }
-            Some(p) => (Self::remote_route(p), p.shell_kind()),
+            Some(p) => (Self::remote_route(p), p.shell_kind(), p.in_wsl()),
             None => return Response::error("no such pane"),
         };
         if !route.takes_text() {
@@ -510,7 +510,7 @@ impl App {
         let Some(path) = crate::remote::upload_path(name) else {
             return Response::error("bad request: not a file the gateway saved");
         };
-        self.paste_raw(pane, &input::paths_text(kind, &[path]));
+        self.paste_raw(pane, &input::paths_text(kind, wsl, &[path]));
         self.toast_phone(Some(pane), crate::remote::pasted_toast(device, name));
         Response {
             ok: true,

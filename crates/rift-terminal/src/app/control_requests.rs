@@ -60,6 +60,11 @@ impl App {
                             last_command: last.as_ref().map(|l| l.0.clone()),
                             last_exit: last.and_then(|l| l.1),
                             durable: p.session.durable(),
+                            shell: if p.in_wsl() {
+                                Some("wsl".into())
+                            } else {
+                                p.shell_kind().wire().map(Into::into)
+                            },
                             git: p.git.as_ref().map(|g| rift_remote::protocol::PaneGit {
                                 branch: g.branch.clone(),
                                 ahead: g.ahead as u64,
@@ -217,7 +222,7 @@ impl App {
                 MenuKind::Docker => Some(
                     pn.docker
                         .as_ref()
-                        .map(|d| remote_docker(d, pn.shell_kind()))
+                        .map(|d| remote_docker(d, pn.shell_kind(), &pn.shell_path(&d.dir)))
                         .ok_or("no compose project"),
                 ),
                 MenuKind::Elapsed => Some(

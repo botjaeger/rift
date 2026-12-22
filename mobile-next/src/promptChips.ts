@@ -295,13 +295,13 @@ export interface ContainerRow {
 const HEALTH_COLORS = { healthy: "success", starting: "warning", unhealthy: "error" } as const satisfies Record<string, ColorName>;
 
 /** The Docker menu's rows: the service, then its ports and uptime, then its health check's verdict. */
-export function containerRows(containers: readonly ComposeContainer[]): ContainerRow[] {
+export function containerRows(containers: readonly ComposeContainer[], shell?: string): ContainerRow[] {
   return containers.map((c) => ({
     service: c.service,
     running: c.running,
     detail: [c.ports.length > 0 ? c.ports.join(", ") : null, c.uptime].filter(Boolean).join(" · "),
     health: c.health ? { word: c.health, color: HEALTH_COLORS[c.health] } : null,
-    command: isLogsCommand(c.logs) ? c.logs : null,
+    command: isLogsCommand(c.logs, shell) ? c.logs : null,
   }));
 }
 

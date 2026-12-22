@@ -2,7 +2,8 @@ import { useActionScope } from "@/ui/useActionScope";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Linking, Pressable, Text, View } from "react-native";
-import { branchRows, childPath, chipBlocked, chipCommand, dirRows, parentPath, hostHome, tildePath, type ChipAction } from "@/chips";
+import { isAbsolute } from "@/protocol/types";
+import { branchRows, childPath, chipBlocked, chipCommand, dirRows, parentPath, hostHome, tildePath, UNQUOTABLE, type ChipAction } from "@/chips";
 import { canOperate, hasFeature } from "@/fleet";
 import { runningProgram } from "@/now";
 import { runsAgent } from "@/paneView";
@@ -179,7 +180,7 @@ export default function ChipsScreen() {
   // Change folder browses (feature `dirs_path`): Parent folder and a folder open in the sheet,
   // one button runs the cd; without it every pick runs its cd at once
   const dirs = answer?.t === "dirs" ? answer : null;
-  const browses = menu === "dirs" && operate && hasFeature(host, "dirs_path") && !!dirs?.cwd?.startsWith("/");
+  const browses = menu === "dirs" && operate && hasFeature(host, "dirs_path") && !!dirs?.cwd && isAbsolute(dirs.cwd);
   const openFolder = async (path: string) => {
     const current = scope.capture();
     setOpening(true);
@@ -201,6 +202,11 @@ export default function ChipsScreen() {
       setError(held);
       return;
     }
+    const command = chipCommand(action, loc?.pane.shell);
+    if (command === null) {
+      setError(UNQUOTABLE);
+      return;
+    }
     if (s.settings.askBeforeRun) {
       // the same path as Run: the Confirm sheet, which builds the command from the action
       router.push({
@@ -218,11 +224,11 @@ export default function ChipsScreen() {
     setSending(true);
     setError(null);
     // a cd or checkout finishes at once (a version switch too, logs follow forever): no "Notify me" for it
-    const r = await fleet.run(key, paneId, chipCommand(action), { fromDraft: false, notify: false });
+    const r = await fleet.run(key, paneId, command, { fromDraft: false, notify: false });
     setSending(false);
     if (!current()) return;
     if (r.ok) {
-      AccessibilityInfo.announceForAccessibility(`Ran ${chipCommand(action)}`);
+      AccessibilityInfo.announceForAccessibility(`Ran ${command}`);
       if (scope.leave()) router.back();
     } else setError(r.message);
   };
@@ -317,7 +323,7 @@ export default function ChipsScreen() {
     }
     if (a.kind === "docker") {
       if (a.error) return <Empty>{a.error}</Empty>;
-      const rows = containerRows(a.containers);
+      const rows = containerRows(a.containers, loc?.pane.shell);
       if (rows.length === 0) return <Empty>No containers: docker compose up</Empty>;
       // the Docker board: the service (muted when stopped), its ports and uptime under it, the health at the end, a ›
       return (
@@ -368,7 +374,7 @@ export default function ChipsScreen() {
               <MenuRow
                 key={d}
                 label={d}
-                beside={up && cwd.startsWith("/") ? tildePath(parentPath(cwd), userHome) : undefined}
+                beside={up && isAbsolute(cwd) ? tildePath(parentPath(cwd), userHome) : undefined}
                 selected={here}
                 chevron={browses && !up}
                 spoken={

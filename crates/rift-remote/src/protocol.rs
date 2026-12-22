@@ -1055,6 +1055,11 @@ pub struct Pane {
     pub job: Option<String>,
     pub last_command: Option<String>,
     pub last_exit: Option<i32>,
+    /// The pane's shell when it does not read POSIX quoting (`powershell`,
+    /// `cmd`) or names paths otherwise than `cwd` does (`wsl`): a phone
+    /// writes the names it types for it. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
     /// The git status the desktop's prompt chips show for the pane (feature
     /// `git`); absent outside a repository or before the desktop looked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1383,7 +1388,7 @@ mod tests {
     #[test]
     fn every_server_fixture_round_trips() {
         let all = fixtures("server");
-        assert_eq!(all.len(), 46, "server fixtures");
+        assert_eq!(all.len(), 47, "server fixtures");
         for (name, value) in all {
             let msg: ServerMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));

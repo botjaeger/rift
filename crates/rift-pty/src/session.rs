@@ -608,8 +608,22 @@ pub(crate) fn open_pty(
     }
     // always name the shell explicitly so bash can get its --rcfile shim
     let program = rift_core::shell_integration::resolve_shell(shell);
-    let mut args = rift_core::shell_integration::shell_args(&program);
-    args.extend(extra_args.iter().cloned());
+    let wsl = rift_core::wsl::is_launcher(&program)
+        .then(|| rift_core::wsl::shell_args(extra_args, working_directory.as_deref()))
+        .flatten();
+    let args = match wsl {
+        Some(args) => {
+            for (k, v) in rift_core::wsl::env() {
+                tty_env.insert(k, v);
+            }
+            args
+        }
+        None => {
+            let mut args = rift_core::shell_integration::shell_args(&program);
+            args.extend(extra_args.iter().cloned());
+            args
+        }
+    };
     let tty_opts = tty::Options {
         shell: Some(tty::Shell::new(program, args)),
         working_directory,

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { chipBlocked, chipCommand, diffRows } from "../src/chips";
+import { chipBlocked, chipCommand, diffRows, isMenuCommand } from "../src/chips";
+import { decodeServer, isAbsolute } from "../src/protocol/types";
 import { rowTwoFit, type RowTwo } from "../src/topBar";
 import { sheetChips } from "../src/promptChips";
 
@@ -26,7 +27,7 @@ describe("a chip's cd or checkout is held while a program runs in the pane", () 
   it("the sheet browses but holds the action; Run this? holds it too", () => {
     const chips = src("app/chips.tsx");
     // the guard before anything is sent or the confirmation opens
-    expect(chips).toMatch(/const held = blocked\(action\.kind\);\s+if \(held\) \{\s+setError\(held\);\s+return;\s+\}\s+if \(s\.settings\.askBeforeRun\)/);
+    expect(chips).toMatch(/const held = blocked\(action\.kind\);\s+if \(held\) \{\s+setError\(held\);\s+return;\s+\}\s+const command = chipCommand\(action, loc\?\.pane\.shell\);\s+if \(command === null\) \{\s+setError\(UNQUOTABLE\);\s+return;\s+\}\s+if \(s\.settings\.askBeforeRun\)/);
     // browsing a folder is not held: only a pick that would cd (an old desktop without browsing)
     expect(chips).toContain("disabled={!operate || sending || opening || (!browses && !!held)}");
     // cd here says why, in its own place
@@ -39,6 +40,56 @@ describe("Change folder's cd and the branch commands, quoted", () => {
   it("a folder with a space in its name is one word for the shell", () => {
     expect(chipCommand({ kind: "cd", name: "/Users/me/code/my project" })).toBe("cd '/Users/me/code/my project'");
     expect(chipCommand({ kind: "create", branch: "feature/login" })).toBe("git checkout -b feature/login");
+  });
+});
+
+describe("a Windows computer's shells", () => {
+  const cmd = (name: string, shell: string) => chipCommand({ kind: "cd", name }, shell);
+  it("PowerShell: single quotes doubled, typographic ones too, patterns literal", () => {
+    expect(cmd("..", "powershell")).toBe("cd ..");
+    expect(cmd("src", "powershell")).toBe("cd .\\src");
+    expect(cmd("it's; calc", "powershell")).toBe("cd '.\\it''s; calc'");
+    expect(cmd("x\u2019; calc", "powershell")).toBe("cd '.\\x\u2019\u2019; calc'");
+    expect(cmd("[id]", "powershell")).toBe("Set-Location -LiteralPath '.\\[id]'");
+    expect(cmd("C:/my dir", "powershell")).toBe("cd 'C:/my dir'");
+    expect(chipCommand({ kind: "checkout", branch: "a$(b)" }, "powershell")).toBe("git checkout 'a$(b)'");
+  });
+  it("cmd: double quotes, its cd changes the drive, names it cannot take are refused", () => {
+    expect(cmd("a&calc", "cmd")).toBe('cd ".\\a&calc"');
+    expect(cmd("D:/my dir", "cmd")).toBe('cd /d "D:/my dir"');
+    expect(chipCommand({ kind: "create", branch: "feat/x" }, "cmd")).toBe('git checkout -b "feat/x"');
+    expect(cmd("%PATH%", "cmd")).toBeNull();
+    expect(cmd('a"&calc', "cmd")).toBeNull();
+  });
+  it("WSL: POSIX quoting, folders as they are named inside it", () => {
+    expect(cmd("it's", "wsl")).toBe("cd './it'\\''s'");
+    expect(cmd("//wsl.localhost/Ubuntu/home/me/my dir", "wsl")).toBe("cd '/home/me/my dir'");
+    expect(cmd("//wsl.localhost/Ubuntu", "wsl")).toBe("cd /");
+    expect(cmd("C:/src", "wsl")).toBe("cd /mnt/c/src");
+  });
+  it("a control character, or a shell this app does not know: refused", () => {
+    expect(cmd("a\rb", "powershell")).toBeNull();
+    expect(cmd("src", "nushell")).toBeNull();
+  });
+  it("Docker logs as its desktop writes them for that shell, nothing else", () => {
+    const logs = (dir: string, service: string) => `docker compose --project-directory ${dir} logs --follow --tail 200 ${service}`;
+    expect(isMenuCommand(logs("'C:/my dir'", "'it''s'"), "powershell")).toBe(true);
+    expect(isMenuCommand(logs("C:/caf\u00e9", "web"), "powershell")).toBe(true);
+    expect(isMenuCommand(logs('"C:/my dir"', "web"), "cmd")).toBe(true);
+    expect(isMenuCommand(logs('"C:/my dir"', "web"))).toBe(false);
+    expect(isMenuCommand(logs("'x'; calc; ''", "web"), "powershell")).toBe(false);
+    expect(isMenuCommand(logs("'x\u2019; calc'", "web"), "powershell")).toBe(false);
+    expect(isMenuCommand(logs('"%PATH%"', "web"), "cmd")).toBe(false);
+    expect(isMenuCommand(logs("web", "web"), "nushell")).toBe(false);
+  });
+  it("its folders are absolute: listed, opened in and kept as recent", () => {
+    const t = decodeServer(JSON.parse(readFileSync(new URL("../../crates/rift-remote/fixtures/server/topology-windows.json", import.meta.url), "utf8")));
+    expect(t?.t === "topology" && t.windows[0]!.tabs[0]!.panes.map((p) => [p.shell, isAbsolute(p.cwd!)])).toEqual([
+      ["powershell", true],
+      ["cmd", true],
+    ]);
+    expect(isAbsolute("C:")).toBe(false);
+    expect(isAbsolute("Users/me")).toBe(false);
   });
 });
 

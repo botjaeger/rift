@@ -480,8 +480,12 @@ impl App {
                     // the tab opens now; its command follows from a thread
                     // (`UserEvent::SshCommand`) and runs at the first prompt
                     self.spawn_tab_at(None);
+                    let mut kind = rift_core::shell_env::ShellKind::Bash;
                     let pane = self.win.tabs.get_mut(self.win.active).map(|tab| {
                         tab.custom_title = Some(p.name.clone());
+                        if let Some(p) = tab.active() {
+                            kind = p.shell_kind();
+                        }
                         tab.active_pane
                     });
                     self.save_session();
@@ -495,10 +499,16 @@ impl App {
                             let control = rift_core::ssh::control_dir()
                                 .filter(|_| !p.shares_connections_itself())
                                 .and_then(|d| rift_core::ssh::private_control_dir(&d));
-                            let command = p.command_shared(control.as_deref());
-                            if let Some(pane) = pane {
-                                let _ = proxy.send_event(UserEvent::SshCommand(pane, command));
-                            }
+                            let command = p.command_shared(kind, control.as_deref());
+                            let _ = match (pane, command) {
+                                (Some(pane), Some(command)) => {
+                                    proxy.send_event(UserEvent::SshCommand(pane, command))
+                                }
+                                (None, _) => Ok(()),
+                                (_, None) => proxy.send_event(UserEvent::PtyNotice(
+                                    "This shell can't take the command".into(),
+                                )),
+                            };
                         });
                     if let Err(e) = spawned {
                         log::warn!("ssh profile thread: {e}");

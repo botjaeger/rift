@@ -296,14 +296,28 @@ pub fn scan_path_commands(path: &std::ffi::OsStr) -> Vec<String> {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
+        let linux = crate::wsl::is_local_share(&dir.to_string_lossy());
         for e in entries.flatten() {
             // the mode bits need a stat; it follows symlinks (Homebrew's
             // bin is all links), so a link to a directory is not a command
-            let is_exec = std::fs::metadata(e.path())
-                .map(|m| crate::sys::is_executable(&e.path(), &m))
-                .unwrap_or(false);
+            // (a WSL distribution's show no mode bits here, and a stat of
+            // each is slow: every file counts)
+            let is_exec = if linux {
+                e.file_type().is_ok_and(|t| !t.is_dir())
+            } else {
+                std::fs::metadata(e.path())
+                    .map(|m| crate::sys::is_executable(&e.path(), &m))
+                    .unwrap_or(false)
+            };
             if is_exec && let Some(n) = e.file_name().to_str() {
-                names.push(crate::sys::command_name(n).to_string());
+                names.push(
+                    if linux {
+                        n
+                    } else {
+                        crate::sys::command_name(n)
+                    }
+                    .to_string(),
+                );
             }
         }
     }
@@ -1382,6 +1396,9 @@ fn resolve(word: &str, cwd: &str) -> Option<PathBuf> {
     {
         return None;
     }
+    if let Some(path) = crate::wsl::in_scope(word) {
+        return Some(path.into());
+    }
     Some(match word.strip_prefix('~') {
         Some(rest) => {
             PathBuf::from(crate::sys::home_os()?).join(rest.trim_start_matches(is_separator))
@@ -1647,7 +1664,9 @@ fn complete_path(token: &str, cwd: Option<&str>, dirs_only: bool) -> Vec<(Comple
         None if windows_syntax() => "\\",
         None => "/",
     };
-    let base = if let Some(drive) = crate::sys::msys_drive_path(dir_part) {
+    let base = if let Some(path) = crate::wsl::in_scope(&token[..=token.rfind('/').unwrap_or(0)]) {
+        PathBuf::from(path)
+    } else if let Some(drive) = crate::sys::msys_drive_path(dir_part) {
         PathBuf::from(drive)
     } else if dir_part.starts_with('/') {
         PathBuf::from(dir_part)

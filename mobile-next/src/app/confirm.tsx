@@ -21,9 +21,9 @@ import { useActionScope } from "@/ui/useActionScope";
 const MAX_COMMAND_CHARS = 2048;
 
 /** A chip pick from the sheet's params: `cd` a folder, `checkout` or `create` a branch, `run` a version or container pick. */
-function chipAction(kind: string | undefined, arg: string | undefined): ChipAction | null {
+function chipAction(kind: string | undefined, arg: string | undefined, shell: string | undefined): ChipAction | null {
   // a version or container pick is the desktop's whole command, but only in the shapes its menus build
-  if (kind === "run") return typeof arg === "string" && arg.length <= MAX_COMMAND_CHARS && isMenuCommand(arg) ? { kind, command: arg } : null;
+  if (kind === "run") return typeof arg === "string" && arg.length <= MAX_COMMAND_CHARS && isMenuCommand(arg, shell) ? { kind, command: arg } : null;
   if (typeof arg !== "string" || arg === "" || arg.length > MAX_MENU_NAME || /[\n\r]/.test(arg)) return null;
   if (kind === "cd") return { kind: "cd", name: arg };
   if (kind === "checkout" || kind === "create") return { kind, branch: arg };
@@ -77,8 +77,8 @@ export default function ConfirmScreen() {
   const state = s.pane?.host === key && s.pane.paneId === paneId ? s.pane.state : null;
   // a prompt chip's pick: the command is built here from the folder or branch name (quoted),
   // never taken whole from the link; otherwise the pane's draft runs
-  const chip = chipAction(chipParam, argParam);
-  const command = chip ? chipCommand(chip) : (s.drafts[draftKey(key, paneId)] ?? "");
+  const chip = chipAction(chipParam, argParam, loc?.pane.shell);
+  const command = chip ? (chipCommand(chip, loc?.pane.shell) ?? "") : (s.drafts[draftKey(key, paneId)] ?? "");
   const running = runningCommand(loc?.pane ?? null, state);
   // a chip's cd or checkout while Claude or a program runs there: held, with the chip sheets' words
   const held = chip && loc ? chipBlocked(runningProgram(loc.pane), runsAgent(loc.pane), chip.kind) : null;

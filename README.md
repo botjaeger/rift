@@ -124,8 +124,8 @@ To run a release:
   running across a restart, and works with the phone app and
   `rift-terminal ctl` ([development notes](docs/development.md#windows)).
 - A shell: zsh, bash, fish, PowerShell or Command Prompt. Command blocks
-  need one of these; any other shell still runs as a plain terminal, and so
-  does WSL for now.
+  need one of these; any other shell still runs as a plain terminal. On
+  Windows the shells inside WSL work too.
 
 ## Build from source
 

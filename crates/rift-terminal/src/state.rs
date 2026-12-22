@@ -1586,6 +1586,43 @@ impl PaneState {
         rift_core::shell_env::ShellKind::from_program(&self.program)
     }
 
+    /// Its shell runs inside a WSL distribution.
+    pub fn in_wsl(&self) -> bool {
+        rift_core::wsl::is_launcher(&self.program)
+    }
+
+    /// `path` on this machine as the pane's shell names it.
+    pub fn shell_path(&self, path: &std::path::Path) -> std::path::PathBuf {
+        if self.in_wsl() {
+            rift_core::wsl::to_posix(&path.to_string_lossy()).into()
+        } else {
+            path.to_path_buf()
+        }
+    }
+
+    /// How a WSL shell's paths read on this machine; `None` for any other.
+    pub fn wsl_view(&self) -> Option<rift_core::wsl::View> {
+        if !self.in_wsl() {
+            return None;
+        }
+        let vars = self.session.user_vars.lock().unwrap();
+        rift_core::wsl::View::parse(vars.get(rift_core::wsl::USER_VAR)?)
+    }
+
+    /// The `$PATH` its shell last reported, as this machine lists it.
+    pub fn command_path(&self) -> Option<String> {
+        let view = self.wsl_view();
+        let vars = self.session.user_vars.lock().unwrap();
+        let path = vars
+            .get(rift_core::osc::USER_VAR_PATH)
+            .filter(|p| !p.is_empty())?;
+        match view {
+            Some(v) => Some(v.path_list(path)),
+            None if self.in_wsl() => None,
+            None => Some(path.clone()),
+        }
+    }
+
     /// A command runs in this pane and is working (its tab and title bar
     /// spin). A coding agent that sits at its own prompt waiting for you
     /// still runs as a command, but is not working: no spinner (Warp).
@@ -1923,7 +1960,7 @@ impl TabState {
     pub fn focused_cwd(&self) -> Option<String> {
         self.active()
             .and_then(|p| p.session.cwd.lock().unwrap().clone())
-            .map(|p| crate::views::editor::shorten_home(&p))
+            .map(|p| crate::views::editor::shorten_cwd(&p))
     }
 
     /// Output since last viewed: the tab's and each pane's flag (the strip,

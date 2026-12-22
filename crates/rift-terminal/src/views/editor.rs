@@ -792,7 +792,7 @@ pub(crate) fn pane_chip_views(
     let cwd = pane.session.cwd.lock().unwrap().clone();
     let cwd_display = cwd
         .as_deref()
-        .map(shorten_home)
+        .map(shorten_cwd)
         .unwrap_or_else(|| "~".into());
     chip_views(config, theme, pane, elapsed, &cwd_display)
 }
@@ -992,6 +992,11 @@ pub(crate) fn shorten_home(path: &str) -> String {
         Some(rest) => format!("~{rest}"),
         None => path.to_string(),
     }
+}
+
+/// A pane's directory for display: a WSL shell's as it reads there.
+pub(crate) fn shorten_cwd(path: &str) -> String {
+    rift_core::wsl::shown(path).unwrap_or_else(|| shorten_home(path))
 }
 
 #[cfg(test)]

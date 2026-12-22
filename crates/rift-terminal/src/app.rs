@@ -482,6 +482,8 @@ pub struct App {
     /// Links this process was started with (folders named on the command
     /// line): opened once the first window is up (`app/links.rs`).
     pub start_links: Vec<String>,
+    /// The profile the first tab runs (`--admin-profile`).
+    pub first_profile: Option<String>,
     /// The manual's one-line description per command the inspector asked
     /// about (`None`: it has none), and the lookups still running.
     manual: std::collections::HashMap<String, Option<String>>,
@@ -1251,6 +1253,7 @@ impl App {
             applied_icon: None,
             link_times: Vec::new(),
             start_links: Vec::new(),
+            first_profile: None,
             manual: std::collections::HashMap::new(),
             manual_pending: std::collections::HashSet::new(),
             cell_w: DEFAULT_FONT_SIZE * 0.6,

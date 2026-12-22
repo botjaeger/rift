@@ -499,7 +499,8 @@ impl App {
                     .load(std::sync::atomic::Ordering::Relaxed),
             ),
         };
-        resolve_output_path(dir.as_deref(), remote, path)
+        let inside = pane.wsl_view().and_then(|v| v.to_windows(path));
+        resolve_output_path(dir.as_deref(), remote, inside.as_deref().unwrap_or(path))
     }
 
     /// Hint mode: label every visible link, existing path and block header

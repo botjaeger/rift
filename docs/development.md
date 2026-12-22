@@ -80,8 +80,16 @@ What differs there:
   completion, block output piped to a command) is quoted for the shell that
   reads it (`rift_core::shell_quote`). cmd has no way to write some names
   literally (a `"`, two `%`): those are refused.
-- WSL is a plain terminal for now: a distribution runs without Rift's
-  shell hooks, so it has no command blocks, completions or working directory.
+- WSL (`rift_core::wsl`): `wsl.exe --exec sh` reads `shell/rift-wsl-start`
+  from Rift's data directory (`WSLENV` passes its path), which becomes the
+  login shell with the usual hooks. The hooks report folders through
+  `wslpath`, so Rift opens them as `//wsl.localhost/<name>/…`, the one share
+  that output may name. Completion lists files and `$PATH` there. The branch
+  chip and menu ask the distribution's own git: to Windows those files have
+  another owner and no mode bits, so Changes and worktrees do not work in
+  them yet, nor do the shell's own completion functions.
+- A profile with `admin = true` starts another Rift through `ShellExecute`'s
+  `runas` (`elevate.rs`) with `--admin-profile <name>`.
 - `shell/complete.ps1` answers completions in PowerShell; PSReadLine's
   history file is where its history is imported from.
 - A pane's foreground program comes from the process list (no process groups).

@@ -3,7 +3,7 @@
 // facts on a host's card (Hosts). Pure.
 
 import type { PaneState } from "./protocol/store";
-import type { Pane } from "./protocol/types";
+import { isAbsolute, type Pane } from "./protocol/types";
 import { paneBranch } from "./topology";
 
 export interface PromptChips {
@@ -38,14 +38,14 @@ export function tildePath(path: string, home?: string | null): string {
 export function paneHome(pane: Pick<Pane, "cwd" | "chips"> | null | undefined): string | null {
   const cwd = pane?.cwd?.replace(/(.)\/+$/, "$1");
   const chip = pane?.chips?.find((c) => c.kind === "cwd");
-  if (!cwd || !cwd.startsWith("/") || !chip) return null;
+  if (!cwd || !isAbsolute(cwd) || !chip) return null;
   const text = chip.full.map((p) => p.text).join("").trim();
   if (text === "~") return cwd;
   if (!text.startsWith("~/")) return null;
   const rest = text.slice(1);
   if (!cwd.endsWith(rest) || cwd.length === rest.length) return null;
   const home = cwd.slice(0, cwd.length - rest.length);
-  return home.startsWith("/") ? home : null;
+  return isAbsolute(home) ? home : null;
 }
 
 /** The computer's home, from the first of its panes whose folder chip tells it (`paneHome`); null when none does. */
@@ -94,23 +94,62 @@ export function shellQuote(s: string): string {
   return `'${s.replace(/['\\]/g, (c) => (c === "'" ? "'\\''" : "'\\\\'"))}'`;
 }
 
+// PowerShell ends a single-quoted string at a typographic quote too
+const PS_QUOTES = "'\u2018\u2019\u201a\u201b";
+
+/**
+ * A word for the pane's shell (`shell` of its topology entry), as the desktop quotes it
+ * (crates/rift-core/src/shell_quote.rs `quote`); null when that shell cannot take it literally:
+ * cmd has no escape for `"` and expands `%NAME%` inside quotes. A shell this app does not know: null.
+ */
+export function quoteFor(shell: string | undefined, s: string): string | null {
+  if (shell === undefined || shell === "wsl") return shellQuote(s);
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(s)) return null;
+  if (shell === "powershell") {
+    if (/^[A-Za-z0-9/\\._\-+:~=]+$/.test(s)) return s;
+    return `'${s.replace(new RegExp(`[${PS_QUOTES}]`, "g"), "$&$&")}'`;
+  }
+  if (shell === "cmd") {
+    if (s.includes('"') || s.split("%").length > 2) return null;
+    return /^[A-Za-z0-9\\._\-+:~]+$/.test(s) ? s : `"${s}"`;
+  }
+  return null;
+}
+
 // a quoted word as shellQuote writes it (a desktop from before the fish form may leave a \ inside)
 const QUOTED = String.raw`'(?:[^'\n\r]|'\\''|'\\\\')*'`;
 const PLAIN = String.raw`[A-Za-z0-9/._\-+,:@%~=]+`;
 const USE = new RegExp(`^rift-use (?:php|python|pyenv) ${QUOTED}$`);
 const LOGS = new RegExp(`^docker compose --project-directory (?:${QUOTED}|${PLAIN}) logs --follow --tail 200 (?:${QUOTED}|${PLAIN})$`);
 
+const windowsLogs = (word: string) => new RegExp(`^docker compose --project-directory ${word} logs --follow --tail 200 ${word}$`, "u");
+const PS_DOUBLED = [...PS_QUOTES].map((q) => q + q).join("|");
+const WINDOWS_LOGS: Record<string, RegExp | undefined> = {
+  powershell: windowsLogs(String.raw`(?:'(?:[^${PS_QUOTES}\n\r]|${PS_DOUBLED})*'|[\p{L}\p{N}/\\._\-+:~=]+)`),
+  cmd: windowsLogs(String.raw`(?:"[^"%\n\r]*"|[\p{L}\p{N}\\._\-+:~]+)`),
+};
+
 /** `rift-use <tool> '<path or version>'`: what the desktop's Python and PHP menus run. */
 export const isUseCommand = (c: string): boolean => USE.test(c);
 /** `docker compose --project-directory <dir> logs --follow --tail 200 <service>`: what its Docker menu runs. */
-export const isLogsCommand = (c: string): boolean => LOGS.test(c);
+export const isLogsCommand = (c: string, shell?: string): boolean => (shell === undefined || shell === "wsl" ? LOGS : WINDOWS_LOGS[shell])?.test(c) ?? false;
 
 /**
  * A command the desktop's version and container menus run. The desktop sends the whole command,
  * so only the two shapes its menus build are accepted: anything else, from a gateway that
  * misbehaves or a link, is no row and no command.
  */
-export const isMenuCommand = (c: string): boolean => USE.test(c) || LOGS.test(c);
+export const isMenuCommand = (c: string, shell?: string): boolean => USE.test(c) || isLogsCommand(c, shell);
+
+/** A Windows computer's folder as a shell inside WSL names it (`rift_core::wsl::to_posix`); any other name as is. */
+const wslPath = (path: string): string =>
+  /^\/\/wsl(?:\.localhost|\$)\/[^/]+/i.test(path)
+    ? path.replace(/^\/\/[^/]+\/[^/]+/, "") || "/"
+    : path.replace(/^([A-Za-z]):(?=\/)/, (_, d: string) => `/mnt/${d.toLowerCase()}`);
+
+/** Said instead of running a pick whose name the pane's shell has no way to take. */
+export const UNQUOTABLE = "This pane's shell cannot take that name in a command.";
 
 /** What a chip menu row does (the desktop's `ChipAction`); `run` is a version or container pick (`isMenuCommand`). */
 export type ChipAction =
@@ -123,9 +162,22 @@ export type ChipAction =
  * The command a picked row runs, as the desktop's chip menus build it
  * (crates/rift-terminal/src/views/chip_menu.rs `command`): `cd ..`, `cd ./<name>` (`./` keeps
  * a name starting with `-` from reading as an option), `git checkout <branch>` and
- * `git checkout -b <branch>`.
+ * `git checkout -b <branch>`. Quoted for the pane's `shell`; null when it cannot take the name.
  */
-export function chipCommand(a: ChipAction): string {
+export function chipCommand(a: ChipAction): string;
+export function chipCommand(a: ChipAction, shell: string | undefined): string | null;
+export function chipCommand(a: ChipAction, shell?: string): string | null {
+  if (shell === "wsl") return chipCommand(a.kind === "cd" ? { kind: "cd", name: wslPath(a.name) } : a);
+  if (shell !== undefined && a.kind !== "run") {
+    if (a.kind === "cd" && a.name === "..") return "cd ..";
+    const name = a.kind !== "cd" ? a.branch : isAbsolute(a.name) ? a.name : `.\\${a.name}`;
+    const word = quoteFor(shell, name);
+    if (word === null) return null;
+    if (a.kind !== "cd") return `git checkout ${a.kind === "create" ? "-b " : ""}${word}`;
+    // PowerShell's cd reads these as a pattern; cmd's needs /d to change the drive too
+    if (shell === "powershell" && /[[\]*?`]/.test(name)) return `Set-Location -LiteralPath ${word}`;
+    return shell === "cmd" && isAbsolute(a.name) ? `cd /d ${word}` : `cd ${word}`;
+  }
   switch (a.kind) {
     case "cd":
       // an absolute name is a folder browsed to in the sheet (a listed name never holds a /)
@@ -142,6 +194,8 @@ export function chipCommand(a: ChipAction): string {
 /** The folder above `path` ("/Users/me/code" → "/Users/me", "/Users" → "/"). */
 export function parentPath(path: string): string {
   const trimmed = path.replace(/\/+$/, "");
+  // a drive's root keeps its slash: `C:` alone is another folder
+  if (/^[A-Za-z]:(?:\/[^/]*)?$/.test(trimmed)) return `${trimmed.slice(0, 2)}/`;
   const i = trimmed.lastIndexOf("/");
   return i <= 0 ? "/" : trimmed.slice(0, i);
 }

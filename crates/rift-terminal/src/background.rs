@@ -235,6 +235,7 @@ impl Background {
                         job,
                         last_command: recent.as_ref().map(|r| r.0.clone()),
                         last_exit: recent.and_then(|r| r.1),
+                        shell: None,
                         git: None,
                         chips: None,
                         waiting: None,

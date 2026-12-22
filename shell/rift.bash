@@ -41,7 +41,7 @@ __rift_pct() {
 
 # OSC 7 wants a percent-encoded path.
 __rift_report_cwd() {
-    local REPLY dir=$PWD
+    local REPLY dir=$PWD host=${HOSTNAME:-localhost}
     # Git Bash and Cygwin: the folder as Windows names it (`/c/Users` is
     # `C:/Users`, `/tmp` is elsewhere), asked for once per directory
     if [[ $OSTYPE == msys* || $OSTYPE == cygwin* ]]; then
@@ -50,9 +50,16 @@ __rift_report_cwd() {
             __rift_win_pwd=$(cygpath -m "$PWD" 2>/dev/null) || __rift_win_pwd=$PWD
         fi
         dir=/${__rift_win_pwd#/}
+    # a shell Rift for Windows started inside WSL (shell/rift-wsl-start)
+    elif [[ -n ${RIFT_WSL-} ]]; then
+        if [[ $PWD != "${__rift_pwd-}" ]]; then
+            __rift_pwd=$PWD
+            __rift_win_pwd=$(wslpath -m "$PWD" 2>/dev/null) || __rift_win_pwd=${RIFT_WSL%/}$PWD
+        fi
+        dir=/${__rift_win_pwd#/} host=
     fi
     __rift_pct "$dir"
-    printf '\e]7;file://%s%s\a' "${HOSTNAME:-localhost}" "$REPLY"
+    printf '\e]7;file://%s%s\a' "$host" "$REPLY"
 }
 
 # Prompt chips: the active Python environment, and the php and

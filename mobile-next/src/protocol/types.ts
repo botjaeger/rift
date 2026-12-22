@@ -29,6 +29,8 @@ export interface Pane {
   job: string | null;
   last_command: string | null;
   last_exit: number | null;
+  /** The pane's shell when it does not read POSIX quoting (`powershell`, `cmd`) or names paths otherwise than `cwd` (`wsl`); a newer desktop may add more. Absent otherwise. */
+  shell?: string;
   /** The desktop's prompt-chip git status (feature `git`); absent outside a repository. */
   git?: PaneGit;
   /**
@@ -1056,6 +1058,9 @@ export function isPaneChips(v: unknown): v is PaneChip[] {
   );
 }
 
+/** An absolute path on the computer: `/…`, or a Windows drive's (`C:/…`, as its shells report it). */
+export const isAbsolute = (path: string): boolean => /^(?:\/|[A-Za-z]:[\\/])/.test(path);
+
 function isPane(v: unknown): v is Pane {
   return (
     isObj(v) &&
@@ -1065,6 +1070,7 @@ function isPane(v: unknown): v is Pane {
     isStrOrNull(v.job) &&
     isStrOrNull(v.last_command) &&
     isIntOrNull(v.last_exit) &&
+    (v.shell === undefined || isStr(v.shell)) &&
     (v.git === undefined || isPaneGit(v.git)) &&
     (v.chips === undefined || isPaneChips(v.chips)) &&
     (v.waiting === undefined || isWaiting(v.waiting)) &&
@@ -1469,7 +1475,7 @@ export function isClientMsg(v: unknown): v is ClientMsg {
         isId(v.id) &&
         isUint(v.pane) &&
         (v.kind === "tab" || v.kind === "pane") &&
-        (v.cwd === undefined || (isStr(v.cwd) && v.cwd.startsWith("/") && v.cwd.length <= 1024 && !v.cwd.includes("\0")))
+        (v.cwd === undefined || (isStr(v.cwd) && isAbsolute(v.cwd) && v.cwd.length <= 1024 && !v.cwd.includes("\0")))
       );
     case "close":
       return isId(v.id) && isUint(v.pane) && (v.kind === "pane" || v.kind === "tab");
@@ -1565,7 +1571,7 @@ export function isClientMsg(v: unknown): v is ClientMsg {
     case "page_seek":
       return isId(v.id) && isUint(v.pane) && isUint(v.epoch) && isInt(v.at);
     case "dirs":
-      return isId(v.id) && isUint(v.pane) && (v.path === undefined || (isStr(v.path) && v.path.startsWith("/") && v.path.length <= 1024));
+      return isId(v.id) && isUint(v.pane) && (v.path === undefined || (isStr(v.path) && isAbsolute(v.path) && v.path.length <= 1024));
     case "branches":
     case "changes":
       return isId(v.id) && isUint(v.pane);

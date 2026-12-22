@@ -61,6 +61,10 @@ pub struct Profile {
     /// hidden profile still resolves by name (`default_profile`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Windows: it opens in a Rift window of its own that runs as
+    /// administrator (Windows asks first). Nothing elsewhere.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// A generated profile whose shell is no longer installed (see
     /// `generated::mark_orphans`): kept in the file, offered nowhere.
     #[serde(skip)]
@@ -85,6 +89,7 @@ impl Profile {
             theme: None,
             source: None,
             hidden: false,
+            admin: false,
             orphaned: false,
         }
     }

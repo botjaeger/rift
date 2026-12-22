@@ -345,6 +345,7 @@ impl ControlSource {
                                 job: p.job,
                                 last_command: p.last_command,
                                 last_exit: p.last_exit,
+                                shell: p.shell,
                                 git: p.git,
                                 chips: p.chips,
                                 waiting: p.waiting,

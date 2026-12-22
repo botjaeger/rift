@@ -536,6 +536,8 @@ pub fn list_dirs(path: &str) -> Result<Menu, String> {
     // "/a/b/" and "/a/b" are one folder; the root stays "/"
     let shown = match path.trim_end_matches('/') {
         "" => "/".to_string(),
+        // a drive's root: `C:` alone is the drive's current folder
+        p if cfg!(windows) && p.ends_with(':') => format!("{p}/"),
         p => p.to_string(),
     };
     Ok(Menu::Dirs {
@@ -770,6 +772,7 @@ mod chip_bounds {
             job: Some("cargo".into()),
             last_command: None,
             last_exit: None,
+            shell: None,
             git: None,
             chips: None,
             waiting: None,
@@ -812,6 +815,7 @@ mod chip_bounds {
             job: Some(big.clone()),
             last_command: Some(big.clone()),
             last_exit: None,
+            shell: None,
             git: None,
             chips: None,
             waiting: None,

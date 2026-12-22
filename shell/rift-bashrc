@@ -1,8 +1,8 @@
 # shellcheck shell=bash disable=SC1090,SC1091  # sources user/system rc files by design
 # Rift bash shim (passed as `bash --rcfile`): replay bash's own startup
 # order for this platform, then layer the Rift integration on top.
-if [[ "$(uname -s)" == "Darwin" ]]; then
-    # macOS terminals run login shells: /etc/profile + the first profile file
+if [[ -n ${RIFT_WSL-} || "$(uname -s)" == "Darwin" ]]; then
+    # macOS terminals and WSL run login shells: /etc/profile + the first profile file
     [[ -f /etc/profile ]] && source /etc/profile
     for _rift_f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
         if [[ -f "$_rift_f" ]]; then

@@ -18,7 +18,7 @@ import { defaultKeySets, validKeySets, type KeySets } from "./controlKeys";
 import { isNtfyTopic, normalizeNtfyServer, NTFY_SERVER } from "./notify";
 import { clampZoom } from "./paneView";
 import { isAddress, normalizeRelayUrl } from "./pairing";
-import { isTheme, type Permission, type Theme } from "./protocol/types";
+import { isAbsolute, isTheme, type Permission, type Theme } from "./protocol/types";
 import { themeNamed } from "./themes.phone";
 
 export interface KeyValueStore {
@@ -558,7 +558,7 @@ export function addRecentFolder(list: readonly string[], path: string): string[]
   return [path, ...list.filter((p) => p !== path)].slice(0, MAX_RECENT_FOLDERS);
 }
 
-const isFolder = (p: unknown): p is string => typeof p === "string" && p.startsWith("/") && p.length <= MAX_FOLDER_CHARS && !/[\n\r]/.test(p);
+const isFolder = (p: unknown): p is string => typeof p === "string" && isAbsolute(p) && p.length <= MAX_FOLDER_CHARS && !/[\n\r]/.test(p);
 
 /** Empty when none is stored or it cannot be read; a computer's list is cleaned (absolute paths, once, capped). */
 export async function loadRecentFolders(kv: KeyValueStore): Promise<RecentFolders> {

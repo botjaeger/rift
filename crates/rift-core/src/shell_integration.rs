@@ -8,6 +8,7 @@ pub const RIFT_PS1: &str = include_str!("../../../shell/rift.ps1");
 pub const RIFT_CMD: &str = include_str!("../../../shell/rift.cmd");
 const BASHRC: &str = include_str!("../../../shell/rift-bashrc");
 const BASHRC_CHILD: &str = include_str!("../../../shell/rift-bashrc-child");
+const WSL_START: &str = include_str!("../../../shell/rift-wsl-start");
 const ZSHENV: &str = include_str!("../../../shell/zdotdir/.zshenv");
 const ZPROFILE: &str = include_str!("../../../shell/zdotdir/.zprofile");
 const ZSHRC: &str = include_str!("../../../shell/zdotdir/.zshrc");
@@ -53,6 +54,8 @@ fn write_files() -> std::io::Result<Vec<(String, String)>> {
     write_if_changed(&zdotdir.join(".zprofile"), ZPROFILE)?;
     write_if_changed(&zdotdir.join(".zshrc"), ZSHRC)?;
     write_if_changed(&zdotdir.join(".zlogin"), ZLOGIN)?;
+    #[cfg(windows)]
+    write_if_changed(&base.join("wsl-start"), WSL_START)?;
     // hooks written under the app's earlier name, in a data dir kept from
     // then: fish would auto-load the old file next to rift.fish
     for stale in ["shift.zsh", "shift.bash", "fish/vendor_conf.d/shift.fish"] {

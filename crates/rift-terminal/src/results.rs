@@ -143,7 +143,7 @@ pub fn pane_docs(feed: &PaneFeed, budget: &mut usize) -> Vec<(Doc, u64)> {
             cwd: if b.cwd_remote {
                 b.cwd.clone()
             } else {
-                b.cwd.as_deref().map(crate::views::editor::shorten_home)
+                b.cwd.as_deref().map(crate::views::editor::shorten_cwd)
             },
             branch: b.branch.clone(),
             source: if b.restored {
