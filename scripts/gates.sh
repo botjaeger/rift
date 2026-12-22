@@ -13,7 +13,8 @@
 # tool is missing FAILS (it did not run) rather than passing silently.
 #
 # Output: one line per gate and the summary; each gate's full output is in
-# target/gates/<gate>.log, and a failure prints the end of it.
+# target/gates/<gate>.log, and a failure prints the end of it (on GitHub its
+# errors are also an annotation of the run).
 # RIFT_GATES_VERBOSE=1 (and CI) streams every gate's output as well.
 # Every gate has a wall-clock limit (see limit_for): a hung test fails its
 # gate instead of stalling the run. RIFT_GATE_TIMEOUT=<seconds> overrides it.
@@ -485,7 +486,20 @@ printf '\n\033[1m== summary (%s) %dm%02ds\033[0m\n' \
     "$(git rev-parse --short HEAD 2>/dev/null)$(git diff --quiet HEAD 2>/dev/null || echo '+dirty')" \
     $((total / 60)) $((total % 60))
 printf '%s\n' "${results[@]}"
+# On GitHub: a failed gate's errors as an annotation of the run, which the
+# API returns without the job's log.
+annotate() {
+    [[ -n ${GITHUB_ACTIONS:-} ]] || return 0
+    local text
+    text="$(grep -aE -A5 '^error|\.\.\. FAILED|panicked at|AssertionError|^ *FAIL |not installed' "$2" | head -n 80)"
+    [[ -n $text ]] || text="$(tail -n 30 "$2")"
+    text="${text:0:6000}"
+    text="${text//'%'/%25}"
+    text="${text//$'\r'/}"
+    printf '::error title=gate %s::%s\n' "$1" "${text//$'\n'/%0A}"
+}
 for g in ${failures[@]+"${failures[@]}"}; do
+    annotate "$g" "$LOGS/$g.log"
     printf '\n\033[1mFAIL %s\033[0m — the end of %s:\n' "$g" "$LOGS/$g.log"
     tail -n 25 "$LOGS/$g.log" | sed 's/^/  | /'
 done
