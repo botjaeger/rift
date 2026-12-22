@@ -163,14 +163,19 @@ fn open_args(app: &Path, name: &str, args: &[&str]) -> Vec<std::ffi::OsString> {
     out
 }
 
-/// Whether Rift opens at login (its login item, `SMAppService`); `None`
-/// where that cannot be known (macOS before 13, other systems).
+/// Whether Rift opens at login (its login item, `SMAppService`; Windows:
+/// its value in the user's `Run` key); `None` where that cannot be known
+/// (macOS before 13, other systems).
 pub fn launch_at_login() -> Option<bool> {
     #[cfg(target_os = "macos")]
     {
         sm::main_app_enabled()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        win_run::enabled()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         None
     }
@@ -183,10 +188,65 @@ pub fn set_launch_at_login(on: bool) -> io::Result<()> {
     {
         sm::set_main_app(on)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        win_run::set(on)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = on;
-        Err(io::Error::other("launch at login is macOS only"))
+        Err(io::Error::other("launch at login is not available here"))
+    }
+}
+
+/// Windows: the login item is a `Rift` value under
+/// `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, written with the
+/// system's `reg.exe`.
+#[cfg(windows)]
+mod win_run {
+    use std::io;
+    use std::process::{Command, Stdio};
+
+    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+    fn reg() -> Command {
+        let system = std::env::var_os("SystemRoot")
+            .map(|r| std::path::Path::new(&r).join("System32").join("reg.exe"));
+        let mut c = Command::new(system.unwrap_or_else(|| "reg.exe".into()));
+        c.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        rift_core::sys::no_window(&mut c);
+        c
+    }
+
+    pub fn enabled() -> Option<bool> {
+        reg()
+            .args(["query", KEY, "/v", "Rift"])
+            .status()
+            .ok()
+            .map(|s| s.success())
+    }
+
+    pub fn set(on: bool) -> io::Result<()> {
+        let status = if on {
+            let exe = std::env::current_exe()?;
+            reg()
+                .args(["add", KEY, "/v", "Rift", "/t", "REG_SZ", "/f", "/d"])
+                .arg(format!("\"{}\"", exe.display()))
+                .status()?
+        } else {
+            // a value that is not there is already off
+            if enabled() == Some(false) {
+                return Ok(());
+            }
+            reg().args(["delete", KEY, "/v", "Rift", "/f"]).status()?
+        };
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("reg.exe exited with {status}")))
+        }
     }
 }
 

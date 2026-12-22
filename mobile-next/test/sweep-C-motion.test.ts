@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { paneAnimation } from "../src/paneAnimation";
@@ -27,7 +28,7 @@ describe("the class: motion that ignores Reduce Motion", () => {
   });
 
   it("every looping animation in src follows useReduceMotion", () => {
-    const src = new URL("../src", import.meta.url).pathname;
+    const src = fileURLToPath(new URL("../src", import.meta.url));
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const f of readdirSync(dir)) {

@@ -119,6 +119,7 @@ mod sys {
     use super::{Button, Caption, Hit, Regions};
     use std::collections::HashMap;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::{
         DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
@@ -130,14 +131,17 @@ mod sys {
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT,
-        HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS, PostMessageW, SC_CLOSE, SM_CXPADDEDBORDER,
-        SM_CYFRAME, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, ShowWindow, WM_MOUSEMOVE,
-        WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-        WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND,
+        GWL_STYLE, GetClientRect, GetWindowLongPtrW, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON,
+        HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS, PostMessageW,
+        SC_CLOSE, SM_CXPADDEDBORDER, SM_CYFRAME, STYLESTRUCT, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
+        SetWindowPos, ShowWindow, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+        WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+        WM_NCRBUTTONUP, WM_STYLECHANGING, WM_SYSCOMMAND, WS_SYSMENU,
     };
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 
     const SUBCLASS_ID: usize = 0x5249_4654; // "RIFT"
 
@@ -147,7 +151,7 @@ mod sys {
         caption: Caption,
         tracking: bool,
         /// The frame's colours as last set (dark, chrome).
-        theme: Option<(bool, [u8; 3])>,
+        theme: Option<(bool, [u8; 3], bool)>,
     }
 
     static WINDOWS: Mutex<Option<HashMap<usize, State>>> = Mutex::new(None);
@@ -189,12 +193,14 @@ mod sys {
         let Some(hwnd) = hwnd_of(window) else {
             return;
         };
+        let strip = regions.strip_h > 0;
         let changed = with(hwnd, |s| {
             let flip = (s.regions.strip_h > 0) != (regions.strip_h > 0);
             s.regions = regions;
             flip
         });
         if changed == Some(true) {
+            sysmenu(hwnd, !strip);
             // SAFETY: as in `install`
             unsafe {
                 SetWindowPos(
@@ -231,15 +237,22 @@ mod sys {
         let Some(hwnd) = hwnd_of(window) else {
             return;
         };
+        // while the strip is the caption Windows paints none of its own: a
+        // caption colour is drawn over the top of the strip, in a shade
+        // that is not the strip's
+        let strip = custom(hwnd);
         let same = with(hwnd, |s| {
-            s.theme.replace((dark, chrome)) == Some((dark, chrome))
+            s.theme.replace((dark, chrome, strip)) == Some((dark, chrome, strip))
         });
         if same != Some(false) {
             return;
         }
         let dark: i32 = dark.into();
-        let color: u32 =
-            u32::from(chrome[0]) | (u32::from(chrome[1]) << 8) | (u32::from(chrome[2]) << 16);
+        let color: u32 = if strip {
+            0xFFFF_FFFE // DWMWA_COLOR_NONE
+        } else {
+            u32::from(chrome[0]) | (u32::from(chrome[1]) << 8) | (u32::from(chrome[2]) << 16)
+        };
         // SAFETY: plain values of the documented sizes
         unsafe {
             DwmSetWindowAttribute(
@@ -258,9 +271,9 @@ mod sys {
     }
 
     /// `window_blur` on Windows 11: the desktop behind a translucent window
-    /// is blurred by Windows' own acrylic backdrop (it has no radius: any
-    /// blur above 1 turns it on). The backdrop covers the whole window, so
-    /// the frame is extended over the client area; older Windows ignore the
+    /// is blurred by Windows' own acrylic backdrop. It has no radius, so it is
+    /// on (blur above 1) or off. The backdrop covers the whole window, so the
+    /// frame is extended over the client area; older Windows ignore the
     /// attribute and keep the plain translucency.
     pub fn set_backdrop(window: &winit::window::Window, blur: bool) {
         use windows_sys::Win32::Graphics::Dwm::{
@@ -333,6 +346,24 @@ mod sys {
         }
     }
 
+    /// `WS_SYSMENU` on or off. With it Windows draws its own caption buttons
+    /// over the strip while the window is active, so it is off whenever the
+    /// strip is the caption.
+    fn sysmenu(hwnd: HWND, on: bool) {
+        // SAFETY: as in `install`
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let wanted = if on {
+                style | WS_SYSMENU as isize
+            } else {
+                style & !(WS_SYSMENU as isize)
+            };
+            if wanted != style {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, wanted);
+            }
+        }
+    }
+
     fn custom(hwnd: HWND) -> bool {
         with(hwnd, |s| s.regions.strip_h > 0).unwrap_or(false)
     }
@@ -364,6 +395,25 @@ mod sys {
                             0
                         };
                     return 0;
+                }
+                // the window menu needs the style that is off while the strip is
+                // the caption: on only while the menu is open
+                WM_NCRBUTTONUP if custom(hwnd) && wparam as u32 == HTCAPTION => {
+                    MENU_OPEN.store(true, Ordering::Relaxed);
+                    sysmenu(hwnd, true);
+                    let r = DefSubclassProc(hwnd, msg, wparam, lparam);
+                    MENU_OPEN.store(false, Ordering::Relaxed);
+                    sysmenu(hwnd, false);
+                    return r;
+                }
+                // winit puts the style back at times (on activation): refused
+                WM_STYLECHANGING
+                    if wparam as i32 == GWL_STYLE
+                        && custom(hwnd)
+                        && !MENU_OPEN.load(Ordering::Relaxed) =>
+                {
+                    let s = lparam as *mut STYLESTRUCT;
+                    (*s).styleNew &= !WS_SYSMENU;
                 }
                 WM_NCHITTEST if custom(hwnd) => {
                     let r = DefSubclassProc(hwnd, msg, wparam, lparam);

@@ -1893,6 +1893,8 @@ fn history(dir: &Path, args: &[String]) -> i32 {
 fn os() -> &'static str {
     if cfg!(target_os = "macos") {
         "macos"
+    } else if cfg!(windows) {
+        "windows"
     } else {
         "linux"
     }

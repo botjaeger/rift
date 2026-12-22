@@ -1,19 +1,5 @@
 pub mod abs_term;
-#[cfg(unix)]
 pub mod daemon;
-/// Windows: no session service yet (see [`uds`]); panes run local PTYs.
-#[cfg(windows)]
-pub mod daemon {
-    /// Same bound as the Unix service (`kept` sizes its marks by it).
-    pub const MAX_RETAINED: usize = 8 << 20;
-
-    pub fn run() -> std::io::Result<()> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "the session service is not available on Windows yet",
-        ))
-    }
-}
 pub mod graphics;
 pub mod ipc;
 pub mod kept;

@@ -2,11 +2,12 @@
 // (an href or src written as '/docs/' instead of through src/lib/url.ts): under the project site
 // https://botjaeger.github.io/rift/ such a link is a 404. Also fails on an internal link to a page
 // or file the build did not produce, or to a #heading its page does not have.
+import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { base } from '../base.mjs';
 
-const dist = new URL('../dist/', import.meta.url).pathname;
+const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 
 const pages = [];
 const walk = (dir) => {

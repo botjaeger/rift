@@ -363,6 +363,19 @@ mod tests {
     /// Runs `script` in `shell` with the hook at `$1`; (stdout, stderr), or
     /// `None` when that shell is not installed.
     fn run_hook(shell: &str, args: &[&str], hook: &str, script: &str) -> Option<(String, String)> {
+        // Windows' System32\bash.exe starts WSL, which cannot read this file
+        if cfg!(windows) {
+            let uname = std::process::Command::new(shell)
+                .args(["-c", "uname -r"])
+                .output()
+                .ok()?;
+            if String::from_utf8_lossy(&uname.stdout)
+                .to_ascii_lowercase()
+                .contains("microsoft")
+            {
+                return None;
+            }
+        }
         let dir =
             std::env::temp_dir().join(format!("rift-hook-{}-{}", std::process::id(), hook.len()));
         std::fs::create_dir_all(&dir).ok()?;
@@ -396,7 +409,7 @@ mod tests {
         let hook = dir.join("rift.ps1");
         std::fs::write(&hook, RIFT_PS1).unwrap();
         let script = format!(
-            "function prompt {{ 'MINE> ' }}; . '{}'; Set-Location -LiteralPath '{}'; \
+            "function prompt {{ 'MINE> ' }}; . ([scriptblock]::Create((Get-Content -Raw -LiteralPath '{}'))); Set-Location -LiteralPath '{}'; \
              $first = prompt; $global:LASTEXITCODE = 3; \
              Write-Error x -ErrorAction SilentlyContinue; $second = prompt; \
              [Console]::Out.Write($first + '|' + $second)",

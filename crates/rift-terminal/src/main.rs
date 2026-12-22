@@ -67,9 +67,27 @@ fn open_path_link(path: &std::path::Path, new_window: bool) -> Result<String, St
 /// folder is `rift_core::sys::home_os`).
 #[cfg(windows)]
 fn windows_setup() {
-    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{
+        ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+        STD_OUTPUT_HANDLE,
+    };
     // SAFETY: plain Win32 call; failure (no parent console) changes nothing
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    // Not inheritable: a process started detached (the session service, the
+    // gateway) would hold the pipes of whoever launched Rift open for good.
+    // `Stdio::inherit` duplicates the handle it passes on, so children that
+    // are meant to share the output still do.
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: plain Win32 calls on this process's own standard handles;
+        // a missing or invalid one makes the call fail and changes nothing
+        unsafe {
+            let h = GetStdHandle(which);
+            if !h.is_null() {
+                SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
 }
 
 fn main() {

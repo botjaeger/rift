@@ -10,7 +10,7 @@
   <a href="docs.md">Documentation</a>
 </p>
 
-A GPU-accelerated terminal for macOS and Linux (Windows in beta) that turns every command into a
+A GPU-accelerated terminal for macOS, Linux and Windows that turns every command into a
 **block** — its command, output, exit status and duration in one unit you can
 select, copy, search, bookmark, re-run or send to another command.
 
@@ -118,12 +118,11 @@ To run a release:
   after v0.35.0, their last release (it keeps working; it gets no updates).
 - **Linux** x86_64 with a Vulkan, OpenGL or software (Mesa) GPU driver, on
   X11 or Wayland.
-- **Windows** 10 (1809) or newer, x64 (Windows on ARM runs it too): a beta.
+- **Windows** 10 (1809) or newer, x64 (Windows on ARM runs it too).
   Unzip `Rift-VERSION-windows-x86_64.zip` and run `Rift.exe`; it is not
-  signed yet, so the first launch asks once (More info › Run anyway). Not in
-  the beta: updates from inside Rift (download the next zip), shells that
-  outlive Rift, the phone app and `rift-terminal ctl`
-  ([development notes](docs/development.md#windows-in-progress)).
+  signed, so the first launch asks once (More info › Run anyway). It updates itself like the other builds, keeps shells
+  running across a restart, and works with the phone app and
+  `rift-terminal ctl` ([development notes](docs/development.md#windows)).
 - A shell: zsh, bash, fish, PowerShell or Command Prompt. Command blocks
   need one of these; any other shell still runs as a plain terminal.
 

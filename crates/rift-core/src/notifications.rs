@@ -97,6 +97,11 @@ pub fn sound_dirs() -> Vec<PathBuf> {
         dirs.push(home.join("Library/Sounds"));
         dirs.push(home.join(".local/share/sounds"));
     }
+    if cfg!(windows)
+        && let Some(root) = std::env::var_os("SystemRoot")
+    {
+        dirs.push(PathBuf::from(root).join("Media"));
+    }
     dirs.push(PathBuf::from("/System/Library/Sounds"));
     dirs.push(PathBuf::from("/usr/share/sounds/freedesktop/stereo"));
     dirs
@@ -110,12 +115,13 @@ fn is_audio(p: &Path) -> bool {
         .is_some_and(|e| AUDIO_EXT.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Platform sound for `default`: macOS system sounds, freedesktop on Linux.
+/// Platform sound for `default`: macOS system sounds, freedesktop on Linux,
+/// `%SystemRoot%\Media` on Windows.
 fn default_name(event: Event) -> &'static [&'static str] {
     match event {
-        Event::Finished => &["Glass", "complete"],
-        Event::Failed => &["Basso", "dialog-error"],
-        Event::Attention => &["Ping", "message-new-instant"],
+        Event::Finished => &["Glass", "complete", "Windows Notify System Generic"],
+        Event::Failed => &["Basso", "dialog-error", "Windows Error"],
+        Event::Attention => &["Ping", "message-new-instant", "Windows Notify Messaging"],
     }
 }
 

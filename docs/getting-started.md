@@ -243,7 +243,7 @@ require Face ID or a fingerprint.
 | Keys in a program behave oddly | Programs get raw keys; ⌥ sends Meta on Linux, and on macOS only with *Left / Right Option key is Meta* (Settings › Terminal). |
 | Rift does not start on Linux | Check the GPU driver (Vulkan, or GL through Mesa). `RUST_LOG=info rift-terminal` prints the chosen adapter. |
 | AppImage: `Cannot mount AppImage` | `sudo apt install libfuse2t64`, or run with `--appimage-extract-and-run`. |
-| No notifications | Linux needs `notify-send`. `RIFT_NO_NOTIFY=1` turns them off on purpose. |
+| No notifications | Linux needs `notify-send`; Windows uses toasts, so check Focus assist and Settings > Notifications. `RIFT_NO_NOTIFY=1` turns them off on purpose. |
 
 ## Files Rift uses
 

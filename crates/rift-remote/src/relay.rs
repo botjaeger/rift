@@ -283,8 +283,6 @@ pub fn dial(
         .set_read_timeout(Some(timeout))
         .and_then(|()| stream.set_write_timeout(Some(timeout)))
         .map_err(|e| e.to_string())?;
-    // the same socket, to lift the write timeout once the upgrade is done
-    let raw = stream.try_clone().map_err(|e| e.to_string())?;
     let mut request = tungstenite::client::IntoClientRequest::into_client_request(
         relay.endpoint(path_query).as_str(),
     )
@@ -302,7 +300,7 @@ pub fn dial(
         }
         #[cfg(not(feature = "tls"))]
         {
-            let _ = (request, config, raw);
+            let _ = (request, config);
             return Err("wss:// needs a build with TLS support".into());
         }
     } else {
@@ -314,7 +312,16 @@ pub fn dial(
         .map(|(ws, _)| ws)
         .map_err(|e| handshake_error(&e))?
     };
-    raw.set_write_timeout(Some(crate::server::WRITE_TIMEOUT))
+    // lift the write timeout once the upgrade is done, on the socket the
+    // session writes to (a cloned handle does not share timeouts on Windows)
+    #[allow(unreachable_patterns)]
+    let sock = match ws.get_ref() {
+        MaybeTlsStream::Plain(s) => s,
+        #[cfg(feature = "tls")]
+        MaybeTlsStream::Rustls(s) => &s.sock,
+        _ => return Err("unsupported stream".into()),
+    };
+    sock.set_write_timeout(Some(crate::server::WRITE_TIMEOUT))
         .map_err(|e| e.to_string())?;
     Ok(ws)
 }

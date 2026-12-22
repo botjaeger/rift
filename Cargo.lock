@@ -3142,6 +3142,7 @@ dependencies = [
  "rift-core",
  "serde",
  "serde_json",
+ "uds_windows",
  "windows-sys 0.59.0",
 ]
 

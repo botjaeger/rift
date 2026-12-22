@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -25,7 +26,7 @@ describe("the class: a status-bar band kept on its side", () => {
   });
 
   it("no page spells its own band: every top inset goes through statusBand / headerTop with the phone's side", () => {
-    const src = new URL("../src", import.meta.url).pathname;
+    const src = fileURLToPath(new URL("../src", import.meta.url));
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
@@ -92,7 +93,7 @@ describe("the class: a Modal that turns the phone upright", () => {
         else if (p.endsWith(".tsx")) for (const m of readFileSync(p, "utf8").matchAll(/<Modal\b.*/g)) if (!m[0].includes('supportedOrientations={["portrait", "landscape"]}')) misses.push(`${name}: ${m[0]}`);
       }
     };
-    walk(new URL("../src", import.meta.url).pathname);
+    walk(fileURLToPath(new URL("../src", import.meta.url)));
     expect(misses).toEqual([]);
   });
 });

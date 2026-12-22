@@ -181,7 +181,10 @@ pub(crate) mod tests {
     /// Set `path`'s modification time `secs_ago` seconds in the past, out of
     /// the racy window, so the cache trusts what it read.
     pub(crate) fn age(path: &Path, secs_ago: u64) {
-        let t = SystemTime::now() - Duration::from_secs(secs_ago);
+        set_mtime(path, SystemTime::now() - Duration::from_secs(secs_ago));
+    }
+
+    fn set_mtime(path: &Path, t: SystemTime) {
         #[cfg(unix)]
         let f = std::fs::File::open(path).unwrap();
         // Windows: setting a time needs write-attributes access, and a
@@ -236,7 +239,7 @@ pub(crate) mod tests {
         // same size and mtime restored: the stamp is unchanged, so the
         // cached value is served (it really is a cache)
         std::fs::write(&f, "two").unwrap();
-        std::fs::File::open(&f).unwrap().set_modified(old).unwrap();
+        set_mtime(&f, old);
         assert_eq!(read(&mut lru, &f), "one");
         // a new mtime: read again
         age(&f, 50);
@@ -262,7 +265,7 @@ pub(crate) mod tests {
         // the mtime may well be equal on a coarse filesystem
         let m = std::fs::metadata(&f).unwrap().modified().unwrap();
         std::fs::write(&f, "two").unwrap();
-        std::fs::File::open(&f).unwrap().set_modified(m).unwrap();
+        set_mtime(&f, m);
         assert_eq!(read(&mut lru, &f), "two");
         let _ = std::fs::remove_dir_all(&dir);
     }

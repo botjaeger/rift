@@ -257,8 +257,32 @@ pub fn socket_path() -> Option<std::path::PathBuf> {
 /// is not this user's private directory: another user who created it first
 /// could swap the socket directory inside it for one of their own.
 #[cfg(windows)]
-pub fn socket_dir(_name: &str) -> Option<std::path::PathBuf> {
-    None // no Unix sockets for Rift's services on Windows yet (crate::uds)
+pub fn socket_dir(name: &str) -> Option<std::path::PathBuf> {
+    let data_dir = rift_core::shell_integration::data_dir()?;
+    let dir = socket_dir_for_windows(&data_dir, name);
+    // the user's profile folders are private to them; a fallback under
+    // %TEMP% is too (a per-user folder)
+    Some(dir)
+}
+
+/// `<data dir>/<name>`, or under the temp folder when the socket's path
+/// would pass the 107 bytes AF_UNIX allows.
+#[cfg(windows)]
+fn socket_dir_for_windows(data_dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let dir = data_dir.join(name);
+    if dir.as_os_str().len() + 20 < 100 {
+        return dir;
+    }
+    let hash = data_dir
+        .as_os_str()
+        .to_string_lossy()
+        .bytes()
+        .fold(0xcbf29ce484222325u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        });
+    std::env::temp_dir()
+        .join(format!("rift-{hash:016x}"))
+        .join(name)
 }
 
 #[cfg(unix)]
@@ -319,14 +343,95 @@ pub fn my_uid() -> u32 {
     }
 }
 
+/// The Windows `uid`: 0 for the user running a process, as [`my_uid`] says.
+/// A peer of another user has none, so it never matches.
 #[cfg(windows)]
 pub fn peer_uid(s: &crate::uds::UnixStream) -> Option<u32> {
-    match *s {}
+    let pid = peer_pid(s)?;
+    same_user(pid).then_some(0)
 }
 
+/// Process id at the other end of an AF_UNIX socket (`SIO_AF_UNIX_GETPEERPID`,
+/// Windows 10 1809).
 #[cfg(windows)]
 pub fn peer_pid(s: &crate::uds::UnixStream) -> Option<u32> {
-    match *s {}
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{SOCKET, WSAIoctl};
+    const SIO_AF_UNIX_GETPEERPID: u32 = 0x5800_0100;
+    let mut pid = 0u32;
+    let mut returned = 0u32;
+    // SAFETY: a valid socket owned by `s`; the output buffer is a u32
+    let r = unsafe {
+        WSAIoctl(
+            s.as_raw_socket() as SOCKET,
+            SIO_AF_UNIX_GETPEERPID,
+            std::ptr::null(),
+            0,
+            (&mut pid as *mut u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+            &mut returned,
+            std::ptr::null_mut(),
+            None,
+        )
+    };
+    (r == 0 && pid > 0).then_some(pid)
+}
+
+/// Whether process `pid` runs as the user of this process (the token's user
+/// SIDs are equal). False when that cannot be read, as for another user's
+/// process.
+#[cfg(windows)]
+fn same_user(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        EqualSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    /// The user SID bytes of a process token (a `TOKEN_USER` and what it
+    /// points into, kept in one buffer).
+    fn user_of(process: HANDLE) -> Option<Vec<u8>> {
+        // SAFETY: plain Win32 calls; the token is closed before returning and
+        // the buffer outlives the pointers read from it
+        unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+                return None;
+            }
+            let mut need = 0u32;
+            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut need);
+            let mut buf = vec![0u8; need as usize];
+            let ok = need > 0
+                && GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), need, &mut need)
+                    != 0;
+            CloseHandle(token);
+            ok.then_some(buf)
+        }
+    }
+
+    // SAFETY: plain Win32 calls; handles are closed, SIDs read from buffers
+    // that are still alive
+    unsafe {
+        let Some(mine) = user_of(GetCurrentProcess()) else {
+            return false;
+        };
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let theirs = user_of(h);
+        CloseHandle(h);
+        let Some(theirs) = theirs else {
+            return false;
+        };
+        let (a, b) = (
+            (*mine.as_ptr().cast::<TOKEN_USER>()).User.Sid,
+            (*theirs.as_ptr().cast::<TOKEN_USER>()).User.Sid,
+        );
+        EqualSid(a, b) != 0
+    }
 }
 
 /// Uid of the process at the other end of a Unix socket.

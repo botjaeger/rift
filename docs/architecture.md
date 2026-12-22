@@ -97,7 +97,8 @@ Read the [load-bearing invariants](#load-bearing-invariants) before changing
 - **rift-pty** — one `Session` per pane. Spawns through
   `alacritty_terminal::tty` (ConPTY on Windows), or, with `durable_sessions`,
   through the per-user session service (`daemon.rs`, `service.rs`, `ipc.rs`;
-  Unix only so far: `uds.rs` stubs its socket types on Windows). A reader thread
+  AF_UNIX sockets on every platform: `uds.rs` re-exports `std`'s on Unix and
+  the `uds_windows` crate on Windows). A reader thread
   splits output at marker boundaries (`feed`), feeds segments to the vte
   parser, and applies markers to the `BlockStore` and the inline-image model
   (`graphics.rs`).

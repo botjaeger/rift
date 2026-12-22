@@ -156,7 +156,21 @@ mod tests {
                 .any(|p| p.lines().any(|l| l.trim_start().starts_with('#')))
         );
         // a shell parses it: bash -n checks the syntax without running it
-        // (reported and skipped where there is no bash: Windows)
+        // (reported and skipped where there is no bash: Windows, where
+        // System32\bash.exe is WSL's launcher, not a bash to test with)
+        let wsl = cfg!(windows)
+            && std::process::Command::new("bash")
+                .args(["-c", "uname -r"])
+                .output()
+                .is_ok_and(|o| {
+                    String::from_utf8_lossy(&o.stdout)
+                        .to_ascii_lowercase()
+                        .contains("microsoft")
+                });
+        if wsl {
+            eprintln!("bash is WSL's launcher: syntax check skipped");
+            return;
+        }
         let Ok(out) = std::process::Command::new("bash")
             .arg("-n")
             .arg("-c")

@@ -37,17 +37,10 @@
 //! UI thread reads the pane's folder (and history), a thread of their own
 //! answers.
 //!
-//! Windows: no server yet (no Unix sockets for Rift there: `rift_pty::uds`),
-//! so its half of this module is unused.
-#![cfg_attr(windows, allow(dead_code))]
-
-#[cfg(unix)]
 use rift_pty::uds::UnixListener;
 use rift_pty::uds::UnixStream;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
-#[cfg(unix)]
-use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -666,8 +659,7 @@ impl Drop for Server {
 }
 
 pub fn serve(level: Level, deliver: impl Fn(Pending) + Send + Sync + 'static) -> Option<Server> {
-    // Windows: no Unix sockets for Rift yet (rift_pty::uds)
-    if level == Level::Off || cfg!(windows) {
+    if level == Level::Off {
         return None;
     }
     let dir = dir()?;
@@ -691,16 +683,6 @@ const MAX_CONNECTIONS: usize = 32;
 const MAX_REQUEST: usize = 1 << 20;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[cfg(windows)]
-fn start(
-    _path: PathBuf,
-    _level: Level,
-    _deliver: impl Fn(Pending) + Send + Sync + 'static,
-) -> Option<Server> {
-    None
-}
-
-#[cfg(unix)]
 fn start(
     path: PathBuf,
     level: Level,
@@ -717,26 +699,14 @@ fn start(
     let listener = std::thread::Builder::new()
         .name("control".into())
         .spawn(move || {
-            let me = unsafe { libc::getuid() };
+            let me = rift_pty::ipc::my_uid();
             while running.load(Ordering::Acquire) {
-                let mut ready = [
-                    libc::pollfd {
-                        fd: listener.as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    },
-                    libc::pollfd {
-                        fd: stop.as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    },
-                ];
-                let result = unsafe { libc::poll(ready.as_mut_ptr(), 2, -1) };
+                let waited = rift_pty::uds::wait_accept_or_stop(&listener, &stop);
                 if !running.load(Ordering::Acquire) {
                     break;
                 }
-                if result < 0 {
-                    if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                if let Err(e) = waited {
+                    if e.kind() == std::io::ErrorKind::Interrupted {
                         continue;
                     }
                     break;
@@ -861,22 +831,8 @@ fn handle_conn(
 
 /// Whether the gateway closed a stream's connection (it sends nothing
 /// after its request: readable means closed).
-#[cfg(unix)]
 fn gateway_hung_up(stream: &UnixStream) -> bool {
-    let mut pfd = libc::pollfd {
-        fd: stream.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    let r = unsafe { libc::poll(&mut pfd, 1, 0) };
-    r != 0
-}
-
-/// Windows has no control socket yet ([`start`] serves none, and
-/// `rift_pty::uds::UnixStream` has no values there): never called.
-#[cfg(windows)]
-fn gateway_hung_up(stream: &UnixStream) -> bool {
-    match *stream {}
+    rift_pty::uds::readable_now(stream)
 }
 
 /// Every window's socket, newest first.
@@ -1136,7 +1092,7 @@ pub fn cli(args: &[String]) -> i32 {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

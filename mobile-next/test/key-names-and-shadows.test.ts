@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CONTROL_KEYS, controlKey, keyName, PressGate } from "../src/controlKeys";
@@ -60,7 +61,7 @@ describe("the class: a shadow sits on an opaque ground", () => {
       else if (f.endsWith(".tsx")) files.push(p);
     }
   };
-  const root = new URL("../src", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("../src", import.meta.url));
   walk(root);
   const OPAQUE = /backgroundColor: colors\.(menu|sheet|surface|bg|raised)\b/;
   it("a lifted reorder row's shadow is the row's own: the wrapper that moves it has no ground, so none", () => {

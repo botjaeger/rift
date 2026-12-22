@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -7,7 +8,7 @@ import { describe, expect, it } from "vitest";
 // screen ("No" for the "No, say why" answer). The spoken name carries the visible words: every
 // word of a string in `label` and every helper `label` calls is in `accessibilityLabel` too.
 describe("the class: a spoken name without the visible words", () => {
-  const src = new URL("../src", import.meta.url).pathname;
+  const src = fileURLToPath(new URL("../src", import.meta.url));
   const files: string[] = [];
   const walk = (dir: string) => {
     for (const f of readdirSync(dir)) {
@@ -88,7 +89,7 @@ describe("the class: an answer shown by its raw words beside its button's name",
 // stops it there and then. Only a one-shot animation (the 2 s splash) may read it once.
 describe("the class: Reduce Motion read once by an ongoing animation", () => {
   it("every file reading Reduce Motion follows its changes", () => {
-    const src = new URL("../src", import.meta.url).pathname;
+    const src = fileURLToPath(new URL("../src", import.meta.url));
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const f of readdirSync(dir)) {
@@ -125,7 +126,7 @@ describe("the class: the boards' status-bar band on a screen on its side", () =>
 // outside the item (the list's own control) and were checked by hand.
 describe("the class: one spoken name for every item's control", () => {
   it("no constant label inside a list item", () => {
-    const src = new URL("../src", import.meta.url).pathname;
+    const src = fileURLToPath(new URL("../src", import.meta.url));
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const f of readdirSync(dir)) {

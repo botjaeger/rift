@@ -8,7 +8,8 @@
 //! {"version": "0.2.0", "date": "2026-11-01", "protocol": 1,
 //!  "notes": "…", "url": "https://github.com/…/releases/tag/v0.2.0",
 //!  "assets": {"macos-aarch64": {"url": "…dmg", "sha256": "…", "kind": "dmg"},
-//!             "linux-x86_64":  {"url": "…AppImage", "sha256": "…", "kind": "appimage"}}}
+//!             "linux-x86_64":  {"url": "…AppImage", "sha256": "…", "kind": "appimage"},
+//!             "windows-x86_64": {"url": "…zip", "sha256": "…", "kind": "zip"}}}
 //! ```
 //!
 //! Next to it, `latest.json.sig` holds the base64 Ed25519 signature of
@@ -22,8 +23,8 @@
 //! HTTP stack in the binary), at most every [`CHECK_EVERY`], and caches the
 //! signed manifest in `<data dir>/update.json` (re-verified whenever it is
 //! read). Installing downloads this platform's
-//! asset, verifies its SHA-256, swaps the app bundle (macOS) or AppImage
-//! (Linux) in place, and leaves a marker (`update-pending.json`) that a
+//! asset, verifies its SHA-256, swaps the app bundle (macOS), AppImage
+//! (Linux) or `Rift.exe` (Windows) in place, and leaves a marker (`update-pending.json`) that a
 //! detached helper uses to roll back when the new version does not start.
 
 use serde::{Deserialize, Serialize};
@@ -119,7 +120,7 @@ pub fn verify_signature(body: &[u8], sig: &str, keys: &[[u8; 32]]) -> Result<(),
 pub struct Asset {
     pub url: String,
     pub sha256: String,
-    /// `dmg` or `appimage`.
+    /// `dmg`, `appimage` or `zip` (Windows: `Rift.exe` inside).
     pub kind: String,
 }
 
@@ -296,7 +297,7 @@ pub fn validate(m: &Manifest, allow_file: bool) -> Result<(), String> {
         if a.sha256.len() != 64 || !a.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(format!("malformed manifest: {key} sha256"));
         }
-        if a.kind != "dmg" && a.kind != "appimage" {
+        if !matches!(a.kind.as_str(), "dmg" | "appimage" | "zip") {
             return Err(format!("malformed manifest: {key} kind {:?}", a.kind));
         }
     }
@@ -570,10 +571,25 @@ pub fn now() -> u64 {
 /// on the inherited PATH must not run), from PATH elsewhere.
 fn tool(name: &str) -> std::process::Command {
     if cfg!(target_os = "macos") {
-        std::process::Command::new(format!("/usr/bin/{name}"))
-    } else {
-        std::process::Command::new(name)
+        return std::process::Command::new(format!("/usr/bin/{name}"));
     }
+    // Windows: Windows' own `curl`, `tar` (bsdtar reads zips; Git's GNU tar
+    // does not) and `certutil`, not whatever is earlier on PATH
+    if cfg!(windows)
+        && let Some(root) = std::env::var_os("SystemRoot")
+    {
+        let system = Path::new(&root)
+            .join("System32")
+            .join(format!("{name}.exe"));
+        if system.is_file() {
+            let mut cmd = std::process::Command::new(system);
+            crate::sys::no_window(&mut cmd);
+            return cmd;
+        }
+    }
+    let mut cmd = std::process::Command::new(name);
+    crate::sys::no_window(&mut cmd);
+    cmd
 }
 
 /// `curl` restricted to https (and file:// for test overrides), failing on
@@ -668,8 +684,42 @@ fn fetch_bytes(
 }
 
 /// Lowercase hex SHA-256 of `path` (`shasum -a 256` on macOS, `sha256sum`
-/// elsewhere).
+/// elsewhere, `certutil` on Windows).
 pub fn sha256_file(path: &Path) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        // `certutil -hashfile FILE SHA256`: the digest is the second line
+        // (older builds space its bytes: "ab cd ef")
+        let out = tool("certutil")
+            .arg("-hashfile")
+            .arg(path)
+            .arg("SHA256")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("certutil: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("certutil exited with {}", out.status));
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let digest: String = text
+            .lines()
+            .nth(1)
+            .unwrap_or("")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        if digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Ok(digest.to_ascii_lowercase())
+        } else {
+            Err("certutil: unexpected output".into())
+        }
+    }
+    #[cfg(not(windows))]
+    sha256_with_unix_tools(path)
+}
+
+#[cfg(not(windows))]
+fn sha256_with_unix_tools(path: &Path) -> Result<String, String> {
     let tools: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
         &[("shasum", &["-a", "256"])]
     } else {
@@ -708,10 +758,10 @@ pub fn download(asset: &Asset, dest: &Path) -> Result<(), String> {
 /// Where an asset is downloaded inside `updates/`: a fixed name (never
 /// derived from the manifest).
 pub fn download_path(dir: &Path, asset: &Asset) -> PathBuf {
-    dir.join(if asset.kind == "dmg" {
-        "download.dmg"
-    } else {
-        "download.AppImage"
+    dir.join(match asset.kind.as_str() {
+        "dmg" => "download.dmg",
+        "zip" => "download.zip",
+        _ => "download.AppImage",
     })
 }
 
@@ -719,17 +769,17 @@ pub fn download_path(dir: &Path, asset: &Asset) -> PathBuf {
 /// name; `sweep` leaves it): the install takes it when its SHA-256 still
 /// matches the manifest, so a stale or partial file is never installed.
 pub fn ready_path(dir: &Path, asset: &Asset) -> PathBuf {
-    dir.join(if asset.kind == "dmg" {
-        "ready.dmg"
-    } else {
-        "ready.AppImage"
+    dir.join(match asset.kind.as_str() {
+        "dmg" => "ready.dmg",
+        "zip" => "ready.zip",
+        _ => "ready.AppImage",
     })
 }
 
 /// Delete the downloads waiting in `dir` (this version is the newest, so
 /// none is needed; an install that wanted one downloads it again).
 pub fn drop_ready(dir: &Path) {
-    for name in ["ready.dmg", "ready.AppImage"] {
+    for name in ["ready.dmg", "ready.AppImage", "ready.zip"] {
         let _ = std::fs::remove_file(dir.join(name));
     }
 }
@@ -832,6 +882,8 @@ pub enum InstallTarget {
     MacApp(PathBuf),
     /// The AppImage file (`$APPIMAGE`; its directory is writable).
     AppImage(PathBuf),
+    /// `Rift.exe` of the Windows zip (its directory is writable).
+    WindowsExe(PathBuf),
     /// Updating in place is not possible; the reason, for the dialog.
     Unsupported(String),
 }
@@ -897,6 +949,20 @@ pub fn install_target_for(
                 "installed from a package or archive; update it the same way".into(),
             ),
         },
+        // the zip's `Rift.exe`: a running executable can be renamed, so the
+        // new one goes in beside it and takes its name
+        "windows" => {
+            if !exe
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("Rift.exe"))
+            {
+                return InstallTarget::Unsupported("not running from Rift.exe".into());
+            }
+            match exe.parent() {
+                Some(dir) => in_dir(dir, InstallTarget::WindowsExe(exe.to_path_buf())),
+                None => InstallTarget::Unsupported("no Rift folder".into()),
+            }
+        }
         other => InstallTarget::Unsupported(format!("updates are not supported on {other}")),
     }
 }
@@ -963,7 +1029,9 @@ pub fn install_target() -> InstallTarget {
 /// The app path of a target (bundle or AppImage).
 pub fn path_of(target: &InstallTarget) -> Option<&Path> {
     match target {
-        InstallTarget::MacApp(p) | InstallTarget::AppImage(p) => Some(p),
+        InstallTarget::MacApp(p) | InstallTarget::AppImage(p) | InstallTarget::WindowsExe(p) => {
+            Some(p)
+        }
         InstallTarget::Unsupported(_) => None,
     }
 }
@@ -1016,10 +1084,33 @@ pub fn write_pending(path: &Path, p: &Pending) -> std::io::Result<()> {
     write_atomic(path, &serde_json::to_vec_pretty(p)?)
 }
 
-/// A fresh random token (16 bytes of `/dev/urandom`, hex).
+/// A fresh random token (16 bytes of `/dev/urandom`, hex; Windows: the
+/// system's random generator).
 pub fn new_token() -> std::io::Result<String> {
     let mut b = [0u8; 16];
+    #[cfg(unix)]
     std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Security::Cryptography::{
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+        };
+        // SAFETY: a valid buffer and its length; no algorithm handle with
+        // the system-preferred flag
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                b.as_mut_ptr(),
+                b.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status != 0 {
+            return Err(std::io::Error::other(format!(
+                "BCryptGenRandom failed ({status:#x})"
+            )));
+        }
+    }
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
@@ -1048,7 +1139,7 @@ pub fn pending_matches_target(p: &Pending, target: &InstallTarget) -> bool {
 pub fn executable_of(target: &InstallTarget) -> Option<PathBuf> {
     match target {
         InstallTarget::MacApp(app) => Some(app.join("Contents/MacOS/rift-terminal")),
-        InstallTarget::AppImage(p) => Some(p.clone()),
+        InstallTarget::AppImage(p) | InstallTarget::WindowsExe(p) => Some(p.clone()),
         InstallTarget::Unsupported(_) => None,
     }
 }
@@ -1061,6 +1152,9 @@ pub fn old_path_of(target: &InstallTarget) -> Option<PathBuf> {
         }
         InstallTarget::AppImage(p) => {
             Some(p.with_file_name(format!("{}.old", p.file_name()?.to_string_lossy())))
+        }
+        InstallTarget::WindowsExe(p) => {
+            Some(p.with_file_name(format!(".{}-old.exe", p.file_stem()?.to_string_lossy())))
         }
         InstallTarget::Unsupported(_) => None,
     }
@@ -1075,6 +1169,9 @@ fn staged_path_of(target: &InstallTarget) -> Option<PathBuf> {
         ))),
         InstallTarget::AppImage(p) => {
             Some(p.with_file_name(format!(".{}.update", p.file_name()?.to_string_lossy())))
+        }
+        InstallTarget::WindowsExe(p) => {
+            Some(p.with_file_name(format!(".{}-update.exe", p.file_stem()?.to_string_lossy())))
         }
         InstallTarget::Unsupported(_) => None,
     }
@@ -1233,6 +1330,7 @@ pub fn sweep(dir: &Path, target: &InstallTarget) {
         for e in rd.flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
+
             if !name.starts_with("download.") {
                 continue;
             }
@@ -1243,6 +1341,10 @@ pub fn sweep(dir: &Path, target: &InstallTarget) {
                         Duration::from_secs(60),
                     );
                 }
+                if cfg!(windows) {
+                    // an unpacked zip
+                    let _ = std::fs::remove_dir_all(&p);
+                }
                 let _ = std::fs::remove_dir(&p);
             } else if p.is_file() {
                 let _ = std::fs::remove_file(&p);
@@ -1251,6 +1353,19 @@ pub fn sweep(dir: &Path, target: &InstallTarget) {
     }
     if let Some(staged) = staged_path_of(target) {
         remove_any(&staged);
+    }
+    // Windows: backups [`swap`] moved aside because a service of that
+    // release still ran from them
+    if let (InstallTarget::WindowsExe(exe), Some(old)) = (target, old_path_of(target))
+        && let (Some(folder), Some(name)) = (exe.parent(), old.file_name())
+        && let Ok(rd) = std::fs::read_dir(folder)
+    {
+        let prefix = format!("{}.", name.to_string_lossy());
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
     }
 }
 
@@ -1266,13 +1381,16 @@ pub fn install(
 ) -> Result<Pending, String> {
     let old = old_path_of(target).ok_or("cannot update this install")?;
     let path = match target {
-        InstallTarget::MacApp(p) | InstallTarget::AppImage(p) => p.clone(),
+        InstallTarget::MacApp(p) | InstallTarget::AppImage(p) | InstallTarget::WindowsExe(p) => {
+            p.clone()
+        }
         InstallTarget::Unsupported(why) => return Err(why.clone()),
     };
     let staged = staged_path_of(target).ok_or("cannot update this install")?;
     match target {
         InstallTarget::MacApp(_) => stage_dmg(&staged, file)?,
         InstallTarget::AppImage(_) => stage_appimage(&staged, file)?,
+        InstallTarget::WindowsExe(_) => stage_zip(&staged, file)?,
         InstallTarget::Unsupported(_) => unreachable!(),
     }
     let staged_exe = match target {
@@ -1335,6 +1453,12 @@ fn exchange(_: &Path, _: &Path) -> std::io::Result<()> {
 fn swap(current: &Path, staged: &Path, old: &Path) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", current.display());
     remove_any(old);
+    // Windows: a service of the previous release may still run from it
+    if cfg!(windows) && old.exists() {
+        let mut aside = old.as_os_str().to_owned();
+        aside.push(format!(".{}", std::process::id()));
+        crate::sys::rename(old, Path::new(&aside)).map_err(fail)?;
+    }
     if !staged.exists() {
         return Err(format!("{}: the staged copy is missing", staged.display()));
     }
@@ -1347,7 +1471,7 @@ fn swap(current: &Path, staged: &Path, old: &Path) -> Result<(), String> {
         }
         return Ok(());
     }
-    if current.is_file() && std::fs::hard_link(current, old).is_ok() {
+    if !cfg!(windows) && current.is_file() && std::fs::hard_link(current, old).is_ok() {
         if let Err(e) = crate::sys::rename(staged, current) {
             remove_any(old);
             remove_any(staged);
@@ -1466,6 +1590,38 @@ fn stage_appimage(staged: &Path, file: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Unpack the Windows zip with the system `tar` (bsdtar reads zips) and
+/// copy its `Rift.exe` to `staged`, beside the current one.
+fn stage_zip(staged: &Path, zip: &Path) -> Result<(), String> {
+    remove_any(staged);
+    let out = zip.with_extension(format!("mnt{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let result = (|| {
+        run_for(
+            tool("tar").arg("-xf").arg(zip).arg("-C").arg(&out),
+            Duration::from_secs(300),
+        )?;
+        // the release zip keeps everything in one folder
+        let exe = std::fs::read_dir(&out)
+            .map_err(|e| format!("{}: {e}", out.display()))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .map(|p| p.join("Rift.exe"))
+            .chain([out.join("Rift.exe")])
+            .find(|p| p.is_file())
+            .ok_or("the zip holds no Rift.exe")?;
+        std::fs::copy(&exe, staged).map_err(|e| format!("{}: {e}", staged.display()))?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&out);
+    if result.is_err() {
+        remove_any(staged);
+    }
+    result
+}
+
 /// The relaunch helper (`/bin/sh -c HELPER sh pid target old exe marker
 /// failed log args…`): wait (at most 60 s) for `pid` to exit, start `exe
 /// args…`, and roll back only when that process DIES while `marker` is still
@@ -1528,6 +1684,48 @@ done
 exit 0
 "#;
 
+/// The Windows relaunch helper: the same protocol as [`HELPER`] in
+/// PowerShell. Its inputs arrive in `RIFT_UH_*` environment variables
+/// (`RIFT_UH_ARGS` is a JSON array), removed before the app starts.
+pub const HELPER_PS: &str = r#"$ErrorActionPreference = 'SilentlyContinue'
+$e = $env:RIFT_UH_PID, $env:RIFT_UH_TARGET, $env:RIFT_UH_OLD, $env:RIFT_UH_EXE, $env:RIFT_UH_MARKER, $env:RIFT_UH_FAILED, $env:RIFT_UH_LOG
+$procId = [int]$e[0]; $target = $e[1]; $old = $e[2]; $exe = $e[3]; $marker = $e[4]; $failed = $e[5]; $log = $e[6]
+$argv = @(ConvertFrom-Json $env:RIFT_UH_ARGS | ForEach-Object { $_ })
+Get-ChildItem Env:RIFT_UH_* | Remove-Item
+if ((Test-Path $log) -and ((Get-Item $log).Length -gt 1048576)) { Clear-Content $log }
+$quoted = @($argv | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } })
+function Launch {
+    if ($quoted.Count -gt 0) { Start-Process -FilePath $exe -ArgumentList $quoted -PassThru }
+    else { Start-Process -FilePath $exe -PassThru }
+}
+Wait-Process -Id $procId -Timeout 60
+if (Get-Process -Id $procId) {
+    Add-Content $log "rift update: process $procId did not exit; not relaunching"
+    exit 1
+}
+$child = Launch
+$i = 0
+while (Test-Path $marker) {
+    if ($child.HasExited) {
+        Move-Item -Force $marker $failed
+        if (Test-Path $marker) { exit 0 }
+        if (Test-Path $old) {
+            Remove-Item -Force "$target.failed"
+            Move-Item -Force $target "$target.failed"
+            Move-Item -Force $old $target
+            if (Test-Path $target) { Remove-Item -Force "$target.failed" }
+            elseif (Test-Path "$target.failed") { Move-Item -Force "$target.failed" $target }
+        }
+        Add-Content $log 'rift update: the new version exited before confirming; rolled back'
+        Launch | Out-Null
+        exit 0
+    }
+    $i++
+    if ($i -gt 1200) { exit 0 }
+    Start-Sleep -Milliseconds 100
+}
+"#;
+
 /// Arguments for the relaunched process: the original ones without
 /// `--script FILE` and LaunchServices' `-psn_…`; `relaunch_script` (a test
 /// hook) is appended as a new `--script`, and without it `--headless`
@@ -1565,27 +1763,53 @@ pub fn spawn_helper(
     env: &[(String, String)],
     unset: &[&str],
 ) -> std::io::Result<()> {
-    // the helper is a POSIX shell script; Windows installs are never an
-    // InstallTarget that reaches it
-    if cfg!(windows) {
-        return Err(std::io::ErrorKind::Unsupported.into());
-    }
-    let mut cmd = std::process::Command::new("/bin/sh");
-    cmd.arg("-c")
-        .arg(HELPER)
-        .arg("sh")
-        .arg(std::process::id().to_string())
-        .arg(&pending.new_path)
-        .arg(&pending.old_path)
-        .arg(exe)
-        .arg(marker)
-        .arg(failed)
-        .arg(log)
-        .args(args)
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let argv = serde_json::to_string(args).map_err(std::io::Error::other)?;
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+        ])
+        .args(["-WindowStyle", "Hidden", "-Command", HELPER_PS])
+        .env("RIFT_UH_PID", std::process::id().to_string())
+        .env("RIFT_UH_TARGET", &pending.new_path)
+        .env("RIFT_UH_OLD", &pending.old_path)
+        .env("RIFT_UH_EXE", exe)
+        .env("RIFT_UH_MARKER", marker)
+        .env("RIFT_UH_FAILED", failed)
+        .env("RIFT_UH_LOG", log)
+        .env("RIFT_UH_ARGS", argv)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    crate::sys::own_group(&mut cmd);
+        .stderr(std::process::Stdio::null())
+        // no window, its own process group: it outlives this process
+        .creation_flags(0x0800_0200);
+        cmd
+    };
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg(HELPER)
+            .arg("sh")
+            .arg(std::process::id().to_string())
+            .arg(&pending.new_path)
+            .arg(&pending.old_path)
+            .arg(exe)
+            .arg(marker)
+            .arg(failed)
+            .arg(log)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        crate::sys::own_group(&mut cmd);
+        cmd
+    };
     for k in unset {
         cmd.env_remove(k);
     }
@@ -1593,6 +1817,125 @@ pub fn spawn_helper(
         cmd.env(k, v);
     }
     cmd.spawn().map(drop)
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rift-update-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_zip_is_unpacked_swapped_in_and_restored() {
+        let d = scratch("zip");
+        // the release zip: one folder holding Rift.exe
+        let folder = d.join("Rift-9.9.9-windows-x86_64");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Rift.exe"), b"new").unwrap();
+        let zip = d.join("download.zip");
+        let status = tool("tar")
+            .arg("-a")
+            .arg("-cf")
+            .arg(&zip)
+            .arg("-C")
+            .arg(&d)
+            .arg("Rift-9.9.9-windows-x86_64")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let current = d.join("Rift.exe");
+        std::fs::write(&current, b"old").unwrap();
+        let target = InstallTarget::WindowsExe(current.clone());
+        let staged = staged_path_of(&target).unwrap();
+        let old = old_path_of(&target).unwrap();
+        stage_zip(&staged, &zip).unwrap();
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new");
+        swap(&current, &staged, &old).unwrap();
+        assert_eq!(std::fs::read(&current).unwrap(), b"new");
+        assert_eq!(std::fs::read(&old).unwrap(), b"old");
+        assert!(!staged.exists());
+        let pending = Pending {
+            from: "0".into(),
+            to: "9.9.9".into(),
+            old_path: old.clone(),
+            new_path: current.clone(),
+            token: String::new(),
+        };
+        restore_old(&pending).unwrap();
+        assert_eq!(std::fs::read(&current).unwrap(), b"old");
+        assert!(!old.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_helper_rolls_back_a_version_that_exits_unconfirmed() {
+        let d = scratch("helper");
+        let (current, old) = (d.join("Rift.exe"), d.join(".Rift-old.exe"));
+        std::fs::write(&current, b"new").unwrap();
+        std::fs::write(&old, b"old").unwrap();
+        let (marker, failed, log) = (d.join("pending"), d.join("failed"), d.join("log"));
+        std::fs::write(&marker, b"{}").unwrap();
+        // a process that is gone, then an "app" that exits at once
+        let mut gone = std::process::Command::new("cmd")
+            .args(["/c", "exit 0"])
+            .spawn()
+            .unwrap();
+        gone.wait().unwrap();
+        let cmd = std::env::var("ComSpec").unwrap();
+        let args = vec!["/c".to_string(), "echo two words".to_string()];
+        // the script of `spawn_helper`, run directly: it waits for a pid
+        // that is already gone
+        let status = {
+            let argv = serde_json::to_string(&args).unwrap();
+            std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                ])
+                .args(["-Command", HELPER_PS])
+                .env("RIFT_UH_PID", gone.id().to_string())
+                .env("RIFT_UH_TARGET", &current)
+                .env("RIFT_UH_OLD", &old)
+                .env("RIFT_UH_EXE", &cmd)
+                .env("RIFT_UH_MARKER", &marker)
+                .env("RIFT_UH_FAILED", &failed)
+                .env("RIFT_UH_LOG", &log)
+                .env("RIFT_UH_ARGS", argv)
+                .status()
+                .unwrap()
+        };
+        assert!(status.success());
+        assert_eq!(std::fs::read(&current).unwrap(), b"old");
+        assert!(failed.exists() && !marker.exists());
+        assert!(
+            std::fs::read_to_string(&log)
+                .unwrap()
+                .contains("rolled back")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn digests_and_tokens() {
+        let d = scratch("sha");
+        let f = d.join("a");
+        std::fs::write(&f, b"abc").unwrap();
+        assert_eq!(
+            sha256_file(&f).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let (a, b) = (new_token().unwrap(), new_token().unwrap());
+        assert_eq!(a.len(), 32);
+        assert_ne!(a, b);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 #[cfg(all(test, unix))]

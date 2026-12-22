@@ -629,7 +629,7 @@ pub(crate) fn open_pty(
 }
 
 /// The PTY's output, for the reader thread.
-fn pty_reader(pty: &tty::Pty) -> std::io::Result<File> {
+pub(crate) fn pty_reader(pty: &tty::Pty) -> std::io::Result<File> {
     #[cfg(unix)]
     return pty.file().try_clone();
     #[cfg(windows)]
@@ -637,7 +637,7 @@ fn pty_reader(pty: &tty::Pty) -> std::io::Result<File> {
 }
 
 /// The PTY's input, for keystrokes and replies.
-fn pty_writer(pty: &tty::Pty) -> std::io::Result<File> {
+pub(crate) fn pty_writer(pty: &tty::Pty) -> std::io::Result<File> {
     #[cfg(unix)]
     return pty.file().try_clone();
     #[cfg(windows)]
@@ -645,7 +645,7 @@ fn pty_writer(pty: &tty::Pty) -> std::io::Result<File> {
 }
 
 /// The shell's process id.
-fn pty_pid(pty: &tty::Pty) -> u32 {
+pub(crate) fn pty_pid(pty: &tty::Pty) -> u32 {
     #[cfg(unix)]
     return pty.child().id();
     #[cfg(windows)]
@@ -3428,8 +3428,18 @@ impl WaitReadable for File {
 
 #[cfg(windows)]
 impl WaitReadable for crate::uds::UnixStream {
-    fn wait_readable(&self, _: std::time::Duration) -> bool {
-        match *self {}
+    fn wait_readable(&self, wait: std::time::Duration) -> bool {
+        use std::os::windows::io::AsRawSocket;
+        use windows_sys::Win32::Networking::WinSock::{POLLRDNORM, SOCKET, WSAPOLLFD, WSAPoll};
+        let mut pfd = WSAPOLLFD {
+            fd: self.as_raw_socket() as SOCKET,
+            events: POLLRDNORM,
+            revents: 0,
+        };
+        let ms = wait.as_millis().min(i32::MAX as u128) as i32;
+        // SAFETY: one valid pollfd for a socket owned by `self`; errors and
+        // hangups fall through to read(), which reports them
+        unsafe { WSAPoll(&mut pfd, 1, ms) != 0 }
     }
 }
 

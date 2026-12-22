@@ -42,6 +42,18 @@ function global:prompt {
     $global:__RiftPrompts++
     $url = __RiftCwdUrl
     if ($url) { $out += "$e]7;$url$b" }
+    # PowerShell titles its window with its own executable's path, which says
+    # nothing in a pane header: the folder instead (a title a program or the
+    # profile set is left alone)
+    try {
+        $title = $Host.UI.RawUI.WindowTitle
+        if ($title -match '(^|[\\/])(powershell|pwsh)(\.exe)?$') {
+            $dir = $ExecutionContext.SessionState.Path.CurrentLocation.Path
+            $home_ = $HOME.TrimEnd('\','/')
+            if ($home_ -and $dir.StartsWith($home_, [StringComparison]::OrdinalIgnoreCase)) { $dir = '~' + $dir.Substring($home_.Length) }
+            $out += "$e]0;$($dir -replace '\\','/')$b"
+        }
+    } catch {}
     $out += "$e]133;A$b"
     $out += & $global:__RiftOrigPrompt
     $out += "$e]133;B$b"

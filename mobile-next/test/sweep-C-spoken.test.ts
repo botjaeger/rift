@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { spokenLabel } from "../src/ui/format";
@@ -15,7 +16,7 @@ describe("spokenLabel and case", () => {
 // literal that joins two interpolated parts (`${a}, ${b}`), where nothing stops b from saying a again.
 // Such labels go through spokenLabel. Listed exceptions join a part to a number or fixed words.
 describe("the class: a label joining interpolated parts by hand", () => {
-  const src = new URL("../src", import.meta.url).pathname;
+  const src = fileURLToPath(new URL("../src", import.meta.url));
   const files: string[] = [];
   const walk = (dir: string) => {
     for (const f of readdirSync(dir)) {

@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -7,7 +8,7 @@ import { describe, expect, it } from "vitest";
 // ("● 1 needs you") it became a 30 pt disc at AX5. A status glyph is its own Text, capped at
 // CONTROL_FONT_SCALE, and never shares a Text with words (which must keep growing).
 describe("the class: a status glyph grows with the text size", () => {
-  const src = new URL("../src", import.meta.url).pathname;
+  const src = fileURLToPath(new URL("../src", import.meta.url));
   const files: string[] = [];
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {

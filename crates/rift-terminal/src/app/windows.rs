@@ -159,7 +159,12 @@ impl App {
                 if let Some(m) = event_loop.primary_monitor().filter(|_| !self.headless) {
                     let scale = m.scale_factor();
                     let s = m.size().to_logical::<f64>(scale);
-                    let (fw, fh) = (w.min(s.width * 0.9), h.min(s.height * 0.9));
+                    // no size configured: 89% x 60% of the screen
+                    let (fw, fh) = if self.config.window_size_is_default() {
+                        (s.width * 0.89, s.height * 0.6)
+                    } else {
+                        (w.min(s.width * 0.9), h.min(s.height * 0.9))
+                    };
                     if (fw, fh) != (w, h) {
                         let at = m.position().to_logical::<f64>(scale);
                         attrs = attrs

@@ -203,6 +203,8 @@ impl App {
                 }
             }
             "autocomplete_pairs" => c.autocomplete_pairs = !c.autocomplete_pairs,
+            // Windows' acrylic is on or off: 20 px is the default radius
+            "window_blur" => c.window_blur = if c.blur() > 1 { 1 } else { 20 },
             "copy_on_select" => c.copy_on_select = !c.copy_on_select,
             "notify_on_completion" => c.notify_on_completion = !c.notify_on_completion,
             "alias_expansion" => c.alias_expansion = !c.alias_expansion,

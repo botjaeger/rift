@@ -31,6 +31,7 @@ Workspace dependencies (`Cargo.toml`):
 | `nucleo-matcher` | Fuzzy ranking in the palette | |
 | `arboard` | Clipboard (Wayland data-control) | |
 | `git2` (no default features) | Branch, ahead/behind, dirty | Background thread |
+| `uds_windows` 1.2 (Windows only; already in the tree through `zbus`) | AF_UNIX sockets for the session service, control socket and gateway on Windows 10 1803+ | `rift_pty::uds` re-exports it; Unix uses `std` |
 | `dirs` | Home and standard directories | |
 | `ed25519-compact` (no default features) | Verifies the release manifest's signature | No dependencies; verify only |
 | `log`, `env_logger` | Logging (`RUST_LOG=info`) | |

@@ -197,7 +197,7 @@ cannot inject a release either. The asset's SHA-256 then comes from the
 signed manifest.
 
 - A newer version downloads in the background first (verified like the
-  install below, into `updates/ready.dmg` or `ready.AppImage`; two windows
+  install below, into `updates/ready.dmg`, `ready.AppImage` or `ready.zip`; two windows
   fetching at once never leave a half-written file there). Nothing shows
   while it downloads except Settings, which reads *Downloading vX.Y.Z…*.
   Once it is here, a notification card says *Rift vX.Y.Z is ready —
@@ -224,12 +224,15 @@ signed manifest.
   hides the chip until a newer version.
 - **Update** installs the download made ahead (its SHA-256 checked again),
   or downloads this computer's asset now (macOS: the DMG for its
-  architecture; Linux: the AppImage) from the public releases only (any
+  architecture; Linux: the AppImage; Windows: the zip, unpacked with
+  Windows' own `tar`) from the public releases only (any
   other URL in the manifest is rejected), checks its size (512 MiB at most)
   and its SHA-256 against the manifest (a mismatch changes nothing), checks
   that the new binary reports the expected version, and swaps it in
   atomically (the app path is never missing): macOS keeps the old bundle
-  as `.Rift-old.app` beside `Rift.app`, Linux as `<AppImage>.old`. Only
+  as `.Rift-old.app` beside `Rift.app`, Linux as `<AppImage>.old`, Windows as `.Rift-old.exe` beside `Rift.exe`
+  (a running executable can be renamed, not overwritten; the helper there is
+  a hidden PowerShell script). Only
   one window installs at a time (*Another window is updating Rift*);
   closing or quitting the window meanwhile waits for the update (*Rift is
   updating… it quits when the update is done*). Leftovers of an
@@ -256,7 +259,8 @@ signed manifest.
   leaves the layouts in `restart/` (files of older versions, one per
   window, included); the next plain launch reopens them as its windows.
 - Updating in place needs Rift.app in a writable folder (macOS) or an
-  AppImage in a writable folder (Linux). A copy running from the disk
+  AppImage in a writable folder (Linux) or `Rift.exe` in a writable folder
+  (Windows; a copy named otherwise is not updated). A copy running from the disk
   image or from macOS's temporary translocated copy says *Move Rift to
   Applications to update it*. Development builds, the `.deb` and the
   tarball get **Open download page** instead.

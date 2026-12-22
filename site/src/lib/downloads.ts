@@ -48,9 +48,9 @@ export function downloads(r: Release): PlatformDownloads[] {
       id: 'win',
       label: 'Windows',
       needs: '10 (1809) or newer, x64 and ARM',
-      packages: [{ title: 'Zip, beta', ...r.windows }],
+      packages: [{ title: 'Zip', ...r.windows }],
       code: '# unzip, then run\nRift.exe\n# first launch: More info › Run anyway',
-      note: 'Windows 10 (1809) or newer. In the beta, updates are manual, shells end when Rift quits, and the phone app does not connect yet.',
+      note: 'Windows 10 (1809) or newer. The zip is not signed, so Windows asks once on the first launch (More info, then Run anyway). Rift updates itself afterwards.',
     });
   return out;
 }

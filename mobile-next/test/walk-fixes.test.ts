@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -43,7 +44,7 @@ describe("the class: every copy shows the Copied toast", () => {
       else if (/\.tsx$/.test(f)) files.push(p);
     }
   };
-  walk(new URL("../src", import.meta.url).pathname);
+  walk(fileURLToPath(new URL("../src", import.meta.url)));
   it("each file that writes the clipboard draws a Toast or tells the pane", () => {
     const copies = files.filter((f) => readFileSync(f, "utf8").includes("Clipboard.setStringAsync("));
     expect(copies.some((f) => f.endsWith("ui/StreamTerminal.tsx"))).toBe(true);

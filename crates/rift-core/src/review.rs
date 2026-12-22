@@ -894,6 +894,12 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         let repo = Repository::init(&dir).unwrap();
+        // a user's global core.autocrlf (Git for Windows sets it) would turn
+        // the expected "\n" into "\r\n" on checkout
+        repo.config()
+            .unwrap()
+            .set_bool("core.autocrlf", false)
+            .unwrap();
         TempRepo { dir, repo }
     }
 

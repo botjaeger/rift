@@ -3,11 +3,12 @@
 //! instead of the binary name. Inside `Rift.app` the bundle's own Info.plist
 //! (packaging/make-app.sh) takes precedence.
 //!
-//! Windows (GNU toolchain): embeds Rift's icon and version details as a
+//! Windows: embeds Rift's icon and version details as a
 //! resource, so Explorer, the Start menu and the taskbar show Rift's icon and
-//! the file's properties name Rift. It needs `windres` (mingw-w64:
-//! `x86_64-w64-mingw32-windres`, or `$WINDRES`); without one the build goes
-//! on with a warning and a plain executable.
+//! the file's properties name Rift. The GNU toolchain needs `windres`
+//! (mingw-w64: `x86_64-w64-mingw32-windres`, or `$WINDRES`); MSVC uses the
+//! Windows SDK's `rc.exe` (`$RC`, `PATH`, or the newest SDK installed).
+//! Without one the build goes on with a warning and a plain executable.
 
 use std::{env, fs, path::PathBuf, process::Command};
 
@@ -48,10 +49,8 @@ fn windows() {
     let icon = manifest.join("../../assets/icon/rift.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-env-changed=WINDRES");
-    if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("gnu") {
-        println!("cargo:warning=no icon resource: only the GNU toolchain's windres is wired up");
-        return;
-    }
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    println!("cargo:rerun-if-env-changed=RC");
     let version = env::var("CARGO_PKG_VERSION").unwrap_or_default();
     // "0.34.0" -> 0,34,0,0
     let mut parts: Vec<u16> = version
@@ -98,6 +97,24 @@ END
         ),
     )
     .expect("write rift.rc");
+    if msvc {
+        let rc_exe = find_rc();
+        let res = out.join("rift.res");
+        match Command::new(&rc_exe)
+            .arg("/nologo")
+            .arg("/fo")
+            .arg(&res)
+            .arg(&rc)
+            .status()
+        {
+            Ok(s) if s.success() => {
+                println!("cargo:rustc-link-arg-bin=rift-terminal={}", res.display());
+            }
+            Ok(s) => println!("cargo:warning=no icon resource: rc failed ({s})"),
+            Err(e) => println!("cargo:warning=no icon resource: {}: {e}", rc_exe.display()),
+        }
+        return;
+    }
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let windres = env::var("WINDRES").unwrap_or_else(|_| {
         if cfg!(windows) {
@@ -121,4 +138,28 @@ END
         Ok(s) => println!("cargo:warning=no icon resource: {windres} failed ({s})"),
         Err(e) => println!("cargo:warning=no icon resource: {windres}: {e}"),
     }
+}
+
+/// `$RC`, else the newest Windows SDK's x64 `rc.exe`, else `rc` from PATH.
+fn find_rc() -> PathBuf {
+    if let Some(rc) = env::var_os("RC") {
+        return rc.into();
+    }
+    let root = PathBuf::from(env::var("ProgramFiles(x86)").unwrap_or_default())
+        .join("Windows Kits")
+        .join("10")
+        .join("bin");
+    let mut versions: Vec<PathBuf> = fs::read_dir(&root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    versions.sort();
+    versions
+        .iter()
+        .rev()
+        .map(|v| v.join("x64").join("rc.exe"))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| "rc".into())
 }

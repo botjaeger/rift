@@ -1,13 +1,11 @@
-//! The session service's socket types. Unix-domain sockets on macOS and
-//! Linux; on Windows the service is not available yet (panes run local
-//! PTYs), so the types exist but can never be connected: every constructor
-//! fails with `Unsupported` and the remaining methods are unreachable.
+//! The session service's socket types: Unix-domain sockets on macOS and Linux,
+//! and on Windows 10 1803+ (AF_UNIX) the same API from `uds_windows`.
 
 #[cfg(unix)]
 pub use std::os::unix::net::{UnixListener, UnixStream};
 
 #[cfg(windows)]
-pub use windows::{UnixListener, UnixStream};
+pub use uds_windows::{UnixListener, UnixStream};
 
 /// Clear `s`'s read timeout, so its reader waits. When the other end has
 /// already closed (it sent its last message and went), macOS refuses the
@@ -20,95 +18,81 @@ pub fn wait_without_timeout(s: &UnixStream) -> std::io::Result<()> {
     }
 }
 
-#[cfg(windows)]
-mod windows {
-    use std::io;
-    use std::path::Path;
-    use std::time::Duration;
-
-    fn unsupported() -> io::Error {
-        io::Error::new(
-            io::ErrorKind::Unsupported,
-            "the session service is not available on Windows yet",
-        )
+/// Block until `listener` has a connection waiting or `stop` is readable (or
+/// closed): `poll(2)` on Unix, `WSAPoll` on Windows. `Interrupted` is
+/// returned as it comes; the caller asks again.
+pub fn wait_accept_or_stop(listener: &UnixListener, stop: &UnixStream) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let mut ready = [
+            libc::pollfd {
+                fd: listener.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: stop.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        // SAFETY: two valid pollfds for sockets the caller holds
+        if unsafe { libc::poll(ready.as_mut_ptr(), 2, -1) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
     }
-
-    /// Never constructed (see the module doc).
-    #[derive(Debug)]
-    pub enum UnixStream {}
-
-    impl UnixStream {
-        pub fn connect<P: AsRef<Path>>(_: P) -> io::Result<UnixStream> {
-            Err(unsupported())
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        use windows_sys::Win32::Networking::WinSock::{
+            POLLRDNORM, SOCKET, SOCKET_ERROR, WSAPOLLFD, WSAPoll,
+        };
+        let fd = |s: usize| WSAPOLLFD {
+            fd: s as SOCKET,
+            events: POLLRDNORM,
+            revents: 0,
+        };
+        let mut ready = [
+            fd(listener.as_raw_socket() as usize),
+            fd(stop.as_raw_socket() as usize),
+        ];
+        // SAFETY: two valid pollfds for sockets the caller holds
+        if unsafe { WSAPoll(ready.as_mut_ptr(), 2, -1) } == SOCKET_ERROR {
+            return Err(std::io::Error::last_os_error());
         }
-        pub fn pair() -> io::Result<(UnixStream, UnixStream)> {
-            Err(unsupported())
-        }
-        pub fn try_clone(&self) -> io::Result<UnixStream> {
-            match *self {}
-        }
-        pub fn set_read_timeout(&self, _: Option<Duration>) -> io::Result<()> {
-            match *self {}
-        }
-        pub fn set_write_timeout(&self, _: Option<Duration>) -> io::Result<()> {
-            match *self {}
-        }
-        pub fn set_nonblocking(&self, _: bool) -> io::Result<()> {
-            match *self {}
-        }
-        pub fn shutdown(&self, _: std::net::Shutdown) -> io::Result<()> {
-            match *self {}
-        }
-    }
-
-    impl io::Read for UnixStream {
-        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-            match *self {}
-        }
-    }
-
-    impl io::Write for UnixStream {
-        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-            match *self {}
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            match *self {}
-        }
-    }
-
-    impl io::Read for &UnixStream {
-        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-            match **self {}
-        }
-    }
-
-    impl io::Write for &UnixStream {
-        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-            match **self {}
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            match **self {}
-        }
-    }
-
-    /// Never constructed (see the module doc).
-    #[derive(Debug)]
-    pub enum UnixListener {}
-
-    impl UnixListener {
-        pub fn bind<P: AsRef<Path>>(_: P) -> io::Result<UnixListener> {
-            Err(unsupported())
-        }
-        pub fn incoming(&self) -> std::iter::Empty<io::Result<UnixStream>> {
-            match *self {}
-        }
-        pub fn accept(&self) -> io::Result<(UnixStream, ())> {
-            match *self {}
-        }
+        Ok(())
     }
 }
 
-#[cfg(all(test, unix))]
+/// Whether `s` is readable right now: data waiting, or the other end closed.
+pub fn readable_now(s: &UnixStream) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let mut pfd = libc::pollfd {
+            fd: s.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd for a socket the caller holds
+        unsafe { libc::poll(&mut pfd, 1, 0) != 0 }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        use windows_sys::Win32::Networking::WinSock::{POLLRDNORM, SOCKET, WSAPOLLFD, WSAPoll};
+        let mut pfd = WSAPOLLFD {
+            fd: s.as_raw_socket() as SOCKET,
+            events: POLLRDNORM,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd for a socket the caller holds
+        unsafe { WSAPoll(&mut pfd, 1, 0) != 0 }
+    }
+}
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};

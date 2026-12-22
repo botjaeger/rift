@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -14,7 +15,7 @@ describe("the class: text in a fixed-size key grows with the system's text size"
       else if (/\.tsx$/.test(f)) files.push(p);
     }
   };
-  walk(new URL("../src", import.meta.url).pathname);
+  walk(fileURLToPath(new URL("../src", import.meta.url)));
 
   it("every key cap label is capped", () => {
     // a key cap's label: a <Text> styled `keyText`, or the key bar's `styles.label`

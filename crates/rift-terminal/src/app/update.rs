@@ -71,7 +71,7 @@ fn keep_install(p: &rift_core::update::Pending, marker: &std::path::Path) {
 /// A process the update helper started writes to `updates/relaunch.log`;
 /// once it is confirmed, its later output goes nowhere instead of growing
 /// that file for the rest of the session.
-/// Windows: updates never relaunch through the helper there.
+/// Windows: the helper starts the app detached from any stream.
 #[cfg(windows)]
 fn quiet_relaunch_output() {}
 

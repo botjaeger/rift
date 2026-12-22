@@ -1896,6 +1896,12 @@ impl Config {
         )
     }
 
+    /// Neither `window_width` nor `window_height` is set (both are the
+    /// defaults): a new window is sized from its screen instead.
+    pub fn window_size_is_default(&self) -> bool {
+        self.window_width == 1180.0 && self.window_height == 760.0
+    }
+
     /// Paste size above which Rift asks first, in bytes; `None`: never.
     pub fn large_paste_bytes(&self) -> Option<usize> {
         (self.large_paste_warning > 0).then(|| self.large_paste_warning as usize * 1024)

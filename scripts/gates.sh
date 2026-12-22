@@ -23,6 +23,12 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
+# rift-mobile is the phone's core (poll(2), unix sockets): it builds for
+# Android, iOS and Unix hosts only, so a Windows host leaves it out.
+export PYTHONUTF8=1 # the docs hold UTF-8; Windows' default codec is not
+WS=(--workspace)
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) WS=(--workspace --exclude rift-mobile) ;; esac
+
 DEFAULT=(fmt clippy test doc shell docs mobile mobile-core site)
 ALL=(fmt clippy test doc shell docs mobile mobile-core site release ui ssh leak windows linux)
 
@@ -80,7 +86,7 @@ vendored() {
 
 gate_fmt() { cargo fmt --all --check && vendored fmt --check; }
 gate_clippy() {
-    cargo clippy --workspace --all-targets --locked -- -D warnings &&
+    cargo clippy "${WS[@]}" --all-targets --locked -- -D warnings &&
         vendored clippy --all-targets --all-features --locked -- -D warnings &&
         # the relay image's build (packaging/relay.Dockerfile): no TLS
         cargo clippy -p rift-remote --no-default-features --all-targets --locked -- -D warnings
@@ -98,14 +104,14 @@ gate_test() {
 # speed). CI and Linux run them plainly.
 workspace_test() {
     if [[ -n "${CI:-}" || "$(uname)" != Darwin ]]; then
-        cargo test --workspace --locked --no-fail-fast
+        cargo test "${WS[@]}" --locked --no-fail-fast
         return
     fi
-    cargo test --workspace --locked --no-run -q || return 1
+    cargo test "${WS[@]}" --locked --no-run -q || return 1
     echo "-- workspace tests, throttled (taskpolicy -c background, 32 threads)"
-    taskpolicy -c background cargo test --workspace --locked --no-fail-fast -q -- --test-threads=32
+    taskpolicy -c background cargo test "${WS[@]}" --locked --no-fail-fast -q -- --test-threads=32
 }
-gate_doc() { RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked; }
+gate_doc() { RUSTDOCFLAGS="-D warnings" cargo doc "${WS[@]}" --no-deps --locked; }
 gate_release() { cargo build --release --locked; }
 gate_ui() { scripts/ui-smoke.sh; }
 gate_ssh() {

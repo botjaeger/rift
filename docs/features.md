@@ -874,7 +874,8 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   permission the first time; Settings › Notifications shows it, with
   *Allow…* or *Open System Settings*. A build that is not an app bundle
   (`cargo run`) falls back to `osascript` (Script Editor's icon); Linux uses
-  `notify-send --icon=rift`.
+  `notify-send --icon=rift`; Windows shows a toast through Windows PowerShell
+  (its own app name) and plays wav sounds (default: `%SystemRoot%\Media`).
 - **Toasts**: at most 2 show at once, for `toast_secs` (default 8, clamped
   2–60).
 - **Bell** (`bell`): `visual` (120 ms full-window flash), `audible`
@@ -939,7 +940,8 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   last tab or pane asks "Close the last tab and quit?").
 - **Window size and launch mode**: a window opened without a saved frame
   (first launch, `restore_session = false`) is `window_width` ×
-  `window_height` (default 1180 × 760 logical px, at least 320 × 200); ⌘N
+  `window_height` (at least 320 × 200). Left at the defaults (1180 × 760),
+  the window is 89% of its screen wide and 60% high, centred on it; ⌘N
   takes the size of the window it came from. `launch_mode` opens every new
   window `maximized` or `fullscreen` (`default`: as its saved frame says).
 - **Always on top** (`always_on_top`, off): new windows float above other

@@ -187,7 +187,7 @@ window_padding = 8.0              # left/right content padding in px, clamped 0�
 alt_screen_padding = true         # false: a full-screen program (vim, htop) gets no
                                   # padding at all, split panes too
 window_opacity = 0.5              # window ground opacity, clamped 0.01–1.0 (Warp 1–100 %; overlays and prompt chips stay opaque)
-window_blur = 20                  # macOS: blur behind a translucent window, 1–64 px (1 = none)
+window_blur = 20                  # macOS: blur behind a translucent window, 1–64 px (1 = none); Windows 11: above 1 = acrylic backdrop (turn it off to see the desktop through the window)
 window_width = 1180.0             # size of a window opened without a saved frame
 window_height = 760.0             # (logical px, at least 320 × 200; ⌘N copies its window's)
 launch_mode = "default"           # default (as saved) | maximized | fullscreen: every new window
@@ -404,7 +404,7 @@ hotkey_window_screen = "pointer"  # pointer (the screen with the mouse) | primar
                                   # "1", "2"… or 1, 2… (1 = primary; one not
                                   # connected: pointer)
 hotkey_window_hide_on_blur = true # it hides when it loses keyboard focus
-launch_at_login = false           # macOS: Rift opens at login (its login item); shows
+launch_at_login = false           # macOS and Windows: Rift opens at login (its login item; Windows: the Run key); shows
                                   # the login item as it is (System Settings › Login
                                   # Items can remove it) and only Settings changes it
 link_editor   = "rift"            # ⌘-clicked file paths / file links: system (default
@@ -948,7 +948,7 @@ turned on is not masked, and the shell's own history and logs are untouched.
 Every event lands in the notifications inbox. For a pane you are not looking
 at, an enabled event also alerts: a toast while Rift is focused, a desktop
 notification (posted by Rift.app with its icon on macOS, `osascript` outside
-an app bundle; `notify-send` on Linux) while it is not, plus its sound.
+an app bundle; `notify-send` on Linux; a toast from Windows PowerShell on Windows) while it is not, plus its sound.
 
 | Event | Switch | Default sound (macOS / Linux) |
 |---|---|---|

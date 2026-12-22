@@ -49,17 +49,20 @@ pub fn kill_group(child: &Child) {
         // (process_group(0)); never the caller's own group (pid > 0).
         unsafe { libc::killpg(pid, libc::SIGKILL) };
     }
+    // the pid stays pinned while `child` holds its handle
     #[cfg(windows)]
-    {
-        // the tree under the child's pid (the pid stays pinned while
-        // `child` holds its handle)
-        let mut cmd = Command::new("taskkill");
-        cmd.args(["/T", "/F", "/PID", &child.id().to_string()])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        let _ = no_window(&mut cmd).status();
-    }
+    kill_tree(child.id());
+}
+
+/// Windows: forcibly stop process `pid` and every process under it.
+#[cfg(windows)]
+pub fn kill_tree(pid: u32) {
+    let mut cmd = Command::new("taskkill");
+    cmd.args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let _ = no_window(&mut cmd).status();
 }
 
 /// Whether a process with `pid` exists (it may belong to another user).

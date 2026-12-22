@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { screenView } from "../src/paneView";
@@ -40,7 +41,7 @@ describe("the class: blocks vs a pane's job read at different cadences", () => {
       else if (/\.tsx?$/.test(f)) files.push(p);
     }
   };
-  walk(new URL("../src", import.meta.url).pathname);
+  walk(fileURLToPath(new URL("../src", import.meta.url)));
 
   it("screenView is called with the held value only", () => {
     const calls = files.flatMap((f) =>

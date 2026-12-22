@@ -3,8 +3,8 @@
 For coding agents (Claude Code, Codex, others). `CLAUDE.md` and `AGENTS.md` are
 identical copies: edit both (`scripts/gates.sh docs` fails when they differ).
 
-Rift is a GPU-accelerated, block-based terminal for macOS and Linux (Windows
-beta), in Rust (winit, wgpu, glyphon, alacritty_terminal), with a phone app
+Rift is a GPU-accelerated, block-based terminal for macOS, Linux and Windows, in
+Rust (winit, wgpu, glyphon, alacritty_terminal), with a phone app
 (`mobile-next/`, Expo) and a website (`site/`, Astro).
 
 Read before you change something; every document is listed in [docs.md](docs.md):

@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { spokenLabel } from "../src/ui/format";
@@ -24,7 +25,7 @@ describe("the class: a screen reader label says a part twice", () => {
       else if (/\.tsx?$/.test(f)) files.push(p);
     }
   };
-  walk(new URL("../src", import.meta.url).pathname);
+  walk(fileURLToPath(new URL("../src", import.meta.url)));
 
   it("no label joins its parts by hand", () => {
     const hand = files.filter((f) => /\.filter\(Boolean\)\.join\(", "\)/.test(readFileSync(f, "utf8")));

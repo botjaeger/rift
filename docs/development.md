@@ -45,18 +45,21 @@ integration and saved output in `~/.local/share/rift/`. Delete those two
 directories only to reset Rift completely — this removes your settings,
 themes and launch configurations.
 
-### Windows (in progress)
+### Windows
 
 Rift builds for Windows 10 1809+ (ConPTY) and its platform layer is
 tested under Wine (the `windows` gate). It runs on Windows 11 (checked in
 a Windows 11 ARM virtual machine, Rift's x64 build under emulation, with
 Microsoft's software renderer): `scripts/win-vm.sh` copies a cross-built
 binary to such a machine over SSH, runs a `--script` file in its desktop
-session and fetches the shots, dump and desktop capture. Releases carry a
-beta download, `Rift-VERSION-windows-x86_64.zip` (`Rift.exe` and the README;
+session and fetches the shots, dump and desktop capture. `scripts/gates.sh`
+also runs natively on a Windows host (Git for Windows' bash first on `PATH`,
+not WSL's; `rift-mobile` and the zsh/fish shell checks are left out there).
+Releases carry a download, `Rift-VERSION-windows-x86_64.zip` (`Rift.exe` and the README;
 `packaging/make-windows-zip.sh`, run by `scripts/release-local.sh`): built
 with mingw-w64, the icon and version embedded by `crates/rift-terminal/build.rs`
-(`windres`), not signed, and not in `latest.json` (no updater on Windows yet).
+(`windres`) and not signed (SmartScreen asks once); `latest.json` lists it as
+`windows-x86_64`, kind `zip`.
 What differs there:
 
 - Shells: the default is PowerShell 7 (`pwsh`), else Windows PowerShell,
@@ -81,10 +84,22 @@ What differs there:
   Windows 11's acrylic backdrop (it falls back to a solid colour without a
   GPU, as in a virtual machine).
 - The tab strip is the title bar (docs/ui.md, "Windows title bar").
-- Panes always run local ConPTY shells: the session service (durable
-  sessions), the control socket (`rift-terminal ctl`), updates, the `rift`
-  command install and phone captures are Unix-only so far (`rift_pty::uds`
-  makes their socket types uninhabited on Windows).
+- The session service (durable sessions), the control socket
+  (`rift-terminal ctl`) and the phone gateway use AF_UNIX sockets
+  (`rift_pty::uds`, the `uds_windows` crate; Windows 10 1803+). A peer is
+  checked by its process token's user SID and its pid
+  (`SIO_AF_UNIX_GETPEERPID`); the service ends a shell's tree with
+  `rift_core::sys::kill_tree`. Sockets live under the data directory.
+- Updates: the zip's `Rift.exe` is replaced in place (a running executable
+  can be renamed, so the new one is staged beside it and renamed over the
+  old, which stays as `.Rift-old.exe` until the new version confirms). The
+  zip is unpacked with Windows' own `tar`, its digest taken with `certutil`,
+  and the relaunch/rollback helper is a hidden PowerShell script
+  (`update::HELPER_PS`, same protocol as the shell helper of the other
+  platforms).
+- The `rift` command is a `rift.cmd` shim in
+  `%LOCALAPPDATA%\Microsoft\WindowsApps` (symlinks need privileges); only a
+  file carrying its `:: rift-cli-shim` line is ever replaced.
 - `~` is `%USERPROFILE%` when `HOME` is unset (`rift_core::sys::home_os`);
   config and data stay under `~/.config/rift` and `~/.local/share/rift`.
 - Platform differences live in `rift_core::sys` (and `rift_remote::sys`):

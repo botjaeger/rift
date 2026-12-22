@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Windows beta download: a zip holding Rift.exe (one file: fonts,
+# Build the Windows download: a zip holding Rift.exe (one file: fonts,
 # themes and shell hooks are embedded, the icon and version are its
 # resources) and the README. Cross-built with mingw-w64 from macOS or Linux;
 # not signed (Windows SmartScreen asks once: More info, Run anyway).

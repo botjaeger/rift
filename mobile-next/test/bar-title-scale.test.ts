@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -14,7 +15,7 @@ describe("the class: a bar's title grows past its row with the system's text siz
       else if (/\.tsx$/.test(f)) files.push(p);
     }
   };
-  walk(new URL("../src", import.meta.url).pathname);
+  walk(fileURLToPath(new URL("../src", import.meta.url)));
   const tags = files.flatMap((f) => [...readFileSync(f, "utf8").matchAll(/<Text\b[^>]*>/g)].map((m) => ({ f, tag: m[0] })));
   const capped = /maxFontSizeMultiplier=\{CONTROL_FONT_SCALE\}/;
 

@@ -85,7 +85,7 @@ with `…`); the row grows to fit.
   shortcut conflicts, missing references and cycles without executing the steps.
 
 - **General** — *Shell and session behavior*.
-  - App: `Launch at login` toggle (macOS only; `launch_at_login`: adds or
+  - App: `Launch at login` toggle (macOS and Windows; `launch_at_login`: adds or
     removes Rift's login item; shows the login item as it is). There is no
     background-processes row: Remote access decides whether a quit keeps Rift
     running (see *Menu bar icon* above).
@@ -186,7 +186,8 @@ with `…`); the row grows to fit.
     theme's accent + display name), `Sync with OS appearance` toggle,
     `Light theme (OS sync)` select (same swatch style), `Window opacity`
     slider (1–100 %, value boxed right of the track), `Window blur radius`
-    slider (1–64 px, macOS only),
+    slider (1–64 px, macOS; on Windows 11 a `Window blur` toggle, since the
+    acrylic backdrop has no radius (on is `window_blur` 20, off 1; it hides `Window opacity`),
     `Window padding` stepper (px, ±2: the left and right padding in
     effect; a step or its reset sets `window_padding` and removes
     `window_padding_left`/`_right`), `Top padding` and `Bottom padding`
@@ -305,7 +306,7 @@ with `…`); the row grows to fit.
     yet: macOS asks) or `Open System Settings` (its Notifications page for
     Rift); read again when Rift comes back to the front. Outside an app
     bundle it says banners come from Script Editor; on Linux the row is
-    `Desktop notifications` (notify-send). `Banners show` explains the
+    `Desktop notifications` (notify-send; Windows: toasts). `Banners show` explains the
     title / subtitle / body.
   - Notify me when: `A long command finishes` toggle, `Long command
     threshold` stepper (s, ±5 within 0–3600), `A command fails`, `An agent finishes its

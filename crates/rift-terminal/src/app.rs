@@ -592,7 +592,7 @@ pub struct App {
     persist_session: bool,
     /// New shells may run in the session service (`durable_sessions`, and
     /// a scripted run only with `RIFT_PERSIST_SESSION`: tests leave no
-    /// service behind; never on Windows, which has none yet).
+    /// service behind).
     durable_allowed: bool,
     /// Windows: Rift runs as administrator (the strip's shield).
     elevated: bool,
@@ -1207,10 +1207,7 @@ impl App {
         // used to overwrite it)
         let persist_session =
             script.is_none() || std::env::var_os("RIFT_PERSIST_SESSION").is_some();
-        // Windows has no session service yet (rift_pty::uds): its shells are
-        // local, not a failed attempt to reach one
-        let durable_allowed =
-            cfg!(unix) && (script.is_none() || std::env::var_os("RIFT_PERSIST_SESSION").is_some());
+        let durable_allowed = persist_session;
         App {
             win: Box::new(WindowState::new(true)),
             parked: Vec::new(),

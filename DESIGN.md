@@ -597,7 +597,7 @@ colours into `assets/icon/` (each `app_icon` colourway into
 | macOS | Dock for an unbundled `cargo run` | `rift-window.png` (embedded, `icon.rs`) |
 | Linux | Launcher, dock, taskbar (via `rift.desktop`, app id `rift`) | `hicolor/*/apps/rift.png` |
 | Linux X11, Windows | Window title bar, taskbar, Alt-Tab | `rift-window.png` (embedded window icon) |
-| Windows | Executable file | `rift.ico` (reserved: Windows is not shipped yet) |
+| Windows | Executable file | `rift.ico` (embedded in `Rift.exe`) |
 | iOS | Home screen (companion app) | `mobile-next/assets/icon.png`: opaque `surface` square, the tile's area of the grid filling it (iOS masks the corners) |
 | Android | Launcher (companion app) | `mobile-next/assets/adaptive-icon.png` foreground (the tile's area in the central 62 %) on a `surface` background |
 

@@ -192,7 +192,6 @@ fn acquire_lock(
     socket: &std::path::Path,
     wait: Duration,
 ) -> std::io::Result<Option<std::fs::File>> {
-    use std::os::fd::AsRawFd;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -200,12 +199,10 @@ fn acquire_lock(
         .open(lock_path)?;
     let deadline = Instant::now() + wait;
     loop {
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(Some(file));
-        }
-        let err = std::io::Error::last_os_error();
-        if err.kind() != std::io::ErrorKind::WouldBlock {
-            return Err(err);
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
         }
         if UnixStream::connect(socket).is_ok() {
             return Ok(None);
@@ -217,10 +214,38 @@ fn acquire_lock(
     }
 }
 
-/// Identity of the file at `path` (device, inode).
+/// Identity of the file at `path` (device, inode; on Windows the volume
+/// serial and file index).
 fn file_id(path: &std::path::Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(path).ok()?;
+        Some((m.dev(), m.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        // a socket file is a reparse point: open it, not what it points to
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        let file = std::fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .ok()?;
+        // SAFETY: a valid handle owned by `file`, an info struct to fill
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return None;
+        }
+        let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+        Some((u64::from(info.dwVolumeSerialNumber), index))
+    }
 }
 
 /// Remove `path` only when it is still the file we bound (`id`): never
@@ -239,6 +264,8 @@ pub fn run() -> std::io::Result<()> {
     let path = ipc::socket_path().ok_or_else(|| std::io::Error::other("no data dir"))?;
     let dir = path.parent().expect("socket dir");
     std::fs::create_dir_all(dir)?;
+    // Windows: the user's profile folders are private to them already
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
@@ -307,7 +334,7 @@ pub fn run() -> std::io::Result<()> {
         });
     }
 
-    let me = unsafe { libc::getuid() };
+    let me = ipc::my_uid();
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         if ipc::peer_uid(&stream) != Some(me) {
@@ -506,7 +533,7 @@ fn handle(
             // hang up the shell (what closing a local PTY does); its reader
             // then sees EOF, reports the exit and removes the session
             if let Some(sh) = shell_of(session) {
-                unsafe { libc::kill(sh.pid as i32, libc::SIGHUP) };
+                hang_up(sh.pid);
             }
         }
         Request::List => {
@@ -546,11 +573,11 @@ fn spawn(
     let dir = cwd.map(std::path::PathBuf::from).filter(|p| p.is_dir());
     let env = service_env(env, id);
     let pty = crate::session::open_pty(shell.as_deref(), &args, dir, env, ws, id)?;
-    let mut reader = pty.file().try_clone()?;
-    let writer = pty.file().try_clone()?;
+    let mut reader = crate::session::pty_reader(&pty)?;
+    let writer = crate::session::pty_writer(&pty)?;
     let shell = Arc::new(Shell {
         id,
-        pid: pty.child().id(),
+        pid: crate::session::pty_pid(&pty),
         started: ipc::now_ms() / 1000,
         pty: Mutex::new(pty),
         writer: Mutex::new(writer),
@@ -600,6 +627,17 @@ fn spawn(
     Ok(id)
 }
 
+/// Hang up the shell `pid` (what closing a local PTY does): SIGHUP on Unix; on
+/// Windows its whole process tree ends, as closing the console does.
+fn hang_up(pid: u32) {
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(pid as i32, libc::SIGHUP)
+    };
+    #[cfg(windows)]
+    rift_core::sys::kill_tree(pid);
+}
+
 /// `env` naming the pane by service session `id` instead of the window's
 /// per-run pane id: the shell outlives the window process, and a later run
 /// reattaching it still finds the pane by this name.
@@ -610,7 +648,7 @@ fn service_env(mut env: Vec<(String, String)>, id: u64) -> Vec<(String, String)>
     env
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -640,13 +678,22 @@ mod tests {
 
     /// A real (idle) shell on a PTY, without shell integration.
     fn test_shell() -> Shell {
+        // dies on the SIGHUP that dropping the Pty sends (an interactive sh
+        // ignores it and the drop would wait forever)
+        #[cfg(unix)]
+        let idle = tty::Shell::new("/bin/sleep".into(), vec!["600".into()]);
+        #[cfg(windows)]
+        let idle = tty::Shell::new(
+            "ping.exe".into(),
+            vec!["-n".into(), "600".into(), "127.0.0.1".into()],
+        );
         let opts = tty::Options {
-            // dies on the SIGHUP that dropping the Pty sends (an
-            // interactive sh ignores it and the drop would wait forever)
-            shell: Some(tty::Shell::new("/bin/sleep".into(), vec!["600".into()])),
+            shell: Some(idle),
             working_directory: None,
             drain_on_exit: false,
             env: HashMap::new(),
+            #[cfg(windows)]
+            escape_args: true,
         };
         let ws = WindowSize {
             num_lines: 24,
@@ -655,10 +702,10 @@ mod tests {
             cell_height: 16,
         };
         let pty = tty::new(&opts, ws, 0).unwrap();
-        let writer = pty.file().try_clone().unwrap();
+        let writer = crate::session::pty_writer(&pty).unwrap();
         Shell {
             id: 1,
-            pid: pty.child().id(),
+            pid: crate::session::pty_pid(&pty),
             started: 0,
             pty: Mutex::new(pty),
             writer: Mutex::new(writer),

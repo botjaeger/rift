@@ -46,7 +46,7 @@ export interface Release {
   appImage: Download;
   tarMacArm: Download;
   tarLinux: Download;
-  /** The Windows beta zip; releases before it have none (the site then names no Windows). */
+  /** The Windows zip; releases before it have none (the site then names no Windows). */
   windows?: Download;
 }
 

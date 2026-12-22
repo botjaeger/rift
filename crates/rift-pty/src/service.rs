@@ -440,7 +440,7 @@ fn ask_privacy(s: &mut UnixStream, features: &[String]) -> ServicePrivacy {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;

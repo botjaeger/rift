@@ -1,19 +1,28 @@
 //! Desktop notifications and the audible bell. On macOS Rift.app posts its
 //! notifications itself (UserNotifications: Rift's icon, and a click or an
 //! action comes back to the pane); a build that is not an app bundle (`cargo
-//! run`) uses `osascript` instead. Linux: `notify-send` and PulseAudio. Every
+//! run`) uses `osascript` instead. Linux: `notify-send` and PulseAudio. Windows:
+//! a toast through Windows PowerShell and `SoundPlayer` (wav). Every
 //! call is fire-and-forget.
 
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 fn spawn(cmd: &str, args: &[&str]) {
-    let r = Command::new(cmd)
-        .args(args)
+    spawn_with(cmd, args, &[]);
+}
+
+/// [`spawn`] with `env` added: a value that reaches a script through its
+/// environment is never part of its text.
+fn spawn_with(cmd: &str, args: &[&str], env: &[(&str, &str)]) {
+    let mut c = Command::new(cmd);
+    c.args(args)
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        .stderr(Stdio::null());
+    rift_core::sys::no_window(&mut c);
+    let r = c.spawn();
     match r {
         // reap it off the main thread, or every sound leaves a zombie
         Ok(mut child) => {
@@ -378,6 +387,20 @@ pub fn send_alert(a: &Alert) {
     fallback(a);
 }
 
+/// Windows: a toast from Windows PowerShell (its own app id: toasts of an
+/// unpackaged program need one). Rift plays its own sound, so the toast is
+/// silent. The text arrives in the environment.
+const TOAST_PS: &str = r#"$ErrorActionPreference = 'Stop'
+[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+[void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
+$title = [Security.SecurityElement]::Escape($env:RIFT_TOAST_TITLE)
+$body = [Security.SecurityElement]::Escape($env:RIFT_TOAST_BODY)
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$title</text><text>$body</text></binding></visual><audio silent='true'/></toast>")
+$toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show($toast)
+"#;
+
 /// Without the native center: `osascript` (macOS; Script Editor's icon, a
 /// click opens Script Editor) or `notify-send`.
 fn fallback(a: &Alert) {
@@ -397,6 +420,21 @@ fn fallback(a: &Alert) {
         } else {
             format!("{}\n{}", a.subtitle, a.body)
         };
+        if cfg!(windows) {
+            spawn_with(
+                "powershell.exe",
+                &[
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    TOAST_PS,
+                ],
+                &[("RIFT_TOAST_TITLE", &a.title), ("RIFT_TOAST_BODY", &body)],
+            );
+            return;
+        }
         spawn(
             "notify-send",
             &["--app-name=Rift", "--icon=rift", &a.title, &body],
@@ -601,6 +639,18 @@ pub fn play(path: &std::path::Path) {
     log::info!("sound: {p}");
     if cfg!(target_os = "macos") {
         spawn("afplay", &[&p]);
+    } else if cfg!(windows) {
+        // SoundPlayer plays wav only: another format is silent
+        spawn_with(
+            "powershell.exe",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(New-Object Media.SoundPlayer $env:RIFT_SOUND).PlaySync()",
+            ],
+            &[("RIFT_SOUND", &p)],
+        );
     } else if which("paplay") {
         spawn("paplay", &[&p]);
     } else {
@@ -622,6 +672,12 @@ pub fn beep() {
     }
     if cfg!(target_os = "macos") {
         spawn("afplay", &["/System/Library/Sounds/Tink.aiff"]);
+    } else if cfg!(windows) {
+        #[cfg(windows)]
+        // SAFETY: a plain call; 0 is the default beep (MB_OK)
+        unsafe {
+            windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(0);
+        }
     } else if std::path::Path::new("/usr/share/sounds/freedesktop/stereo/bell.oga").exists() {
         spawn("paplay", &["/usr/share/sounds/freedesktop/stereo/bell.oga"]);
     } else {

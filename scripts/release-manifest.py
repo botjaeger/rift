@@ -10,6 +10,7 @@ ARTIFACT_DIR is searched recursively for this version's assets:
 
   Rift-VERSION-arm64.dmg         -> macos-aarch64
   Rift-VERSION-x86_64.AppImage   -> linux-x86_64
+  Rift-VERSION-windows-x86_64.zip -> windows-x86_64
 
 (No macos-x86_64: Intel Macs are not supported after v0.35.0. An Intel
 install that reads a manifest without it says the release has no download
@@ -37,6 +38,7 @@ RELEASES = "https://github.com/botjaeger/rift-releases/releases"
 ASSETS = {
     "macos-aarch64": ("Rift-{v}-arm64.dmg", "dmg"),
     "linux-x86_64": ("Rift-{v}-x86_64.AppImage", "appimage"),
+    "windows-x86_64": ("Rift-{v}-windows-x86_64.zip", "zip"),
 }
 
 
@@ -138,6 +140,7 @@ def self_test():
         (d / "mac/Rift-1.2.0-arm64.dmg").write_bytes(b"abc")
         (d / "Rift-1.2.0-x86_64.dmg").write_bytes(b"")
         (d / "Rift-1.2.0-x86_64.AppImage").write_bytes(b"x")
+        (d / "Rift-1.2.0-windows-x86_64.zip").write_bytes(b"z")
         (d / "Rift-1.1.0-arm64.dmg").write_bytes(b"old")
         m = manifest("v1.2.0", d, changelog=log, ipc_rs=ipc)
         assert m["version"] == "1.2.0" and m["protocol"] == 7, m
@@ -148,6 +151,7 @@ def self_test():
                      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
                      "kind": "dmg"}, a
         assert m["assets"]["linux-x86_64"]["kind"] == "appimage", m
+        assert m["assets"]["windows-x86_64"]["kind"] == "zip", m
         # an Intel Mac DMG left in the folder is not offered
         assert "macos-x86_64" not in m["assets"], m
         # a version without a changelog section (even with its asset), or a

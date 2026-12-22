@@ -14,7 +14,7 @@
 # working tree may hold anything): macOS for Apple silicon natively (Intel
 # Macs are not supported after v0.35.0, their last release), Linux x86_64 in
 # docker (packaging/linux-verify.Dockerfile on linux/amd64, emulated on Apple
-# silicon), and the Windows x86_64 beta zip cross-built with mingw-w64
+# silicon), and the Windows x86_64 zip cross-built with mingw-w64
 # (packaging/make-windows-zip.sh). Run scripts/gates.sh all on that commit first: this builds, it
 # does not check.
 set -euo pipefail
@@ -73,8 +73,8 @@ docker run --rm --init --platform linux/amd64 -v "$PWD:/src" -w /src \
 mkdir -p "$DIST/linux-x86_64"
 mv "$LINUX_TARGET"/*.deb "$LINUX_TARGET"/*.AppImage "$LINUX_TARGET"/*.tar.gz "$DIST/linux-x86_64/"
 
-# Windows (beta): cross-built here with mingw-w64, not signed, and not in
-# latest.json (the updater does not run on Windows yet)
+# Windows: cross-built here with mingw-w64, not signed (SmartScreen asks
+# once); in latest.json like the others
 rm -f target/Rift-*-windows-*.zip
 packaging/make-windows-zip.sh --target-dir target
 mkdir -p "$DIST/windows-x86_64"

@@ -8,6 +8,28 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## Unreleased
+
+Rift for Windows is out of beta: it updates itself, keeps your shells running when it restarts, and works with the phone app.
+
+### New
+
+- **Updates on Windows** — Rift checks for a new version like the other builds, downloads the zip, verifies it and restarts into it; a version that fails to start is rolled back.
+- **Shells that outlive Rift on Windows** — With `durable_sessions` (on by default) your shells keep running when Rift quits or restarts, and a new window reattaches them where they were.
+- **Phone app and `rift-terminal ctl` on Windows** — Pair a phone with a Windows computer, and drive windows from the command line.
+- **The `rift` command on Windows** — Install it from the palette; it is a `rift.cmd` in your WindowsApps folder.
+
+- **Window size follows the screen** — With no window size configured, a new window is 89% of its screen wide and 60% high, centred, instead of a fixed 1180 x 760.
+- **Pane title in PowerShell on Windows** — A pane header shows the folder instead of PowerShell's own executable path.
+- **Notifications and sounds on Windows** — Desktop notifications appear as Windows toasts, the notification sounds and the bell play (Windows' own sounds are the defaults), instead of silently doing nothing.
+- **Launch at login on Windows** — The setting now works: Rift is added to or removed from your startup apps.
+- **Window blur setting on Windows** — Settings > Appearance has a Window blur toggle (Windows' acrylic has no radius, so no slider); off lets Window opacity show the desktop.
+
+### Fixed
+
+- **Doubled window buttons on Windows** — While Rift's window was active, Windows drew its own minimise, maximise and close buttons faintly over Rift's. They are gone.
+- **Gateway on Windows** — A gateway that dials a relay no longer stalls when the connection is slow.
+
 ## 0.46.3 — 2026-12-19
 
 ### Fixed

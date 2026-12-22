@@ -4979,7 +4979,11 @@ fn profile_settings(form: &mut Form, config: &Config) {
     form.toggle_desc(
         y,
         "Add installed shells as profiles",
-        "Each shell in /etc/shells, once; a deleted one stays deleted",
+        if cfg!(windows) {
+            "PowerShell, Command Prompt, Git Bash and WSL, once; a deleted one stays deleted"
+        } else {
+            "Each shell in /etc/shells, once; a deleted one stays deleted"
+        },
         config.discover_shells,
         "discover_shells",
     );
@@ -5501,8 +5505,9 @@ fn appearance_settings(form: &mut Form, config: &Config) {
     );
 
     form.group("Window & theme");
-    // blur exists on macOS only (Warp: not supported on Linux)
-    let blur = cfg!(target_os = "macos");
+    // blur exists on macOS and Windows (Warp: not supported on Linux); on
+    // Windows 11 any radius above 1 is the acrylic backdrop, 1 is none
+    let blur = cfg!(any(target_os = "macos", windows));
     let y = form.y;
     form.theme_select(y, "Active theme", &config.theme, "theme");
     let y = form.y;
@@ -5527,7 +5532,11 @@ fn appearance_settings(form: &mut Form, config: &Config) {
         &format!("{:.0}%", config.opacity() * 100.0),
         "window_opacity",
     );
-    if blur {
+    if cfg!(windows) {
+        // Windows' acrylic has no radius: on or off
+        let y = form.y;
+        form.toggle(y, "Window blur", config.blur() > 1, "window_blur");
+    } else if blur {
         let y = form.y;
         form.slider(
             y,
@@ -5752,8 +5761,8 @@ fn appearance_settings(form: &mut Form, config: &Config) {
 
 fn general_page(form: &mut Form, config: &Config, update: &UpdateLine) {
     form.group("App");
-    // the login item is macOS's
-    if cfg!(target_os = "macos") {
+    // the login item: macOS's, and Windows' `Run` key
+    if cfg!(any(target_os = "macos", windows)) {
         let y = form.y;
         form.toggle(
             y,
@@ -6458,7 +6467,11 @@ fn desktop_notifications(form: &mut Form) {
     let (label, desc) = match p {
         Permission::NotifySend => (
             "Desktop notifications",
-            "Sent with notify-send; your desktop's settings decide where they show",
+            if cfg!(windows) {
+                "Windows toasts; Windows' notification settings decide where they show"
+            } else {
+                "Sent with notify-send; your desktop's settings decide where they show"
+            },
         ),
         Permission::Script => (
             "macOS permission",
