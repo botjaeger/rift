@@ -95,6 +95,11 @@ export const ACK_TIMEOUT_MS = IDLE_TIMEOUT_MS;
  * is asked again this long after: the second is over by then.
  */
 export const STREAM_RETRY_MS = 1_100;
+/**
+ * A stream that ended `denied` is asked again this long after, for as long as the pane is followed:
+ * the computer's window did not answer (it was busy), and it answers again once it is free.
+ */
+export const DENIED_RETRY_MS = 2_000;
 /** "Notify me" requests waiting for their `done`. */
 const MAX_ASKED = 50;
 /**
@@ -600,6 +605,12 @@ export class Fleet {
     const helloName = this.store.peek().deviceName;
     let client: RiftClient;
     let streamRetry: ReturnType<typeof setTimeout> | null = null;
+    const askStreamAgain = (ms: number) => {
+      streamRetry ??= setTimeout(() => {
+        streamRetry = null;
+        if (this.clients.get(key) === client && client.isOpen) this.restream(key);
+      }, ms);
+    };
     try {
       client = new RiftClient({
       addresses: record.addresses,
@@ -674,6 +685,8 @@ export class Fleet {
           this.store.update((s) =>
             s.pane?.host === key && s.pane.paneId === msg.pane ? { ...s, pane: { ...s.pane, streamEnd: reason } } : s,
           );
+          const p = this.store.peek().pane;
+          if (reason === "denied" && p?.host === key && p.paneId === msg.pane) askStreamAgain(DENIED_RETRY_MS);
         },
         onAck: (msg) => this.onAck(key, msg),
         onDone: (msg) => this.onDone(key, msg),
@@ -689,10 +702,7 @@ export class Fleet {
           // Only a `stream` is refused with a top-level `rate` (quick pane switches): the screen
           // would stay empty, so it is asked again once the second is over, once, unannounced.
           if (msg.code === "rate") {
-            streamRetry ??= setTimeout(() => {
-              streamRetry = null;
-              if (this.clients.get(key) === client) this.restream(key);
-            }, STREAM_RETRY_MS);
+            askStreamAgain(STREAM_RETRY_MS);
             return;
           }
           // An older gateway refuses a view device's run/keys with a top-level error instead of

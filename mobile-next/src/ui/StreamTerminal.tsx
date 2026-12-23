@@ -614,6 +614,8 @@ export function StreamTerminal({
   }, []);
   const onArea = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
+    // the selection bar's shorter foot makes the view taller for a moment: the program keeps its rows
+    if (selecting && width === measured.width) return;
     setMeasured((m) => (m.width === width && m.height === height ? m : { width, height }));
   };
   const holdsHeight = keyboardUp || !!keepHeight || selecting;

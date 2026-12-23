@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homeModel, tabList } from "../src/allTabs";
 import { questionKey } from "../src/answer";
 import { toBase64Url } from "../src/noise/bytes";
-import { ACK_TIMEOUT_MS, ANSWER_SETTLE_MS, ASKED_TTL_MS, Fleet, describeCode, MAX_ACTIVITY, STREAM_RETRY_MS, QUIET_RECONNECT_MS, canClose, canMove, canOperate, hasFeature, ntfyUnsupported, type Notifier } from "../src/fleet";
+import { ACK_TIMEOUT_MS, ANSWER_SETTLE_MS, ASKED_TTL_MS, DENIED_RETRY_MS, Fleet, describeCode, MAX_ACTIVITY, STREAM_RETRY_MS, QUIET_RECONNECT_MS, canClose, canMove, canOperate, hasFeature, ntfyUnsupported, type Notifier } from "../src/fleet";
 import { routingId } from "../src/protocol/relay";
 import { ASK_QUIET_MS, LONG_COMMAND_MS, askCategory } from "../src/notify";
 import { parsePairLink, type PairLink } from "../src/pairing";
@@ -1387,6 +1387,25 @@ describe("Fleet Phase 3", () => {
     t.fleet.store.flush();
     expect(core.followed).toEqual([12, 12, 12]);
     expect(t.fleet.state.pane?.streamEnd).toBeNull();
+  });
+
+  it("a busy window's refusal is asked again by itself until it streams; a pane that is gone is not", async () => {
+    const t = await phase3([...ALL, "stream"]);
+    const core = t.cores.at(-1)!;
+    const deny = (reason: "denied" | "gone") => t.last().recv({ t: "stream_end", pane: 12, reason });
+    deny("denied");
+    vi.advanceTimersByTime(DENIED_RETRY_MS - 1);
+    expect(core.followed).toEqual([12]);
+    vi.advanceTimersByTime(1);
+    expect(core.followed).toEqual([12, 12]);
+    expect(t.fleet.store.peek().pane?.streamEnd).toBeNull();
+    // still busy: asked once more, and no more once it streams
+    deny("denied");
+    vi.advanceTimersByTime(10 * DENIED_RETRY_MS);
+    expect(core.followed).toEqual([12, 12, 12]);
+    deny("gone");
+    vi.advanceTimersByTime(10 * DENIED_RETRY_MS);
+    expect(core.followed).toEqual([12, 12, 12]);
   });
 
   it("a stream refused for its rate is asked again a second later, without a notice", async () => {

@@ -487,8 +487,8 @@ on the desktop (also for shells a phone started while no window is open).
   under the finger, with an accent knob at each end, taken within 44 pt;
   dragging the hold or a knob widens the selection with the system's
   magnifier over the finger (iOS 17 and later), gone when the finger lifts.
-  While text is selected a bar at the foot, over the message box, so that
-  it covers no output, has *Copy* (the selection to the clipboard), *Insert* (into the command line, its lines joined by spaces;
+  While text is selected a bar at the foot, in place of the message box and
+  its keys (once the finger lifts, the output takes the room they leave), has *Copy* (the selection to the clipboard), *Insert* (into the command line, its lines joined by spaces;
   only where something can be typed), *Find* (the Find bar with the
   selection's first line) and *All* (the whole scrollback). A tap elsewhere,
   or Android's Back, ends the selection; while text is selected a sideways
@@ -640,7 +640,8 @@ on the desktop (also for shells a phone started while no window is open).
   does each time the phone suspends the app, is reconnected in silence for the
   first 5 seconds on screen: the pane, its chips and Home's tabs stay as they
   were. After that, while a pane is not live, it keeps its screen, dimmed,
-  and the top bar's second row says so (its *Try again* tries now). A computer that is connected but has not sent the pane yet gets a line
+  and the top bar's second row says so (its *Try again* tries now). A computer whose window is too busy to send the pane is
+  asked again every 2 seconds. A computer that is connected but has not sent the pane yet gets a line
   over the message box: *Taking longer than usual*, "This is the screen from
   9:38." (the phone's clock) and
   *Try again*. A tap on the line opens *Connection*, which holds the steps (reach the computer, open the

@@ -76,7 +76,7 @@ describe("the terminal's selection", () => {
 });
 
 describe("where the bar sits", () => {
-  it("over the pane's foot, which keeps its height: the composer stays mounted, so no output moves under the finger", async () => {
+  it("over the pane's foot, the composer mounted under it; once the finger lifts the foot is the bar's height, no empty row under it", async () => {
     const { readFileSync } = await import("node:fs");
     const pane = readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8");
     const footer = pane.slice(pane.indexOf("const footer = ("), pane.indexOf("// the one line under the screen"));
@@ -85,5 +85,14 @@ describe("where the bar sits", () => {
     expect(pane).toMatch(/selection: \{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0,/);
     expect(pane).toContain("footerSelecting: { minHeight: SELECTION_BAR_H }");
     expect(pane).toContain("gestureEnabled: selecting === null");
+    // while the finger is down the foot keeps its height, so no output moves under it
+    expect(pane).toContain("selecting && lifted && { height: selectionFoot(keyboard ? 0 : insets.bottom) }");
+    expect(pane).toContain("setLifted(!touching.current);");
+    const { selectionFoot } = load("ui/SelectionBar.tsx", uiDeps("ios")) as { selectionFoot: (inset: number) => number };
+    expect(selectionFoot(34)).toBe(78);
+    expect(selectionFoot(0)).toBe(60);
+    // the taller view is not sent as the pane's size
+    const st = readFileSync(new URL("../src/ui/StreamTerminal.tsx", import.meta.url), "utf8");
+    expect(st).toContain("if (selecting && width === measured.width) return;");
   });
 });

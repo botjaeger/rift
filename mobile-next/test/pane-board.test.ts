@@ -228,7 +228,7 @@ describe("the toast and the ⋯ menu", () => {
   });
   it("the toast hangs centred 12 pt over the command line (or the screen's bottom without one); This pane's Search this pane opens the search once the pane is on top", () => {
     expect(pane).toContain('toastOver: { position: "absolute", left: 0, right: 0, bottom: "100%", marginBottom: 12, alignItems: "center", zIndex: 1 },');
-    expect(pane).toMatch(/const footer = \(\s*<View style=\{\[styles\.footer, selecting && styles\.footerSelecting\]\}>\s*\{toastShown \? \(/);
+    expect(pane).toMatch(/const footer = \(\s*<View style=\{\[styles\.footer, selecting && styles\.footerSelecting, [^\n]*\]\}>\s*\{toastShown \? \(/);
     expect(pane).toContain("style={[styles.toastWrap, { bottom: insets.bottom + 12 }]}");
     expect(pane).toContain('if (takePaneSearch(key, paneId)) openFind("");');
     expect(pane).toContain("const toastShown = toast ? <Toast text={toast} icon={toastIcon} /> : null;");

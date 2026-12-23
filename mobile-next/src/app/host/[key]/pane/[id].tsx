@@ -10,6 +10,7 @@ import {
   Text,
   View,
   useWindowDimensions,
+  type GestureResponderEvent,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { askingTitle, questionKey } from "@/answer";
@@ -45,7 +46,7 @@ import { pageLoaded, paneLoad, storedScreenView } from "@/ui/paneLoad";
 import { lastScreens, useLastScreen } from "@/ui/useLastScreen";
 import { canNewTab } from "@/ui/newTab";
 import { Toast } from "@/ui/useToast";
-import { SelectionBar, SELECTION_BAR_H, type SelectionActions } from "@/ui/SelectionBar";
+import { SelectionBar, SELECTION_BAR_H, selectionFoot, type SelectionActions } from "@/ui/SelectionBar";
 import { StreamTerminal } from "@/ui/StreamTerminal";
 import { StatusMark } from "@/ui/StatusMark";
 import { useBlockHold } from "@/ui/useBlockHold";
@@ -103,6 +104,20 @@ export default function PaneScreen() {
   const [tabsUp, setTabsUp] = useState(false);
   // text is selected on the terminal (its bar is over the command line): no Back swipe meanwhile
   const [selecting, setSelecting] = useState<SelectionActions | null>(null);
+  // the finger that selected has lifted: the foot goes down to the selection bar's own height. Not
+  // before, as the output moves with it and would slide away under the finger
+  const [lifted, setLifted] = useState(false);
+  const touching = useRef(false);
+  const onSelecting = useCallback((actions: SelectionActions | null) => {
+    setSelecting(actions);
+    setLifted(!touching.current);
+  }, []);
+  const onTouchStart = useCallback(() => void (touching.current = true), []);
+  const onTouchEnd = useCallback((e: GestureResponderEvent) => {
+    if (e.nativeEvent.touches.length > 0) return;
+    touching.current = false;
+    setLifted(true);
+  }, []);
   // the key panel (fn) in the keyboard's place: the chips go as for the keyboard; a tap on the screen puts it away
   const [keyPanel, setKeyPanel] = useState(false);
   // a touch on the screen: the panel goes, and an arrow pad left open by a tap
@@ -566,7 +581,7 @@ export default function PaneScreen() {
   // the toast (R11): centred 12 pt over the command line, or over the bottom of the screen without one
   const toastShown = toast ? <Toast text={toast} icon={toastIcon} /> : null;
   const footer = (
-    <View style={[styles.footer, selecting && styles.footerSelecting]}>
+    <View style={[styles.footer, selecting && styles.footerSelecting, selecting && lifted && { height: selectionFoot(keyboard ? 0 : insets.bottom) }]}>
       {toastShown ? (
         <View pointerEvents="none" style={styles.toastOver}>
           {toastShown}
@@ -578,7 +593,7 @@ export default function PaneScreen() {
       {nextRow}
       {shownComposer}
       {selecting ? (
-        // over the foot, which keeps its height: the output never moves under a selection
+        // over the foot: the command line under it stays mounted, past the screen's end while the foot is short
         <View style={styles.selection} accessibilityViewIsModal>
           <SelectionBar {...selecting} />
         </View>
@@ -659,6 +674,9 @@ export default function PaneScreen() {
           // never flattened: a background coming or going with the switch would make the native
           // tree reparent the terminal, whose Android surface then starts over empty
           collapsable={false}
+          onTouchStart={onTouchStart}
+          onTouchEnd={onTouchEnd}
+          onTouchCancel={onTouchEnd}
           style={[styles.fill, styles.card, load?.held && !quiet && styles.held]}
         >
           <StreamTerminal
@@ -676,7 +694,7 @@ export default function PaneScreen() {
             canScroll={hasFeature(host, "scroll")}
             canUpload={hasFeature(host, "upload") && operate}
             canUploadFiles={hasFeature(host, "upload_files") && operate}
-            onSelecting={setSelecting}
+            onSelecting={onSelecting}
             onFind={openFind}
             findQuery={find}
             findStep={findStep}

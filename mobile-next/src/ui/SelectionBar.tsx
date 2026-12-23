@@ -14,8 +14,8 @@ export interface SelectionActions {
 
 /**
  * While text is selected on the terminal: Copy, Insert, Find and All at the screen's foot, over the
- * command line and its keys, so no output is covered and the terminal keeps its height under the
- * finger. Insert puts the selection in the command line; Find opens the pane's search with it; All
+ * command line and its keys, so no output is covered. Once the finger lifts the foot is only as tall
+ * as the bar (`selectionFoot`). Insert puts the selection in the command line; Find opens the pane's search with it; All
  * selects the whole output. Android's Back ends the selection, not the pane.
  */
 export function SelectionBar({ onCopy, onInsert, onFind, onAll, onCancel, style }: SelectionActions & { style?: StyleProp<ViewStyle> }) {
@@ -46,6 +46,8 @@ export function SelectionBar({ onCopy, onInsert, onFind, onAll, onCancel, style 
 
 /** The bar's height: what the pane's foot keeps at least while it shows. */
 export const SELECTION_BAR_H = TOUCH + 16;
+/** The foot's height with only the bar in it: its last 8 pt are part of the home indicator's inset (0 with the keyboard up). */
+export const selectionFoot = (inset: number) => SELECTION_BAR_H - 8 + Math.max(8, inset - 8);
 
 const useStyles = makeStyles((colors) => ({
   bar: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 8, paddingHorizontal: 12, backgroundColor: colors.bg },
