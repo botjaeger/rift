@@ -6,6 +6,20 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.14.0 · update 3 — 2026-12-23
+
+A tab opens by itself once a busy computer is free, and selecting text leaves more room.
+
+### Improved
+
+- **Selecting text** — The empty row under Copy, Insert, Find and All is gone:
+  once you lift your finger, your output uses the space.
+
+### Fixed
+
+- **A busy computer** — When your computer was too busy to send a tab, the tab
+  stayed dimmed until you tapped Try again. Rift now asks again by itself.
+
 ## 0.14.0 · update 2 — 2026-12-23
 
 Coming back to Rift from another app no longer says your computer is offline.
