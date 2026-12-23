@@ -111,6 +111,13 @@ export const ASKED_TTL_MS = 24 * 60 * 60_000;
  */
 export const ANSWER_SETTLE_MS = 2_500;
 
+/**
+ * A connection that was up and dropped is reconnected in silence for this long (`HostView.quiet`):
+ * iOS closes the sockets of an app in the background, so each return to the app starts with a
+ * reconnect. Room for an address on this network that does not answer (1.5 s) and then the relay.
+ */
+export const QUIET_RECONNECT_MS = 5_000;
+
 interface Asked {
   host: string;
   pane: number;
@@ -176,6 +183,8 @@ export interface HostView {
   copiedAt?: number;
   /** Epoch milliseconds the connection was last open, this app run (null: not yet). */
   lastSeen: number | null;
+  /** It was connected a moment ago and is being reached again (`QUIET_RECONNECT_MS`): the pages keep what they show and do not call it offline yet. */
+  quiet?: boolean;
   /** The theme the computer last sent (this run, or stored from an earlier one); absent: none yet. */
   theme?: Theme;
 }
@@ -439,6 +448,8 @@ export class Fleet {
   private appActive = true;
   /** The app is not in the background (`setVisible`); the computers know it (`visible`). */
   private visible = true;
+  /** Each quiet host's timer, while the app is on screen. */
+  private readonly quietTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private viewing: { host: string; pane: number } | null = null;
   private activityN = 0;
   private initStarted = false;
@@ -604,6 +615,7 @@ export class Fleet {
         onState: (conn) => {
           const was = this.host(key)?.conn.status;
           this.patchHost(key, conn.status === "open" || was === "open" ? { conn, lastSeen: this.now() } : { conn });
+          this.followQuiet(key, conn, was === "open");
           if (conn.status !== "open") this.failPending(key, "disconnected");
           // a round that ended without a welcome (the relay may still have reached it)
           const ended = conn.status === "closed" || conn.status === "failed";
@@ -812,6 +824,27 @@ export class Fleet {
     });
   }
 
+  /** `conn` is `host`'s new state: a dropped connection starts its quiet reconnect; an open one, or one with something to say, ends it. */
+  private followQuiet(host: string, conn: ConnState, wasOpen: boolean): void {
+    const trying = (conn.status === "connecting" || conn.status === "closed" || conn.status === "idle") && !conn.closing;
+    if (trying && wasOpen) {
+      this.patchHost(host, { quiet: true });
+      this.armQuiet(host);
+    } else if (!trying && this.host(host)?.quiet) this.endQuiet(host);
+  }
+
+  /** The quiet time counts only while the app is on screen: it starts when the user is back. */
+  private armQuiet(host: string): void {
+    clearTimeout(this.quietTimers.get(host));
+    if (this.visible) this.quietTimers.set(host, setTimeout(() => this.endQuiet(host), QUIET_RECONNECT_MS));
+  }
+
+  private endQuiet(host: string): void {
+    clearTimeout(this.quietTimers.get(host));
+    this.quietTimers.delete(host);
+    this.patchHost(host, { quiet: false });
+  }
+
   /** The app came to the foreground (true) or left it (false); notifications depend on it. */
   setAppActive(active: boolean): void {
     this.appActive = active;
@@ -826,6 +859,7 @@ export class Fleet {
   setVisible(visible: boolean): void {
     if (this.visible === visible) return;
     this.visible = visible;
+    for (const h of this.store.peek().hosts) if (h.quiet) this.armQuiet(h.record.key);
     for (const [key, c] of this.clients) this.sendVisible(key, c, false);
   }
 

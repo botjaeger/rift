@@ -315,7 +315,9 @@ export default function PaneScreen() {
   const { width: winWidth, height: winHeight, fontScale } = useWindowDimensions();
   const onSide = winWidth > winHeight;
   const compact = fullScreen && onSide;
-  const conn = host ? computerLine(host.conn, hostName) : { live: true, label: hostName, trying: false, state: null };
+  // a drop being mended (each return to the app): the page stays as it was, nothing said yet
+  const quiet = !!host?.quiet;
+  const conn = host && !quiet ? computerLine(host.conn, hostName) : { live: true, label: hostName, trying: false, state: null };
   // row 2 goes while something is typed in (on its side always then: under it the key row went
   // behind the keyboard on a 375 pt phone)
   const rowTwo = rowTwoShown({ keyboard, keyPanel, finding: find !== null, away: !conn.live }) && !(onSide && keyboard);
@@ -529,7 +531,7 @@ export default function PaneScreen() {
           canPaste={hasFeature(host, "paste")}
           agent={agent}
           // connected but the pane not sent yet waits too (the PaneTakingLonger board)
-          waiting={waitingForPane}
+          waiting={waitingForPane && !quiet}
           keystrokes={ownKeys}
           keySet={keySet}
           hint={asking ? "Or type an answer" : ownKeys ? "Type to the program" : undefined}
@@ -648,7 +650,7 @@ export default function PaneScreen() {
       {host?.notice ? <ErrorText style={styles.notice}>{host.notice}</ErrorText> : null}
       {error ? <ErrorText style={styles.notice}>{error}</ErrorText> : null}
       {/* the terminal's own ground behind it: dimmed over a light page it would wash out to grey */}
-      <View style={[styles.fill, load?.held && styles.heldGround]}>
+      <View style={[styles.fill, load?.held && !quiet && styles.heldGround]}>
       {/* The pane's terminal, in one place whatever runs; Find marks its matches on it. Black
           under the key block (the New Screen board). */}
       {/* a computer not heard from this run may stream: the terminal paints the stored screen meanwhile */}
@@ -657,7 +659,7 @@ export default function PaneScreen() {
           // never flattened: a background coming or going with the switch would make the native
           // tree reparent the terminal, whose Android surface then starts over empty
           collapsable={false}
-          style={[styles.fill, styles.card, load?.held && styles.held]}
+          style={[styles.fill, styles.card, load?.held && !quiet && styles.held]}
         >
           <StreamTerminal
             onWide={onWide}

@@ -636,7 +636,10 @@ on the desktop (also for shells a phone started while no window is open).
   camera); when an update restarts Rift it
   reads *Updating Rift · back in about a minute* ("Nothing is wrong"), and
   the app reconnects every 3 s for up to 3 minutes without counting those
-  tries against the 5. While a pane is not live, it keeps its screen, dimmed,
+  tries against the 5. A connection that drops, as it
+  does each time the phone suspends the app, is reconnected in silence for the
+  first 5 seconds on screen: the pane, its chips and Home's tabs stay as they
+  were. After that, while a pane is not live, it keeps its screen, dimmed,
   and the top bar's second row says so (its *Try again* tries now). A computer that is connected but has not sent the pane yet gets a line
   over the message box: *Taking longer than usual*, "This is the screen from
   9:38." (the phone's clock) and

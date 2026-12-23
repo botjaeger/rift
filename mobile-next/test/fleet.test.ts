@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { homeModel, tabList } from "../src/allTabs";
 import { questionKey } from "../src/answer";
 import { toBase64Url } from "../src/noise/bytes";
-import { ACK_TIMEOUT_MS, ANSWER_SETTLE_MS, ASKED_TTL_MS, Fleet, describeCode, MAX_ACTIVITY, STREAM_RETRY_MS, canClose, canMove, canOperate, hasFeature, ntfyUnsupported, type Notifier } from "../src/fleet";
+import { ACK_TIMEOUT_MS, ANSWER_SETTLE_MS, ASKED_TTL_MS, Fleet, describeCode, MAX_ACTIVITY, STREAM_RETRY_MS, QUIET_RECONNECT_MS, canClose, canMove, canOperate, hasFeature, ntfyUnsupported, type Notifier } from "../src/fleet";
 import { routingId } from "../src/protocol/relay";
 import { ASK_QUIET_MS, LONG_COMMAND_MS, askCategory } from "../src/notify";
 import { parsePairLink, type PairLink } from "../src/pairing";
@@ -823,6 +824,56 @@ describe("Fleet connectivity hooks", () => {
     t.last().drop(); // now waiting out the backoff
     t.fleet.resumeConnections({ lanFirst: false, force: false });
     expect(t.sockets).toHaveLength(2);
+  });
+
+  it("back from the background: the reconnect is quiet for its first seconds on screen, then said; open ends it", async () => {
+    const t = await withHost();
+    t.last().recv({ t: "topology", windows: [{ id: "w", pid: 1, tabs: [{ index: 0, title: "api", active: true, focus: 12, panes: [{ id: 12, title: "api", cwd: null, branch: null, running: null, job: null, last_command: null, last_exit: null }] }] }] } as never);
+    const quiet = () => !!t.fleet.host(GW_KEY)!.quiet;
+    // Home and the Tabs sheet keep the tabs meanwhile
+    const listed = () => {
+      const host = t.fleet.host(GW_KEY)!;
+      const ctx = { now: 0, multi: false, waitingSince: () => null, asked: [] } as never;
+      return [homeModel(host, ctx, { filter: "all", query: "" }).rows.length, tabList(host, ctx, { query: "", current: null }).total];
+    };
+    expect(quiet()).toBe(false);
+    t.fleet.setVisible(false);
+    t.fleet.suspendConnections("closed");
+    // however long it was away, the time counts from the return
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(quiet()).toBe(true);
+    t.fleet.setVisible(true);
+    t.fleet.resumeConnections({ lanFirst: false, force: false });
+    expect(t.fleet.host(GW_KEY)!.conn.status).toBe("connecting");
+    vi.advanceTimersByTime(QUIET_RECONNECT_MS - 1);
+    expect(quiet()).toBe(true);
+    expect(listed()).toEqual([1, 1]);
+    vi.advanceTimersByTime(1);
+    expect(quiet()).toBe(false);
+    expect(listed()).toEqual([0, 0]);
+    // still away: leaving and coming back does not hide it again
+    t.fleet.setVisible(false);
+    t.fleet.setVisible(true);
+    expect(quiet()).toBe(false);
+    t.last().connect();
+    t.last().recv(welcome());
+    t.last().drop();
+    expect(quiet()).toBe(true);
+    vi.advanceTimersByTime(t.fleet.host(GW_KEY)!.conn.retryInMs!);
+    t.last().connect();
+    t.last().recv(welcome());
+    expect(t.fleet.host(GW_KEY)!.conn.status).toBe("open");
+    expect(quiet()).toBe(false);
+  });
+
+  it("no network, or Rift quit on the computer, is said at once", async () => {
+    const t = await withHost();
+    t.fleet.suspendConnections("offline");
+    expect(t.fleet.host(GW_KEY)!.quiet).toBeFalsy();
+    const q = await withHost();
+    q.last().recv({ t: "closing", reason: "quit" });
+    q.last().drop();
+    expect(q.fleet.host(GW_KEY)!.quiet).toBeFalsy();
   });
 
   it("a host that gave up tries again when the phone is back online or the app opens; Cancel stops the retrying", async () => {

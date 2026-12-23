@@ -208,7 +208,7 @@ export function Home() {
       ) : null}
       {host?.notice ? <ErrorText style={styles.notice}>{host.notice}</ErrorText> : null}
       {error ? <ErrorText style={styles.notice}>{error}</ErrorText> : null}
-      {host && !online ? (
+      {host && !online && !host.quiet ? (
         <Away host={host} now={now} />
       ) : (
         <FlashList

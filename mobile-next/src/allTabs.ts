@@ -88,7 +88,7 @@ export interface TabListModel {
  */
 export function tabList(host: HostView, ctx: RowContext, o: { query: string; current: Current | null }): TabListModel {
   const key = host.record.key;
-  const rows = host.conn.status === "open" ? host.windows.flatMap((w) => w.tabs.map((t) => tabRow(host, t, ctx))) : [];
+  const rows = host.conn.status === "open" || host.quiet ? host.windows.flatMap((w) => w.tabs.map((t) => tabRow(host, t, ctx))) : [];
   const search = rows.length >= TAB_LIST_SEARCH_FROM;
   const narrowed = search && o.query.trim() !== "";
   const shown = narrowed ? rows.filter((r) => matchesSearch(r, o.query)) : rows;
@@ -158,7 +158,7 @@ const RANK: Record<TabKind, number> = { needs: 0, failed: 1, working: 2, idle: 2
 
 /** Home: one computer's tabs, narrowed by the filter and the search. */
 export function homeModel(host: HostView | null, ctx: RowContext, o: { filter: HomeFilter; query: string }): HomeModel {
-  const all = host && host.conn.status === "open" ? host.windows.flatMap((w) => w.tabs.map((t) => tabRow(host, t, ctx))) : [];
+  const all = host && (host.conn.status === "open" || host.quiet) ? host.windows.flatMap((w) => w.tabs.map((t) => tabRow(host, t, ctx))) : [];
   const rows = all.filter((r) => (o.filter === "all" || r.kind === o.filter) && matchesSearch(r, o.query)).sort((a, b) => RANK[a.kind] - RANK[b.kind]);
   return { counts: sheetCounts(all), rows, compact: all.length >= HOME_COMPACT_FROM, roomy: all.length <= HOME_PEEK_TO };
 }

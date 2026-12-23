@@ -41,7 +41,7 @@ describe("a pane whose computer is not paired (PaneNotPaired)", () => {
 });
 
 it("dims the last screen over the terminal's own ground, never over a light page", () => {
-  expect(pane).toContain("<View style={[styles.fill, load?.held && styles.heldGround]}>");
+  expect(pane).toContain("<View style={[styles.fill, load?.held && !quiet && styles.heldGround]}>");
   expect(pane).toContain("heldGround: { backgroundColor: colors.terminal.ground }");
 });
 
@@ -85,8 +85,8 @@ describe("the command line's states", () => {
     // the ref that stops a double send and the ring start and end together
     expect(composer.match(/sending\.current = /g)).toHaveLength(1);
   });
-  it("connected but the pane not sent yet, the line waits too; only out of reach does a message queue (PaneTakingLonger, PaneOutbox)", () => {
-    expect(pane).toContain("waiting={waitingForPane}");
+  it("connected but the pane not sent yet, the line waits too (not while a drop is quietly mended); only out of reach does a message queue (PaneTakingLonger, PaneOutbox)", () => {
+    expect(pane).toContain("waiting={waitingForPane && !quiet}");
     expect(composer).toContain("const offlineBox = waiting && !online && running !== null;");
   });
   it("a note or an error takes the completions' place: the chips stay over it (PaneMultiline, PaneErr*)", () => {
