@@ -138,6 +138,11 @@ gate_shell() {
     # zsh and fish hooks: syntax only (shellcheck has no zsh/fish mode).
     # A missing shell is a failure: the hook would ship unchecked.
     local rc=0
+    # macOS's bash 3.2 reads the first byte of a "–" or "…" right after $name as
+    # part of the name (an unbound variable in a UTF-8 locale): write ${name}
+    # shellcheck disable=SC2016 # perl's own variables
+    LC_ALL=C perl -ne 'if (/(?<!\\)\$[A-Za-z_]\w*[\x80-\xff]/) { print "$ARGV:$.: \${name} needed before a non-ASCII character: $_"; $bad = 1 } close ARGV if eof; END { exit($bad // 0) }' \
+        packaging/*.sh scripts/*.sh .githooks/* shell/*bash* integrations/*/scripts/*.sh || rc=1
     # packages are named for their target, not the build host (the Linux
     # x86_64 release is built under emulation on Apple silicon)
     local t want got
@@ -288,7 +293,7 @@ phase() {
     echo "-- $name (from $at)"
     "$@"
     rc=$?
-    echo "-- $name $( ((rc == 0)) && echo pass || echo FAIL) $((SECONDS - t0))s ($at–$(date +%H:%M:%S))"
+    echo "-- $name $( ((rc == 0)) && echo pass || echo FAIL) $((SECONDS - t0))s (${at}–$(date +%H:%M:%S))"
     return "$rc"
 }
 
