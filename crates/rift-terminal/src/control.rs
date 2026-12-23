@@ -606,6 +606,8 @@ impl Pending {
 
 /// How long a connection waits for the window's answer to one request.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// The error of a request the window left unanswered that long.
+pub const NO_ANSWER: &str = "window did not answer";
 
 /// The window's answer on `rx` within `timeout`; past it the request is
 /// marked `abandoned` (the window then drops it) and answered "window did
@@ -618,8 +620,7 @@ fn await_reply(
     rx.recv_timeout(timeout).unwrap_or_else(|_| {
         abandoned.store(true, Ordering::Release);
         // answered in the moment between: that answer stands
-        rx.try_recv()
-            .unwrap_or_else(|_| Response::error("window did not answer"))
+        rx.try_recv().unwrap_or_else(|_| Response::error(NO_ANSWER))
     })
 }
 
@@ -1113,7 +1114,7 @@ mod tests {
         assert!(pending.allowed(Level::Remote));
         // the window was too slow: the caller gives up ...
         let r = await_reply(&rx, &abandoned, Duration::from_millis(20));
-        assert_eq!(r.error.as_deref(), Some("window did not answer"));
+        assert_eq!(r.error.as_deref(), Some(NO_ANSWER));
         // ... and the window, reaching it late, drops it
         assert!(!pending.allowed(Level::Remote));
         // an answer in time stands, and the request stays the window's

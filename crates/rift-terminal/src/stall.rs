@@ -4,8 +4,10 @@
 //! returned, a report goes to `<data dir>/stalls/`: what was under way, and
 //! on macOS every thread's stack (`/usr/bin/sample`). A window that never
 //! draws and a Quit that does nothing are both a blocked main thread; the
-//! report names the call that blocked it. Its end ("lasted …") is added to
-//! the same file. The newest [`KEEP`] reports are kept.
+//! report names the call that blocked it. A long stall is sampled again every
+//! `SAMPLE_EVERY`, up to `MAX_SAMPLES` times: one pass can block in several
+//! places. Its end ("lasted …") is added to the same file. The newest [`KEEP`]
+//! reports are kept.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,6 +19,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const THRESHOLD: Duration = Duration::from_secs(2);
 /// Reports kept in `stalls/`.
 const KEEP: usize = 10;
+/// Pause between two stack samples of one stall.
+#[cfg(target_os = "macos")]
+const SAMPLE_EVERY: Duration = Duration::from_secs(3);
+/// Stack samples of one stall at most (a report stays a few MB).
+#[cfg(any(target_os = "macos", test))]
+const MAX_SAMPLES: usize = 8;
 /// How often the watcher looks.
 const TICK: Duration = Duration::from_millis(250);
 
@@ -84,6 +92,27 @@ fn stalled(busy: bool, since: u64, now: u64, threshold: Duration) -> bool {
     busy && now.saturating_sub(since) > threshold.as_millis() as u64
 }
 
+/// `sample` once, then again after each `pause` while `blocked` still holds,
+/// [`MAX_SAMPLES`] times at most; a sample that fails ends it.
+#[cfg(any(target_os = "macos", test))]
+fn sample_while(
+    pause: Duration,
+    blocked: impl Fn() -> bool,
+    mut sample: impl FnMut(usize) -> bool,
+) {
+    for n in 1..=MAX_SAMPLES {
+        if n > 1 {
+            std::thread::sleep(pause);
+            if !blocked() {
+                return;
+            }
+        }
+        if !sample(n) {
+            return;
+        }
+    }
+}
+
 fn watch() {
     // the pass a report was written for, and its file
     let mut reported: Option<(u64, PathBuf)> = None;
@@ -106,13 +135,14 @@ fn watch() {
         }
         if reported.is_none() && stalled(busy, since, now, THRESHOLD) {
             let phase = PHASE.load(Ordering::Acquire);
-            reported = report(now - since, phase).map(|f| (since, f));
+            reported = report(since, now - since, phase).map(|f| (since, f));
         }
     }
 }
 
-/// Write a report; its path.
-fn report(blocked_ms: u64, phase: u8) -> Option<PathBuf> {
+/// Write a report on the pass that began at `since` (ms); its path.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+fn report(since: u64, blocked_ms: u64, phase: u8) -> Option<PathBuf> {
     let dir = rift_core::shell_integration::data_dir()?.join("stalls");
     std::fs::create_dir_all(&dir).ok()?;
     let at = SystemTime::now()
@@ -148,18 +178,32 @@ fn report(blocked_ms: u64, phase: u8) -> Option<PathBuf> {
         let spawned = std::thread::Builder::new()
             .name("stall-sample".into())
             .spawn(move || {
-                let sampled = std::process::Command::new("/usr/bin/sample")
-                    .args([&pid.to_string(), "1", "-mayDie", "-file"])
-                    .arg(&stacks)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success());
-                if sampled && let Ok(text) = std::fs::read_to_string(&stacks) {
-                    append(&report, &text);
+                let blocked =
+                    || BUSY.load(Ordering::Acquire) && SINCE.load(Ordering::Acquire) == since;
+                sample_while(SAMPLE_EVERY, blocked, |n| {
+                    let from = now_ms().saturating_sub(since);
+                    let sampled = std::process::Command::new("/usr/bin/sample")
+                        .args([&pid.to_string(), "1", "-mayDie", "-file"])
+                        .arg(&stacks)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .is_ok_and(|s| s.success());
+                    let Some(text) = sampled
+                        .then(|| std::fs::read_to_string(&stacks).ok())
+                        .flatten()
+                    else {
+                        return false;
+                    };
+                    let to = now_ms().saturating_sub(since);
+                    append(
+                        &report,
+                        &format!("\nsample {n}, taken {from} to {to} ms into the pass\n{text}"),
+                    );
                     let _ = std::fs::remove_file(&stacks);
-                }
+                    true
+                });
             });
         if spawned.is_err() {
             log::warn!("stall: could not start sampling");
@@ -210,6 +254,29 @@ mod tests {
         assert!(stalled(true, 1_000, 3_001, t));
         // a pass that began after the watcher read the clock
         assert!(!stalled(true, 5_000, 4_000, t));
+    }
+
+    #[test]
+    fn a_long_stall_is_sampled_until_it_ends() {
+        let count = |blocked_checks: usize, fails_at: usize| {
+            let (checks, mut taken) = (std::cell::Cell::new(0), 0);
+            sample_while(
+                Duration::ZERO,
+                || {
+                    checks.set(checks.get() + 1);
+                    checks.get() <= blocked_checks
+                },
+                |n| {
+                    taken = n;
+                    n != fails_at
+                },
+            );
+            taken
+        };
+        assert_eq!(count(0, 0), 1, "a short stall keeps its one sample");
+        assert_eq!(count(3, 0), 4);
+        assert_eq!(count(usize::MAX, 0), MAX_SAMPLES);
+        assert_eq!(count(usize::MAX, 2), 2, "`sample` failed");
     }
 
     #[test]

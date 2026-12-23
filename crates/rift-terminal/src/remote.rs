@@ -115,6 +115,34 @@ fn window_gone(e: &std::io::Error) -> bool {
     )
 }
 
+/// What a phone shows when the window is there but too busy to answer.
+const NOT_ANSWERING: &str = if cfg!(target_os = "macos") {
+    "Your Mac is not answering"
+} else {
+    "Your computer is not answering"
+};
+
+/// A failed request's error in the phone's words: a timeout says
+/// [`NOT_ANSWERING`] (its own text is "Resource temporarily unavailable (os
+/// error 35)"), any other error stays. The kind stays either way.
+fn plain_error(e: std::io::Error) -> std::io::Error {
+    match e.kind() {
+        k @ (std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+            std::io::Error::new(k, NOT_ANSWERING)
+        }
+        _ => e,
+    }
+}
+
+/// [`plain_error`] for the error a window's socket answered.
+fn plain_refusal(e: String) -> String {
+    if e == control::NO_ANSWER {
+        NOT_ANSWERING.into()
+    } else {
+        e
+    }
+}
+
 /// A pane's last screen read ([`ControlSource::screens`]).
 struct Held {
     /// The window's socket that answered.
@@ -254,10 +282,13 @@ impl ControlSource {
             };
             match control::request(&path, req) {
                 Ok(r) if !r.ok && r.error.as_deref() == Some("no such pane") => continue,
-                Ok(r) => return Ok(Some(r)),
+                Ok(mut r) => {
+                    r.error = r.error.map(plain_refusal);
+                    return Ok(Some(r));
+                }
                 // the window is gone
                 Err(e) if window_gone(&e) => continue,
-                Err(e) => return Err(e),
+                Err(e) => return Err(plain_error(e)),
             }
         }
         Ok(None)
@@ -692,7 +723,9 @@ impl Source for ControlSource {
             match control::open_stream(&path, &req) {
                 Ok(feed) => return Ok(Box::new(feed)),
                 Err(control::StreamRefused::Refused(e)) if e == "no such pane" => continue,
-                Err(control::StreamRefused::Refused(e)) => return Err(SourceError::Unavailable(e)),
+                Err(control::StreamRefused::Refused(e)) => {
+                    return Err(SourceError::Unavailable(plain_refusal(e)));
+                }
                 // the window is gone
                 Err(control::StreamRefused::Io(e))
                     if matches!(
@@ -703,7 +736,7 @@ impl Source for ControlSource {
                     continue;
                 }
                 Err(control::StreamRefused::Io(e)) => {
-                    return Err(SourceError::Unavailable(e.to_string()));
+                    return Err(SourceError::Unavailable(plain_error(e).to_string()));
                 }
             }
         }
@@ -2203,6 +2236,51 @@ mod tests {
         // gone is forgotten: a later silence shows nothing of it
         let after = src.windows_from(vec![sock], |_| Err(Error::from(ErrorKind::TimedOut)));
         assert!(tabs(&after).is_empty());
+    }
+
+    /// A frozen window reaches the phone as a sentence, whichever side gave
+    /// up first (the socket read or the window's own reply timeout).
+    #[cfg(unix)]
+    #[test]
+    fn a_frozen_window_is_told_in_plain_words() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::{UnixListener, UnixStream};
+        let dir = std::env::temp_dir().join(format!("rift-na-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("w.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let window = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(s.try_clone().unwrap())
+                    .read_line(&mut line)
+                    .unwrap();
+                let r = Response::error(control::NO_ANSWER);
+                writeln!(s, "{}", serde_json::to_string(&r).unwrap()).unwrap();
+            }
+        });
+        let src = ControlSource::default();
+        let pane = remote_pane(42, 3);
+        src.owner.lock().unwrap().insert(pane, sock);
+        let said = src.act(pane, &Request::Status).unwrap_err();
+        assert!(matches!(&said, InputError::Unavailable(m) if m == NOT_ANSWERING));
+        let Err(SourceError::Unavailable(m)) = Source::stream(&src, pane, None) else {
+            panic!("the stream opened");
+        };
+        assert_eq!(m, NOT_ANSWERING);
+        window.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // a real socket timeout, as macOS (35) and Linux (11) word it
+        let (a, _b) = UnixStream::pair().unwrap();
+        a.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        let e = std::io::Read::read(&mut &a, &mut [0; 1]).unwrap_err();
+        assert!(e.to_string().contains("os error"), "{e}");
+        assert_eq!(plain_error(e).to_string(), NOT_ANSWERING);
+        let other = plain_error(std::io::Error::other("window disconnected"));
+        assert_eq!(other.to_string(), "window disconnected");
     }
 
     /// The phone's copy of the builtin themes (`mobile-next/src/themes.data.ts`),

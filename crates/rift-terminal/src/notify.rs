@@ -8,6 +8,9 @@
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+/// Run `cmd` on a thread of its own, start included: on a loaded machine
+/// starting a process alone can take seconds, and the caller is the main
+/// thread. The thread also reaps it, or every sound leaves a zombie.
 fn spawn(cmd: &str, args: &[&str]) {
     spawn_with(cmd, args, &[]);
 }
@@ -25,15 +28,16 @@ fn spawn_with(cmd: &str, args: &[&str], env: &[(&str, &str)]) {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     rift_core::sys::no_window(&mut c);
-    let r = c.spawn();
-    match r {
-        // reap it off the main thread, or every sound leaves a zombie
-        Ok(mut child) => {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
-        Err(e) => log::debug!("notify: {cmd}: {e}"),
+    let name = cmd.to_string();
+    let started = std::thread::Builder::new()
+        .name("notify-run".into())
+        .spawn(move || {
+            if let Err(e) = c.status() {
+                log::debug!("notify: {name}: {e}");
+            }
+        });
+    if let Err(e) = started {
+        log::warn!("notify: {cmd}: {e}");
     }
 }
 
@@ -695,6 +699,22 @@ mod tests {
     #[test]
     fn applescript_escaping() {
         assert_eq!(applescript_str(r#"say "hi" \ bye"#), r#"say \"hi\" \\ bye"#);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_runs_with_its_arguments_off_the_callers_thread() {
+        let file = std::env::temp_dir().join(format!("rift-notify-run-{}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        spawn("touch", &[&file.to_string_lossy()]);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !file.exists() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(file.exists());
+        let _ = std::fs::remove_file(&file);
+        // one that is not there is only logged
+        spawn("rift-no-such-command", &[]);
     }
 
     fn facts<'a>(
