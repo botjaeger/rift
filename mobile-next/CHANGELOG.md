@@ -6,6 +6,16 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.14.0 · update 2 — 2026-12-23
+
+Coming back to Rift from another app no longer says your computer is offline.
+
+### Fixed
+
+- **Back from another app** — Your tab stays as you left it while Rift
+  reconnects, and so do Home and the Tabs sheet. "Offline" shows only when
+  your computer is still out of reach after five seconds.
+
 ## 0.14.0 · update 1 — 2026-12-23
 
 Folders and branches work on Windows computers.
