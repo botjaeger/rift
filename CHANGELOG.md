@@ -8,7 +8,7 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
-## Unreleased
+## 0.48.0 — 2026-12-23
 
 Rift for Windows is out of beta: it updates itself, keeps your shells running when it restarts, and works with the phone app.
 
@@ -30,6 +30,9 @@ Rift for Windows is out of beta: it updates itself, keeps your shells running wh
 
 ### Fixed
 
+- **Freezes on alert sounds** — On a busy computer, playing a notification sound could freeze the window for many seconds, and Claude's question reached your phone late. Sounds no longer hold up the window.
+- **A computer that does not answer** — The phone now says "Your Mac is not answering" instead of "Resource temporarily unavailable (os error 35)".
+- **Completions that stopped** — Completing an empty word or one with accents or other non-English letters no longer ends completions until Rift restarts.
 - **Commands in Git Bash** — The first letter of a command no longer goes missing.
 - **Clearing blocks on Windows** — Old output no longer comes back after Clear blocks.
 - **Closing a pane on Windows** — Rift asks first when a program is still running in PowerShell, Command Prompt or Git Bash.
