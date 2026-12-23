@@ -14,7 +14,8 @@ FROM debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends wine wine64 ca-certificates unzip \
  && rm -rf /var/lib/apt/lists/*
-ENV WINEDEBUG=-all WINEPREFIX=/wine
+# a UTF-8 locale: without one Wine cannot create a file with a non-ASCII name
+ENV WINEDEBUG=-all WINEPREFIX=/wine LC_ALL=C.UTF-8
 # first start creates the prefix (slow); do it once in the image
 RUN wineboot --init && wineserver --wait
 # Windows 10+ ships curl.exe in System32 (the phone gateway's push posts
