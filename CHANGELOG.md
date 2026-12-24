@@ -8,6 +8,26 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.49.0 — 2026-12-25
+
+Your computer and your phone each show a pane at their own size. For the phone side, install app 0.15.0.
+
+### New
+
+- **Your phone no longer resizes your shell** — The phone wraps the lines for its own screen, and the pane on your computer keeps its size.
+- **Coding agents on both screens** — Claude Code, Codex and OpenCode show on the phone at the phone's width while the window on your computer stays as it is. Claude Code and Codex need Rift's plugin; update it to 1.1.0.
+- **In use on your phone** — A full-screen program such as vim or htop has the size of the side that used it last. While your phone has it, the pane says so; a key, a click or a scroll there takes it back.
+
+### Improved
+
+- **Phone connection** — A busy or frozen window no longer drops your phone or stops its live output, and a phone that reconnects then still gets its tabs and the current screen.
+- **New tabs from the phone** — Rift tells the phone when a shell is starting, ready, or ended before its first prompt.
+
+### Fixed
+
+- **Late commands** — A command from the phone that waited more than 5 seconds for a busy window is refused, and never runs late.
+- **Output after an update** — A shell could lose its last few lines of output when Rift restarted for an update.
+
 ## 0.48.0 — 2026-12-23
 
 Rift for Windows is out of beta: it updates itself, keeps your shells running when it restarts, and works with the phone app.

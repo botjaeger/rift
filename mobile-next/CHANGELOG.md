@@ -6,6 +6,45 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.15.0 — 2026-12-25
+
+Your phone has its own view of every pane. Update Rift on your computer to 0.49.0 first.
+
+### New
+
+- **Your own view** — Shell output wraps to your phone's width, and the pane
+  on your computer keeps its size.
+- **Agent view** — Claude Code, Codex and OpenCode show at your phone's width
+  while your computer keeps its own screen. "…" switches between *Agent view*
+  and *Screen*. Claude Code and Codex need Rift's plugin on the computer.
+- **In use on your Mac** — A full-screen program has the size of the side that
+  used it last. Tap it to use it on your phone.
+- **Long lines** — Logs and text wrap; tables stay whole and move sideways
+  under your finger. Change one command with the switch in its header, or all
+  of them with *Long lines* in "…".
+- **Letters** — The key panel has a page of letters and digits that go to the
+  program at once. Tap ctrl, x, then y to answer a question that asks for ⌃X
+  and y.
+- **New tabs say when they are ready** — *Starting zsh…* shows until the
+  prompt appears. A command you send earlier waits and runs once. If the shell
+  fails to start, you see why, with *Try again*.
+- **Pull to refresh** — Pull down on a list of tabs.
+
+### Improved
+
+- **Command headers stay** — The header stays at the top while you scroll long
+  output, also when the command itself is no longer in the history.
+- **Faster connection** — Away from your own network, Rift connects sooner.
+  When you come back to the app it checks the connection, and reconnects
+  within about two seconds if it was lost.
+- **Moving tabs** — A tab you drop stays in its new place while your computer
+  answers.
+
+### Fixed
+
+- **Busy computer** — Live output continues while your computer is busy. What
+  you send is refused after 5 seconds instead of running late.
+
 ## 0.14.0 · update 3 — 2026-12-23
 
 A tab opens by itself once a busy computer is free, and selecting text leaves more room.
