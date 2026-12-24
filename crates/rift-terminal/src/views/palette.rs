@@ -842,7 +842,7 @@ pub fn worktree_items(query: &str, main: Option<&std::path::Path>) -> Vec<Matche
         Some(_) if branch.is_empty() => "Type a name for the new branch".to_string(),
         Some(main) => {
             let dir = rift_core::git::worktree_dir(main, branch)
-                .map(|d| crate::views::editor::shorten_home(&d.to_string_lossy()))
+                .map(|d| crate::views::editor::shorten_cwd(&d.to_string_lossy()))
                 .unwrap_or_default();
             format!("Create branch {branch} from HEAD in {dir}")
         }

@@ -125,11 +125,18 @@ impl App {
         };
         let proxy = self.proxy.clone();
         let asker = self.win_id();
+        let launch = self
+            .win
+            .tabs
+            .get(self.win.active)
+            .and_then(|t| t.active())
+            .filter(|p| p.in_wsl())
+            .map(|p| p.launch.clone());
         let spawned = std::thread::Builder::new()
             .name("worktree-add".into())
             .spawn(move || {
                 let result = rift_core::git::add_worktree(&cwd, &branch);
-                let _ = proxy.send_event(UserEvent::WorktreeAdded(asker, result));
+                let _ = proxy.send_event(UserEvent::WorktreeAdded(asker, launch, result));
             });
         if let Err(e) = spawned {
             self.toast_error(format!("New worktree tab: {e}"));

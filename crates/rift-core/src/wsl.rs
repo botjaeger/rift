@@ -197,6 +197,32 @@ pub(crate) fn in_scope(path: &str) -> Option<String> {
     VIEW.with_borrow(|v| v.as_ref()?.to_windows(path))
 }
 
+/// `path` as a file in `dir` names it (absolute inside the distribution, or
+/// relative to `dir`), as Windows opens it; `None` when `dir` is not in one.
+pub(crate) fn resolve(dir: &Path, path: &str) -> Option<PathBuf> {
+    let dir = dir.to_string_lossy().replace('\\', "/");
+    let (_, inside) = split(&dir)?;
+    let view = View {
+        root: dir.strip_suffix(&inside).unwrap_or(&dir).to_string(),
+        home: String::new(),
+    };
+    let full = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("{inside}/{path}")
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in full.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()),
+            _ => parts.push(part),
+        }
+    }
+    view.to_windows(&format!("/{}", parts.join("/")))
+        .map(PathBuf::from)
+}
+
 /// A command run inside the distribution that holds `dir`, in it, without a
 /// shell of its own; `None` when `dir` is not in one.
 pub(crate) fn command_in(dir: &Path) -> Option<std::process::Command> {
@@ -281,6 +307,23 @@ mod tests {
         assert_eq!(to_posix("//wsl$/Ubuntu"), "/");
         assert_eq!(to_posix(r"C:\my dir\a.txt"), "/mnt/c/my dir/a.txt");
         assert_eq!(to_posix("rel/a"), "rel/a");
+    }
+
+    #[test]
+    fn a_files_own_paths_stay_in_the_distribution() {
+        let at = |dir: &str, p: &str| resolve(Path::new(dir), p).map(|p| p.display().to_string());
+        let dir = "//wsl.localhost/Ubuntu/src/repo.worktrees/a";
+        for (path, want) in [
+            ("/src/repo/.git", "//wsl.localhost/Ubuntu/src/repo/.git"),
+            ("../../repo/.git", "//wsl.localhost/Ubuntu/src/repo/.git"),
+            ("../../../../../x", "//wsl.localhost/Ubuntu/x"),
+            ("//evil/share", "//wsl.localhost/Ubuntu/evil/share"),
+            ("/../../evil", "//wsl.localhost/Ubuntu/evil"),
+            ("/mnt/c/src", "C:/src"),
+        ] {
+            assert_eq!(at(dir, path).as_deref(), Some(want), "{path}");
+        }
+        assert_eq!(at(r"C:\\src", "/x"), None);
     }
 
     #[test]

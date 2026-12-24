@@ -110,6 +110,9 @@ pub struct Review {
     /// The default branch and [`branches`], where asking again is slow (a
     /// repository inside WSL).
     pub branches: Option<(Option<String>, Vec<String>)>,
+    /// Ignored files, and folders ignored whole (`target/`), where git2
+    /// cannot be asked about one (a repository inside WSL).
+    pub ignored: Option<HashSet<String>>,
 }
 
 /// What the review compares the working tree with.
@@ -307,6 +310,7 @@ fn load_branch(repo: &Repository, root: PathBuf, name: &str) -> Result<Review, S
             merge_base: base.to_string(),
         }),
         branches: None,
+        ignored: None,
     })
 }
 
@@ -382,6 +386,7 @@ fn load_repo(
         unstaged,
         base: None,
         branches: None,
+        ignored: None,
     })
 }
 

@@ -2,6 +2,7 @@
 //! expands lazily), directories first, case-insensitive order, `.git` and
 //! git-ignored entries left out (dotfiles too when asked).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +51,15 @@ pub fn root_for(cwd: &Path) -> PathBuf {
         .unwrap_or_else(|| cwd.to_path_buf())
 }
 
+/// The repository that answers what is ignored below `root`; none inside WSL,
+/// where [`listing_known`] is told.
+pub fn repo_for(root: &Path) -> Option<git2::Repository> {
+    if crate::wsl::is_local_share(&root.to_string_lossy()) {
+        return None;
+    }
+    git2::Repository::discover(root).ok()
+}
+
 /// List `dir`. `repo` filters ignored entries. Unreadable directories list
 /// as empty; `listing` reports the error and the truncation.
 pub fn list(dir: &Path, repo: Option<&git2::Repository>) -> Vec<Entry> {
@@ -72,6 +82,49 @@ pub fn listing_limit(
     dotfiles: bool,
     limit: usize,
 ) -> Listing {
+    // both sides canonical: on macOS /var is a link to /private/var, and a
+    // mismatch would skip the ignore check
+    let workdir = repo
+        .and_then(|r| r.workdir())
+        .map(|w| crate::sys::canonicalize(w).unwrap_or_else(|_| w.to_path_buf()));
+    let base = crate::sys::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    listing_where(dir, dotfiles, limit, |name, is_dir| {
+        if let (Some(repo), Some(workdir)) = (repo, workdir.as_deref())
+            && let Ok(rel) = base.join(name).strip_prefix(workdir)
+        {
+            // a `dir/` pattern only matches with the trailing slash
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            let probe = if is_dir { format!("{rel}/") } else { rel };
+            return repo.is_path_ignored(&probe).unwrap_or(false);
+        }
+        false
+    })
+}
+
+/// [`listing_limit`] of a folder in the working tree `root`, whose ignored
+/// files are known (`Review::ignored`).
+pub fn listing_known(
+    dir: &Path,
+    root: &Path,
+    ignored: &HashSet<String>,
+    dotfiles: bool,
+    limit: usize,
+) -> Listing {
+    let base = rel_key(root, dir).filter(|b| !b.is_empty());
+    listing_where(dir, dotfiles, limit, |name, is_dir| {
+        let mut key = base.as_ref().map_or(String::new(), |b| format!("{b}/"));
+        key.push_str(name);
+        // a link to a folder is a file to git
+        ignored.contains(&key) || (is_dir && ignored.contains(&format!("{key}/")))
+    })
+}
+
+fn listing_where(
+    dir: &Path,
+    dotfiles: bool,
+    limit: usize,
+    ignored: impl Fn(&str, bool) -> bool,
+) -> Listing {
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(e) => {
@@ -81,12 +134,6 @@ pub fn listing_limit(
             };
         }
     };
-    // both sides canonical: on macOS /var is a link to /private/var, and a
-    // mismatch would skip the ignore check
-    let workdir = repo
-        .and_then(|r| r.workdir())
-        .map(|w| crate::sys::canonicalize(w).unwrap_or_else(|_| w.to_path_buf()));
-    let base = crate::sys::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let mut scanned = 0usize;
     let mut out: Vec<Entry> = read
         .take_while(|_| {
@@ -102,15 +149,8 @@ pub fn listing_limit(
             let path = e.path();
             // follows symlinks: a link to a directory expands like one
             let is_dir = path.is_dir();
-            if let (Some(repo), Some(workdir)) = (repo, workdir.as_deref())
-                && let Ok(rel) = base.join(&name).strip_prefix(workdir)
-            {
-                // a `dir/` pattern only matches with the trailing slash
-                let rel = rel.to_string_lossy().replace('\\', "/");
-                let probe = if is_dir { format!("{rel}/") } else { rel };
-                if repo.is_path_ignored(&probe).unwrap_or(false) {
-                    return None;
-                }
+            if ignored(&name, is_dir) {
+                return None;
             }
             Some(Entry { name, path, is_dir })
         })

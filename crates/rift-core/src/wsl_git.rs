@@ -19,6 +19,12 @@ use crate::shell_quote::posix;
 const LIMIT: Duration = Duration::from_secs(30);
 /// Most bytes read of one answer.
 const MAX_OUTPUT: usize = 64 << 20;
+/// Most bytes read of the names of ignored files.
+const MAX_IGNORED: usize = 4 << 20;
+/// Longest a new worktree may take: it checks out every file.
+const WORKTREE_LIMIT: Duration = Duration::from_secs(600);
+/// Most bytes read of git's link files (one path).
+const MAX_LINK: u64 = 64 << 10;
 
 /// `g`: git as every script here calls it. The options undo what a user's
 /// configuration would change in the output.
@@ -150,6 +156,14 @@ O=$(g merge-base "$O" HEAD) || {{ echo "$N shares no history with HEAD" >&2; exi
                 posix(name)
             ),
         };
+        // a folder that is ignored whole is one name, and is not read
+        let ignored = if sources {
+            format!(
+                "g ls-files -o -i --exclude-standard --directory -z 2>/dev/null | head -c {MAX_IGNORED}; "
+            )
+        } else {
+            String::new()
+        };
         let parts = self.parts(
             &format!(
                 r#"M={limit}
@@ -159,6 +173,7 @@ g symbolic-ref -q --short HEAD; b
 g rev-parse -q --verify HEAD; b
 g diff --name-only --diff-filter=U -z || exit 1; b
 cat "$T/untracked"; b
+{ignored}b
 g for-each-ref --format='%(refname)%09%(symref)' refs/heads refs/remotes; b
 [ -n "$O" ] || d --cached || exit 1; b
 GIT_INDEX_FILE=$T/index d $O || exit 1"#
@@ -171,6 +186,7 @@ GIT_INDEX_FILE=$T/index d $O || exit 1"#
             commit,
             unmerged,
             untracked,
+            ignored,
             refs,
             staged,
             unstaged,
@@ -212,6 +228,11 @@ GIT_INDEX_FILE=$T/index d $O || exit 1"#
                 merge_base: text(base),
             }),
             branches: Some((default_branch(&refs), branch_names(&refs))),
+            // a name cut at the limit has no end
+            ignored: sources.then(|| {
+                let whole = ignored.iter().rposition(|b| *b == 0).unwrap_or(0);
+                names(&ignored[..whole]).into_iter().collect()
+            }),
         })
     }
 
@@ -357,6 +378,49 @@ else rm -- "./$1"; fi"#
         };
         let script = format!("{PRELUDE}g apply --whitespace=nowarn {how} -");
         self.sh(&script, &patch, LIMIT).map(drop)
+    }
+
+    /// The `.git` directory every worktree shares, when this one is linked:
+    /// `.git` is then a file that names the worktree's own, where
+    /// `commondir` names the shared one.
+    pub(crate) fn linked(&self) -> Option<PathBuf> {
+        let read = |file: PathBuf| {
+            let meta = file.metadata().ok()?;
+            (meta.is_file() && meta.len() <= MAX_LINK)
+                .then(|| std::fs::read_to_string(file).ok())
+                .flatten()
+        };
+        let link = read(self.root.join(".git"))?;
+        let own = crate::wsl::resolve(&self.root, link.strip_prefix("gitdir:")?.trim())?;
+        let common = read(own.join("commondir"))?;
+        crate::wsl::resolve(&own, common.trim())
+    }
+
+    /// The main checkout, from any worktree; `None` for a submodule or a
+    /// bare repository's worktree.
+    pub(crate) fn main_checkout(&self) -> Option<PathBuf> {
+        let git = self.root.join(".git");
+        let common = if git.is_dir() { git } else { self.linked()? };
+        (common.file_name()? == ".git")
+            .then(|| common.parent().map(Path::to_path_buf))
+            .flatten()
+    }
+
+    pub(crate) fn has_branch(&self, name: &str) -> Result<bool, String> {
+        let full = format!("refs/heads/{name}");
+        Ok(self.refs()?.iter().any(|(n, _)| *n == full))
+    }
+
+    pub(crate) fn delete_branch(&self, name: &str) -> Result<(), String> {
+        let script = format!("{PRELUDE}g branch -q -D -- {}", posix(name));
+        self.sh(&script, &[], LIMIT).map(drop)
+    }
+
+    /// `git worktree add -b <branch> <dir> HEAD`.
+    pub(crate) fn add_worktree(&self, branch: &str, dir: &Path) -> Result<(), String> {
+        let dir = crate::wsl::to_posix(&dir.to_string_lossy());
+        let args = ["worktree", "add", "-b", branch, &dir, "HEAD"].map(str::to_string);
+        self.user_git(&args, None, WORKTREE_LIMIT).map(drop)
     }
 
     /// Every branch as (full name, what a symbolic one points at).
@@ -785,6 +849,59 @@ mod tests {
     }
 
     #[test]
+    fn ignored_files_are_left_out_of_a_listing_as_git2_does() {
+        let Some(r) = Repo::new("ignored") else {
+            return;
+        };
+        r.write(".gitignore", "*.o\ntarget/\n/only-here\n!keep.o\n");
+        r.write("src/.gitignore", "gen\n");
+        for path in [
+            "a.txt",
+            "a.o",
+            "keep.o",
+            "only-here",
+            "target/debug/x",
+            "src/main.c",
+            "src/main.o",
+            "src/gen/x",
+            "src/only-here",
+            "new/x.o",
+            "new/deep/y.c",
+            "new/deep/target/z",
+            "all/x.o",
+            "naïve dir/b.o",
+            "naïve dir/c",
+        ] {
+            r.write(path, "x\n");
+        }
+        r.sh("git add .gitignore src/main.c src/.gitignore; git commit -qm i");
+        let ignored = r.load().ignored.unwrap();
+        let repo = git2::Repository::open(&r.0).unwrap();
+        for dir in ["", "src", "new", "new/deep", "all", "naïve dir"] {
+            let dir = if dir.is_empty() {
+                r.0.clone()
+            } else {
+                r.0.join(dir)
+            };
+            let ours = crate::fs_tree::listing_known(&dir, &r.0, &ignored, true, 99);
+            let theirs = crate::fs_tree::listing_limit(&dir, Some(&repo), true, 99);
+            let names = |l: &crate::fs_tree::Listing| {
+                l.entries
+                    .iter()
+                    .map(|e| e.name.clone())
+                    // a folder of nothing but ignored files: git names it
+                    .filter(|n| n != "all")
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(names(&ours), names(&theirs), "{dir:?} {ignored:?}");
+        }
+        assert!(ignored.contains("target/"), "{ignored:?}");
+        // the list for a menu does not ask
+        let list = r.git().load(Base::Uncommitted, false, 9).unwrap();
+        assert_eq!(list.ignored, None);
+    }
+
+    #[test]
     fn conflicts_and_nested_repositories_are_names_alone() {
         let Some(r) = Repo::new("conflict") else {
             return;
@@ -992,7 +1109,52 @@ sed -i 's/^5$/five/;s/^30$/thirty/' n; echo u > untracked"#
         crate::git_write::commit(&root, "it's a \"message\"").unwrap();
         assert_eq!(sh(&root, "git log -1 --format=%s"), "it's a \"message\"\n");
         assert!(load().staged.is_empty());
-        sh(&home, &format!("rm -rf '{name}'"));
+
+        // worktrees beside it, from the main checkout and from one of them
+        use crate::git;
+        assert_eq!(git::main_checkout(&root).as_deref(), Some(&*root));
+        assert_eq!(git::suggest_worktree_branch(&root).as_deref(), Some("wt-1"));
+        let first = git::add_worktree(&root, "wt-1").unwrap();
+        assert_eq!(first, home.join(format!("{name}.worktrees")).join("wt-1"));
+        assert!(sh(&first, "git ls-files -s run.sh; test -x link || echo ok").ends_with("ok\n"));
+        let info = |dir: &Path| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let tx = std::sync::Mutex::new(tx);
+            let worker = git::GitWorker::new(std::sync::Arc::new(move |_, info| {
+                let _ = tx.lock().unwrap().send(info);
+            }));
+            worker.request(1, dir.to_path_buf());
+            rx.recv_timeout(LIMIT).unwrap().unwrap()
+        };
+        assert_eq!(info(&root).worktree, None);
+        let got = info(&first);
+        assert_eq!(got.branch, "wt-1");
+        let linked = got.worktree.unwrap();
+        assert_eq!((linked.name.as_str(), &linked.path), ("wt-1", &first));
+        assert_eq!(linked.common_dir, root.join(".git"));
+        assert_eq!(git::main_checkout(&first).as_deref(), Some(&*root));
+        assert_eq!(
+            git::suggest_worktree_branch(&first).as_deref(),
+            Some("wt-2")
+        );
+        assert_eq!(load().root, root);
+        // refused: the branch exists, the name is none, the folder is taken
+        let e = git::add_worktree(&first, "wt-1").unwrap_err();
+        assert!(e.contains("already exists"), "{e}");
+        assert!(git::add_worktree(&root, "a b").is_err());
+        sh(
+            &home,
+            &format!("mkdir '{name}.worktrees/full'; echo x > '{name}.worktrees/full/x'"),
+        );
+        let e = git::add_worktree(&root, "full").unwrap_err();
+        assert!(
+            e.contains("already exists") && !e.contains("left behind"),
+            "{e}"
+        );
+        assert!(!git::local_branches(&root).contains(&"full".to_string()));
+        assert!(git::add_worktree(&first, "it's/deep").unwrap().is_dir());
+
+        sh(&home, &format!("rm -rf '{name}' '{name}.worktrees'"));
     }
 
     #[test]

@@ -557,7 +557,7 @@ impl App {
             E::WindowsLoaded(asker, ..)
             | E::DetachedLoaded(asker, _)
             | E::ResultsFound(asker, ..)
-            | E::WorktreeAdded(asker, _)
+            | E::WorktreeAdded(asker, ..)
             | E::ReviewWritten(asker, ..)
             | E::ReviewGit(asker, ..) => {
                 if let Some(id) = *asker {

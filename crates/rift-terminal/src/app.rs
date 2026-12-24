@@ -177,8 +177,13 @@ pub enum UserEvent {
     /// Detached service shells, for the window that asked.
     DetachedLoaded(Option<WindowId>, Vec<rift_pty::ipc::SessionInfo>),
     /// "New worktree tab…" finished, for the window that asked: the new
-    /// worktree's directory, or git's message.
-    WorktreeAdded(Option<WindowId>, Result<std::path::PathBuf, String>),
+    /// worktree's directory, or git's message. Inside WSL its tab runs what
+    /// the pane that asked does.
+    WorktreeAdded(
+        Option<WindowId>,
+        Option<rift_core::profiles::PaneLaunch>,
+        Result<std::path::PathBuf, String>,
+    ),
     /// The shell the import was for, and its history.
     HistoryLoaded(String, Vec<String>),
     /// The history pane's Results search `.1` for the window that asked.

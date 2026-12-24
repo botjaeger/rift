@@ -69,7 +69,15 @@ impl GitWorker {
 
 fn query(path: &std::path::Path) -> Option<GitInfo> {
     if let Some(cmd) = crate::wsl::command_in(path) {
-        return query_wsl(cmd);
+        let mut info = query_wsl(cmd)?;
+        info.worktree = crate::wsl_git::discover(path).flatten().and_then(|git| {
+            Some(Worktree {
+                name: git.root().file_name()?.to_string_lossy().into_owned(),
+                common_dir: git.linked()?,
+                path: git.root().to_path_buf(),
+            })
+        });
+        return Some(info);
     }
     let repo = git2::Repository::discover(path).ok()?;
     query_repo(&repo)
@@ -231,6 +239,9 @@ fn main_workdir(repo: &git2::Repository) -> Option<PathBuf> {
 /// The main checkout of the repository containing `cwd` (from any of its
 /// worktrees); `None` outside a repository or for a bare one.
 pub fn main_checkout(cwd: &std::path::Path) -> Option<PathBuf> {
+    if let Some(git) = crate::wsl_git::discover(cwd) {
+        return git?.main_checkout();
+    }
     main_workdir(&git2::Repository::discover(cwd).ok()?)
 }
 
@@ -248,11 +259,18 @@ pub fn worktree_dir(main: &std::path::Path, branch: &str) -> Option<PathBuf> {
 /// The first `wt-<n>` that names neither a local branch nor an existing
 /// worktree directory of the repository containing `cwd`.
 pub fn suggest_worktree_branch(cwd: &std::path::Path) -> Option<String> {
+    let free = |main: &std::path::Path, taken: &dyn Fn(&str) -> bool| {
+        (1..1000)
+            .map(|n| format!("wt-{n}"))
+            .find(|b| !taken(b) && worktree_dir(main, b).is_some_and(|d| !d.exists()))
+    };
+    if crate::wsl_git::discover(cwd).is_some() {
+        let branches = local_branches(cwd);
+        return free(&main_checkout(cwd)?, &|b| branches.iter().any(|n| n == b));
+    }
     let repo = git2::Repository::discover(cwd).ok()?;
-    let main = main_workdir(&repo)?;
-    (1..1000).map(|n| format!("wt-{n}")).find(|b| {
-        repo.find_branch(b, git2::BranchType::Local).is_err()
-            && worktree_dir(&main, b).is_some_and(|d| !d.exists())
+    free(&main_workdir(&repo)?, &|b| {
+        repo.find_branch(b, git2::BranchType::Local).is_ok()
     })
 }
 
@@ -268,6 +286,29 @@ pub fn add_worktree(cwd: &std::path::Path, branch: &str) -> Result<PathBuf, Stri
     }
     if branch.starts_with('-') || !git2::Branch::name_is_valid(branch).unwrap_or(false) {
         return Err(format!("“{branch}” is not a valid branch name"));
+    }
+    if let Some(git) = crate::wsl_git::discover(cwd) {
+        let git = git.ok_or("Not inside a Git repository")?;
+        let main = git
+            .main_checkout()
+            .ok_or("The repository has no working directory")?;
+        let dir = worktree_dir(&main, branch).ok_or("No directory for the worktree")?;
+        let branch_existed = git.has_branch(branch)?;
+        let dir_existed = dir.exists();
+        return match git.add_worktree(branch, &dir) {
+            Ok(()) => Ok(dir),
+            Err(said) => {
+                let branch_left = !branch_existed
+                    && git.has_branch(branch).unwrap_or(false)
+                    && git.delete_branch(branch).is_err();
+                let dir_left = !dir_existed && dir.exists();
+                Err(not_added(
+                    &said,
+                    branch_left.then_some(branch),
+                    dir_left.then_some(&dir),
+                ))
+            }
+        };
     }
     let repo = git2::Repository::discover(cwd).map_err(|_| "Not inside a Git repository")?;
     let main = main_workdir(&repo).ok_or("The repository has no working directory")?;
@@ -288,29 +329,38 @@ pub fn add_worktree(cwd: &std::path::Path, branch: &str) -> Result<PathBuf, Stri
     if out.status.success() {
         return Ok(dir);
     }
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let mut msg = stderr
+    // git creates the branch before it checks the directory: a branch this
+    // call made for a worktree that never came goes again
+    let branch_left = !branch_existed
+        && repo
+            .find_branch(branch, git2::BranchType::Local)
+            .is_ok_and(|mut b| b.delete().is_err());
+    let dir_left = !dir_existed && dir.exists();
+    Err(not_added(
+        &String::from_utf8_lossy(&out.stderr),
+        branch_left.then_some(branch),
+        dir_left.then_some(&dir),
+    ))
+}
+
+/// Why no worktree was added: the last line git said, and what is left of
+/// the attempt.
+fn not_added(said: &str, branch: Option<&str>, dir: Option<&PathBuf>) -> String {
+    let mut msg = said
         .lines()
         .map(str::trim)
         .rfind(|l| !l.is_empty())
         .unwrap_or("git worktree add failed")
         .to_string();
-    let mut left = Vec::new();
-    // git creates the branch before it checks the directory: a branch this
-    // call made for a worktree that never came goes again
-    if !branch_existed
-        && let Ok(mut b) = repo.find_branch(branch, git2::BranchType::Local)
-        && b.delete().is_err()
-    {
-        left.push(format!("branch {branch}"));
-    }
-    if !dir_existed && dir.exists() {
-        left.push(format!("directory {}", dir.display()));
-    }
+    let left: Vec<String> = branch
+        .map(|b| format!("branch {b}"))
+        .into_iter()
+        .chain(dir.map(|d| format!("directory {}", d.display())))
+        .collect();
     if !left.is_empty() {
         msg.push_str(&format!(" (left behind: {})", left.join(", ")));
     }
-    Err(msg)
+    msg
 }
 
 /// Local branches of the repository containing `path`, sorted, with the

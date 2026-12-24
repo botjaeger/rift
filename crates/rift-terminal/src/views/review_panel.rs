@@ -1587,7 +1587,7 @@ pub fn render(
                         "Working tree clean".to_string(),
                         format!(
                             "No uncommitted changes in {}.",
-                            super::editor::shorten_home(
+                            super::editor::shorten_cwd(
                                 r.root.to_string_lossy().trim_end_matches('/')
                             )
                         ),
