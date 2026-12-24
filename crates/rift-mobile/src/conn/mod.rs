@@ -1,8 +1,8 @@
 //! The phone's connection to one Rift gateway (docs/remote-protocol.md):
 //! WebSocket, Noise XX with the pinned gateway key, chunked JSON, pings and
-//! the idle timeout, the path order (LAN addresses, then the relay), the
-//! reconnect backoff, and the byte stream (feature `stream`) fed straight
-//! into the terminal a view draws.
+//! the idle timeout, the path order (LAN addresses, the relay beside them
+//! after a moment), the reconnect backoff, and the byte stream (feature
+//! `stream`) fed straight into the terminal a view draws.
 //!
 //! [`client::Client`] is the connection logic without any I/O (ported from
 //! the app's `mobile-next/src/protocol/client.ts`): sockets and the clock come

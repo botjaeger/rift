@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as reorder from "../src/reorder";
 import { dragRange, moved, movedText, shiftOf, shiftOfHeights, slotAt, slotAtHeights, stepTo } from "../src/reorder";
+import { load, react, uiDeps } from "./helpers/render";
 
 describe("reorder maths", () => {
   it("slotAt rounds to the nearest row and stays in the list", () => {
@@ -70,5 +72,27 @@ describe("the row's drag state", () => {
     const body = source.slice(source.indexOf("function makeRow("), source.indexOf("interface Props"));
     expect(body).toContain("box.lifted = true");
     expect(body).not.toMatch(/\blet\s+\w+/);
+  });
+});
+
+describe("a tab opens or closes on the computer while a row is lifted", () => {
+  it("the row under the finger is still the lifted one", () => {
+    const setDrag = vi.fn();
+    let pan!: { onActivate: () => void; onUpdate: (e: object) => void };
+    const { ReorderRow } = load(
+      "ui/ReorderRow.tsx",
+      uiDeps("ios", {
+        react: { ...react, useEffect: (fn: () => void) => void fn() },
+        "react-native-gesture-handler": { usePanGesture: (c: typeof pan) => (pan = c), GestureDetector: "GestureDetector" },
+        "@/haptics": { dragLift: () => {} },
+        "@/reorder": reorder,
+      }),
+    ) as { ReorderRow: (p: object) => unknown };
+    // lifted at place 1 over place 2; a tab before it closed: it is at 0 now, a row down is place 1
+    ReorderRow({ index: 0, count: 3, rowH: 52, enabled: true, drag: { active: 1, slot: 1 }, setDrag, onMove: () => {}, children: () => null });
+    pan.onActivate();
+    setDrag.mockClear();
+    pan.onUpdate({ translationX: 0, translationY: 52 });
+    expect(setDrag).toHaveBeenCalledExactlyOnceWith({ active: 0, slot: 1 });
   });
 });

@@ -19,8 +19,10 @@ pub mod find;
 pub mod render;
 pub mod select;
 pub mod snapshot;
+pub mod table;
 pub mod term;
 pub mod view;
+pub mod wrap;
 
 pub use conn::Conn;
 pub use term::Pane;

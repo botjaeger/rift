@@ -329,6 +329,32 @@ describe("Fleet operate", () => {
     expect(t.fleet.state.drafts[`${GW_KEY}:12`]).toBe("ls");
   });
 
+  it("a computer that did not answer is told in its own words, whatever was asked", async () => {
+    const t = await withHost();
+    t.last().recv(welcome("operate", ["text", "open", "close", "move", "prompt_chips", "upload"]));
+    const lost = (id: string) => t.last().recv({ t: "ack", id, ok: false, error: "busy", message: "Your Mac is not answering", not_answering: true });
+    const asks = [
+      () => t.fleet.run(GW_KEY, 12, "ls"),
+      () => t.fleet.sendText(GW_KEY, 12, "x"),
+      () => t.fleet.openShell(GW_KEY, 12, "tab"),
+      () => t.fleet.closeShell(GW_KEY, 12, "pane"),
+      () => t.fleet.moveShell(GW_KEY, 12, "tab", 0),
+      () => t.fleet.resetElapsed(GW_KEY, 12),
+      () => t.fleet.uploadImage(GW_KEY, 12, "iVBORw0KGgo="),
+    ];
+    for (const ask of asks) {
+      const p = ask();
+      const sent = t.last().sent.filter((m) => "id" in m).at(-1) as { id: string };
+      lost(sent.id);
+      expect(await p).toEqual({ ok: false, code: "busy", message: "Your Mac is not answering.", unanswered: true });
+    }
+    // an older computer sends the sentence without the field: an ordinary busy
+    const p = t.fleet.sendText(GW_KEY, 12, "x");
+    const id = (t.last().sent.at(-1) as { id: string }).id;
+    t.last().recv({ t: "ack", id, ok: false, error: "busy", message: "Your Mac is not answering" });
+    expect(await p).toEqual({ ok: false, code: "busy", message: "Your Mac is not answering." });
+  });
+
   it("keys go out and resolve on ack; a view device gets forbidden without sending", async () => {
     const t = await withHost();
     const p = t.fleet.sendKeys(GW_KEY, 12, ["ctrl+c"]);
@@ -824,6 +850,23 @@ describe("Fleet connectivity hooks", () => {
     t.last().drop(); // now waiting out the backoff
     t.fleet.resumeConnections({ lanFirst: false, force: false });
     expect(t.sockets).toHaveLength(2);
+  });
+
+  it("back in the app, an open connection is checked, one being made is left alone, a new network restarts it", async () => {
+    const t = await withHost();
+    t.fleet.resumeConnections({ lanFirst: false, force: false });
+    expect(t.cores[0]!.checks).toBe(1);
+    expect(t.sockets).toHaveLength(1);
+    t.last().drop();
+    t.fleet.resumeConnections({ lanFirst: false, force: false }); // was waiting: tries now
+    t.fleet.resumeConnections({ lanFirst: false, force: false }); // connecting: that try goes on
+    expect(t.cores[0]!.checks).toBe(1);
+    expect(t.sockets).toHaveLength(2);
+    t.last().connect();
+    t.last().recv(welcome());
+    t.fleet.resumeConnections({ lanFirst: true, force: true });
+    expect(t.cores[0]!.checks).toBe(1);
+    expect(t.sockets).toHaveLength(3);
   });
 
   it("back from the background: the reconnect is quiet for its first seconds on screen, then said; open ends it", async () => {
@@ -1454,6 +1497,48 @@ describe("Fleet Phase 3", () => {
     expect(t.last().sent.at(-1)).toEqual({ t: "fit", id: "f2", pane: 12, cols: null, rows: null });
   });
 
+  it("in the background the fit is released, and asked again on the return; none held, nothing goes out", async () => {
+    const t = await phase3();
+    t.fleet.setVisible(false);
+    t.fleet.setVisible(true);
+    expect(sent(t, "fit")).toEqual([]);
+    void t.fleet.sendFit(GW_KEY, 12, { cols: 64, rows: 40 });
+    t.fleet.setVisible(false);
+    expect(sent(t, "fit").at(-1)).toMatchObject({ pane: 12, cols: null, rows: null });
+    // the view's refresh meanwhile takes nothing back
+    void t.fleet.sendFit(GW_KEY, 12, { cols: 60, rows: 40 });
+    expect(sent(t, "fit")).toHaveLength(2);
+    t.fleet.setVisible(true);
+    expect(sent(t, "fit").at(-1)).toMatchObject({ pane: 12, cols: 60, rows: 40 });
+    // the pane left: nothing to ask again
+    void t.fleet.sendFit(GW_KEY, 12, null);
+    t.fleet.setVisible(false);
+    t.fleet.setVisible(true);
+    expect(sent(t, "fit")).toHaveLength(4);
+  });
+
+  it("owner says who has the open pane's program; take goes out for an operate device only", async () => {
+    const t = await phase3([...ALL, "stream", "owner"]);
+    const owner = () => (t.fleet.store.flush(), t.fleet.state.pane?.owner);
+    expect(owner()).toBeNull();
+    t.last().recv({ t: "owner", pane: 12, yours: false });
+    expect(owner()).toBe("theirs");
+    expect(t.fleet.takePane(GW_KEY, 12)).toBe(true);
+    expect(sent(t, "take")).toEqual([{ t: "take", pane: 12 }]);
+    t.last().recv({ t: "owner", pane: 12, yours: true });
+    expect(owner()).toBe("mine");
+    t.last().recv({ t: "owner", pane: 12, yours: true, none: true });
+    expect(owner()).toBe("none");
+    // another pane's is not this one's, and another pane starts untold
+    t.last().recv({ t: "owner", pane: 13, yours: false });
+    expect(owner()).toBe("none");
+    t.fleet.openPane(GW_KEY, 13);
+    expect(owner()).toBeNull();
+    t.last().recv(welcome("view", [...ALL, "stream", "owner"]));
+    expect(t.fleet.takePane(GW_KEY, 13)).toBe(false);
+    expect(sent(t, "take")).toHaveLength(1);
+  });
+
   it("scroll goes out with its lines and resolves on ack; without the feature nothing goes out", async () => {
     const old = await phase3();
     expect(await old.fleet.sendScroll(GW_KEY, 12, 2)).toMatchObject({ ok: false, code: "unsupported" });
@@ -1835,6 +1920,65 @@ describe("Fleet: push coverage, pending Notify me, stale screens, input pacing",
     t.last().recv(done({ exit: 0, duration_ms: 1_000 }));
     await Promise.resolve();
     expect(t.notified).toEqual([]);
+  });
+
+  describe("a refused run's Notify me", () => {
+    const OFF = [...ALL, "notify_off"];
+    const notifies = (t: Awaited<ReturnType<typeof host>>) => t.last().sent.filter((m) => m.t === "notify");
+    async function pushing(features: string[]) {
+      const t = await host(features);
+      t.fleet.setPushToken(TOKEN);
+      return t;
+    }
+    const refuse = (t: Awaited<ReturnType<typeof host>>) => {
+      const run = t.last().sent.filter((m) => m.t === "run").at(-1) as { id: string };
+      t.last().recv({ t: "ack", id: run.id, ok: false, error: "busy", message: "pane 12 is running a command" });
+    };
+
+    it("is taken back from the computer, which would alert about another command", async () => {
+      const t = await pushing(OFF);
+      const p = t.fleet.run(GW_KEY, 12, "make", { notify: true });
+      refuse(t);
+      await p;
+      expect(notifies(t)).toEqual([{ t: "notify", pane: 12 }, { t: "notify", pane: 12, off: true }]);
+      expect(t.fleet.state.asked).toEqual([]);
+    });
+
+    it("stays when another ask on that pane is live, the same command's as well", async () => {
+      const t = await pushing(OFF);
+      for (const command of ["vim", "make"]) {
+        const first = t.fleet.run(GW_KEY, 12, command, { notify: true });
+        const run = t.last().sent.filter((m) => m.t === "run").at(-1) as { id: string };
+        t.last().recv({ t: "ack", id: run.id, ok: true });
+        await first;
+      }
+      const p = t.fleet.run(GW_KEY, 12, "make", { notify: true });
+      refuse(t);
+      await p;
+      expect(notifies(t).some((m) => "off" in m)).toBe(false);
+      expect(t.fleet.state.asked.map((a) => a.command)).toEqual(["vim", "make"]);
+      // one about another pane does not keep it
+      t.last().recv(done({ command: "vim" }));
+      t.last().recv(done({ command: "make" }));
+      void t.fleet.notifyWhenDone(GW_KEY, 13, "top");
+      const q = t.fleet.run(GW_KEY, 12, "make", { notify: true });
+      refuse(t);
+      await q;
+      expect(notifies(t).at(-1)).toEqual({ t: "notify", pane: 12, off: true });
+    });
+
+    it("is not taken back from an older computer (it would read it as a new wait), nor when the run may have gone through", async () => {
+      const old = await pushing(ALL);
+      const p = old.fleet.run(GW_KEY, 12, "make", { notify: true });
+      refuse(old);
+      await p;
+      expect(notifies(old)).toEqual([{ t: "notify", pane: 12 }]);
+      const t = await pushing(OFF);
+      const q = t.fleet.run(GW_KEY, 12, "make", { notify: true });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await q).toMatchObject({ ok: false });
+      expect(notifies(t).some((m) => "off" in m)).toBe(false);
+    });
   });
 
   it("a Notify me the gateway never received is notified by the app", async () => {

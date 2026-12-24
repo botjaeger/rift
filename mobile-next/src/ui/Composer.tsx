@@ -18,21 +18,23 @@ import {
 } from "react-native";
 import { phoneClipboard } from "@/phoneClipboard";
 import { clipboardFiles, dismissKeyboard, KeyCaptureView, useHardwareKeyboard, type KeyEvent } from "../../modules/rift-keys";
-import { commandProblem, utf8Length, type CompleteMsg } from "@/protocol/types";
+import { commandProblem, utf8Length, type CompleteMsg, type Waiting } from "@/protocol/types";
+import type { MessageWay } from "@/agentView";
 import { draftKey, type ActionResult } from "@/fleet";
-import { applySticky, keyEventToAction, PANE_SHORTCUTS_HINT, splitText, stickyKey } from "@/keyboard";
+import { applySticky, keyEventToAction, letterAction, PANE_SHORTCUTS_HINT, splitText, stickyKey } from "@/keyboard";
 import { keysNeedAuth, keysReason } from "@/lock";
 import { authenticate, fleet, useApp } from "@/runtime";
 import { AT_PROMPT } from "@/upload";
 import { cursorOutOfToken, draftParts, insertedBy, pastesAsToken, spokenLabel, staleField } from "@/draftTokens";
 import { ATTACH_GAP_MS, isImageItem, outbox, outHead, outParts, UPLOAD_GAP_MS, waitForImage, pending, PENDING_FULL, plainDraft, readClipboard, sendParts, type AttachRules, type Attached } from "@/pending";
 import { completionRows, NO_COMPLETIONS, NO_COMPLETIONS_PROGRAM, returnTakes, suggesting } from "@/chips";
-import { backStep, boxImages, commandNote, fieldKey, fitName, fitPlaceholder, isOneLineRefusal, MAX_FIELD_PASTE_BYTES, messageLines, messagePlaceholder, queuePlaceholder, partSend, programSend } from "@/paneView";
-import { anyHeld, heldMods, keyRowShown, spendMods, type KeySetName, type Mods } from "@/controlKeys";
+import { answerLabel, backStep, boxImages, commandNote, fieldKey, fitName, fitPlaceholder, isOneLineRefusal, MAX_FIELD_PASTE_BYTES, messageLines, messagePlaceholder, queuePlaceholder, partSend, programSend, typedChoice } from "@/paneView";
+import { anyHeld, heldMods, keyRowShown, shownMods, spendMods, type KeySetName, type Mods } from "@/controlKeys";
+import { answerAsk } from "./answerAsk";
 import { AttachMenu, attachFrom, type AttachRoute } from "./AttachMenu";
 import { CloseX } from "./CloseX";
 import { ControlRow, KEY_GAP, KEY_H } from "./ControlRow";
-import { KeyPanel } from "./KeyPanel";
+import { KeyPanel, panelHeight } from "./KeyPanel";
 import { holds, startHolds } from "./holdsRunner";
 import { outboxDeps, startOutbox, useOutbox } from "./outboxRunner";
 import { usePending } from "./usePending";
@@ -103,6 +105,9 @@ export function Composer({
   canUploadFiles = false,
   canPaste = false,
   agent = false,
+  view = null,
+  ask = null,
+  onSay,
   waiting = false,
   keystrokes = false,
   keySet,
@@ -114,6 +119,7 @@ export function Composer({
   working = false,
   waitingFor = "your computer",
   keysOnly = false,
+  headerHeight,
   fieldHidden = false,
   onScreenKeyboard,
 }: {
@@ -139,6 +145,12 @@ export function Composer({
   canPaste?: boolean;
   /** The pane runs a coding agent: ctrl+j starts a new line there and submits nothing. */
   agent?: boolean;
+  /** What the pane shows of its agent (feature `views`): in a `program` the words go into the view. */
+  view?: "feed" | "program" | null;
+  /** The menu that waits over the box (the question card's): its number or its words sent from here answer it. */
+  ask?: Waiting | null;
+  /** A toast ("Sent: Yes"). */
+  onSay?: (text: string) => void;
   /** The computer is not connected (PaneLoading board): the field is off and says it waits. */
   waiting?: boolean;
   /** A program with its own keys (vim, htop): Send types the words in, a Return adds Return. */
@@ -160,6 +172,8 @@ export function Composer({
   /** On its side under a full-screen program (the PaneLandscapeKb board): while the screen holds the
    * keyboard, only the key row shows over it; the message box comes back when it is tapped into. */
   keysOnly?: boolean;
+  /** The page's header with the status bar's band over it: the key panel stays under both. */
+  headerHeight: number;
   /** A program with its own keys (htop, vim; the Stitch htop render): no message box, the program's
    * screen reaches the key row; a tap on the screen brings the keyboard, typing straight into it. */
   fieldHidden?: boolean;
@@ -177,7 +191,8 @@ export function Composer({
   // never scale): its one empty line, its five lines and the placeholder that fits follow it
   const textScale = Math.min(Math.max(fontScale, 1), CONTROL_FONT_SCALE);
   const fitWidth = windowWidth / textScale;
-  const lines = { maxHeight: 20 + Math.ceil(5 * 22 * textScale) };
+  // (one line over the key panel on its side: the panel leaves no room for more)
+  const lines = { maxHeight: 20 + Math.ceil((panel && windowWidth > windowHeight ? 1 : 5) * 22 * textScale) };
   const oneLine = { height: Math.max(TOUCH - 2, 20 + Math.ceil(22 * textScale)) };
   const scope = useActionScope(`${hostKey}:${paneId}`);
   const pk = draftKey(hostKey, paneId);
@@ -210,7 +225,9 @@ export function Composer({
   useEffect(() => {
     panelNow.current = panel;
   });
-  const [panelHeight, setPanelHeight] = useState(keyboardSeen.height || 0);
+  const [seenHeight, setSeenHeight] = useState(keyboardSeen.height || 0);
+  // the message box and the key row over the key panel, measured once it is there
+  const [abovePanel, setAbovePanel] = useState(TOUCH + 16 + KEY_H + 8);
   const flickDown = useFlingGesture({ runOnJS: true, direction: Directions.DOWN, onDeactivate: (e) => !e.canceled && dismissKeyboard() });
   // the field has focus: suggestions show only then
   const [focused, setFocused] = useState(false);
@@ -218,6 +235,12 @@ export function Composer({
   const bareKeys = keysOnly && keyboardUp && !focused && !hardware;
   // on its side with the keyboard down: the screen takes it all, a tap on it brings the keys back (the PaneLandscape board)
   const screenOnly = keysOnly && !keyboardUp && !focused && !hardware && !panel;
+  // a modifier that no key shows is not held
+  const rowIds = s.settings.keySets[keySet];
+  useEffect(() => {
+    const seen = panel ? sticky : shownMods(sticky, rowIds);
+    if (seen !== sticky) setSticky(seen);
+  }, [panel, sticky, rowIds, setSticky]);
   const onPanelRef = useRef(onPanel);
   useEffect(() => {
     onPanelRef.current = onPanel;
@@ -228,7 +251,7 @@ export function Composer({
       setKeyboardUp(true);
       if (e.endCoordinates.height > 0) {
         keyboardSeen.height = e.endCoordinates.height;
-        setPanelHeight(e.endCoordinates.height);
+        setSeenHeight(e.endCoordinates.height);
       }
       // the field tapped into with the panel up: the keyboard takes its place back
       if (panelNow.current) onPanelRef.current(false);
@@ -277,7 +300,7 @@ export function Composer({
     const current = scope.capture();
     setError(null);
     const r = await fleet.sendText(hostKey, paneId, text);
-    if (current() && !r.ok) setError(r.message);
+    if (current() && !r.ok) setError(running === null && r.code === "busy" && !r.unanswered ? "This pane is at its prompt: typed text goes to programs only." : r.message);
   };
 
   // what the field held when a token's deletion last corrected it, until it shows the correction
@@ -360,6 +383,9 @@ export function Composer({
     placing.current = { start: at, end: at, until: clock() + PLACE_HOLD_MS };
     setPlace({ start: at, end: at });
   };
+  // The computer pastes an image or a file into the pane itself, never into a `program` view: the words
+  // and the Return go there with it.
+  const own: [] | [true] = view === "program" && queued.items.some((i) => i.kind !== "text") ? [true] : [];
   // the draft as it is now: a render's value lags a change made in the same tick
   const liveDraft = () => fleet.store.peek().drafts[pk] ?? "";
   const cursorIn = (text: string) => cursor.current ?? { start: text.length, end: text.length };
@@ -395,6 +421,12 @@ export function Composer({
     }
     if (rowCharTarget({ keystrokes, running: running !== null, draft }) === "program") return void sendText(ch);
     insert(ch);
+  };
+  // the panel's Letters: straight to the program in the order of the taps, whatever the box holds
+  const onLetter = (ch: string) => {
+    const a = letterAction(ch, heldMods(sticky));
+    if (anyHeld(sticky)) setSticky(spendMods(sticky));
+    void ("keys" in a ? sendKeys(a.keys) : sendText(a.text));
   };
   // fn: the panel in the keyboard's place, and away again; its ABC brings the keyboard back
   // (no message box under a program with its own keys: the screen takes the keyboard, `onScreenKeyboard`)
@@ -540,19 +572,19 @@ export function Composer({
   };
 
   // Several lines: one paste where the program takes that, else line by line with New line between.
-  const sendWhole = async (p: { paste?: string; lines?: string[] }): Promise<ActionResult> => {
+  const sendWhole = async (p: { paste?: string; lines?: string[] }, ...own: [] | [true]): Promise<ActionResult> => {
     if (p.paste !== undefined) {
-      const r = await fleet.sendPaste(hostKey, paneId, p.paste);
+      const r = await fleet.sendPaste(hostKey, paneId, p.paste, ...own);
       if (r.ok || !isOneLineRefusal(r.message)) return r;
     }
     const lines = p.lines ?? messageLines(p.paste ?? "");
     for (let i = 0; i < lines.length; i++) {
       for (const text of lines[i] === "" ? [] : splitText(lines[i]!)) {
-        const r = await fleet.sendText(hostKey, paneId, text);
+        const r = await fleet.sendText(hostKey, paneId, text, ...own);
         if (!r.ok) return r;
       }
       if (i < lines.length - 1) {
-        const r = await fleet.sendKeys(hostKey, paneId, ["ctrl+j"]);
+        const r = await fleet.sendKeys(hostKey, paneId, ["ctrl+j"], ...own);
         if (!r.ok) return r;
       }
     }
@@ -598,6 +630,70 @@ export function Composer({
     }
   };
 
+  // the Return a message ends with asks as Run does, before anything goes; false: it does not go
+  const mayReturn = async (): Promise<boolean> => {
+    if (!keysNeedAuth(["enter"], s.settings)) return true;
+    const current = scope.capture();
+    const auth = await authenticate(keysReason(["enter"]));
+    if (!current()) return false;
+    if (!auth.ok && auth.message !== "Cancelled.") setError(auth.message);
+    return auth.ok;
+  };
+  // A message for a coding agent: the computer types and sends it, and the draft in the agent's box
+  // there stays. Refused before anything was typed, it can be typed from here (agentView.ts
+  // `messageWay`); any other refusal is said and the text stays here, and nothing sends it again.
+  const sendMessage = async (way: MessageWay) => {
+    const current = scope.capture();
+    const p = programSend(plainDraft(draft, queued.items), true, true);
+    if (!p.ok) {
+      if (p.message) setError(p.message);
+      return;
+    }
+    holdSend(true);
+    setError(null);
+    try {
+      if (!(await mayReturn())) return;
+      const said = await fleet.message(hostKey, paneId, p.text ?? p.paste ?? "", way);
+      let r = said ?? (p.text !== undefined ? await fleet.sendText(hostKey, paneId, p.text, true) : await sendWhole(p, true));
+      if (r.ok && liveDraft() === draft) {
+        // its long texts went with it
+        pending.edit(pk, "");
+        fleet.clearDraft(hostKey, paneId, draft);
+      }
+      // typed: its Return is its own request, also once this pane is left (no words without it)
+      if (!said && r.ok) r = await fleet.sendKeys(hostKey, paneId, ["enter"], true);
+      if (!current()) {
+        // shown when this pane's box is back
+        if (!r.ok) pending.fail(pk, r.message);
+        return;
+      }
+      if (!r.ok) return setError(r.message);
+      AccessibilityInfo.announceForAccessibility("Sent");
+    } finally {
+      holdSend(false);
+    }
+  };
+
+  // The number or the words of an option of the menu that waits: the tap on that option in the card,
+  // with no Return of its own (the agent takes a digit at once, and the Return then sent the
+  // computer's draft).
+  const sendChoice = async (w: Waiting, choice: number) => {
+    const current = scope.capture();
+    holdSend(true);
+    setError(null);
+    try {
+      const hostName = s.hosts.find((h) => h.record.key === hostKey)?.record.name ?? null;
+      const r = await answerAsk({ hostKey, paneId, w, pick: { choice }, program, hostName, settings: s.settings, current });
+      if (r.ok) fleet.clearDraft(hostKey, paneId, draft);
+      if (!current()) return;
+      if (!r.ok) return setError(r.message);
+      dismissKeyboard();
+      onSay?.(`Sent: ${answerLabel(w.choices[choice]!)}`);
+    } finally {
+      holdSend(false);
+    }
+  };
+
   const problem = commandProblem(draft);
   // the box's message queued for when the computer is back; asked for now, like Send asks, since
   // nothing can ask then. False when it cannot wait (the outbox says why: nothing known to run).
@@ -605,15 +701,7 @@ export function Composer({
   const queueOffline = async (enter: boolean): Promise<boolean> => {
     const text = draft;
     if (text.trim() === "" || !programSend(text, canType, canPaste).ok) return false;
-    if (enter && keysNeedAuth(["enter"], s.settings)) {
-      const current = scope.capture();
-      const auth = await authenticate(keysReason(["enter"]));
-      if (!current()) return true;
-      if (!auth.ok) {
-        if (auth.message !== "Cancelled.") setError(auth.message);
-        return true;
-      }
-    }
+    if (enter && !(await mayReturn())) return true;
     if (!outbox.queue(outboxDeps, hostKey, paneId, text, enter)) return false;
     startOutbox();
     setOfflineTried(false);
@@ -647,9 +735,14 @@ export function Composer({
       return;
     }
     setOfflineTried(false);
+    const choice = ask && queued.items.length === 0 ? typedChoice(ask, draft) : null;
+    if (ask && choice !== null) return void sendChoice(ask, choice);
     const enter = !keystrokes || withReturn;
     // a Return with nothing typed is the program's Return
     if (keystrokes && running !== null && withReturn && draft.trim() === "" && queued.items.length === 0) return void sendKeys(["enter"]);
+    // an image or a file goes through the pane itself, and the words around it with it
+    const way = running !== null ? fleet.messageWay(hostKey, paneId, { attachment: queued.items.some((i) => i.kind !== "text"), enter }) : "type";
+    if (way === "say" || way === "sayElseType") return void sendMessage(way);
     if (running !== null) return void (queued.items.length > 0 ? sendWithItems(enter) : sendToProgram(false, enter));
     if (queued.items.some((i) => i.kind !== "text")) return setError(AT_PROMPT);
     if (queued.items.length > 0) {
@@ -707,10 +800,10 @@ export function Composer({
       }
       if (!pending.beginWalk(pk)) return;
       let failure = "";
-      // Claude Code's input box, for its images landing: only while this pane's screen is what the app follows
+      // Claude Code's input box, for its images landing: only while this pane's own screen is what the app follows (an agent view has no such box)
       const shown = () => {
         const p = fleet.store.peek().pane;
-        return p?.host === hostKey && p.paneId === paneId && p.screen ? boxImages(p.screen.text) : null;
+        return p?.host === hostKey && p.paneId === paneId && p.view.stream === paneId && p.screen ? boxImages(p.screen.text) : null;
       };
       let before: number | null = null;
       let ahead = false;
@@ -719,7 +812,7 @@ export function Composer({
           parts,
           async (part) => {
             const plan = plans.get(part);
-            if (plan && plan.ok) return plan.text !== undefined ? fleet.sendText(hostKey, paneId, plan.text) : sendWhole(plan);
+            if (plan && plan.ok) return plan.text !== undefined ? fleet.sendText(hostKey, paneId, plan.text, ...own) : sendWhole(plan, ...own);
             const item = "item" in part ? part.item : null;
             if (!item || item.kind === "text") return { ok: true as const };
             before = shown();
@@ -735,7 +828,7 @@ export function Composer({
         );
         if (!r.ok) failure = r.message;
         else {
-          const k = enter ? await fleet.sendKeys(hostKey, paneId, ["enter"]) : { ok: true as const };
+          const k = enter ? await fleet.sendKeys(hostKey, paneId, ["enter"], ...own) : { ok: true as const };
           if (!k.ok) failure = k.message;
           else AccessibilityInfo.announceForAccessibility("Sent");
         }
@@ -997,9 +1090,13 @@ export function Composer({
       {panel && !hardware ? (
         // fn: every key in the keyboard's place, under the row
           <KeyPanel
-            height={Math.max(panelHeight, PANEL_HEIGHT + Math.max(bottomInset, 8))}
+            height={panelHeight({ keyboard: seenHeight, own: PANEL_HEIGHT + Math.max(bottomInset, 8), window: windowHeight, header: headerHeight, above: abovePanel })}
+            onTop={setAbovePanel}
             bottom={bottomInset}
             disabled={!online}
+            mods={sticky}
+            onMods={setSticky}
+            onLetter={onLetter}
             onKey={onRowKey}
             onChar={onRowChar}
             onAbc={showKeyboard}

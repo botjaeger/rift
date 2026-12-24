@@ -148,7 +148,7 @@ describe("Composer Return and Enter", () => {
     runInNewContext(compiled, {
       exports: out, sending: { current: false }, holdSend: () => {}, pending: { view: () => ({ walking: false }) }, pk: "k", online: true, setOfflineTried: () => {},
       keystrokes: o.keystrokes, running: "vim", draft: o.draft, queued: { items: Array.from({ length: o.items ?? 0 }, () => ({ kind: "text" })) },
-      sendKeys, sendToProgram, sendWithItems,
+      sendKeys, sendToProgram, sendWithItems, ask: null, fleet: { messageWay: () => "type" }, hostKey: "host", paneId: 12,
     });
     return { run: out.run, sendKeys, sendToProgram, sendWithItems };
   };

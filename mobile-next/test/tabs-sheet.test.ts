@@ -95,6 +95,9 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
   const setSwiped = vi.fn();
   const moveShell = vi.fn(async (_h: string, _p: number, _k: string, _to: number) => o.moveResult ?? { ok: true });
   const announce = vi.fn();
+  /** Each value the rows' drag offsets were set to. */
+  const offsets: number[] = [];
+  const refreshTabs = vi.fn(async (_keys: string[]) => {});
   const hosts = o.hosts ?? board();
   // react-native-gesture-handler 3's hook: the pan's config, as the row hands it over
   const usePanGesture = (c: { enabled: boolean; activateAfterLongPress?: number; onActivate: FakePan["start"]; onUpdate: FakePan["update"]; onDeactivate: FakePan["end"] }) => ({
@@ -106,7 +109,7 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
     "ui/ReorderRow.tsx",
     uiDeps("ios", {
       react: reactStub,
-      "react-native": { ...rn, Animated: { Value: class { setValue() {} }, View: "AnimatedView" } },
+      "react-native": { ...rn, Animated: { Value: class { setValue(v: number) { offsets.push(v); } }, View: "AnimatedView" } },
       "react-native-gesture-handler": { usePanGesture, GestureDetector: "GestureDetector" },
       "@/haptics": { dragLift: () => {} },
       "@/reorder": reorder,
@@ -135,7 +138,7 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
     "@/onSwiped": { SWIPED: setSwiped },
     "@/ui/ReorderRow": reorderRow,
     "@/runtime": {
-      fleet: { retry, waitingSince: () => null, retryInit: vi.fn(), moveShell },
+      fleet: { retry, waitingSince: () => null, retryInit: vi.fn(), moveShell, refreshTabs },
       useApp: () => ({ hosts, ready: true, loadError: null, asked: [], lastView: null, settings: {} }),
       useLock: () => ({ locked: false, covered: false }),
     },
@@ -159,6 +162,7 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
     "@/ui/useClose": { useClose: () => closeShell },
     "@/ui/useNow": { useNow: () => NOW },
   });
+  deps["@/ui/useTabRefresh"] = load("ui/useTabRefresh.tsx", deps);
   const edit = (s: string) =>
     s
       .replace('const [query, setQuery] = useState("");', `const [query, setQuery] = useState(${JSON.stringify(o.query ?? "")});`)
@@ -170,7 +174,7 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
   const list = findAll(tree, (n) => n.type === "FlashList")[0]!;
   const props = list.props as unknown as { data: TabListItem[]; renderItem: (a: { item: TabListItem }) => unknown };
   const items = props.data.map((item) => render(props.renderItem({ item })));
-  return { tree, items, props, router, retry, moveShell, closeShell, setSwiped, announce, focusEffects, dismissKeyboard };
+  return { tree, items, props, router, retry, moveShell, closeShell, setSwiped, announce, focusEffects, dismissKeyboard, refreshTabs, offsets };
 };
 
 /** The drag of the row labelled `label…`: the pan of the GestureDetector around it. */
@@ -391,6 +395,17 @@ describe("Tabs sheet: tabs and a split tab's panes reorder (hold and drag, Move 
     expect(t.moveShell).toHaveBeenCalledExactlyOnceWith("mbp", 4, "tab", 1);
   });
 
+  it("the drop leaves the row's offset alone (it would jump back for a frame); the next lift starts from 0", () => {
+    const t = sheet({ hosts: fleetOf() });
+    const pan = panOf(t.items, "docs,");
+    pan.start();
+    pan.update({ translationX: 0, translationY: -60 });
+    pan.end({ translationX: 0, translationY: -60 });
+    expect(t.offsets).toEqual([0, -60]);
+    pan.start();
+    expect(t.offsets).toEqual([0, -60, 0]);
+  });
+
   it("the lifted row's view is never flattened: its shadow would remount it under the finger, and iOS ended the drag", () => {
     expect(readFileSync(new URL("../src/ui/AllTabs.tsx", import.meta.url), "utf8")).toContain("<View collapsable={false} style={[styles.item, lifted && styles.lifted]}");
   });
@@ -410,6 +425,32 @@ describe("Tabs sheet: tabs and a split tab's panes reorder (hold and drag, Move 
     expect(panOf(searched.items, "project2,").enabled).toBe(false);
     const fixed = sheet({ hosts: fleetOf(), movable: false });
     for (const label of ["web,", "api,", "docs,", "ask,", "Pane 1"]) expect(actions(fixed, label), label).toEqual([]);
+  });
+});
+
+describe("Tabs sheet: pull to refresh", () => {
+  it("at 0, 1, 20 and 100 tabs and on an unreachable computer: the pull asks the computer shown", () => {
+    const at = (n: number) => sheet({ hosts: [host("mbp", "MacBook Pro", conn(), many(n))] });
+    for (const [t, key] of [[at(0), "mbp"], [at(1), "mbp"], [at(20), "mbp"], [at(100), "mbp"], [sheet({ params: { key: "mini" } }), "mini"]] as const) {
+      const control = ((t.props as unknown as { refreshControl: Node }).refreshControl).props;
+      expect(control).toMatchObject({ refreshing: false, enabled: true, tintColor: stubColors.accent });
+      (control.onRefresh as () => void)();
+      expect(t.refreshTabs.mock.calls).toEqual([[[key]]]);
+      const actions = findAll(t.tree, (n) => n.type === "SheetHeader")[0]!.props.titleActions as { accessibilityActions: object[] };
+      expect(actions.accessibilityActions).toEqual([{ name: "refresh", label: "Refresh tabs" }]);
+    }
+  });
+
+  it("the words of the empty list let the finger through to the list; Try again still takes a tap", () => {
+    const t = sheet({ params: { key: "mini" } });
+    const over = findAll(t.tree, (n) => n.type === "View" && n.props.pointerEvents === "box-none");
+    // the overlay and its box
+    expect(over).toHaveLength(2);
+    const words = findAll(over[1], (n) => n.props.pointerEvents === "none");
+    expect(words).toHaveLength(1);
+    expect(textOf(words[0])).toContain("Can’t reach Mac mini");
+    expect(findAll(words[0], (n) => n.type === "Button")).toHaveLength(0);
+    expect(findAll(over[1], (n) => n.type === "Button")).toHaveLength(1);
   });
 });
 

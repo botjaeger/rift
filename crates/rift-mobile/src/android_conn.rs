@@ -115,6 +115,15 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftConn_nativeReconnectNow(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftConn_nativeCheck(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    with(handle, |c| c.check())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_botjaeger_rift_term_RiftConn_nativeGiveUp(
     _env: JNIEnv,
     _class: JClass,

@@ -413,4 +413,22 @@ describe("terminalInput (F8: sends never wait for answers)", () => {
     await vi.advanceTimersByTimeAsync(50);
     expect(reports).toEqual(["busy", { error: "Too many" }]);
   });
+
+  it("text a computer did not answer is an error with its sentence, not a pane at its prompt", async () => {
+    const reports: unknown[] = [];
+    const lost = { ok: false as const, code: "busy", message: "Your Mac is not answering.", unanswered: true as const };
+    const b = terminalInput({
+      sendKeys: async () => lost,
+      sendText: async () => lost,
+      online: () => true,
+      delay: () => 0,
+      authorize: () => null,
+      report: (r) => reports.push(r),
+      schedule: (fn, d) => setTimeout(fn, d > 0 ? d : 16),
+      now: () => Date.now(),
+    });
+    b.push({ text: "a" }, { keys: ["enter"] });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(reports).toEqual([{ error: "Your Mac is not answering." }, { error: "Your Mac is not answering." }]);
+  });
 });

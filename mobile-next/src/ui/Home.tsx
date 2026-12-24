@@ -1,7 +1,7 @@
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useFocusEffect, useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type StyleProp, type TextStyle } from "react-native";
+import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, View, type StyleProp, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { homeHost, homeModel, peekLines, previewLines, rowDetail, type HomeFilter, type PreviewRun, type RowDetail } from "@/allTabs";
 import { hostHome } from "@/chips";
@@ -31,6 +31,7 @@ import { SwipeRow, type SwipeHandle } from "@/ui/SwipeRow";
 import { CONTROL_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors, useStacked } from "@/ui/theme";
 import { useClose } from "@/ui/useClose";
 import { useNow } from "@/ui/useNow";
+import { useTabRefresh } from "@/ui/useTabRefresh";
 import { Toast, TOAST_MS } from "@/ui/useToast";
 
 const paneRoute = (key: string, id: number) => ({ pathname: "/host/[key]/pane/[id]", params: { key, id: String(id) } }) as const;
@@ -120,6 +121,7 @@ export function Home() {
   // the tab open last
   const currentPane = s.lastView && s.lastView.host === key ? s.lastView.pane : null;
 
+  const refresh = useTabRefresh(host ? [key] : []);
   const [error, setError] = useState<string | null>(null);
   const confirm = useConfirm();
   const closeShell = useClose(key, -1, setError, say, undefined, confirm.ask);
@@ -160,7 +162,7 @@ export function Home() {
   const titleBar = (actions: boolean) => (
     <View style={[styles.header, { paddingTop: headerTop(insets.top, onSide) }]}>
       <TitleMark />
-      <Text style={styles.title} accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+      <Text style={styles.title} accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE} {...refresh.actions}>
         Tabs
       </Text>
       <View style={styles.actions}>
@@ -209,12 +211,15 @@ export function Home() {
       {host?.notice ? <ErrorText style={styles.notice}>{host.notice}</ErrorText> : null}
       {error ? <ErrorText style={styles.notice}>{error}</ErrorText> : null}
       {host && !online && !host.quiet ? (
-        <Away host={host} now={now} />
+        <ScrollView refreshControl={refresh.control} contentContainerStyle={styles.away} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled">
+          <Away host={host} now={now} />
+        </ScrollView>
       ) : (
         <FlashList
           // the list and the grid are two lists: the columns cannot change under one
           key={view}
           ref={list}
+          refreshControl={refresh.control}
           data={rows}
           numColumns={view === "grid" ? 2 : 1}
           keyExtractor={(r: TabRow) => r.key}
@@ -253,6 +258,8 @@ export function Home() {
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={view === "grid" ? styles.grid : undefined}
+          // a tab that comes in above the others is seen, not kept out of sight over the top
+          maintainVisibleContentPosition={{ disabled: true }}
         />
       )}
       {toast ? (
@@ -579,6 +586,7 @@ const useStyles = makeStyles((colors) => ({
   run: { minHeight: 60, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8, paddingHorizontal: space.lg, borderBottomWidth: 1, borderBottomColor: colors.hairline, backgroundColor: colors.sheet },
   runText: { ...font.mono, color: colors.textBright },
   none: { ...font.bodySmall, color: colors.textMuted, padding: space.lg },
+  away: { flexGrow: 1 },
   message: { flex: 1, alignItems: "flex-start", gap: 8, paddingVertical: space.xl, paddingHorizontal: space.lg },
   messageTitle: { ...font.name, color: colors.textBright },
   messageAction: { marginTop: 8 },

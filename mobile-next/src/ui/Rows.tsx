@@ -329,11 +329,14 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
+  byLabel = false,
 }: {
   label: string;
   options: readonly { value: T; label: string; icon?: ReactNode; spoken?: string }[];
   value: T;
   onChange: (v: T) => void;
+  /** Many options: each as wide as its label needs, and the labels shrink before one is cut. */
+  byLabel?: boolean;
 }) {
   const styles = useStyles();
   return (
@@ -348,10 +351,10 @@ export function Segmented<T extends string>({
             accessibilityState={{ checked: on }}
             aria-checked={on}
             onPress={() => onChange(o.value)}
-            style={[styles.segment, on && styles.segmentOn]}
+            style={[styles.segment, byLabel && styles.segmentByLabel, on && styles.segmentOn]}
           >
             {o.icon}
-            <Text style={[styles.segmentText, on && styles.segmentTextOn]} maxFontSizeMultiplier={CONTROL_FONT_SCALE} numberOfLines={1}>{o.label}</Text>
+            <Text style={[styles.segmentText, byLabel && styles.shrink, on && styles.segmentTextOn]} maxFontSizeMultiplier={CONTROL_FONT_SCALE} numberOfLines={1} adjustsFontSizeToFit={byLabel} minimumFontScale={0.6}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -525,6 +528,8 @@ const useStyles = makeStyles((colors) => ({
   valueUnder: { flex: 0, maxWidth: "100%", textAlign: "left" },
   segments: { flexDirection: "row", gap: 4 },
   segment: { flex: 1, minHeight: TOUCH, paddingHorizontal: 4, borderRadius: radius.control, borderWidth: 1, borderColor: "transparent", flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center" },
+  segmentByLabel: { flexGrow: 1, flexShrink: 1, flexBasis: "auto", minWidth: TOUCH },
+  shrink: { flexShrink: 1 },
   segmentOn: { backgroundColor: colors.segmentOn, borderColor: colors.hairline },
   segmentText: { ...font.labelSmall, color: colors.textMuted },
   segmentTextOn: { color: colors.accent },

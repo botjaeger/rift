@@ -172,7 +172,7 @@ describe("a row slides left over Close", () => {
 
 const homePage = (o: { hosts?: HostView[]; query?: string; lastView?: object | null; loadError?: string; view?: "list" | "grid"; operate?: boolean; close?: boolean; open?: boolean; newTab?: boolean } = {}) => {
   const router = { push: vi.fn() };
-  const fleet = { retry: vi.fn(), retryInit: vi.fn(), waitingSince: () => null, updateSettings: vi.fn() };
+  const fleet = { retry: vi.fn(), retryInit: vi.fn(), waitingSince: () => null, updateSettings: vi.fn(), refreshTabs: vi.fn(async () => {}) };
   const focusEffects: (() => unknown)[] = [];
   const dismissKeyboard = vi.fn();
   const closeShell = vi.fn();
@@ -212,6 +212,7 @@ const homePage = (o: { hosts?: HostView[]; query?: string; lastView?: object | n
     "@/ui/useNow": { useNow: () => NOW },
     "@/ui/useToast": { Toast: "Toast", TOAST_MS: 1600 },
   });
+  deps["@/ui/useTabRefresh"] = load("ui/useTabRefresh.tsx", deps);
   const edit = (s: string) => s.replace('const [query, setQuery] = useState("");', `const [query, setQuery] = useState(${JSON.stringify(o.query ?? "")});`);
   const { Home } = load("ui/Home.tsx", deps, edit) as { Home: () => unknown };
   const tree = render({ type: Home, props: { children: [] } });
@@ -358,6 +359,24 @@ describe("Home at other sizes", () => {
     expect(away.router.push).not.toHaveBeenCalled();
   });
 
+  it("a pull asks the computer shown: on the list, the grid, no tabs and an offline computer; the title has the action", () => {
+    const none = [host("mbp", "MacBook Pro", conn(), [])];
+    for (const [o, key] of [[{}, "mbp"], [{ view: "grid" }, "mbp"], [{ hosts: none }, "mbp"], [{ hosts: [board()[0]!] }, "mini"]] as const) {
+      const h = homePage(o as Parameters<typeof homePage>[0]);
+      const scrolls = findAll(h.tree, (n) => n.props.refreshControl !== undefined);
+      expect(scrolls).toHaveLength(1);
+      const control = (scrolls[0]!.props.refreshControl as Node).props;
+      expect(control).toMatchObject({ refreshing: false, tintColor: stubColors.accent, colors: [stubColors.accent], progressBackgroundColor: stubColors.sheet });
+      (control.onRefresh as () => void)();
+      expect(h.fleet.refreshTabs.mock.calls).toEqual([[[key]]]);
+      const title = findAll(h.tree, (n) => n.type === "Text" && n.props.accessibilityRole === "header" && textOf(n) === "Tabs")[0]!;
+      expect(title.props.accessibilityActions).toEqual([{ name: "refresh", label: "Refresh tabs" }]);
+      (title.props.onAccessibilityAction as (e: object) => void)({ nativeEvent: { actionName: "refresh" } });
+      expect(h.fleet.refreshTabs).toHaveBeenCalledTimes(2);
+      expect(h.said).toHaveBeenCalledWith("Refreshing tabs");
+    }
+  });
+
   it("a computer that refused this device: the way to Connection, never Try again", () => {
     const no = homePage({ hosts: [host("mbp", "MacBook Pro", conn({ status: "failed", failure: "auth", path: null }))] });
     expect(texts(no.tree)).toContain("Can’t connect to MacBook Pro");
@@ -379,5 +398,14 @@ describe("Home at other sizes", () => {
     cleanup();
     expect(h.dismissKeyboard).toHaveBeenCalledTimes(1);
     expect(readFileSync(new URL("../src/ui/Home.tsx", import.meta.url), "utf8")).toMatch(/setQuery\(""\);\s*setSwiped\(null\);\s*dismissKeyboard\(\);/);
+  });
+
+  it("a tab that comes in above the others is seen: no list of tabs keeps its place over the top", () => {
+    for (const f of ["Home", "AllTabs"]) {
+      const src = readFileSync(new URL(`../src/ui/${f}.tsx`, import.meta.url), "utf8");
+      const lists = src.split("<FlashList\n").slice(1);
+      expect(lists.length, f).toBeGreaterThan(0);
+      for (const l of lists) expect(l.slice(0, l.indexOf("\n        />") + 1 || undefined), f).toContain("maintainVisibleContentPosition={{ disabled: true }}");
+    }
   });
 });

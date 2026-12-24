@@ -1198,22 +1198,6 @@ impl EditorState {
     }
 }
 
-/// The shell's size for the window's own grid `cols` × `rows` and a phone's
-/// `fit` (columns, rows, when it was last sent): the smaller of the two in
-/// each direction while its lease of [`rift_remote::FIT_LEASE`] lasts.
-pub fn fitted_grid(
-    fit: Option<(u16, u16, std::time::Instant)>,
-    cols: usize,
-    rows: usize,
-) -> (usize, usize) {
-    match fit {
-        Some((c, r, at)) if at.elapsed() < rift_remote::FIT_LEASE => {
-            (cols.min(c as usize), rows.min(r as usize))
-        }
-        _ => (cols, rows),
-    }
-}
-
 /// One live shell + its view state.
 pub struct PaneState {
     pub session: Session,
@@ -1300,24 +1284,26 @@ pub struct PaneState {
     /// Enter was pressed on a command typed while the shell was still
     /// starting: it runs at the shell's first prompt (`take_typed_ahead`).
     pub submit_when_ready: bool,
+    /// How far the shell is, as paired phones hear it.
+    pub boot: crate::starting::Boot,
     /// Running block whose password prompt already raised a notification.
     pub password_block: Option<rift_core::BlockId>,
     /// This pane's own window title (OSC 0/2): its title bar in a split.
     pub title: String,
-    /// The size a paired phone holds this pane to (columns, rows) and when
-    /// it last said so: a lease of [`rift_remote::FIT_LEASE`].
-    pub fit: Option<(u16, u16, std::time::Instant)>,
-    /// The window has focus: someone is using it, so it keeps its own size
-    /// and the fit waits until they leave.
-    pub fit_paused: bool,
-    /// Rows the program is held at while the remote gateway reads its
-    /// document for a phone (`remote-tall`), and since when: a lease of
-    /// [`rift_remote::TALL_LEASE`]. Only while the window is not in use.
-    pub tall: Option<(u16, std::time::Instant)>,
+    /// Who has the pane's full-screen program, this computer or a phone,
+    /// and what the phones hold ([`Self::settle_owner`] applies it).
+    pub owner: crate::pane_owner::PaneOwner,
+    /// The program and whether a phone owned it when `owner` was last
+    /// applied.
+    settled: (Option<u64>, bool),
+    /// What the window shows while a phone owns the program: the screen as
+    /// this computer had it last. `None` when it never had it (the live
+    /// screen shows then).
+    pub still: Option<Box<rift_pty::Still>>,
     /// The window's own grid at the last layout (columns, rows, cell size
-    /// in px), before any `fit`.
+    /// in px), whoever owns the program.
     pub base_grid: Option<(usize, usize, (u16, u16))>,
-    /// Last layout's grid with the command editor closed, before any `fit`.
+    /// Last layout's grid with the command editor closed, the same way.
     pub program_grid: Option<(usize, usize, (u16, u16))>,
     /// What the pane was opened with (profile name, own shell and args):
     /// kept by duplicate, save-layout and restore.
@@ -1376,6 +1362,25 @@ impl Default for HistorySession {
             last: None,
         }
     }
+}
+
+/// The coding agent running in a shell: the running block's command, else
+/// the foreground job (durable sessions, shells without integration).
+pub fn session_agent(session: &Session) -> Option<rift_core::notifications::Agent> {
+    use rift_core::notifications::Agent;
+    let running = (session.blocks.lock().unwrap().last())
+        .filter(|b| matches!(b.state, rift_core::BlockState::Running { .. }))
+        .map(|b| b.command.clone());
+    (running.as_deref().and_then(Agent::from_command)).or_else(|| {
+        let job = session.foreground_job_name();
+        job.as_deref().and_then(Agent::from_command)
+    })
+}
+
+/// The command (its block, 0 without one) in which a coding agent runs.
+pub fn agent_block(session: &Session) -> Option<u64> {
+    session_agent(session)?;
+    Some(session.blocks.lock().unwrap().running().unwrap_or(0))
 }
 
 impl PaneState {
@@ -1466,11 +1471,12 @@ impl PaneState {
             first_output: None,
             first_bytes: None,
             submit_when_ready: false,
+            boot: Default::default(),
             password_block: None,
             title: String::new(),
-            fit: None,
-            fit_paused: false,
-            tall: None,
+            owner: Default::default(),
+            settled: (None, false),
+            still: None,
             base_grid: None,
             program_grid: None,
             launch: Default::default(),
@@ -1533,50 +1539,81 @@ impl PaneState {
         self.agent_status = status;
     }
 
-    /// The shell's size: the window's own grid, or the phone's where that is
-    /// smaller. The one place the two meet (layout calls it every frame).
-    pub fn fitted(&self, cols: usize, rows: usize) -> (usize, usize) {
-        if self.fit_paused {
-            return (cols, rows);
+    /// Input at this computer reached the pane. True when that took its
+    /// full-screen program back from a phone: the input is spent on it.
+    pub fn mac_used(&mut self) -> bool {
+        let took = self.owner.mac_used();
+        if took {
+            self.settle_owner();
         }
-        let (cols, rows) = fitted_grid(self.fit, cols, rows);
-        match self.tall {
-            Some((tall, at)) if at.elapsed() < rift_remote::TALL_LEASE => {
-                (cols, rows.max(tall as usize))
-            }
-            _ => (cols, rows),
+        took
+    }
+
+    /// Apply who owns the pane's full-screen program: its size (now, drawn
+    /// or not: a pane in another tab and a window that draws no frame get no
+    /// layout), the picture this window shows meanwhile, and what the phones
+    /// that follow the pane hear. Called after every change of `owner` and
+    /// whenever the pane enters or leaves the alternate screen.
+    pub fn settle_owner(&mut self) {
+        use rift_pty::stream::Owner;
+        let program = match self.exited {
+            Some(_) => None,
+            None => (self.session.full_screen()).or_else(|| {
+                let session = &self.session;
+                self.owner.agent(|| agent_block(session))
+            }),
+        };
+        self.owner.set_program(program);
+        let phone = self.owner.phone().map(str::to_string);
+        let was = std::mem::replace(&mut self.settled, (program, phone.is_some()));
+        if phone.is_none() || was.0 != program {
+            self.still = None;
+        } else if !was.1 {
+            // the last screen this computer had, before the phone's size
+            self.still = self.session.still().map(Box::new);
+        }
+        // the phones hear who owns it before the size it brings
+        self.session
+            .set_stream_owner(match (&phone, program.is_some()) {
+                (Some(id), _) => Owner::Phone(id.clone()),
+                (None, true) => Owner::Computer,
+                (None, false) => Owner::NoProgram,
+            });
+        if phone.is_some() || was.1 {
+            // a pane never laid out (a tab restored or opened behind
+            // another) takes the size it was opened at as its own
+            let opened = self.session.size();
+            let base =
+                *self
+                    .base_grid
+                    .get_or_insert((opened.cols, opened.rows, self.session.cell_size()));
+            let own = self.program_grid.filter(|_| program.is_some());
+            let (cols, rows, cell) = own.unwrap_or(base);
+            let (cols, rows) = self.owner.size((cols, rows));
+            self.session.resize(rift_pty::GridSize { cols, rows }, cell);
         }
     }
 
-    /// The size a capture for the phone is taken at: while the window in use
-    /// holds off the phone's fit and that fit would be smaller than the pane.
-    pub fn capture_size(&self) -> Option<rift_pty::GridSize> {
-        if !self.fit_paused {
-            return None;
+    /// Phone `id` is about to use the pane: an agent on its primary screen is
+    /// a program with an owner from now on ([`crate::pane_owner`]).
+    pub fn phone_uses_agent(&mut self, id: &str) {
+        if self.exited.is_none()
+            && self.session.full_screen().is_none()
+            && let Some(block) = agent_block(&self.session)
+        {
+            self.owner.set_agent(id, block);
         }
-        let (own_cols, own_rows, _) = self.base_grid?;
-        let (cols, rows) = fitted_grid(self.fit, own_cols, own_rows);
-        ((cols, rows) != (own_cols, own_rows)).then_some(rift_pty::GridSize { cols, rows })
     }
 
-    /// Size the shell now from the last layout's grid and the phone's fit,
-    /// without waiting for a frame: for a pane that is not drawn (another
-    /// tab) and for a window that draws none (on another Space, minimized,
-    /// display asleep). A pane never laid out (a tab restored or opened
-    /// behind another) takes the size it was opened at as its own.
-    pub fn apply_fit(&mut self) {
-        let (cols, rows, cell) = *self.base_grid.get_or_insert_with(|| {
-            let size = self.session.size();
-            (size.cols, size.rows, self.session.cell_size())
-        });
-        let (cols, rows) = self.fitted(cols, rows);
-        self.session.resize(rift_pty::GridSize { cols, rows }, cell);
+    /// A phone owns the pane's full-screen program: this window only shows
+    /// it.
+    pub fn on_phone(&self) -> bool {
+        self.settled.1
     }
 
     /// Publish the program's size before its input can start a process.
     pub fn prepare_program_grid(&mut self) {
-        if let Some((cols, rows, cell)) = self.program_grid {
-            let (cols, rows) = self.fitted(cols, rows);
+        if let Some((cols, rows, cell)) = self.program_grid.filter(|_| !self.on_phone()) {
             self.session.resize(rift_pty::GridSize { cols, rows }, cell);
         }
     }
@@ -2678,20 +2715,5 @@ mod tests {
         }
         assert_eq!(super::grapheme_floor(s, 2), 1);
         assert_eq!(super::grapheme_ceil(s, 2), 4);
-    }
-
-    #[test]
-    fn a_phones_fit_shrinks_the_grid_until_its_lease_ends() {
-        use std::time::{Duration, Instant};
-        let now = Instant::now();
-        // no fit, a fit in both directions, a fit larger than the window
-        assert_eq!(super::fitted_grid(None, 120, 40), (120, 40));
-        assert_eq!(super::fitted_grid(Some((64, 30, now)), 120, 40), (64, 30));
-        assert_eq!(super::fitted_grid(Some((200, 30, now)), 120, 40), (120, 30));
-        // a lease that was not refreshed for 30 s is gone (negative control:
-        // the same fit, fresh, still holds)
-        let old = now - rift_remote::FIT_LEASE - Duration::from_secs(1);
-        assert_eq!(super::fitted_grid(Some((64, 30, old)), 120, 40), (120, 40));
-        assert_eq!(super::fitted_grid(Some((64, 30, now)), 120, 40), (64, 30));
     }
 }

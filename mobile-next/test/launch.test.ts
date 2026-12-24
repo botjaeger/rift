@@ -98,6 +98,12 @@ describe("run once the new shell is ready", () => {
     await runWhenReady(run, () => Promise.resolve(), () => true);
     expect(run).toHaveBeenCalledTimes(1);
   });
+  it("does not retry a computer that did not answer: the command would run late", async () => {
+    const lost: ActionResult = { ok: false, code: "busy", message: "Your Mac is not answering.", unanswered: true };
+    const run = vi.fn(() => Promise.resolve(lost));
+    expect(await runWhenReady(run, () => Promise.resolve(), () => true)).toEqual(lost);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
   it("stops once the sheet is gone", async () => {
     const run = vi.fn(() => Promise.resolve(busy));
     let alive = true;

@@ -42,7 +42,37 @@ export interface Pane {
   waiting?: Waiting;
   /** The running command's start and last line (feature `running`); absent at the prompt. */
   running?: PaneRunning;
+  /** How far the pane's shell is; absent when the desktop cannot tell, and from an older one. */
+  start?: PaneStart;
 }
+
+/** A pane's shell: `starting` until its first prompt, then `ready` (at its prompt while nothing is `running`). */
+export interface PaneStart {
+  /** The shell's name ("zsh"). */
+  shell: string;
+  /** A newer desktop may add more. */
+  state: "starting" | "ready" | (string & {});
+  /** `starting`: seconds since it was started. */
+  seconds?: number;
+  /** `starting`: the phone's command that runs at the first prompt. */
+  queued?: string;
+}
+
+/** A shell that ended before its first prompt; its pane is closed as a rule. */
+export interface PaneFailed {
+  pane: number;
+  shell: string;
+  exit: number | null;
+  /** The last lines it printed. */
+  lines: string[];
+  /** The phone's command that waited and never ran. */
+  queued?: string;
+}
+
+/** `failed` bounds (crates/rift-remote/src/lib.rs): shells, lines of each, characters of a line. */
+export const MAX_FAILED = 8;
+export const MAX_FAILED_LINES = 8;
+export const MAX_FAILED_LINE = 200;
 
 /**
  * The colour role of a chip's text, named after the desktop theme's tokens (docs/ui.md, Prompt
@@ -155,6 +185,10 @@ export type Feature =
   | "text"
   | "fit"
   | "tall"
+  // who has a pane's full-screen program: it has the size of the phone or window that used it last
+  | "owner"
+  // an agent's own view at the phone's size, and `say`: a message to the agent
+  | "views"
   | "output"
   | "push_failures"
   | "push_ntfy"
@@ -412,7 +446,8 @@ export interface StreamMsg {
 /**
  * Sizes the pane's program to the phone's view (feature `fit`, operate only): `cols` x `rows`
  * (the desktop clamps to 20..300 x 5..120), or both null to release. The desktop drops a fit that
- * is not sent again within 30 s.
+ * is not sent again within 30 s. With feature `owner` it only keeps the size, and the pane takes it
+ * while this phone has the pane's full-screen program; a release gives that back too.
  */
 export interface FitMsg {
   t: "fit";
@@ -420,6 +455,36 @@ export interface FitMsg {
   pane: number;
   cols: number | null;
   rows: number | null;
+}
+/**
+ * This phone takes the pane's full-screen program (feature `owner`, operate only): the use a key
+ * is, with nothing sent to the program. The `owner` of the change answers it, a refusal an `error`.
+ */
+export interface TakeMsg {
+  t: "take";
+  pane: number;
+}
+/**
+ * Asks for this phone's view of the pane's coding agent at the phone's size (feature `views`): a
+ * `view` answers, and comes again on each change until `unview` or the end of the connection.
+ */
+export interface AskViewMsg {
+  t: "view";
+  pane: number;
+  cols: number;
+  rows: number;
+}
+/** Closes this phone's view of the pane (feature `views`). */
+export interface UnviewMsg {
+  t: "unview";
+  pane: number;
+}
+/** Sends one message to the coding agent in the pane (feature `views`, operate only); an `ack` answers. */
+export interface SayMsg {
+  t: "say";
+  id: string;
+  pane: number;
+  text: string;
 }
 /**
  * Holds the pane's full-screen program 1000 rows tall (feature `tall`, operate only), its columns
@@ -585,6 +650,10 @@ export type ClientMsg =
   | MouseMsg
   | StreamMsg
   | FitMsg
+  | TakeMsg
+  | AskViewMsg
+  | UnviewMsg
+  | SayMsg
   | TallMsg
   | ScrollMsg
   | UploadMsg
@@ -650,6 +719,8 @@ export interface ThemeMsg {
 export interface TopologyMsg {
   t: "topology";
   windows: Window[];
+  /** The shells that did not start a short time ago; absent for none, and from an older desktop. */
+  failed?: PaneFailed[];
 }
 export interface SnapshotMsg {
   t: "snapshot";
@@ -681,6 +752,8 @@ export interface AckMsg {
   pane?: number;
   /** An `upload` with `hold`: the saved file's name, for `attach`. */
   file?: string;
+  /** With `busy`: the computer did not answer. Nothing was carried out, nor will it be (absent from an older one). */
+  not_answering?: boolean;
 }
 export interface DoneMsg {
   t: "done";
@@ -742,6 +815,24 @@ export interface StreamEndMsg {
   pane: number;
   reason: "gone" | "stopped" | "denied";
 }
+/**
+ * Who has the full-screen program of `pane`, whose stream this phone follows (feature `owner`):
+ * `yours` when this phone used it last, false when the computer or another phone did. `none`: the
+ * pane shows no full-screen program. After each `stream_start`, and on each change.
+ */
+export interface OwnerMsg {
+  t: "owner";
+  pane: number;
+  yours: boolean;
+  none?: boolean;
+}
+/**
+ * This phone's view of `pane` (feature `views`): stream the id `view`. `feed`: keys go to the pane;
+ * `program`: they go to the view. `none` has no id: the pane's own screen is all there is.
+ */
+export type ViewMsg =
+  | { t: "view"; pane: number; view: number; kind: "feed" | "program" }
+  | { t: "view"; pane: number; view?: undefined; kind: "none" };
 export interface ErrorMsg {
   t: "error";
   code: ErrorCode | (string & {});
@@ -956,6 +1047,8 @@ export type ServerMsg =
   | StreamStartMsg
   | StreamResizeMsg
   | StreamEndMsg
+  | OwnerMsg
+  | ViewMsg
   | PageMsg;
 
 type Obj = Record<string, unknown>;
@@ -1080,7 +1173,31 @@ function isPane(v: unknown): v is Pane {
         lineWithin(MAX_RUNNING_LINE)(v.running.line) &&
         (v.running.title === undefined || lineWithin(MAX_RUNNING_LINE)(v.running.title)) &&
         (v.running.idle === undefined || isBool(v.running.idle)) &&
-        (v.running.agent === undefined || isBool(v.running.agent))))
+        (v.running.agent === undefined || isBool(v.running.agent)))) &&
+    (v.start === undefined || isPaneStart(v.start))
+  );
+}
+
+function isPaneStart(v: unknown): v is PaneStart {
+  return (
+    isObj(v) &&
+    isStr(v.shell) &&
+    isStr(v.state) &&
+    (v.seconds === undefined || isUint(v.seconds)) &&
+    (v.queued === undefined || isStr(v.queued))
+  );
+}
+
+function isPaneFailed(v: unknown): v is PaneFailed {
+  return (
+    isObj(v) &&
+    isUint(v.pane) &&
+    isStr(v.shell) &&
+    isIntOrNull(v.exit) &&
+    Array.isArray(v.lines) &&
+    v.lines.length <= MAX_FAILED_LINES &&
+    v.lines.every(lineWithin(MAX_FAILED_LINE)) &&
+    (v.queued === undefined || isStr(v.queued))
   );
 }
 
@@ -1253,7 +1370,10 @@ export function decodeServer(json: unknown): ServerMsg | null {
       } as unknown as WelcomeMsg;
     }
     case "topology":
-      return arrayOf(isWindow)(m.windows) ? (m as unknown as TopologyMsg) : null;
+      return arrayOf(isWindow)(m.windows) &&
+        (m.failed === undefined || (arrayOf(isPaneFailed)(m.failed) && m.failed.length <= MAX_FAILED))
+        ? (m as unknown as TopologyMsg)
+        : null;
     case "snapshot":
       return isUint(m.pane) && isUint(m.seq) && isBlocks(m.blocks) && isBool(m.has_older)
         ? (m as unknown as SnapshotMsg)
@@ -1265,7 +1385,7 @@ export function decodeServer(json: unknown): ServerMsg | null {
     case "older":
       return isUint(m.pane) && isBlocks(m.blocks) && isBool(m.has_older) ? (m as unknown as OlderMsg) : null;
     case "ack":
-      return isStr(m.id) && isBool(m.ok) && isOptStr(m.error) && isOptStr(m.message) && (m.pane === undefined || isUint(m.pane)) && isOptStr(m.file) && (m.ok || isStr(m.error))
+      return isStr(m.id) && isBool(m.ok) && isOptStr(m.error) && isOptStr(m.message) && (m.pane === undefined || isUint(m.pane)) && isOptStr(m.file) && (m.not_answering === undefined || isBool(m.not_answering)) && (m.ok || isStr(m.error))
         ? (m as unknown as AckMsg)
         : null;
     case "done":
@@ -1303,6 +1423,13 @@ export function decodeServer(json: unknown): ServerMsg | null {
     case "stream_end":
       return isUint(m.pane) && (m.reason === "gone" || m.reason === "stopped" || m.reason === "denied")
         ? (m as unknown as StreamEndMsg)
+        : null;
+    case "owner":
+      return isUint(m.pane) && isBool(m.yours) && (m.none === undefined || isBool(m.none)) ? (m as unknown as OwnerMsg) : null;
+    case "view":
+      return isUint(m.pane) &&
+        (m.kind === "none" ? m.view === undefined : (m.kind === "feed" || m.kind === "program") && isUint(m.view))
+        ? (m as unknown as ViewMsg)
         : null;
     case "output":
       return isStr(m.id) && isUint(m.pane) && isUint(m.block) && isUint(m.from) && isStr(m.text) && isUint(m.total)
@@ -1507,6 +1634,13 @@ export function isClientMsg(v: unknown): v is ClientMsg {
       return isId(v.id) && isUint(v.pane) && isUint(v.col) && isUint(v.row);
     case "stream":
       return (v.pane === null || isUint(v.pane)) && (v.after === undefined || v.after === null || isUint(v.after));
+    case "take":
+    case "unview":
+      return isUint(v.pane);
+    case "view":
+      return isUint(v.pane) && isUint(v.cols) && isUint(v.rows) && v.cols > 0 && v.rows > 0;
+    case "say":
+      return isId(v.id) && isUint(v.pane) && isStr(v.text) && pasteProblem(v.text) === null;
     case "tall":
       return isId(v.id) && isUint(v.pane) && typeof v.on === "boolean";
     case "fit":

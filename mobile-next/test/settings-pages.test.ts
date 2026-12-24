@@ -199,6 +199,9 @@ describe("every setting still has its control", () => {
     authBeforeRun: ["app/settings.tsx", "updateSettings({ authBeforeRun:"],
     haptics: ["app/settings.tsx", "updateSettings({ haptics:"],
     textZoom: ["app/settings.tsx", "setKeptZoom("],
+    // chosen in a pane's ⋯ menu
+    longLines: ["ui/LongLinesRow.tsx", "updateSettings({ longLines:"],
+    longLinesAsked: ["ui/LongLinesRow.tsx", "longLinesAsked: longLinesAsked + 1"],
     notifyMyCommands: ["app/notifications.tsx", "updateSettings({ notifyMyCommands:"],
     notifyPolicy: ["app/notifications.tsx", "updateSettings({ notifyPolicy:"],
     notifyAfterMs: ["app/notifications.tsx", "updateSettings({ notifyAfterMs:"],

@@ -151,11 +151,13 @@ pub enum ClientMsg {
         pane: u64,
         text: String,
     },
-    /// The phone's size for `pane` (feature `fit`): while held, the pane's
-    /// shell is sized to the smaller of the desktop's own size and this, so
-    /// programs reflow to the phone. `cols` and `rows` both `null`: release.
-    /// Counts only while the client follows `pane`; the client re-sends it
-    /// every 10 s (a lease the desktop drops after 30 s without one).
+    /// The phone's size for `pane` (feature `fit`). The desktop remembers it
+    /// and applies it only while this phone owns a full-screen program in
+    /// the pane (feature `owner`); shell output never changes the pane's
+    /// size. `cols` and `rows` both `null`: release, which also gives the
+    /// program back to the desktop. Counts only while the client follows
+    /// `pane`; the client re-sends it every 10 s (a lease the desktop drops
+    /// after 30 s without one).
     Fit {
         id: String,
         pane: u64,
@@ -370,12 +372,57 @@ pub enum ClientMsg {
     /// following its byte stream scrolls the program's document locally;
     /// `on` false gives its size back. A lease: the desktop gives it back
     /// [`crate::TALL_LEASE`] after the last `on`, and refuses (`busy`)
-    /// while its window is in use or the pane shows no full-screen program.
+    /// unless this phone owns a full-screen program in the pane.
     Tall {
         id: String,
         pane: u64,
         on: bool,
     },
+    /// The user takes `pane`'s full-screen program for this phone (feature
+    /// `owner`, operate only, limited as `fit`): the same use as a key, with
+    /// nothing sent to the program. The answer is the [`ServerMsg::Owner`]
+    /// of the change; a refusal is an `error`.
+    Take {
+        pane: u64,
+    },
+    /// Show `pane`'s coding agent on this phone at the phone's own size
+    /// (feature `views`), `cols` × `rows` clamped as in `fit`. The answer is
+    /// a [`ServerMsg::View`], and another one follows each change until
+    /// `unview` or the end of the connection: the phone asks again on each
+    /// connection, and for a new size. The phone then streams the view's id.
+    View {
+        pane: u64,
+        cols: u16,
+        rows: u16,
+    },
+    /// This phone's view of `pane` closes (feature `views`). No reply.
+    Unview {
+        pane: u64,
+    },
+    /// Send `text` to the coding agent in `pane` as one message (feature
+    /// `views`, operate only, limited as `paste`). A draft in the agent's
+    /// input box stays. The `ack` comes when the message was sent; `busy`
+    /// with a message for the user when it was not.
+    Say {
+        id: String,
+        pane: u64,
+        text: String,
+    },
+}
+
+/// What a view of a pane shows ([`ServerMsg::View`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewKind {
+    /// The pane has no view now: its own screen is all there is.
+    #[default]
+    None,
+    /// What the agent says and does, painted by the computer. Keys go to
+    /// the pane.
+    Feed,
+    /// The agent's own program again, at the phone's size. Keys go to the
+    /// view.
+    Program,
 }
 
 /// What `open` makes.
@@ -582,6 +629,10 @@ pub enum ServerMsg {
     },
     Topology {
         windows: Vec<Window>,
+        /// Shells that ended before their first prompt a short time ago
+        /// (their panes are closed as a rule); absent when there are none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        failed: Vec<PaneFailed>,
     },
     Snapshot {
         pane: u64,
@@ -615,6 +666,11 @@ pub enum ServerMsg {
         /// An `upload` with `hold`: the saved file's name, for `attach`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file: Option<String>,
+        /// With `busy`: the computer did not get to the request, or its window
+        /// did not answer in time. Nothing was carried out, nor will it be.
+        /// Absent when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        not_answering: bool,
     },
     /// A pane's command finished (sent to every connection).
     Done {
@@ -810,6 +866,27 @@ pub enum ServerMsg {
         pane: u64,
         reason: StreamEndReason,
     },
+    /// Who owns the full-screen program of `pane`, which this connection
+    /// streams (feature `owner`): `yours` when this phone used it last, so
+    /// the program has this phone's size. Sent after every `stream_start`
+    /// and on every change. `none`: the pane shows no full-screen program,
+    /// so nobody owns one (`yours` is true then). Absent when false.
+    Owner {
+        pane: u64,
+        yours: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        none: bool,
+    },
+    /// This phone's view of `pane` (feature `views`): the answer to `view`,
+    /// and sent again when it changes. `view` is what the phone streams (a
+    /// pane id that only `stream` and input know, and only from this phone);
+    /// absent with `kind` `none`.
+    View {
+        pane: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<u64>,
+        kind: ViewKind,
+    },
 }
 
 /// Why a stream ended ([`ServerMsg::StreamEnd`]).
@@ -932,6 +1009,7 @@ impl ServerMsg {
             message: None,
             pane: None,
             file: None,
+            not_answering: false,
         }
     }
 
@@ -944,6 +1022,7 @@ impl ServerMsg {
             message: None,
             pane: None,
             file: Some(file),
+            not_answering: false,
         }
     }
 
@@ -956,6 +1035,21 @@ impl ServerMsg {
             message: None,
             pane: Some(pane),
             file: None,
+            not_answering: false,
+        }
+    }
+
+    /// The refusal of a request the computer did not get to, or whose window
+    /// did not answer ([`crate::NOT_ANSWERING`]).
+    pub fn ack_not_answering(id: impl Into<String>) -> ServerMsg {
+        ServerMsg::Ack {
+            id: id.into(),
+            ok: false,
+            error: Some(ErrorCode::Busy),
+            message: Some(crate::NOT_ANSWERING.into()),
+            pane: None,
+            file: None,
+            not_answering: true,
         }
     }
 
@@ -971,6 +1065,7 @@ impl ServerMsg {
             message: Some(message.into()),
             pane: None,
             file: None,
+            not_answering: false,
         }
     }
 }
@@ -1077,6 +1172,48 @@ pub struct Pane {
     /// absent at the prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<PaneRunning>,
+    /// Whether the pane's shell has come to its first prompt; absent when the
+    /// desktop cannot tell (a shell without shell integration).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<PaneStart>,
+}
+
+/// How far a pane's shell is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneStart {
+    /// The shell's name (`zsh`).
+    pub shell: String,
+    pub state: StartState,
+    /// `starting`: seconds since the shell was started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u64>,
+    /// `starting`: a phone's command that runs at the first prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartState {
+    /// No prompt yet.
+    Starting,
+    /// The shell has shown a prompt: the pane is at one while nothing is
+    /// `running` in it.
+    Ready,
+}
+
+/// A shell that ended before its first prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneFailed {
+    pub pane: u64,
+    pub shell: String,
+    /// Its exit code; null when it is not known.
+    pub exit: Option<i32>,
+    /// The last lines it printed, oldest first.
+    pub lines: Vec<String>,
+    /// A phone's command that waited for the prompt and never ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued: Option<String>,
 }
 
 /// A pane's running command, for lists of everything running.
@@ -1330,7 +1467,7 @@ mod tests {
     #[test]
     fn every_client_fixture_round_trips() {
         let all = fixtures("client");
-        assert_eq!(all.len(), 53, "client fixtures");
+        assert_eq!(all.len(), 57, "client fixtures");
         for (name, value) in all {
             let msg: ClientMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -1388,7 +1525,7 @@ mod tests {
     #[test]
     fn every_server_fixture_round_trips() {
         let all = fixtures("server");
-        assert_eq!(all.len(), 47, "server fixtures");
+        assert_eq!(all.len(), 54, "server fixtures");
         for (name, value) in all {
             let msg: ServerMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));

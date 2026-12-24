@@ -209,8 +209,9 @@ pub extern "C" fn rift_view_fitted_font_size(view: *mut View, zoom: f32) -> f32 
     s
 }
 
-/// The size to draw at for `zoom`: the fitted size, or, while the pane is
-/// within the `fit_cols` columns the computer was asked for (0: none), the
+/// The size to draw at for `zoom`: [`crate::view::WRAP_FONT`] times it for
+/// shell output; for a full-screen program the fitted size, or, while within
+/// the `fit_cols` columns the computer was asked for (0: none), the
 /// `fit_font` size they were counted at times `zoom`.
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_font_size_for(
@@ -554,6 +555,29 @@ pub extern "C" fn rift_view_row_top(view: *mut View, row: u32) -> f32 {
     t
 }
 
+/// The bottom of the last drawn row a document row takes (its text wraps).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_row_bottom(view: *mut View, row: u32) -> f32 {
+    let mut b = 0.0;
+    with(view, |v| b = v.row_bottom(row as usize));
+    b
+}
+
+/// Keep the place in the document at view point `y` over a new text size or
+/// width; `rift_view_place`: where it is then, in points from the document's
+/// top (-1: none kept).
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_hold_place(view: *mut View, y: f32) {
+    with(view, |v| v.hold_place(y));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_place(view: *mut View) -> f32 {
+    let mut at = -1.0;
+    with(view, |v| at = v.place().unwrap_or(-1.0));
+    at
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_row_height(view: *mut View) -> f32 {
     let mut h = 0.0;
@@ -626,4 +650,109 @@ pub unsafe extern "C" fn rift_view_find_bounds(view: *mut View, out: *mut f32) -
     // SAFETY: the caller passes room for four floats.
     unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), out, 4) };
     true
+}
+
+/// What lines wider than the view do (0 auto, 1 wrap, 2 scroll) and how many
+/// times the app chose that: a new count ends the blocks' own switches.
+/// Returns the scroll offset that keeps the view's first row.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_set_long_lines(view: *mut View, mode: u32, asked: u32) -> f32 {
+    let mut y = 0.0;
+    let long = crate::chrome::LongLines::from_code(mode);
+    with(view, |v| y = v.set_long_lines(long, asked));
+    y
+}
+
+/// A tap at a point: on a block's switch its long lines wrap, or no longer
+/// do. Returns the scroll offset that keeps the view's first row; -1 off the
+/// switches.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_switch_wrap_at(view: *mut View, x: f32, y: f32) -> f32 {
+    let mut at = -1.0;
+    with(view, |v| at = v.switch_wrap_at(x, y).unwrap_or(-1.0));
+    at
+}
+
+/// Whether a point is on a block's switch.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_on_switch(view: *mut View, x: f32, y: f32) -> bool {
+    let mut on = false;
+    with(view, |v| on = v.on_switch(x, y));
+    on
+}
+
+/// The `index`th switch in view, for a screen reader: its block's command
+/// (NULL past the last one; free with rift_string_free), where a finger
+/// reaches it (`left`, `top`, `right`, `bottom`) and whether long lines wrap.
+///
+/// # Safety
+/// `area` must have room for four floats and `wraps` be writable, or be NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_switch(
+    view: *mut View,
+    index: u32,
+    area: *mut f32,
+    wraps: *mut bool,
+) -> *mut std::ffi::c_char {
+    let mut s = None;
+    with(view, |v| s = v.switches().into_iter().nth(index as usize));
+    let Some((at, on, command)) = s else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: the caller passes room for them (or NULL)
+    unsafe {
+        if !area.is_null() {
+            std::ptr::copy_nonoverlapping(at.as_ptr(), area, 4);
+        }
+        if let Some(w) = wraps.as_mut() {
+            *w = on;
+        }
+    }
+    c_string(Some(command))
+}
+
+/// The block whose output moves sideways under a finger at `y`: its id, how
+/// far it is moved and the most it can be; false (nothing written) where
+/// none does.
+///
+/// # Safety
+/// The out pointers must be writable or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rift_view_side_under(
+    view: *mut View,
+    y: f32,
+    id: *mut u64,
+    side: *mut f32,
+    most: *mut f32,
+) -> bool {
+    let mut b = None;
+    with(view, |v| b = v.side_under(y));
+    let Some(b) = b else { return false };
+    // SAFETY: the caller passes writable pointers (or NULL)
+    unsafe {
+        if let Some(i) = id.as_mut() {
+            *i = b.0;
+        }
+        if let Some(s) = side.as_mut() {
+            *s = b.1;
+        }
+        if let Some(m) = most.as_mut() {
+            *m = b.2;
+        }
+    }
+    true
+}
+
+/// Block `id`'s output is `x` points moved sideways.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_set_side(view: *mut View, id: u64, x: f32) {
+    with(view, |v| v.set_side(id, x));
+}
+
+/// How tall the header kept at the view's top is; 0 without one.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_view_stuck_height(view: *mut View) -> f32 {
+    let mut h = 0.0;
+    with(view, |v| h = v.stuck_height());
+    h
 }

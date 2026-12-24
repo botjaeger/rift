@@ -326,6 +326,7 @@ impl App {
         if self.refuse_read_only(pane) {
             return;
         }
+        self.mac_used(pane);
         let Some((_, tab)) = self.find_tab_of_pane(pane) else {
             self.toast_error("That pane closed: nothing was sent".into());
             return;

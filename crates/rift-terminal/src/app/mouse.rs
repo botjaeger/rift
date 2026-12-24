@@ -481,7 +481,6 @@ impl App {
     }
 
     pub(crate) fn on_right_press(&mut self, window: &Window) {
-        self.note_window_used();
         self.hide_tooltip(window);
         if self.win.chip_menu.take().is_some() {
             window.request_redraw();
@@ -656,7 +655,6 @@ impl App {
     }
 
     pub(crate) fn on_wheel(&mut self, delta: MouseScrollDelta, window: &Window) {
-        self.note_window_used();
         self.hide_tooltip(window);
         // the modal holds still; nothing scrolls under it
         if self.win.prompt_editor.is_some() || self.win.toolbar_editor.is_some() {
@@ -780,6 +778,20 @@ impl App {
                 window.request_redraw();
                 return;
             }
+        }
+        // a program a phone has: this gesture takes it back, no more
+        let (dx, dy) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => (x, y),
+            MouseScrollDelta::PixelDelta(p) => (p.x as f32, p.y as f32),
+        };
+        if (dx, dy) != (0.0, 0.0)
+            && !self.win.settings.open
+            && !self.win.palette.open
+            && self.win.confirm.is_none()
+            && !self.win.context_menu.open
+            && self.mac_wheel_spent()
+        {
+            return;
         }
         // accumulate fractional deltas: trackpads emit many sub-line
         // pixel events that would each truncate to zero lines
@@ -936,7 +948,7 @@ impl App {
     }
 
     /// Pane whose rect (in the active tab) contains the pointer.
-    fn pane_under_mouse(&self) -> Option<PaneId> {
+    pub(super) fn pane_under_mouse(&self) -> Option<PaneId> {
         if self.over_maximized_review() {
             return None;
         }
@@ -960,7 +972,9 @@ impl App {
         if !self.config.mouse_reporting || self.win.modifiers.shift_key() {
             return None;
         }
-        self.win.tabs.get(self.win.active)?.pane(pane)?.mouse_mode()
+        let p = self.win.tabs.get(self.win.active)?.pane(pane)?;
+        // what shows is this window's picture: the program is on a phone
+        p.mouse_mode().filter(|_| !p.on_phone())
     }
 
     /// 0-based screen cell under the pointer inside `pane`'s grid (None over
@@ -1046,6 +1060,9 @@ impl App {
                 let cell = self.mouse_cell(pane).unwrap_or(cell);
                 self.send_mouse(pane, mode, button, false, false, cell);
             }
+            return true;
+        }
+        if self.mac_press_used() {
             return true;
         }
         let Some(pane) = self.pane_under_mouse() else {
@@ -1155,9 +1172,6 @@ impl App {
 
     /// Right/middle button release (press routing lives in on_right_press).
     pub(crate) fn on_other_button(&mut self, button: u8, pressed: bool, window: &Window) {
-        if pressed {
-            self.note_window_used();
-        }
         let overlay = self.modal_open() || self.win.settings.open || self.win.context_menu.open;
         if pressed && overlay {
             return;

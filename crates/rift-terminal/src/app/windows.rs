@@ -528,6 +528,7 @@ impl App {
             E::PtyWakeup(p)
             | E::PtyTitle(p, _)
             | E::PtyExit(p)
+            | E::PtyAltScreen(p)
             | E::PtyBell(p)
             | E::PtyClipboardLoad(p, _)
             | E::PtyClipboard(p, _)
@@ -624,8 +625,10 @@ impl App {
             | R::RemoteClose { pane, .. }
             | R::RemoteMove { pane, .. }
             | R::RemoteFit { pane, .. }
+            | R::RemoteTake { pane, .. }
             | R::RemoteTall { pane, .. }
             | R::RemoteResetElapsed { pane, .. }
+            | R::RemoteSay { pane, .. }
             | R::Focus {
                 pane: Some(pane), ..
             } => Some(*pane),

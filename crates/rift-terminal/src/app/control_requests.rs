@@ -79,6 +79,9 @@ impl App {
                             chips: Some(chips),
                             waiting: self.pane_waiting(p),
                             running: Self::pane_running(p),
+                            start: (p.exited.is_none())
+                                .then(|| p.boot.wire(&self.pane_program(p)))
+                                .flatten(),
                         }
                     })
                     .collect(),
@@ -115,7 +118,7 @@ impl App {
     /// input" for the pane in the attention center (its text is the
     /// program's, bounded on the wire; the phone answers with text its user
     /// types, as in the composer).
-    fn pane_waiting(&self, p: &PaneState) -> Option<rift_remote::protocol::Waiting> {
+    pub(super) fn pane_waiting(&self, p: &PaneState) -> Option<rift_remote::protocol::Waiting> {
         use rift_core::prompts::Waiting as W;
         use rift_remote::protocol::{Waiting, WaitingKind};
         let running = p.session.has_foreground_job()
@@ -320,6 +323,14 @@ impl App {
 
     /// Revoke the old listener and queued requests whenever the level changes.
     pub(super) fn sync_control_server(&mut self) {
+        // also when the level stays: `control_api` alone can keep it
+        crate::remote_stream::set_remote_access(self.config.remote_access);
+        if let Some(v) = crate::agent_views::views() {
+            v.set_on(self.config.remote_access);
+        }
+        if !self.config.remote_access {
+            self.each_window(Self::drop_phones);
+        }
         let level = self.control_level();
         if self
             .control_server
@@ -333,7 +344,9 @@ impl App {
         self.control_server = None;
         let proxy = self.proxy.clone();
         self.control_server = crate::control::serve(level, move |p| {
-            let _ = proxy.send_event(UserEvent::Control(p));
+            if let Some(p) = crate::remote_stream::answer_pending(p) {
+                let _ = proxy.send_event(UserEvent::Control(p));
+            }
         });
     }
 
@@ -351,25 +364,29 @@ impl App {
             ..Default::default()
         };
         match req {
-            Request::List | Request::Status => Response {
-                ok: true,
-                pid: Some(std::process::id()),
-                version: Some(env!("CARGO_PKG_VERSION").into()),
-                // the theme phones follow (the gateway's `theme`)
-                theme: Some(crate::remote::wire_theme(&self.theme)),
-                tabs: self.tabs_info(),
-                windows: self
-                    .windows_in_order()
-                    .into_iter()
-                    .enumerate()
-                    .filter(|(_, w)| w.dropdown.is_some())
-                    .map(|(window, _)| crate::control::WindowInfo {
-                        window,
-                        kind: "dropdown".into(),
-                    })
-                    .collect(),
-                ..Default::default()
-            },
+            Request::List | Request::Status => {
+                self.look_at_starts();
+                Response {
+                    ok: true,
+                    failed: self.failed_starts.list(),
+                    pid: Some(std::process::id()),
+                    version: Some(env!("CARGO_PKG_VERSION").into()),
+                    // the theme phones follow (the gateway's `theme`)
+                    theme: Some(crate::remote::wire_theme(&self.theme)),
+                    tabs: self.tabs_info(),
+                    windows: self
+                        .windows_in_order()
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(_, w)| w.dropdown.is_some())
+                        .map(|(window, _)| crate::control::WindowInfo {
+                            window,
+                            kind: "dropdown".into(),
+                        })
+                        .collect(),
+                    ..Default::default()
+                }
+            }
             Request::Blocks {
                 pane,
                 before,
@@ -400,18 +417,13 @@ impl App {
                         let theme = p.theme.as_ref().map_or(&theme, |(_, t)| t);
                         // the phones' own view as their `scroll` left it,
                         // never the desktop's
-                        let captured = p.capture_size().and_then(|size| {
-                            terminal::captured_screen(&p.session, theme, size, since)
-                        });
-                        let (generation, screen) = captured.unwrap_or_else(|| {
-                            terminal::remote_screen(
-                                &p.session,
-                                theme,
-                                force,
-                                since,
-                                &mut p.remote_view,
-                            )
-                        });
+                        let (generation, screen) = terminal::remote_screen(
+                            &p.session,
+                            theme,
+                            force,
+                            since,
+                            &mut p.remote_view,
+                        );
                         Response {
                             ok: true,
                             pane: Some(pane),
@@ -548,6 +560,15 @@ impl App {
                     }
                     Some(p) => {
                         p.session.write(text.as_bytes());
+                        // what it starts is this computer's; a program a
+                        // phone has stays with it
+                        if let Some(p) = self
+                            .find_tab_of_pane(pane)
+                            .and_then(|(_, t)| t.pane_mut(pane))
+                            .filter(|p| p.owner.phone().is_none())
+                        {
+                            p.mac_used();
+                        }
                         ok(Some(pane))
                     }
                     None => Response::error("no such pane"),
@@ -556,12 +577,23 @@ impl App {
             Request::RemoteInput {
                 pane,
                 device,
+                phone,
                 command,
                 keys,
                 text,
-            } => self.remote_input(pane, &device, command, keys, text),
-            Request::RemotePaste { pane, device, text } => self.remote_paste(pane, &device, &text),
-            Request::RemoteMouse { pane, col, row } => self.remote_mouse(pane, col, row),
+            } => self.remote_input(pane, (&phone, &device), command, keys, text),
+            Request::RemotePaste {
+                pane,
+                device,
+                phone,
+                text,
+            } => self.remote_paste(pane, (&phone, &device), &text),
+            Request::RemoteMouse {
+                pane,
+                phone,
+                col,
+                row,
+            } => self.remote_mouse(pane, &phone, col, row),
             Request::RemoteClipboard { since } => {
                 let copy = self
                     .phone_copy
@@ -586,15 +618,17 @@ impl App {
             }
             Request::RemoteScroll {
                 pane,
+                phone,
                 lines,
                 operate,
-            } => self.remote_scroll(pane, lines, operate),
+            } => self.remote_scroll(pane, phone.as_deref(), lines, operate),
             Request::RemoteUpload {
                 pane,
                 device,
+                phone,
                 name,
                 check,
-            } => self.remote_upload(pane, &device, &name, check),
+            } => self.remote_upload(pane, (&phone, &device), &name, check),
             Request::RemoteOpen {
                 pane,
                 device,
@@ -602,25 +636,35 @@ impl App {
                 cwd,
             } => self.remote_open(pane, &device, kind, cwd.as_deref()),
             Request::RemoteMove { pane, kind, to, .. } => self.remote_move(pane, kind, to),
+            // answered on the control connection's thread (`agent_views`), and
+            // by its own queue (`app/say.rs`)
+            Request::RemoteView { .. } | Request::RemoteUnview { .. } => {
+                Response::error("this window has no views")
+            }
+            Request::RemoteSay { .. } => Response::error("answered by its queue"),
             // needs the event loop (closing the last tab quits): answered in `user_event`
             Request::RemoteClose { .. } => Response::error("remote-close needs the event loop"),
-            Request::RemoteFit { pane, cols, rows } => self.remote_fit(pane, cols, rows),
-            Request::RemoteTall { pane, rows } => self.remote_tall(pane, rows),
-            Request::RemoteStream { pane, after } => {
+            Request::RemoteFit {
+                pane,
+                phone,
+                cols,
+                rows,
+                keep,
+            } => self.remote_fit(pane, &phone, cols, rows, keep),
+            Request::RemoteTake { pane, phone } => self.remote_take(pane, &phone),
+            Request::RemoteTall { pane, phone, rows } => self.remote_tall(pane, &phone, rows),
+            Request::RemoteStream {
+                pane, after, owner, ..
+            } => {
                 if !self.config.remote_access {
                     return Response::error("remote access is off");
                 }
                 let Some(p) = self.find_tab_of_pane(pane).and_then(|(_, t)| t.pane(pane)) else {
                     return Response::error("no such pane");
                 };
-                // followed on the control connection's own thread
-                let feed = crate::remote_stream::LocalFeed::new(p.session.stream_follow(), after);
-                Response {
-                    ok: true,
-                    scrollback: Some(u32::try_from(p.session.scrollback()).unwrap_or(u32::MAX)),
-                    stream: Some(crate::control::StreamHandle::new(Box::new(feed))),
-                    ..Default::default()
-                }
+                // followed on the control connection's own thread, which also
+                // answers for every registered pane (`answer_pending`)
+                crate::remote_stream::respond(&p.session.stream_source(), after, owner)
             }
             Request::RemoteResetElapsed { pane, .. } => {
                 if !self.config.remote_access {

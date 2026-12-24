@@ -291,6 +291,52 @@ fn a_fresh_repaint_keeps_the_blocks_the_person_selected() {
 }
 
 #[test]
+fn a_fresh_repaint_keeps_how_a_block_was_switched_and_moved() {
+    let list = b"$ ls\r\na  b\r\n$ git status\r\nclean\r\n$ \x1b]6974;1;0,1,2,0,3,d,ls;2,3,4,0,5,d,git%20status;4,,,,0,p,\x1b\\";
+    let (mut t, sink) = streaming(4096);
+    let fresh = |t: &mut T, at: u64| {
+        t.recv(0, start(at, 50, 6, false));
+        t.stream(0, Repaint, 12, 0, list);
+        t.stream(0, Live, 12, at, b"");
+    };
+    let state = |sink: &Arc<Mutex<Pane>>| {
+        let p = sink.lock().unwrap();
+        let of = |b: &rift_mobile::blocks::Block| (b.wrap, b.side);
+        p.marks.list.iter().map(of).collect::<Vec<_>>()
+    };
+    fresh(&mut t, 10_000);
+    {
+        let mut p = sink.lock().unwrap();
+        p.marks.ask(2);
+        let ids: Vec<u64> = p.marks.list.iter().map(|b| b.id).collect();
+        p.marks.set_wrap(ids[0], true);
+        p.marks.set_wrap(ids[1], false);
+        p.marks.set_side(ids[1], 12.5);
+    }
+    let kept = [(Some(true), 0.0), (Some(false), 12.5), (None, 0.0)];
+    fresh(&mut t, 20_000);
+    assert_eq!(state(&sink), kept);
+    // another pane and back: a new view, told the same choice for all
+    t.call(|c, _, _| c.detach(12));
+    t.call(|c, now, net| c.follow(now, net, Some(7)));
+    let back = Arc::new(Mutex::new(Pane::new(80, 24)));
+    back.lock().unwrap().marks.ask(2);
+    t.call(|c, now, net| c.attach(now, net, 12, Arc::clone(&back)));
+    t.call(|c, now, net| c.follow(now, net, Some(12)));
+    fresh(&mut t, 30_000);
+    assert_eq!(state(&back), kept);
+    // a choice for all made meanwhile ends them
+    t.call(|c, _, _| c.detach(12));
+    t.call(|c, now, net| c.follow(now, net, Some(7)));
+    let back = Arc::new(Mutex::new(Pane::new(80, 24)));
+    back.lock().unwrap().marks.ask(3);
+    t.call(|c, now, net| c.attach(now, net, 12, Arc::clone(&back)));
+    t.call(|c, now, net| c.follow(now, net, Some(12)));
+    fresh(&mut t, 40_000);
+    assert_eq!(state(&back), [(None, 0.0); 3]);
+}
+
+#[test]
 fn bytes_already_held_are_skipped_and_missing_bytes_ask_for_a_fresh_repaint() {
     let (mut t, sink) = streaming(100);
     t.stream(0, Live, 12, 100, b"abc");
@@ -1044,5 +1090,224 @@ fn a_fresh_start_keeps_the_desktops_scrollback() {
         }
         t.stream(0, Live, 12, 0, &lines);
         assert_eq!(sink.lock().unwrap().history_rows(), kept, "{scrollback:?}");
+    }
+}
+
+/// Following pane 12 on a desktop that says who has its full-screen program
+/// (feature `owner`), with a program of 40 x 5 this phone has.
+fn owning() -> (T, Arc<Mutex<Pane>>) {
+    let mut t = setup(Setup::default());
+    t.start();
+    t.connect(0);
+    let mut w = welcome_stream();
+    w["features"] = json!(["stream", "tall", "owner"]);
+    t.recv(0, w);
+    let sink = Arc::new(Mutex::new(Pane::new(80, 24)));
+    t.call(|c, now, net| c.attach(now, net, 12, sink.clone()));
+    t.call(|c, now, net| c.follow(now, net, Some(12)));
+    t.recv(0, start(0, 40, 5, false));
+    t.recv(0, json!({"t":"owner","pane":12,"yours":true,"none":true}));
+    t.recv(0, json!({"t":"owner","pane":12,"yours":true}));
+    t.stream(0, Live, 12, 0, b"\x1b[?1049h\x1b[Hmine");
+    assert!(has_row(&sink, "mine"));
+    (t, sink)
+}
+
+fn size(p: &Arc<Mutex<Pane>>) -> (usize, usize) {
+    let p = p.lock().unwrap();
+    (p.cols(), p.screen_rows())
+}
+
+fn resized(t: &mut T, i: usize, seq: u64, cols: u16, rows: u16) {
+    t.recv(
+        i,
+        json!({"t":"stream_resize","pane":12,"seq":seq,"cols":cols,"rows":rows}),
+    );
+}
+
+/// The computer uses the program: it takes the computer's size, and the
+/// phone keeps its last picture while the stream feeds the terminal beside
+/// it; taken back, that terminal shows once it has the phone's size.
+#[test]
+fn a_program_in_use_on_the_computer_keeps_the_phones_last_picture() {
+    let (mut t, sink) = owning();
+    let g = sink.lock().unwrap().generation;
+    t.recv(0, json!({"t":"owner","pane":12,"yours":false}));
+    assert_eq!(t.msgs.last().unwrap()["t"], "owner", "the app hears it");
+    assert!(sink.lock().unwrap().generation > g);
+    resized(&mut t, 0, 15, 100, 30);
+    t.stream(0, Live, 12, 15, b"\x1b[2J\x1b[Htheirs");
+    assert_eq!(size(&sink), (40, 5), "the picture keeps its size");
+    assert!(has_row(&sink, "mine") && !has_row(&sink, "theirs"));
+    assert!(sink.lock().unwrap().alt_screen());
+    assert_eq!(t.client.following(), Some((12, Some(28))), "it is fed on");
+
+    // taken back: the picture stays until the program drew at the phone's size
+    let g = sink.lock().unwrap().generation;
+    t.recv(0, json!({"t":"owner","pane":12,"yours":true}));
+    assert!(has_row(&sink, "mine"));
+    resized(&mut t, 0, 28, 40, 5);
+    t.stream(0, Live, 12, 28, b"\x1b[2J\x1b[Hback");
+    t.advance(REDRAW_MS - 1);
+    assert!(has_row(&sink, "mine"));
+    t.advance(1);
+    assert!(has_row(&sink, "back") && !has_row(&sink, "mine"));
+    assert_eq!(size(&sink), (40, 5));
+    assert!(sink.lock().unwrap().generation > g, "the view redraws");
+    // and it is the one fed from here
+    t.stream(0, Live, 12, 39, b" again");
+    assert!(has_row(&sink, "back again"));
+}
+
+#[test]
+fn a_program_taken_back_with_no_new_size_shows_at_the_latest() {
+    let (mut t, sink) = owning();
+    t.recv(0, json!({"t":"owner","pane":12,"yours":false}));
+    t.stream(0, Live, 12, 15, b"\x1b[2J\x1b[Htheirs");
+    t.recv(0, json!({"t":"owner","pane":12,"yours":true}));
+    t.advance(TAKEN_MS - 1);
+    assert!(has_row(&sink, "mine"));
+    t.advance(1);
+    assert!(has_row(&sink, "theirs"));
+}
+
+#[test]
+fn the_program_gone_shows_the_shell_at_once() {
+    let (mut t, sink) = owning();
+    t.recv(0, json!({"t":"owner","pane":12,"yours":false}));
+    t.stream(0, Live, 12, 15, b"\x1b[?1049l$ ");
+    assert!(has_row(&sink, "mine"));
+    t.recv(0, json!({"t":"owner","pane":12,"yours":true,"none":true}));
+    assert!(!sink.lock().unwrap().alt_screen());
+    assert!(has_row(&sink, "$"));
+}
+
+/// With no picture from before (the pane was opened while the computer has
+/// the program), its own screen shows, as it changes.
+#[test]
+fn without_an_earlier_picture_the_computers_screen_shows() {
+    let mut t = setup(Setup::default());
+    t.start();
+    t.connect(0);
+    let mut w = welcome_stream();
+    w["features"] = json!(["stream", "tall", "owner"]);
+    t.recv(0, w);
+    let sink = Arc::new(Mutex::new(Pane::new(80, 24)));
+    t.call(|c, now, net| c.attach(now, net, 12, sink.clone()));
+    t.call(|c, now, net| c.follow(now, net, Some(12)));
+    t.recv(0, start(0, 100, 30, false));
+    t.stream(0, Repaint, 12, 0, b"\x1b[?1049h\x1b[Htheirs");
+    t.recv(0, json!({"t":"owner","pane":12,"yours":false}));
+    t.stream(0, Live, 12, 0, b" now");
+    assert!(has_row(&sink, "theirs now"));
+    assert_eq!(size(&sink), (100, 30));
+}
+
+/// The connection drops while the picture shows, or before the computer took
+/// the program: the fresh repaint goes beside the picture.
+#[test]
+fn the_picture_stays_over_a_new_connection() {
+    for before in [true, false] {
+        let (mut t, sink) = owning();
+        if before {
+            t.recv(0, json!({"t":"owner","pane":12,"yours":false}));
+        }
+        t.drop_sock(0);
+        t.advance(backoff_delay(0, 0.5));
+        t.connect(1);
+        let mut w = welcome_stream();
+        w["features"] = json!(["stream", "tall", "owner"]);
+        t.recv(1, w);
+        t.recv(1, start(900, 100, 30, false));
+        t.stream(1, Repaint, 12, 0, b"\x1b[?1049h\x1b[Htheirs");
+        t.recv(1, json!({"t":"owner","pane":12,"yours":false}));
+        t.stream(1, Live, 12, 900, b" now");
+        assert_eq!(
+            (rows(&sink)[0].as_str(), size(&sink)),
+            ("mine", (40, 5)),
+            "{before}"
+        );
+        t.recv(1, json!({"t":"owner","pane":12,"yours":true}));
+        t.advance(TAKEN_MS);
+        assert!(has_row(&sink, "theirs now"), "{before}");
+    }
+}
+
+#[test]
+fn a_new_view_starts_without_the_old_ones_picture() {
+    let (mut t, _old) = owning();
+    t.recv(0, json!({"t":"owner","pane":12,"yours":false}));
+    let sink = Arc::new(Mutex::new(Pane::new(80, 24)));
+    t.call(|c, now, net| c.attach(now, net, 12, sink.clone()));
+    t.recv(0, start(900, 100, 30, false));
+    t.stream(0, Repaint, 12, 0, b"\x1b[?1049h\x1b[Htheirs");
+    t.recv(0, json!({"t":"owner","pane":12,"yours":false}));
+    t.stream(0, Live, 12, 900, b" now");
+    assert!(has_row(&sink, "theirs now"));
+}
+
+/// Only the phone that has the program holds it tall.
+#[test]
+fn a_program_in_use_elsewhere_is_not_held_tall() {
+    let (mut t, _sink) = owning();
+    t.call(|c, now, net| c.set_tall_ok(now, net, Some(12)));
+    assert_eq!(talls(&t), [(12, true)]);
+    t.recv(0, json!({"t":"owner","pane":12,"yours":false}));
+    assert_eq!(talls(&t), [(12, true), (12, false)]);
+    t.advance(TALL_RENEW_MS * 2);
+    assert_eq!(talls(&t).len(), 2);
+    t.recv(0, json!({"t":"owner","pane":12,"yours":true}));
+    assert_eq!(talls(&t).last(), Some(&(12, true)));
+}
+
+/// The picture is the program's: its colours, its hidden cursor, what was
+/// selected on it.
+#[test]
+fn the_picture_keeps_colours_cursor_and_selection() {
+    let mut p = Pane::new(20, 5);
+    p.feed(b"$ \x1b[?1049h\x1b[?25l\x1b]4;1;rgb:12/34/56\x07\x1b]11;rgb:01/02/03\x07\x1b[Hone two");
+    p.select_word(rift_mobile::select::Cell { row: 0, col: 4 });
+    let q = p.picture();
+    assert!(q.alt_screen() && !q.cursor_shown());
+    assert_eq!(q.row_text(0), "one two");
+    assert_eq!(q.selected_text().as_deref(), Some("two"));
+    for i in [1, 256, 257, 258] {
+        assert_eq!(q.term.colors()[i], p.term.colors()[i], "{i}");
+    }
+    assert!(q.term.colors()[1].is_some() && q.term.colors()[257].is_some());
+}
+
+/// `take` is the app's to send.
+#[test]
+fn the_app_takes_a_program() {
+    let (mut t, _sink) = owning();
+    t.call(|c, now, net| {
+        assert!(c.send(now, net, r#"{"t":"take","pane":12}"#));
+    });
+    assert_eq!(t.gw(0).sent_t("take"), [json!({"t":"take","pane":12})]);
+}
+
+/// A new connection finds the program still this phone's: the fresh screen
+/// shows as soon as the desktop says so, or a moment later without a word.
+#[test]
+fn a_program_still_ours_after_a_new_connection_shows_at_once() {
+    for said in [true, false] {
+        let (mut t, sink) = owning();
+        t.drop_sock(0);
+        t.advance(backoff_delay(0, 0.5));
+        t.connect(1);
+        let mut w = welcome_stream();
+        w["features"] = json!(["stream", "tall", "owner"]);
+        t.recv(1, w);
+        t.recv(1, start(900, 40, 5, false));
+        t.stream(1, Repaint, 12, 0, b"\x1b[?1049h\x1b[Hfresh");
+        if said {
+            t.recv(1, json!({"t":"owner","pane":12,"yours":true}));
+        } else {
+            t.stream(1, Live, 12, 900, b"");
+            assert!(has_row(&sink, "mine"));
+            t.advance(TAKEN_MS);
+        }
+        assert!(has_row(&sink, "fresh"), "{said}");
     }
 }

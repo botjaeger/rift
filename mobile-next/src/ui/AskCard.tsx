@@ -6,10 +6,10 @@ import { AccessibilityInfo, Pressable, ScrollView, Text, View, useWindowDimensio
 import { dismissKeyboard } from "../../modules/rift-keys";
 import { questionKey, type Pick } from "@/answer";
 import type { WaitingPane } from "@/fleet";
-import { answerReason, needsAuthBeforeRun } from "@/lock";
 import { answerLabel, askApproval, askTitle, shortAsker } from "@/paneView";
 import type { Waiting } from "@/protocol/types";
-import { authenticate, fleet, useApp } from "@/runtime";
+import { fleet, useApp } from "@/runtime";
+import { answerAsk } from "./answerAsk";
 import { AskChoices } from "./AskOptions";
 import { ErrorText } from "./Notice";
 import { StatusMark } from "./StatusMark";
@@ -85,17 +85,8 @@ export function AskCard({
     const current = scope.capture();
     sending.current = true;
     setError(null);
-    if (needsAuthBeforeRun(s.settings)) {
-      const auth = await authenticate(answerReason(program, s.hosts.find((h) => h.record.key === hostKey)?.record.name ?? null, w.kind === "choice"));
-      if (!current()) { sending.current = false; return false; }
-      if (!auth.ok) {
-        sending.current = false;
-        if (auth.message !== "Cancelled.") setError(auth.message);
-        return false;
-      }
-    }
-    setBusy(true);
-    const r = await fleet.answer(hostKey, paneId, w, pick);
+    const hostName = s.hosts?.find((h) => h.record.key === hostKey)?.record.name ?? null;
+    const r = await answerAsk({ hostKey, paneId, w, pick, program, hostName, settings: s.settings, current, onSend: () => setBusy(true) });
     sending.current = false;
     setBusy(false);
     if (!current()) return false;

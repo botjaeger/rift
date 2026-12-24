@@ -10,6 +10,15 @@
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/rift-hook.sh claude prompt_submit" }] }
     ],
+    "MessageDisplay": [
+      { "hooks": [{ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/rift-hook.sh claude message_display" }] }
+    ],
+    "PreToolUse": [
+      { "hooks": [{ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/rift-hook.sh claude tool_start" }] }
+    ],
+    "PostToolUseFailure": [
+      { "hooks": [{ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/rift-hook.sh claude tool_failure" }] }
+    ],
     "PostToolUse": [
       { "hooks": [{ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/rift-hook.sh claude tool_complete" }] }
     ],

@@ -13,6 +13,7 @@ import {
   type GestureResponderEvent,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { NO_VIEW, ownsScreen, sizesView, viewRow } from "@/agentView";
 import { askingTitle, questionKey } from "@/answer";
 import { chipItems, rowChips, sheetChips, type ChipItem } from "@/promptChips";
 import { canOperate, draftKey, hasFeature, nextWaiting } from "@/fleet";
@@ -45,8 +46,12 @@ import { ReconnectBanner } from "@/ui/PaneLoading";
 import { pageLoaded, paneLoad, storedScreenView } from "@/ui/paneLoad";
 import { lastScreens, useLastScreen } from "@/ui/useLastScreen";
 import { canNewTab } from "@/ui/newTab";
+import { useRetryTab } from "@/ui/useRetryTab";
+import { ShellFailed, ShellStartLine } from "@/ui/ShellStart";
+import { shellLine } from "@/shellStart";
 import { Toast } from "@/ui/useToast";
 import { SelectionBar, SELECTION_BAR_H, selectionFoot, type SelectionActions } from "@/ui/SelectionBar";
+import { inUseNote } from "@/deskWide";
 import { StreamTerminal } from "@/ui/StreamTerminal";
 import { StatusMark } from "@/ui/StatusMark";
 import { useBlockHold } from "@/ui/useBlockHold";
@@ -55,10 +60,10 @@ import { Icon, type IconName } from "@/ui/Icon";
 import { statusBand } from "@/ui/Screen";
 import { CONTROL_FONT_SCALE, font, radius, makeStyles, useColors } from "@/ui/theme";
 
-/** In the top bar while the pane shows at the desktop's width (its window is in use): why the screen shows zoomed out. */
+/** In the top bar while the pane shows at the desktop's width (its window is in use): why the screen shows zoomed out. Only a computer without feature `owner`; the others: deskWide.ts `inUseNote`. */
 const DESK_WIDE_NOTE = "Desktop is active";
-/** What that note takes of row 2, at the usual text size. */
-const NOTE_WIDTH = 130;
+/** What a letter of the note takes of row 2, at the usual text size. */
+const NOTE_LETTER = 7.5;
 /** Where the ⋯ menu hangs: 4 pt under the header's first row. */
 const MENU_TOP = HEADER_ROW + 4;
 /** The wall clock, for effects (reads of it in render are flagged as impure). */
@@ -179,7 +184,9 @@ export default function PaneScreen() {
   const cachedTitle = s.paneTitles[draftKey(key, paneId)] ?? null;
   const title = loc ? paneTitle(loc) : (cachedTitle ?? host?.record.name ?? "this pane");
   // the computer's tabs no longer hold it (none at all, too): nothing left to show or type into
-  const closed = !!host && status === "open" && host.topology && !loc;
+  // its shell ended before its first prompt; the computer has closed the pane, as a rule
+  const failed = (status === "open" && host?.failed?.find((f) => f.pane === paneId)) || null;
+  const closed = !!host && status === "open" && host.topology && (!loc || !!failed);
   // The tab's other panes, as last seen: once this pane has closed, the tab row stays (that tab's)
   // and "Other pane" goes to the first of them still open (the New Blocks board).
   const othersNow = loc ? loc.tab.panes.filter((p) => p.id !== paneId).map((p) => p.id) : null;
@@ -245,6 +252,10 @@ export default function PaneScreen() {
   // Code picks its renderer per launch) or a program no block holds (`tui`: typed into from the
   // screen, the program's key set), else a shell's prompt and output.
   const agent = !!loc && runsAgent(loc.pane);
+  // its view at this phone's width in place of the pane's own screen (feature `views`, agentView.ts)
+  const agentView = pane?.view;
+  // a click or a scroll reaches the program of what shows: not of a feed, which is text
+  const points = !agentView || agentView.stream === paneId || agentView.phase === "program";
   const view = loc
     ? screenView(loc.pane, !!screen?.alt, blocksHeld, state !== null && state.blocks.length === 0)
     : { tui: !!screen?.alt, pinned: false };
@@ -335,7 +346,7 @@ export default function PaneScreen() {
   const conn = host && !quiet ? computerLine(host.conn, hostName) : { live: true, label: hostName, trying: false, state: null };
   // row 2 goes while something is typed in (on its side always then: under it the key row went
   // behind the keyboard on a 375 pt phone)
-  const rowTwo = rowTwoShown({ keyboard, keyPanel, finding: find !== null, away: !conn.live }) && !(onSide && keyboard);
+  const rowTwo = rowTwoShown({ keyboard, keyPanel, finding: find !== null, away: !conn.live }) && !(onSide && (keyboard || keyPanel));
   // the header sits right under the status bar (the boards' 54 pt safe area); on its side there is
   // none, and the band left a shell's output one line at the largest text size on a 375 pt phone
   const topPad = statusBand(insets.top, onSide, 50);
@@ -436,9 +447,13 @@ export default function PaneScreen() {
   const rowWords = rowOrder.map((c) => ({ id: c.id, words: chipWords(c).map((t) => t.text).join(" ") }));
   const pillPane = rowLoc ? paneMark(rowLoc.tab.panes.findIndex((p) => p.id === paneId), rowLoc.tab.panes.length) : null;
   const textScale = Math.min(fontScale, CONTROL_FONT_SCALE);
-  const deskNote = deskWide && !closed ? DESK_WIDE_NOTE : null;
+  // a computer that says who has the program (feature `owner`): the note is that, and a tap takes it
+  const owners = hasFeature(host, "owner");
+  const inUse = owners && operate && status === "open" && ownsScreen(agentView) && s.pane?.host === key && s.pane.paneId === paneId && s.pane.owner === "theirs";
+  const wideNote = !owners && deskWide ? DESK_WIDE_NOTE : null;
+  const deskNote = closed ? null : inUse ? inUseNote(host?.welcome?.os ?? "") : wideNote;
   const rowFit = rowTwoFit({
-    width: winWidth - 12 - (deskNote ? NOTE_WIDTH * textScale : 0),
+    width: winWidth - 12 - (deskNote?.length ?? 0) * NOTE_LETTER * textScale,
     scale: textScale,
     chips: rowWords.slice(0, ownCount),
     others: rowWords.slice(ownCount),
@@ -458,6 +473,9 @@ export default function PaneScreen() {
       onPanes={rowLoc.tab.panes.length > 1 && !closed ? openPanes : undefined}
       open={tabsUp && !focused}
     />
+  ) : failed ? (
+    // its shell did not start (the fail board): the tab's name stays, a tap opens the other tabs
+    <TabPill title={cachedTitle ?? "shell"} program={null} agent={false} pane={null} line="" onStep={noStep} hasPrev={false} hasNext={false} onOpen={openAllTabs} />
   ) : !host && s.ready ? (
     // a computer not paired (the PaneNotPaired board): the pill holds no tab, a tap goes to the start
     <TabPill
@@ -518,6 +536,15 @@ export default function PaneScreen() {
   const menuClosePane = closeable && loc.tab.panes.length > 1 ? () => onClose(paneId, "pane") : undefined;
   const menuCloseTab = closeable ? () => onClose(paneId, "tab") : undefined;
   const menuFind = host && !closed ? () => openFind("") : undefined;
+  const showAgentView = () =>
+    void fleet.showAgentView(key, paneId).then((shown) => {
+      if (shown === false) say(NO_VIEW);
+    });
+  const viewLabel = agentView ? viewRow(agentView, paneId) : null;
+  const menuView =
+    agent && hasFeature(host, "views") && viewLabel && !closed
+      ? { label: viewLabel, onPress: viewLabel === "Screen" ? () => fleet.showScreen(key, paneId) : showAgentView }
+      : undefined;
   const menuSelectAll = screenShown && streamFeature ? () => setSelectAllAsk((n) => n + 1) : undefined;
   const openMore = () => {
     dismissKeyboard();
@@ -545,6 +572,9 @@ export default function PaneScreen() {
           canUploadFiles={hasFeature(host, "upload_files")}
           canPaste={hasFeature(host, "paste")}
           agent={agent}
+          ask={asking && waiting ? waiting : null}
+          onSay={sayAnswer}
+          view={agentView?.phase === "feed" || agentView?.phase === "program" ? agentView.phase : null}
           // connected but the pane not sent yet waits too (the PaneTakingLonger board)
           waiting={waitingForPane && !quiet}
           keystrokes={ownKeys}
@@ -557,6 +587,7 @@ export default function PaneScreen() {
           working={agent && !!loc && paneKind(loc.pane) === "working"}
           waitingFor={hostName}
           keysOnly={compact}
+          headerHeight={topPad + (compact ? 28 : HEADER_ROW)}
           // a program with its own keys: its screen reaches the key row (the Stitch htop render)
           fieldHidden={ownKeys && !compact}
           onScreenKeyboard={() => setKeyboardAsk((n) => n + 1)}
@@ -587,7 +618,7 @@ export default function PaneScreen() {
           {toastShown}
         </View>
       ) : null}
-      {asking && waiting && !askStepsAside({ onSide, keyboard, replying }) ? (
+      {asking && waiting && !askStepsAside({ onSide, keyboard: keyboard || keyPanel, replying }) ? (
         <AskCard key={questionKey(waiting)} hostKey={key} paneId={paneId} waiting={waiting} program={program} onSay={sayAnswer} onReplying={setReplying} />
       ) : null}
       {nextRow}
@@ -600,6 +631,19 @@ export default function PaneScreen() {
       ) : null}
     </View>
   );
+  // under a shell's output: it starts, or its prompt; none in an agent's or a full-screen program's pane
+  const startLine = shellLine(loc?.pane ?? null, {
+    covered: agent || fullScreen,
+    busy: running !== null || lastRunning,
+    online: status === "open" || quiet,
+    waits: s.waits?.[draftKey(key, paneId)]?.text ?? null,
+  });
+  const tab = useRetryTab(key, paneId, goPane, setError);
+  const closeFailed = closeable
+    ? { label: "Close tab", onPress: () => onClose(paneId, "tab") }
+    : closedLoc
+      ? { label: "Close pane", onPress: () => goPane(closedLoc.pane.id) }
+      : { label: "Close tab", onPress: goBack };
   // the one line under the screen while it is not live (the UxReconnect board): a tap, Connection
   // the card says only what the header cannot: a connected computer that is slow to send the pane. Not
   // connected, row 2 says so beside its Try again (Top bar · Offline)
@@ -643,6 +687,7 @@ export default function PaneScreen() {
         onCloseTab={menuCloseTab}
         onFind={menuFind}
         onSelectAll={menuSelectAll}
+        view={menuView}
         onSettings={() => router.push("/settings")}
         onThisPane={host ? openThisPane : undefined}
       />
@@ -684,14 +729,19 @@ export default function PaneScreen() {
             tapKeys={compact}
             hostKey={key}
             paneId={paneId}
+            // before the pane is open: nothing yet, as its agent's view may be what shows
+            stream={agentView ? agentView.stream : hasFeature(host, "views") ? null : paneId}
+            sizesView={sizesView(agentView)}
             shown={screenShown}
             operate={operate}
             canType={hasFeature(host, "text")}
             online={status === "open"}
             running={running !== null}
             ownKeys={ownKeys}
-            canFit={hasFeature(host, "fit")}
-            canScroll={hasFeature(host, "scroll")}
+            canFit={hasFeature(host, "fit") && ownsScreen(agentView)}
+            owners={owners}
+            inUse={inUse}
+            canScroll={hasFeature(host, "scroll") && points}
             canUpload={hasFeature(host, "upload") && operate}
             canUploadFiles={hasFeature(host, "upload_files") && operate}
             onSelecting={onSelecting}
@@ -700,7 +750,7 @@ export default function PaneScreen() {
             findStep={findStep}
             onFindResult={setFound}
             canPaste={hasFeature(host, "paste") && operate}
-            canMouse={hasFeature(host, "mouse") && operate}
+            canMouse={hasFeature(host, "mouse") && operate && points}
             keepHeight={asking}
             covered={(sheetUp && !focused) || moreUp}
             mods={mods}
@@ -725,11 +775,15 @@ export default function PaneScreen() {
               <Text style={styles.updateText}>{`Rift on ${hostName} is too old to show this pane here.`}</Text>
             </View>
           )}
+          {startLine ? <ShellStartLine line={startLine} /> : null}
           {banner}
           {/* every pane has the command line under it, an agent's question over it (the PaneAsk board) */}
           {footer}
         </>
       ) : closed ? (
+        failed ? (
+          <ShellFailed failed={failed} onTry={canNewTab(host) ? () => tab.retry(host, failed) : undefined} close={closeFailed} busy={tab.busy} bottom={Math.max(0, insets.bottom - 8)} />
+        ) : (
         // the New Blocks board: centred, what happened, the tab's other pane or All tabs; the switcher on top to the other tabs
         <>
         <View style={styles.closed}>
@@ -750,6 +804,7 @@ export default function PaneScreen() {
         </View>
         <View style={{ height: bottomInset + 8 }} />
         </>
+        )
       ) : !host ? (
         // a tapped alert opens this page on a cold start before the paired computers are read
         // (the PaneNotPaired board: one line, then Add a computer)

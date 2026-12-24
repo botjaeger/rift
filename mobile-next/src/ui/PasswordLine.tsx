@@ -78,9 +78,11 @@ export function PasswordLine({
   const cancel = async () => {
     if (sending.current) return;
     const current = scope.capture();
+    sending.current = true;
     setError(null);
     setBusy(true);
     const r = await fleet.sendKeys(hostKey, paneId, ["ctrl+c"]);
+    sending.current = false;
     setBusy(false);
     if (!current()) return;
     if (!r.ok) {

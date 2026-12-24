@@ -134,6 +134,7 @@ public class RiftConnModule: Module {
       self.box(id).map { rift_conn_restart($0.conn, lanFirst) }
     }
     Function("reconnectNow") { (id: Int) in self.box(id).map { rift_conn_reconnect_now($0.conn) } }
+    Function("check") { (id: Int) in self.box(id).map { rift_conn_check($0.conn) } }
     Function("giveUp") { (id: Int) in self.box(id).map { rift_conn_give_up($0.conn) } }
     Function("probe") { (id: Int) in self.box(id).map { rift_conn_probe($0.conn) } }
     Function("setProbing") { (id: Int, on: Bool) in

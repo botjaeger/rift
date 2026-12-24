@@ -150,6 +150,42 @@ fn cells(s: &str) -> usize {
         .sum()
 }
 
+/// A side panel's border is at least this many rows long, and this far right.
+const PANEL_ROWS: usize = 8;
+const PANEL_CELL: usize = 20;
+
+/// The screen without a panel at its right side (Claude Code draws those of
+/// its plugins there): the rows it covers end at its border, a line from the
+/// top of the screen down. `None`: there is no panel.
+pub fn without_side_panel(rows: &[String]) -> Option<Vec<String>> {
+    // where a border is in a row: its cell, and its byte
+    let borders = |row: &str| -> Vec<(usize, usize)> {
+        let mut at = 0;
+        let mut out = Vec::new();
+        for (byte, c) in row.char_indices() {
+            if at >= PANEL_CELL && matches!(c, '│' | '┃') {
+                out.push((at, byte));
+            }
+            at += cells(c.encode_utf8(&mut [0; 4]));
+        }
+        out
+    };
+    let top = rows.iter().take(3).position(|r| !borders(r).is_empty())?;
+    let lines: Vec<Vec<(usize, usize)>> = rows[top..].iter().map(|r| borders(r)).collect();
+    let (cell, tall) = lines[0].iter().find_map(|&(cell, _)| {
+        let has = |l: &&Vec<(usize, usize)>| l.iter().any(|b| b.0 == cell);
+        let tall = lines.iter().take_while(has).count();
+        (tall >= PANEL_ROWS).then_some((cell, tall))
+    })?;
+    let mut out = rows.to_vec();
+    for (row, line) in out[top..top + tall].iter_mut().zip(&lines) {
+        if let Some(&(_, byte)) = line.iter().find(|b| b.0 == cell) {
+            row.truncate(byte);
+        }
+    }
+    Some(out)
+}
+
 /// A menu entry row: `(selected, text column, text)`; the selector, when
 /// there, must be followed by a space and text.
 fn entry(row: &str) -> Option<(bool, usize, &str)> {
@@ -177,6 +213,8 @@ fn entry(row: &str) -> Option<(bool, usize, &str)> {
 /// under the selector, either numbered 1 … n (the digit picks) or, without
 /// numbers, followed by a hint row such as "Enter to confirm".
 pub fn parse_choices(rows: &[String]) -> Option<Choices> {
+    let cut = without_side_panel(rows);
+    let rows = cut.as_deref().unwrap_or(rows);
     // the pane's width: a row the terminal wrapped reaches it (its trailing
     // blanks kept), measured before `unframed` trims them
     let width = rows.iter().map(|r| cells(r)).max().unwrap_or(0);
@@ -438,6 +476,52 @@ mod tests {
         assert_eq!(c.context.first().map(String::as_str), Some(" Edit file"));
         assert!(c.context.iter().any(|l| l.contains("1 +ONE")));
         assert!(c.context.iter().all(|l| !l.contains('╌')));
+    }
+
+    #[test]
+    fn a_panel_beside_the_menu_is_not_part_of_it() {
+        // Claude Code 2.1.358 with the panel of a plugin
+        let left = [
+            "",
+            "● 完了 Done.",
+            "",
+            "❯ Use the AskUserQuestion tool to ask me",
+            "",
+            "────────────────────────────────────────",
+            "  Ask · Drink",
+            "",
+            "  Tea or coffee?",
+            "  ❯ 1. Tea",
+            "       Tea.",
+            "    2. Coffee",
+            "       Coffee.",
+            "    3. Type something else",
+            "",
+            "  ↑/↓ to navigate · enter to select · esc to cancel",
+        ];
+        let beside: Vec<String> = left
+            .iter()
+            .enumerate()
+            .map(|(n, l)| {
+                let pad = 60 - cells(l);
+                format!(
+                    "{l}{}││ ✓ {n} allowed   May it be read?  │",
+                    " ".repeat(pad)
+                )
+            })
+            .collect();
+        let want = parse_choices(&left.map(String::from)).unwrap();
+        assert_eq!(
+            want.choices,
+            ["Tea Tea.", "Coffee Coffee.", "Type something else"]
+        );
+        assert_eq!(parse_choices(&beside), Some(want.clone()));
+        // it ends above the menu, or is no panel at all
+        let mut short = beside[..5].to_vec();
+        short.extend(left[5..].iter().map(|l| l.to_string()));
+        assert_eq!(parse_choices(&short), Some(want));
+        assert_eq!(without_side_panel(&short), None);
+        assert_eq!(without_side_panel(&left.map(String::from)), None);
     }
 
     #[test]

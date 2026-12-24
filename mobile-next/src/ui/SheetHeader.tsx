@@ -2,7 +2,7 @@ import { useRouter } from "expo-router";
 import { useCallback, useEffect, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { Icon } from "./Icon";
-import { ChevronTitle } from "./Screen";
+import { ChevronTitle, type TitleActions } from "./Screen";
 import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 
 /**
@@ -20,6 +20,7 @@ export function SheetHeader({
   subtitleMono,
   subtitleLines = 1,
   accessory,
+  titleActions,
   onClose,
   onBack,
   done = true,
@@ -40,6 +41,8 @@ export function SheetHeader({
   subtitleLines?: number;
   /** Before ✕ (a value the title needs beside it). */
   accessory?: ReactNode;
+  /** What a screen reader can do on the title (Tabs: refresh). */
+  titleActions?: TitleActions;
   /** ✕ (and Escape on the web). */
   onClose?: () => void;
   /** A drilled-down sheet's ‹: back to the sheet it came from (Diff to Changes). */
@@ -75,7 +78,7 @@ export function SheetHeader({
           </Pressable>
         ) : null}
         <View style={styles.titles}>
-          <ChevronTitle title={title} head={titleMono} />
+          <ChevronTitle title={title} head={titleMono} actions={titleActions} />
           {subtitle ? (
             <Text
               style={[styles.subtitle, subtitleMono && styles.subtitleMono, subtitleColor ? { color: subtitleColor } : null]}

@@ -5607,6 +5607,63 @@ assert 'toast=Some("Test Phone opened a pane")' in pane_dump, pane_dump
 assert answer(opened, "gone.json") == {"ok": False, "error": "no such pane"}, \
     answer(opened, "gone.json")
 
+# `remote-stream` (the gateway follows a pane's bytes): refused while remote
+# access is off; with it on an open pane answers and sends its start (kind 0,
+# with the pane's size and a repaint of what it shows), a pane that is not
+# there is refused; an open stream ends as denied (kind 3, reason 2) when
+# remote access is turned off, and a new one is refused again
+(rm / "stream.py").write_text(
+    "import json, pathlib, socket, struct, sys, time\n"
+    "# stream.py CONTROL_DIR OUT PANE FOLLOW: OUT gets the answer, the first event and,\n"
+    "# with FOLLOW 1, how the stream ends\n"
+    "folder, out, pane, follow = sys.argv[1:]\n"
+    "s = socket.socket(socket.AF_UNIX)\n"
+    "s.settimeout(30)\n"
+    "s.connect(str(next(pathlib.Path(folder).glob('*.sock'))))\n"
+    "s.sendall(json.dumps({'cmd': 'remote-stream', 'pane': int(pane), 'after': None}).encode() + b'\\n')\n"
+    "f = s.makefile('rb')\n"
+    "got = {'answer': json.loads(f.readline())}\n"
+    "def event():\n"
+    "    kind, seq, size = struct.unpack('<BQI', f.read(13))\n"
+    "    return kind, seq, f.read(size)\n"
+    "def save(to):\n"
+    "    pathlib.Path(to).write_text(json.dumps(got))\n"
+    "    pathlib.Path(to + '.done').touch()\n"
+    "if got['answer']['ok']:\n"
+    "    kind, seq, data = event()\n"
+    "    cols, rows, resume = struct.unpack('<HHB', data[:5])\n"
+    "    got.update(kind=kind, cols=cols, rows=rows, resume=resume, repaint=data[6:].decode(errors='replace'))\n"
+    "    if follow == '1':\n"
+    "        save(out + '.open')\n"
+    "        while kind != 3:\n"
+    "            kind, seq, data = event()\n"
+    "        got['end'] = data[0]\n"
+    "save(out)\n")
+def stream(run, out, pane, follow=False):
+    path = rm / run / out
+    return [f"sh python3 -I {shlex.quote(str(rm / 'stream.py'))} "
+            f"{shlex.quote(str(rm / run / 'data/rift/control'))} {shlex.quote(str(path))} "
+            f"{pane} {int(follow)} >/dev/null 2>&1 &",
+            f"wait_file {path}{'.open' if follow else ''}.done 15000"]
+(rm / "stream-off.toml").write_text(remote_base)
+streamed = remote_run("stream", remote_base + "remote_access = true\n", [
+    "type echo stream-ok\\n", "wait 800",
+    *stream("stream", "open.json", 1), *stream("stream", "gone.json", 999),
+    *stream("stream", "followed.json", 1, follow=True),
+    cp(rm / "stream-off.toml", rm / "stream/cfg/rift/config.toml"),
+    f"wait_file {rm / 'stream/followed.json'}.done 15000",
+    *stream("stream", "off.json", 1)])
+stream_start = answer(streamed, "open.json")
+assert stream_start["answer"]["ok"] is True, stream_start
+assert (stream_start["kind"], stream_start["resume"]) == (0, 0), stream_start
+assert stream_start["cols"] > 40 and stream_start["rows"] > 12, stream_start
+assert "stream-ok" in stream_start["repaint"], stream_start
+assert answer(streamed, "gone.json") == {"answer": {"ok": False, "error": "no such pane"}}, \
+    answer(streamed, "gone.json")
+assert answer(streamed, "followed.json")["end"] == 2, answer(streamed, "followed.json")
+assert answer(streamed, "off.json") == {"answer": {"ok": False, "error": "remote access is off"}}, \
+    answer(streamed, "off.json")
+
 # `remote-close` (the phone's close pane / close tab): refused while remote
 # access is off; with it on it ends a pane or a whole tab without the
 # running-command confirmation, naming the device in a toast
@@ -5734,22 +5791,13 @@ on_run = remote_run("on", on_config, [
     f"{shlex.quote(str(on / 'since.json'))} {shlex.quote(str(on / 'screen.json'))} >/dev/null 2>&1 &",
     f"wait_file {on / 'since.json'}.done 15000",
     *rin("on", "noscreen.json", '{"cmd":"screen","pane":PANE}'),
-    # a phone's fit: the shell is sized to the smaller of the window's grid
-    # and the phone's; half a size is refused; the release gives it back. A
-    # window in use keeps its own size until it loses focus, and takes it
-    # back on focus
-    "focus on", "wait 300",
-    *rin("on", "fit.json", '{"cmd":"remote-fit","pane":PANE,"cols":40,"rows":12}'), "wait 700",
-    *rin("on", "fit-used.json", '{"cmd":"screen","pane":PANE,"force":true}'),
+    # a phone's fit never sizes the shell, whoever used the pane last; half a
+    # size is refused
+    *rin("on", "fit.json", '{"cmd":"remote-fit","pane":PANE,"cols":40,"rows":12}'),
     "focus off", "wait 700",
     *rin("on", "fit-screen.json", '{"cmd":"screen","pane":PANE,"force":true}'),
-    "focus on", "wait 700",
-    *rin("on", "fit-refocused.json", '{"cmd":"screen","pane":PANE,"force":true}'),
-    "focus off", "wait 300",
     *rin("on", "fit-bad.json", '{"cmd":"remote-fit","pane":PANE,"cols":40}'),
     *rin("on", "fit-off.json", '{"cmd":"remote-fit","pane":PANE,"cols":null,"rows":null}'),
-    "wait 700",
-    *rin("on", "fit-back.json", '{"cmd":"screen","pane":PANE,"force":true}'),
     "focus on",
     *rin("on", "noblock.json", '{"cmd":"output","pane":PANE,"block":999999,"from":0,"limit":5}'),
     *rin("on", "keys.json",
@@ -5761,150 +5809,569 @@ on_run = remote_run("on", on_config, [
     cp(rm / "off-config.toml", on / "cfg/rift/config.toml"), "wait 3500",
     f"dump {on}/stopped.txt"], timeout=120)
 
-# Two screens. While the window is in use a phone's fit never resizes the pane:
-# a full-screen program is told the phone's size for a moment and what it draws
-# goes to the phone only. draw.sh logs every size it was told. A program that
-# ignores SIGWINCH, one that never pauses and one on the primary screen get no
-# capture, and the phone gets the live frame
-cp2 = rm / "capture"
-cp2.mkdir(parents=True, exist_ok=True)
-(cp2 / "draw.sh").write_text(
-    "exec 2>/dev/null\n"
-    "trap 'printf \"\\033[?1049l\"; exit' INT\n"
-    "printf '\\033[?1049h'\n"
-    "draw() { s=$(stty size </dev/tty); echo \"$s\" >> \"$1\"; "
-    "printf '\\033[2J\\033[HSIZE %s' \"$s\"; }\n"
-    "trap 'draw \"$1\"' WINCH; draw \"$1\"\n"
-    "while :; do sleep 0.02 & wait $!; done\n")
-(cp2 / "deaf.sh").write_text(
-    "trap 'printf \"\\033[?1049l\"; exit' INT\n"
-    "trap '' WINCH\n"
-    "printf '\\033[?1049hDEAF'\n"
-    "touch \"$1\"\n"
-    "while :; do sleep 0.05; done\n")
-(cp2 / "flood.sh").write_text(
-    "trap 'printf \"\\033[?1049l\"; exit' INT\n"
-    "printf '\\033[?1049h'\n"
-    "i=0; while :; do i=$((i+1)); printf '\\033[HFLOOD %s' $i; sleep 0.05; done\n")
-(cp2 / "plain.sh").write_text(
-    "exec 2>/dev/null\n"
-    "trap 'echo winch >> \"$1\"' WINCH\n"
-    "trap 'exit' INT\n"
-    "echo PLAIN; stty size </dev/tty\n"
-    "while :; do sleep 0.02 & wait $!; done\n")
-(cp2 / "late.sh").write_text(
-    "exec 2>/dev/null\n"
-    "trap 'printf \"\\033[?1049l\"; exit' INT\n"
-    "printf '\\033[?1049h'\n"
-    "draw() { s=$(stty size </dev/tty); printf '\\033[2J\\033[HSIZE %s' \"$s\"; }\n"
-    "trap draw WINCH; draw\n"
-    "while [ ! -e \"$1\" ]; do sleep 0.02 & wait $!; done\n"
-    "i=0; while :; do i=$((i+1)); printf '\\033[3;1HLATE %s' $i; sleep 0.05 & wait $!; done\n")
-cap_config = remote_base + "remote_access = true\n"
-cap_sizes = cp2 / "sizes.txt"
-cap_plain = cp2 / "plain-winch.txt"
-def cap_shot(name):
-    return rin("capture", name, '{"cmd":"screen","pane":PANE,"force":true}')
-def cap_line(name):
-    return next(l for l in (cp2 / name).read_text().splitlines() if l.startswith("capture pane="))
-def cap_stat(name, key):
-    return re.search(rf"\b{key}=(\S+)", cap_line(name)).group(1)
-remote_run("capture", cap_config, [
-    "focus on", "wait 200",
-    f"type sh {shlex.quote(str(cp2 / 'draw.sh'))} {shlex.quote(str(cap_sizes))}\\n", "wait 900",
-    *rin("capture", "fit.json", '{"cmd":"remote-fit","pane":PANE,"cols":40,"rows":12}'), "wait 1800",
-    *cap_shot("frame.json"), f"dump {cp2}/frame.txt",
-    # idle: no further capture, and the phone's frame stays
-    "wait 2600", f"dump {cp2}/idle.txt", *cap_shot("frame2.json"),
-    # the window's own view
-    "shot " + str(cp2 / "window.png"),
-    # a tap has no cell to land on
-    *rin("capture", "tap.json", '{"cmd":"remote-mouse","pane":PANE,"col":1,"row":1}'),
-    "key ctrl+c", "wait 500",
-    # on a loaded machine the last program may still hold the screen: fit once this one draws
-    f"type sh {shlex.quote(str(cp2 / 'deaf.sh'))} {shlex.quote(str(cp2 / 'deaf.ready'))}\\n",
-    f"wait_file {cp2 / 'deaf.ready'} 15000", "wait 300",
-    "focus on", *rin("capture", "fit2.json", '{"cmd":"remote-fit","pane":PANE,"cols":40,"rows":12}'),
-    f"dump {cp2}/deaf0.txt", "wait 3000", "focus on", f"dump {cp2}/deaf1.txt", *cap_shot("deaf.json"),
-    "wait 2500", "focus on", f"dump {cp2}/deaf2.txt",
-    "key ctrl+c", "wait 500",
-    f"dump {cp2}/flood0.txt",
-    f"type sh {shlex.quote(str(cp2 / 'flood.sh'))}\\n", "wait 300",
-    *rin("capture", "fit3.json", '{"cmd":"remote-fit","pane":PANE,"cols":40,"rows":12}'),
-    "wait 3000", "focus on", f"dump {cp2}/flood1.txt", *cap_shot("flood.json"),
-    "key ctrl+c", "wait 500",
-    f"dump {cp2}/plain0.txt",
-    f"type sh {shlex.quote(str(cp2 / 'plain.sh'))} {shlex.quote(str(cap_plain))}\\n", "wait 500",
-    *rin("capture", "fit4.json", '{"cmd":"remote-fit","pane":PANE,"cols":40,"rows":12}'),
-    "wait 2800", "focus on", f"dump {cp2}/plain1.txt", *cap_shot("plain.json"),
-    "key ctrl+c", "wait 400",
-    # a capture the output has moved on from says how far behind it is, then
-    # gives way to the live frame; meanwhile no capture is tried
-    f"type sh {shlex.quote(str(cp2 / 'late.sh'))} {shlex.quote(str(cp2 / 'go'))}\\n", "wait 900",
-    *rin("capture", "fit6.json", '{"cmd":"remote-fit","pane":PANE,"cols":40,"rows":12}'),
-    "wait 1800", f"dump {cp2}/late0.txt", *cap_shot("late0.json"),
-    f"sh touch {shlex.quote(str(cp2 / 'go'))}", "focus on", "wait 1000", *cap_shot("late1.json"),
-    "wait 3500", "focus on", *cap_shot("late2.json"),
-    "wait 7000", "focus on", *cap_shot("late3.json"), f"dump {cp2}/late3.txt",
-    "key ctrl+c", "wait 400",
-    # the window left alone: the phone's size, live; touched again: its own
-    f"type sh {shlex.quote(str(cp2 / 'draw.sh'))} {shlex.quote(str(cap_sizes))}\\n", "wait 900",
-    "focus off", *rin("capture", "fit5.json", '{"cmd":"remote-fit","pane":PANE,"cols":40,"rows":12}'),
-    "wait 700", f"dump {cp2}/away.txt", *cap_shot("away.json"),
-    "focus on", "wait 700", f"dump {cp2}/back.txt",
-])
-frame = answer(cp2, "frame.json")["screen"]
-frame_text = json.dumps(frame["lines"])
-own_grid = cap_stat("frame.txt", "grid")
-assert (frame["cols"], frame["rows"], frame["alt"]) == (40, 12, True), frame
-assert "SIZE 12 40" in frame_text, frame
-assert "age_ms" not in frame, frame
-assert cap_stat("frame.txt", "framed") == "1" and cap_stat("frame.txt", "started") == "1", cap_line("frame.txt")
-assert cap_stat("frame.txt", "signals") == "2", cap_line("frame.txt")
-assert cap_stat("frame.txt", "paused") == "true", cap_line("frame.txt")
-own_rows, own_cols = own_grid.split("x")[1], own_grid.split("x")[0]
-told = cap_sizes.read_text().split("\n")
-assert told[:3] == [f"{own_rows} {own_cols}", "12 40", f"{own_rows} {own_cols}"], told
-assert cap_stat("idle.txt", "started") == "1", cap_line("idle.txt")
-assert answer(cp2, "frame2.json")["screen"]["cols"] == 40, answer(cp2, "frame2.json")
-assert answer(cp2, "tap.json")["ok"] is False, answer(cp2, "tap.json")
-# a program that ignores SIGWINCH: tried once, the live frame, blocked
-deaf = answer(cp2, "deaf.json")["screen"]
-assert str(deaf["cols"]) == own_cols and "DEAF" in json.dumps(deaf["lines"]), deaf
-assert cap_stat("deaf1.txt", "no_answer") == "1", cap_line("deaf1.txt")
-assert cap_stat("deaf2.txt", "started") == cap_stat("deaf1.txt", "started"), cap_line("deaf2.txt")
-# constant output: no capture, the live frame or the last capture with its age
-flood_started = int(cap_stat("flood0.txt", "started"))
-assert int(cap_stat("flood1.txt", "started")) == flood_started, cap_line("flood1.txt")
-assert str(answer(cp2, "flood.json")["screen"]["cols"]) == own_cols, answer(cp2, "flood.json")
-# the primary screen: no capture, no SIGWINCH
-assert cap_stat("plain1.txt", "signals") == cap_stat("plain0.txt", "signals"), cap_line("plain1.txt")
-assert not cap_plain.exists(), cap_plain.read_text()
-plain = answer(cp2, "plain.json")["screen"]
-assert str(plain["cols"]) == own_cols and f"{own_rows} {own_cols}" in json.dumps(plain["lines"]), plain
-# a capture falling behind: said, then the live frame, with no capture meanwhile
-assert answer(cp2, "late0.json")["screen"]["cols"] == 40, answer(cp2, "late0.json")
-late2 = answer(cp2, "late2.json")["screen"]
-assert late2["cols"] == 40 and late2["age_ms"] >= 3000, late2
-late3 = answer(cp2, "late3.json")["screen"]
-assert str(late3["cols"]) == own_cols and "age_ms" not in late3, late3
-assert cap_stat("late3.txt", "started") == cap_stat("late0.txt", "started"), cap_line("late3.txt")
-# a window not in use: fits the phone, live; in use again: its own
-assert cap_stat("away.txt", "grid") == "40x12" and cap_stat("away.txt", "paused") == "false", cap_line("away.txt")
-assert answer(cp2, "away.json")["screen"]["cols"] == 40, answer(cp2, "away.json")
-assert cap_stat("back.txt", "grid") == own_grid and cap_stat("back.txt", "paused") == "true", cap_line("back.txt")
+# A full-screen program has one owner, the side that used the pane last. own.py
+# is one: it logs every size it is told and every byte it reads, and leaves on
+# `q`. While a phone has it the window shows its own last picture and a notice;
+# a key, a click or a scroll takes it back and is not passed on. Watching, focus,
+# another tab and time change nothing, and the shell never gets a phone's size
+ow = rm / "owner"
+ow.mkdir(parents=True, exist_ok=True)
+# (it draws from its loop: a size that comes while a signal handler draws would crash it)
+(ow / "own.py").write_text(
+    "import os, select, signal, sys, termios, tty\n"
+    "log = open(sys.argv[1], 'a', buffering=1)\n"
+    "fd = sys.stdin.fileno()\n"
+    "def draw():\n"
+    "    c, r = os.get_terminal_size(fd)\n"
+    "    log.write(f'size {c}x{r}\\n')\n"
+    "    os.write(1, f'\\x1b[2J\\x1b[HSIZE {c}x{r}'.encode())\n"
+    "old = termios.tcgetattr(fd)\n"
+    "tty.setraw(fd)\n"
+    "sized, wake = os.pipe()\n"
+    "os.set_blocking(wake, False)\n"
+    "signal.set_wakeup_fd(wake)\n"
+    "signal.signal(signal.SIGWINCH, lambda *_: None)\n"
+    "os.write(1, b'\\x1b[?1049h\\x1b[?1000;1006h')\n"
+    "draw()\n"
+    "while True:\n"
+    "    ready = select.select([sized, fd], [], [])[0]\n"
+    "    if sized in ready:\n"
+    "        os.read(sized, 4096)\n"
+    "        draw()\n"
+    "        continue\n"
+    "    got = os.read(fd, 100)\n"
+    "    log.write(f'in {got!r}\\n')\n"
+    "    if b'q' in got:\n"
+    "        break\n"
+    "os.write(1, b'\\x1b[?1000;1006l\\x1b[?1049l')\n"
+    "termios.tcsetattr(fd, termios.TCSADRAIN, old)\n")
+# order.py CONTROL_DIR OUT: what a gateway hears of pane 1 besides the bytes, a line each
+(ow / "order.py").write_text(
+    "import json, pathlib, socket, struct, sys\n"
+    "s = socket.socket(socket.AF_UNIX)\n"
+    "s.connect(str(next(pathlib.Path(sys.argv[1]).glob('*.sock'))))\n"
+    "s.sendall(json.dumps({'cmd': 'remote-stream', 'pane': 1, 'after': None, 'owner': True}).encode() + b'\\n')\n"
+    "f = s.makefile('rb')\n"
+    "f.readline()\n"
+    "out = open(sys.argv[2], 'w', buffering=1)\n"
+    "while len(head := f.read(13)) == 13:\n"
+    "    kind, _, size = struct.unpack('<BQI', head)\n"
+    "    data = f.read(size)\n"
+    "    if kind in (0, 2):\n"
+    "        print(('start' if kind == 0 else 'resize'), '%dx%d' % struct.unpack('<HH', data[:4]), file=out)\n"
+    "    elif kind == 4:\n"
+    "        print('owner', ['none', 'computer', 'phone'][data[0]], data[1:].decode(), file=out)\n")
+ow_n = 0
+def ow_req(cmd, phone="p1", **fields):
+    """One request of a phone; `answer` has it under its number."""
+    global ow_n
+    ow_n += 1
+    body = json.dumps({"cmd": cmd, "pane": 0, "phone": phone, **fields})
+    return rin("owner", f"r{ow_n}.json", body.replace('"pane": 0', '"pane":PANE'))
+def ow_fit(cols, rows, phone="p1"):
+    return ow_req("remote-fit", phone, cols=cols, rows=rows)
+def ow_text(text, phone="p1"):
+    return ow_req("remote-input", phone, device="Test Phone", text=text)
+def ow_mark(tag):
+    """What the pane and the program say now, as TAG.txt and TAG.log."""
+    return ["wait 500", f"dump {ow}/{tag}.txt", cp(ow / "log.txt.own", ow / f"{tag}.log")]
+ow_log = ow / "log.txt.own"
+ow_start = f"python3 -I {shlex.quote(str(ow / 'own.py'))} {shlex.quote(str(ow_log))}"
+def ow_steps():
+    yield "focus on"
+    # the phone watches and types in the shell: that has the window's size
+    yield from ow_fit(40, 12)
+    yield from ow_req("remote-input", device="Test Phone", command=f"stty size > {ow}/shell.txt")
+    yield "wait 800"
+    # started here: the window's, whatever the phone holds
+    yield from [f"type {ow_start}\\n", f"wait_file {ow_log} 15000", *ow_mark("watched")]
+    yield (f"sh python3 -I {ow}/order.py {ow}/data/rift/control {ow}/order.txt >/dev/null 2>&1 &")
+    yield f"wait_file {ow}/order.txt 15000"
+    yield from [*ow_text("a"), *ow_mark("phone"), f"shot {ow}/phone.png"]
+    yield from rin("owner", "screen.json", '{"cmd":"screen","pane":PANE,"force":true}')
+    # focus, another tab and time are no use of the pane; nor is ⌘ by itself
+    yield from ["focus off", "wait 300", "focus on", "key cmd+t", "wait 800", "type echo other\\n",
+                "wait 2500", "key cmd+1", *ow_mark("idle")]
+    yield from ["key x", *ow_mark("key"), f"shot {ow}/key.png", "key y", *ow_mark("key2")]
+    yield from [*ow_req("remote-take"), *ow_mark("take"), "click 550 400", *ow_mark("click"),
+                "click 550 400", *ow_mark("click2")]
+    yield from [*ow_req("remote-take"), "wait 400", "scroll 3", "scroll 3", *ow_mark("scroll"),
+                "scroll 3", *ow_mark("scroll2")]
+    # two phones: the last one used; the other one leaving changes nothing
+    yield from [*ow_text("b"), *ow_fit(50, 15, "p2"), *ow_mark("two"), *ow_text("c", "p2"),
+                *ow_mark("second"), *ow_fit(None, None), *ow_mark("left"),
+                *ow_fit(None, None, "p2"), *ow_mark("released")]
+    # a document read (`tall`) only for the phone that owns it
+    yield from [*ow_fit(40, 12), *rin("owner", "tall-no.json",
+                '{"cmd":"remote-tall","pane":PANE,"phone":"p1","rows":200}'),
+                *ow_req("remote-take"), *rin("owner", "tall.json",
+                '{"cmd":"remote-tall","pane":PANE,"phone":"p1","rows":200}'), *ow_mark("tall")]
+    # it ends with the phone at it, in a tab that is not drawn
+    yield from ["key cmd+2", "wait 400", *ow_text("q"), *ow_mark("ended"), "key cmd+1"]
+    # the phone starts one: its own from the start, no picture to show, live
+    yield from [*ow_req("remote-input", device="Test Phone", command=ow_start), "wait 1200",
+                *ow_mark("started"), f"shot {ow}/started.png"]
+    # nothing heard of the phone for 30 s
+    yield from ["wait 25000", *ow_mark("lease"), "wait 6500", *ow_mark("gone"), "key q", "wait 500"]
+remote_run("owner", remote_base + "remote_access = true\n", list(ow_steps()), timeout=150)
+def ow_state(tag):
+    line = next(l for l in (ow / f"{tag}.txt").read_text().splitlines()
+                if l.strip().startswith("owner="))
+    m = re.match(r"\s*owner=(.+) grid=(\d+x\d+) still=(\S+(?: \S+)?) notice=(.+)$", line)
+    assert m, line
+    return m.groups()
+def ow_read(tag):
+    return (ow / f"{tag}.log").read_text().splitlines()
+for i in range(1, ow_n + 1):
+    if (ow / f"r{i}.json").exists():
+        assert answer(ow, f"r{i}.json")["ok"] is True, (i, answer(ow, f"r{i}.json"))
+own_grid = ow_state("watched")[1]
+own_cols, own_rows = own_grid.split("x")
+mine = ("computer", own_grid, "None", "None")
+theirs = ("phone p1", "40x12", f"Some(({own_cols}, {own_rows}))", 'Some("In use on your phone")')
+shell_rows, shell_cols = (ow / "shell.txt").read_text().split()
+assert int(shell_cols) > 40 and int(shell_rows) > 12, (shell_rows, shell_cols)
+assert ow_state("watched") == mine, ow_state("watched")
+assert ow_read("watched") == [f"size {own_grid}"], ow_read("watched")
+assert ow_state("phone") == theirs, ow_state("phone")
+# a phone hears whose program it is after a start, and before each size that brings
+ow_order = (ow / "order.txt").read_text().splitlines()
+assert ow_order[:4] == [f"start {own_grid}", "owner computer ", "owner phone p1", "resize 40x12"], ow_order
+ow_size = own_grid
+for before, line in zip(ow_order, ow_order[1:]):
+    if line.startswith("resize "):
+        # (the window's own sizes follow one another in the shell)
+        if line.split()[1] == own_grid and ow_size in ("40x12", "40x200", "50x15"):
+            assert before in ("owner computer ", "owner none "), ow_order
+        ow_size = line.split()[1]
+assert ow_order.count(f"resize {own_grid}") >= 5, ow_order
+# the program has the phone's size before it reads the phone's key
+assert ow_read("phone")[1:] == ["size 40x12", "in b'a'"], ow_read("phone")
+ow_screen = answer(ow, "screen.json")["screen"]
+assert (ow_screen["cols"], ow_screen["rows"]) == (40, 12), ow_screen
+phone_dump = (ow / "phone.txt").read_text()
+# what the window shows (the `| ` rows of a dump are the program's own screen)
+assert f'value="SIZE {own_grid}' in phone_dump, "the window does not show its own picture"
+assert "in use on your phone" in phone_dump and "In use on your phone" in phone_dump, phone_dump[:2000]
+assert ow_state("idle") == theirs and ow_read("idle") == ow_read("phone"), ow_state("idle")
+assert ow_state("key") == mine, ow_state("key")
+assert ow_read("key")[3:] == [f"size {own_grid}"], ("the key that took it back was passed on", ow_read("key"))
+assert ow_read("key2")[4:] == ["in b'y'"], ow_read("key2")
+assert ow_state("take") == theirs, ow_state("take")
+assert ow_state("click") == mine, ow_state("click")
+assert ow_read("click")[5:] == ["size 40x12", f"size {own_grid}"], ow_read("click")
+assert "in b'\\x1b[<0;" in ow_read("click2")[7], ow_read("click2")
+assert ow_state("scroll") == mine, ow_state("scroll")
+wheel = "in b'\\x1b[<64;"
+assert not any(wheel in l for l in ow_read("scroll")), ow_read("scroll")
+assert any(wheel in l for l in ow_read("scroll2")), ow_read("scroll2")
+assert ow_state("two") == theirs, ow_state("two")
+assert ow_state("second")[:2] == ("phone p2", "50x15"), ow_state("second")
+assert ow_state("left") == ow_state("second"), ow_state("left")
+assert ow_state("released") == mine, ow_state("released")
+assert answer(ow, "tall-no.json")["error"].startswith("busy"), answer(ow, "tall-no.json")
+assert answer(ow, "tall.json")["ok"] is True, answer(ow, "tall.json")
+assert ow_state("tall")[:2] == ("phone p1", "40x200"), ow_state("tall")
+assert ow_state("ended")[0] == "none" and int(ow_state("ended")[1].split("x")[0]) > 40, ow_state("ended")
+assert ow_state("started") == ("phone p1", "40x12", "None", 'Some("In use on your phone")'), ow_state("started")
+assert 'value="SIZE 40x12' in (ow / "started.txt").read_text(), "the live screen shows without a picture"
+assert ow_state("lease")[0] == "phone p1", ow_state("lease")
+assert ow_state("gone") == mine, ow_state("gone")
 
-# A phone's fit reaches every pane of a window nobody is at: the active tab's and
-# a tab never drawn (a launch configuration's tab behind another kept the size it
-# opened at; a window that draws no frame never sized its active tab either),
-# also in a window other than the one served. sz.py writes its pty's size
-# (TIOCGWINSZ) as it changes. A window in use keeps every pane's own size
+# views: a phone that asks for a view of a coding agent gets what the agent
+# said at its own width, while the agent keeps the window's size. `claude` is a
+# fake on the primary screen: it draws a box like Claude Code's, tells its steps
+# as the plugin does (rift://agent-view), puts a draft away on ctrl+s and logs
+# every size and every read. Two phones have two widths, a message (`say`) keeps
+# the draft typed here, a question is not answered by one, broken data harms
+# nothing, and the view ends with the agent. A phone without a view gets the
+# agent's own screen at its size until this computer uses it. The last part
+# kills the window and starts it again: the view has the same steps, once
+va = scratch / "views"
+for sub in ("cfg/rift", "data/rift", "bin", "work"):
+    (va / sub).mkdir(parents=True)
+(va / "bin/claude").write_text(f"#!{sys.executable} -I\n" + r'''
+import json, os, re, select, sys, termios, time, tty
+log = open(sys.argv[1], "a", buffering=1)
+size, draft, stash, asks, buf, n = None, "", "", False, b"", 0
+def out(text):
+    data = text.encode()
+    while data:
+        data = data[os.write(1, data):]
+def raw(body):
+    out("\x1b]777;notify;rift://agent-view;" + body + "\x07")
+def hook(name, **more):
+    global n
+    n += 1
+    body = json.dumps({"agent": "claude", "session_id": "session-0001", "cwd": os.getcwd(),
+                       "hook_event_name": name, **more})
+    parts = [body[i:i + 100] for i in range(0, len(body), 100)]
+    for i, p in enumerate(parts):
+        raw(f"{n}.{os.getpid()};{i + 1}/{len(parts)};{p}")
+def draw():
+    rule = "─" * size.columns
+    if asks:
+        out("\x1b[2J\x1b[HDo you want to go on?\r\n❯ 1. Yes\r\n  2. No\r\n\r\nenter to select")
+        return
+    text = draft.replace("\n", "\r\n  ") if draft else "\x1b[2mTry \"fix lint errors\"\x1b[0m"
+    note = " · draft stashed" if stash else ""
+    out(f"\x1b[2J\x1b[HOWN SCREEN\r\n{rule}\r\n❯\u00a0{text}\r\n{rule}\r\n  ? for shortcuts{note}")
+def answer():
+    global draft, stash
+    text = f"Answer number {n}."
+    hook("MessageDisplay", message_id=f"m{n}", index=0, final=True, delta=text)
+    hook("Stop", last_assistant_message=text)
+    draft, stash = stash, ""
+def submit(text):
+    global asks
+    # (the message stays in the box for a moment)
+    time.sleep(0.3)
+    hook("UserPromptSubmit", prompt=text)
+    if text == "break":
+        for body in ("", "1;1/1;{", "1;0/0;{}", "x;9/1;\x1b[2J", "2;1/3;{", "3;1/1;[]"):
+            raw(body)
+        hook("PreToolUse", tool_name=7, tool_input=[1], tool_use_id={})
+    asks = text == "ask"
+    if not asks:
+        hook("PreToolUse", tool_use_id=f"t{n}", tool_name="Bash", tool_input={"command": "make " + "all " * 20})
+        answer()
+    return text == "quit"
+old = termios.tcgetattr(0)
+tty.setraw(0)
+out("\x1b[?2004h")
+hook("SessionStart")
+end = False
+def look():
+    global size
+    if os.get_terminal_size(0) != size:
+        size = os.get_terminal_size(0)
+        log.write(f"size {size.columns}x{size.lines}\n")
+        draw()
+while not end:
+    look()
+    more = select.select([0], [], [], 0.05)[0]
+    look()
+    if not more:
+        continue
+    got = os.read(0, 4096)
+    log.write(f"in {got!r}\n")
+    buf += got
+    while buf and not end:
+        paste = re.match(rb"\x1b\[200~(.*?)\x1b\[201~", buf, re.S)
+        if buf.startswith(b"\x1b[200~") and not paste:
+            break
+        key, buf = (paste[0], buf[paste.end():]) if paste else (buf[:1], buf[1:])
+        if paste:
+            draft += paste[1].decode().replace("\r", "\n")
+        elif asks:
+            asks = False
+            answer()
+        elif key == b"\x13":
+            draft, stash = ("", draft) if draft else (stash, "")
+        elif key == b"\r":
+            text, draft = draft, ""
+            end = submit(text)
+        else:
+            draft += key.decode(errors="replace")
+    draw()
+hook("SessionEnd")
+out("\x1b[?2004l\x1b[2J\x1b[H")
+termios.tcsetattr(0, termios.TCSADRAIN, old)
+''')
+(va / "bin/claude").chmod(0o755)
+va_config = ('shell = "/bin/bash"\nsync_os_theme = false\nremote_listen = "127.0.0.1:0"\n'
+             'remote_relay = ""\nremote_access = true\n')
+va_phone = os.environ.get("RIFT_PHONE_BIN")
+assert va_phone, "RIFT_PHONE_BIN is unset (scripts/ui-smoke.sh builds examples/phone)"
+def va_wait(window, path, log, seconds=60):
+    deadline = time.monotonic() + seconds
+    while not path.exists():
+        assert window.poll() is None, died("the views window exited", log)
+        assert time.monotonic() < deadline, died(f"no {path.name}", log)
+        time.sleep(0.05)
+def va_start(run_env, base, name, steps):
+    """The window, and `phone(tag, name, …)` for it: a phone's process and its transcript."""
+    (base / f"{name}.rift").write_text("\n".join(steps) + "\n")
+    log = base / f"{name}.log"
+    window = subprocess.Popen([str(binary), "--script", str(base / f"{name}.rift"), "--headless"],
+                              env=run_env, stdout=log.open("w"), stderr=subprocess.STDOUT)
+    def phone(tag, who, seconds, view=None, send=(), role=()):
+        va_wait(window, base / "data/rift/remote/status.json", log)
+        link = next(l for l in subprocess.run(
+            [str(binary), "remote", "pair", *role], env=run_env, capture_output=True, text=True,
+            timeout=20).stdout.splitlines() if l.startswith("rift-remote://"))
+        more = {"PHONE_VIEW": view} if view else {}
+        lines = "\n".join(json.dumps(m).replace('"FIRST"', "FIRST") for m in send)
+        return subprocess.Popen(
+            [va_phone, str(base / f"{who}.key"), link, "true", str(seconds)],
+            env=dict(os.environ, PHONE_SEND=lines, **more),
+            stdout=(base / f"{tag}.txt").open("w"), stderr=subprocess.STDOUT)
+    return window, log, phone
+def va_said(base, tag):
+    """What a phone's transcript has: (seconds, direction, message), in order."""
+    out = []
+    for line in (base / f"{tag}.txt").read_text().splitlines():
+        m = re.match(r"\s*([\d.]+)s (\S+) ([\[{].*)$", line)
+        if m:
+            out.append((float(m[1]), m[2], json.loads(m[3])))
+    return out
+def va_views(said):
+    return [m for _, d, m in said if d == "←" and m.get("t") == "view"]
+def va_text(said):
+    """The stream's text without its sequences."""
+    text = "".join(m[2] for _, d, m in said if d == "▒")
+    return re.sub(r"\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07]*\x07|.)", "", text)
+def va_ack(said, rid):
+    return next(m for _, d, m in said if d == "←" and m.get("id") == rid and m.get("t") in ("ack", "error"))
+def va_say(rid, text):
+    return {"t": "say", "id": rid, "pane": "FIRST", "text": text}
+(va / "cfg/rift/config.toml").write_text(
+    va_config + "restore_session = false\ndurable_sessions = false\n")
+va_env = dict(env, XDG_CONFIG_HOME=str(va / "cfg"), XDG_DATA_HOME=str(va / "data"),
+              BASH_SILENCE_DEPRECATION_WARNING="1", RIFT_NO_DEFAULT_RELAY="1")
+va_log = va / "agent.log"
+va_cmd = f"{shlex.quote(str(va / 'bin/claude'))} {shlex.quote(str(va_log))}"
+def va_mark(tag, *steps):
+    """After the runner's `go-TAG`: the steps, a dump and a picture."""
+    return [f"wait_file {va}/go-{tag} 90000", "wait 400", *steps, f"shot {va}/{tag}.png",
+            f"dump {va}/{tag}.dump"]
+window, va_wlog, va_run = va_start(va_env, va, "t", [
+    "resize 1100 800", "wait_prompt", "wait 400", f"dump {va}/before.dump", f"type {va_cmd}\\n", f"wait_file {va_log} 20000", "wait 600",
+    *va_mark("first", "type hello", "wait 300", "key enter", "wait 500", "type my draft", "wait 400"),
+    f"dump {va}/ready.dump", *va_mark("two"), *va_mark("again"),
+    *va_mark("screen"), *va_mark("back", "key x", "wait 400", "key y", "wait 400"), *va_mark("end"),
+    "quit"])
+def va_go(tag):
+    (va / f"go-{tag}").touch()
+    va_wait(window, va / f"{tag}.dump", va_wlog)
+    return (va / f"{tag}.dump").read_text(), va_log.read_text().splitlines()
+try:
+    # an agent that said nothing yet has its start page and no view; the view
+    # comes with the first message, which is typed here
+    va_wait(window, va_log, va_wlog)
+    e = va_run("e1", "a", 5, "50x38")
+    while '"kind":"' not in (va / "e1.txt").read_text():
+        assert e.poll() is None, died("the phone before the first message", va / "e1.txt")
+        time.sleep(0.05)
+    va_go("first")
+    assert e.wait(60) == 3
+    va_wait(window, va / "ready.dump", va_wlog)
+    # two phones, two widths; the first one sends a message
+    a = va_run("a1", "a", 5, "50x38", [va_say("s1", "Hi there\nsecond line")])
+    b = va_run("b1", "b", 7, "90x30")
+    assert a.wait(60) == 3 and b.wait(60) == 3, "the agent runs: `run` is refused"
+    va_two = va_go("two")
+    # it comes back; one that may only look sees it and sends nothing; a question
+    a = va_run("a2", "a", 4, "50x38", [
+        va_say("q1", "ask"), va_say("q2", "never sent"),
+        {"t": "text", "id": "k1", "pane": "FIRST", "text": "1"}])
+    v = va_run("v1", "v", 4, "60x20", [va_say("n1", "no")], role=["--view"])
+    assert a.wait(60) == 3 and v.wait(60) == 3
+    # data that is broken; two messages at once; a size changes nothing with a view
+    a = va_run("a4", "a", 4, "50x38", [
+        {"t": "fit", "id": "f0", "pane": "FIRST", "cols": 40, "rows": 12},
+        va_say("e1", "break"), va_say("e2", "after it")])
+    assert a.wait(60) == 3
+    va_again = va_go("again")
+    # a phone on the agent's own screen
+    c = va_run("c1", "c", 12, None, [
+        {"t": "stream", "pane": "FIRST", "after": None},
+        {"t": "fit", "id": "f1", "pane": "FIRST", "cols": 40, "rows": 12},
+        {"t": "text", "id": "t1", "pane": "FIRST", "text": "z"}])
+    while '"id":"t1","ok":true' not in (va / "c1.txt").read_text():
+        assert c.poll() is None, died("the phone on the screen", va / "c1.txt")
+        time.sleep(0.05)
+    va_screen = va_go("screen")
+    va_back = va_go("back")
+    assert c.wait(60) == 3
+    # the agent quits under an open view
+    a = va_run("a3", "a", 4, "50x38", [va_say("l1", "quit")])
+    assert a.wait(60) == 3
+    va_end = va_go("end")
+    assert window.wait(timeout=60) == 0, died("the views window failed", va_wlog)
+finally:
+    if window.poll() is None:
+        window.kill()
+def va_owner(dump):
+    line = next(l for l in dump.splitlines() if l.strip().startswith("owner="))
+    return re.match(r"\s*owner=(.+) grid=(\d+x\d+) still=(\S+(?: \S+)?) notice=(.+)$", line).groups()
+va_grid = va_owner((va / "ready.dump").read_text())[1]
+said = va_said(va, "a1")
+assert "views" in next(m for _, _, m in said if m.get("t") == "welcome")["features"]
+assert [m["kind"] for m in va_views(va_said(va, "e1"))] == ["none", "feed"], va_views(va_said(va, "e1"))
+# from then on the first answer is the view
+va_first = va_views(said)
+assert [m["kind"] for m in va_first] == ["feed"], va_first
+va_other = va_views(va_said(va, "b1"))
+assert va_other[0]["view"] != va_first[0]["view"], (va_first, va_other)
+for tag, size, view in (("a1", (50, 38), va_first), ("b1", (90, 30), va_other)):
+    s = va_said(va, tag)
+    starts = [m for _, _, m in s if isinstance(m, dict) and m.get("t") == "stream_start"]
+    assert [(m["pane"], m["cols"], m["rows"]) for m in starts][-1] == (view[0]["view"], *size), starts
+    assert "Answer number" in va_text(s) and "OWN SCREEN" not in va_text(s), va_text(s)
+    # the message came live
+    assert any(d == "▒" and m[1] == "Live" and "second line" in m[2] for _, d, m in s), va_text(s)
+assert va_ack(said, "s1")["ok"] is True
+dump, agent_log = va_two
+assert agent_log[0] == f"size {va_grid}" and sum(l.startswith("size") for l in agent_log) == 1, agent_log
+assert va_owner(dump) == ("none", va_grid, "None", "None"), va_owner(dump)
+# the draft was put away, the text is one paste, Enter comes alone, the draft is back
+assert agent_log[-3:] == [r"in b'\x13'", r"in b'\x1b[200~Hi there\nsecond line\x1b[201~'", r"in b'\r'"], agent_log
+assert "my draft" in dump and "draft stashed" not in dump, dump[:3000]
+# after a reconnect: the same steps, one time
+said = va_said(va, "a2")
+repaint = va_text([x for x in said if x[1] == "▒" and x[2][1] == "Repaint"])
+assert repaint.count("second line") == 1 and repaint.count("Answer number") == 2, repaint
+assert va_ack(said, "q1")["ok"] is True and va_ack(said, "q2")["ok"] is not True, va_ack(said, "q2")
+assert "asks a question" in json.dumps(va_ack(said, "q2")), va_ack(said, "q2")
+assert va_ack(said, "k1")["ok"] is True
+said = va_said(va, "a4")
+assert va_ack(said, "f0")["ok"] is True
+assert va_ack(said, "e1")["ok"] is True and va_ack(said, "e2")["ok"] is True, va_ack(said, "e2")
+assert "after it" in va_text(said), va_text(said)
+assert [m["kind"] for m in va_views(said)] == ["feed"], va_views(said)
+dump, agent_log = va_again
+assert not any("never sent" in l for l in agent_log), agent_log
+assert sum(l.startswith("size") for l in agent_log) == 1 and "my draft" in dump, agent_log
+pasted = lambda t: rf"in b'\x1b[200~{t}\x1b[201~'"
+assert agent_log[-7:] == ["in b'1'", r"in b'\x13'", pasted("break"), r"in b'\r'",
+                          r"in b'\x13'", pasted("after it"), r"in b'\r'"], agent_log
+said = va_said(va, "v1")
+assert va_views(said)[0]["kind"] == "feed" and "second line" in va_text(said), va_text(said)
+assert va_ack(said, "n1").get("ok") is not True, va_ack(said, "n1")
+# its own screen: the phone's size, until a key here takes it back (and is not passed on)
+dump, agent_log = va_screen
+assert va_owner(dump)[0].startswith("phone ") and va_owner(dump)[1] == "40x12", va_owner(dump)
+assert va_owner(dump)[3] == 'Some("In use on your phone")', va_owner(dump)
+assert agent_log[-2:] == ["size 40x12", "in b'z'"], agent_log
+# (the toast about the phone sits above the notice, whose card starts at 754)
+va_toast = re.search(r"toast_hits=\[\(\[([^\]]+)\]", dump)
+assert va_toast, dump[:3000]
+va_toast = [float(x) for x in va_toast[1].split(",")]
+assert 600 < va_toast[1] + va_toast[3] <= 754, va_toast
+dump, agent_log = va_back
+assert va_owner(dump) == ("computer", va_grid, "None", "None"), va_owner(dump)
+assert agent_log[-2:] == [f"size {va_grid}", "in b'y'"], agent_log
+# the agent quit: no view, its stream ended, the pane is the shell's
+said = va_said(va, "a3")
+assert [m["kind"] for m in va_views(said)] == ["feed", "none"], va_views(said)
+assert "view" not in va_views(said)[1]
+va_ended = [m for _, d, m in said if isinstance(m, dict) and m.get("t") == "stream_end"]
+assert [m["pane"] for m in va_ended] == [va_views(said)[0]["view"]], va_ended
+assert va_owner(va_end[0]) == va_owner((va / "before.dump").read_text()), va_owner(va_end[0])
+if MAC:
+    vr = va / "restart"
+    for sub in ("cfg/rift", "data/rift"):
+        (vr / sub).mkdir(parents=True)
+    (vr / "cfg/rift/config.toml").write_text(
+        va_config + "restore_session = true\ndurable_sessions = true\n")
+    vr_env = dict(va_env, XDG_CONFIG_HOME=str(vr / "cfg"), XDG_DATA_HOME=str(vr / "data"),
+                  RIFT_PERSIST_SESSION="1")
+    vr_cmd = f"{shlex.quote(str(va / 'bin/claude'))} {shlex.quote(str(vr / 'agent.log'))}"
+    try:
+        window, vr_log, vr_run = va_start(vr_env, vr, "a", [
+            "resize 1000 700", "wait_prompt", f"type {vr_cmd}\\n", f"wait_file {vr}/agent.log 20000",
+            "wait 800", "type before the restart", "wait 300", "key enter", "wait 800",
+            f"sh touch {vr}/ready", "wait 60000", "quit"])
+        try:
+            va_wait(window, vr / "ready", vr_log)
+            time.sleep(0.5)
+        finally:
+            window.kill()
+            window.wait()
+        window, vr_log, vr_run = va_start(vr_env, vr, "b", [
+            "wait 2500", f"sh touch {vr}/again", f"wait_file {vr}/done 60000", f"dump {vr}/b.dump", "quit"])
+        try:
+            va_wait(window, vr / "again", vr_log)
+            p = vr_run("p1", "p", 4, "50x38", [va_say("s1", "after the restart")])
+            assert p.wait(60) == 3
+            (vr / "done").touch()
+            assert window.wait(timeout=60) == 0, died("the restarted views window failed", vr_log)
+        finally:
+            if window.poll() is None:
+                window.kill()
+    finally:
+        for pid in session_daemons(vr / "data"):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+    said = va_said(vr, "p1")
+    assert va_views(said)[0]["kind"] == "feed", va_views(said)
+    repaint = va_text([x for x in said if x[1] == "▒" and x[2][1] == "Repaint"])
+    assert repaint.count("before the restart") == 1, repaint
+    assert va_ack(said, "s1")["ok"] is True and "after the restart" in va_text(said), va_text(said)
+# OpenCode: the view is the program itself again, on the pane's session, at
+# the phone's size. It is gone with the window, also when that is killed
+vo = va / "opencode"
+for sub in ("cfg/rift", "data/rift", "bin", "work"):
+    (vo / sub).mkdir(parents=True)
+(vo / "bin/opencode").write_text(rf"""#!/bin/sh
+if [ "$1" = session ]; then
+    printf '[{{"id":"ses_abcdefgh12","title":"Fix it","directory":"%s","updated":5}}]\n' "$PWD"
+    exit
+fi
+echo "$$ $*" >> {vo}/starts
+# (the view's: only what Rift does ends it)
+[ "$1" = -s ] && trap '' HUP TERM
+printf '\033]2;OC | Fix it\007'
+echo "size $(stty size) on $2"
+while :; do sleep 1; done
+""")
+(vo / "bin/opencode").chmod(0o755)
+(vo / "cfg/rift/config.toml").write_text(
+    va_config + "restore_session = false\ndurable_sessions = false\n")
+vo_env = dict(va_env, XDG_CONFIG_HOME=str(vo / "cfg"), XDG_DATA_HOME=str(vo / "data"))
+window, vo_log, vo_run = va_start(vo_env, vo, "t", [
+    "resize 1100 800", "wait_prompt", f"type cd {vo}/work\\n", "wait 500", "wait_prompt",
+    f"type {vo}/bin/opencode\\n", f"wait_file {vo}/starts 20000", "wait 800", f"sh touch {vo}/ready",
+    f"wait_file {vo}/two 60000", "wait 300", f"dump {vo}/t.dump", "wait 60000", "quit"])
+def vo_starts():
+    return [l.split(None, 1) for l in (vo / "starts").read_text().splitlines()]
+def vo_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except ProcessLookupError:
+        return False
+try:
+    va_wait(window, vo / "ready", vo_log)
+    a = vo_run("a1", "a", 12, "50x38")
+    deadline = time.monotonic() + 40
+    while len(vo_starts()) < 2 or "size 38 50" not in (vo / "a1.txt").read_text():
+        assert a.poll() is None and time.monotonic() < deadline, died("no program view", vo / "a1.txt")
+        time.sleep(0.05)
+    (vo / "two").touch()
+    va_wait(window, vo / "t.dump", vo_log)
+    assert all(vo_alive(p[0]) for p in vo_starts())
+finally:
+    window.kill()
+    window.wait()
+a.wait(60)
+assert [p[1:] for p in vo_starts()] == [[], ["-s ses_abcdefgh12"]], vo_starts()
+deadline = time.monotonic() + 10
+while vo_alive(vo_starts()[1][0]):
+    assert time.monotonic() < deadline, "the view's program outlived the window"
+    time.sleep(0.05)
+said = va_said(vo, "a1")
+# (the last: the window is gone)
+assert [m["kind"] for m in va_views(said)][:2] == ["none", "program"], va_views(said)
+assert "size 38 50 on ses_abcdefgh12" in va_text(said), va_text(said)
+vo_dump = (vo / "t.dump").read_text()
+assert int(va_owner(vo_dump)[1].split("x")[0]) > 50 and va_owner(vo_dump)[0] == "none", va_owner(vo_dump)
+
+# A phone gets its size in every pane it takes: the active tab's and a tab never
+# drawn (a launch configuration's tab behind another kept the size it opened at;
+# a window that draws no frame never sized its active tab either), also in a
+# window other than the one served. sz.py, a full-screen program, writes its
+# pty's size (TIOCGWINSZ) as it changes. Focus on the window takes nothing back
 fa = scratch / "fit-all"
 (fa / "cfg/rift/launch_configs").mkdir(parents=True)
 (fa / "data").mkdir()
 (fa / "sz.py").write_text(
     "import fcntl, os, struct, sys, termios, time\n"
     "fd = os.open('/dev/tty', os.O_RDONLY)\n"
+    "print('\\x1b[?1049h', end='', flush=True)\n"
     "while True:\n"
     "    rows, cols = struct.unpack('HHHH', fcntl.ioctl(fd, termios.TIOCGWINSZ, bytes(8)))[:2]\n"
     "    with open(sys.argv[1] + '.tmp', 'w') as f:\n"
@@ -5929,7 +6396,11 @@ fa = scratch / "fit-all"
 def fa_send(out, tab, cols):
     size = "null" if cols is None else cols
     rows = "null" if cols is None else 12
-    req = f'{{"cmd":"remote-fit","pane":PANE,"cols":{size},"rows":{rows}}}'
+    req = f'{{"cmd":"remote-fit","pane":PANE,"phone":"p1","cols":{size},"rows":{rows}}}'
+    return fa_req(out, tab, req)
+def fa_take(out, tab):
+    return fa_req(out, tab, '{"cmd":"remote-take","pane":PANE,"phone":"p1"}')
+def fa_req(out, tab, req):
     return [f"sh sh {shlex.quote(str(fa / 'send.sh'))} {shlex.quote(str(binary))} "
             f"{shlex.quote(str(fa / out))} {tab} {shlex.quote(req)} >/dev/null 2>&1 &",
             f"wait_file {fa / out}.done 15000"]
@@ -5947,11 +6418,13 @@ def fa_sizes(tag):
     "key cmd+,", "wait 300",
     # a second window takes focus, and is left alone too: the first is parked
     "new_window", "wait_prompt", "focus false", "wait 300", fa_snap("own"),
-    *fa_send("fit-t2.json", 3, 40), *fa_send("fit-t0.json", 1, 40), "wait 800", fa_snap("away"),
-    # someone at the first window: every pane its own size, a new fit too
+    *fa_send("fit-t2.json", 3, 40), *fa_take("take-t2.json", 3),
+    *fa_send("fit-t0.json", 1, 40), *fa_take("take-t0.json", 1), "wait 800", fa_snap("away"),
+    # someone at the first window: no use of a pane; nor is watching t1
     "window 0", "focus true", "wait 300", *fa_send("fit-t1.json", 2, 40), "wait 800",
     fa_snap("used"), f"dump {fa}/used.txt",
-    # left alone again: the fits apply; a release gives the size back
+    # t1 taken as well; a release gives the size back
+    *fa_take("take-t1.json", 2),
     "focus false", *fa_send("off-t2.json", 3, None), "wait 800", fa_snap("left"),
     "quit"]) + "\n")
 with (fa / "log.txt").open("w") as log:
@@ -5960,12 +6433,13 @@ with (fa / "log.txt").open("w") as log:
                                  BASH_SILENCE_DEPRECATION_WARNING="1"),
                         stdout=log, stderr=log, timeout=120).returncode
 assert rc == 0, died("fit-all run failed", fa / "log.txt")
-for name in ["fit-t2.json", "fit-t0.json", "fit-t1.json", "off-t2.json"]:
+for name in ["fit-t2.json", "take-t2.json", "fit-t0.json", "take-t0.json", "fit-t1.json",
+             "take-t1.json", "off-t2.json"]:
     assert json.loads((fa / name).read_text())["ok"] is True, (name, (fa / name).read_text())
 own = fa_sizes("own")
 assert "40x12" not in own, own
 assert fa_sizes("away") == ["40x12", own[1], "40x12"], (own, fa_sizes("away"))
-assert fa_sizes("used") == own, (own, fa_sizes("used"))
+assert fa_sizes("used") == fa_sizes("away"), (own, fa_sizes("used"))
 assert fa_sizes("left") == ["40x12", "40x12", own[2]], (own, fa_sizes("left"))
 
 # A phone's paste and tap. `cat -v` shows what reaches a program. Several lines
@@ -6143,17 +6617,11 @@ shown_rows = ["".join(r[0] for r in row) for row in shown["screen"]["lines"]]
 header_rows = [t for t in shown_rows if t.startswith("▾ sleep 30")]
 assert len(header_rows) == 1 and header_rows[0].rstrip().endswith("running"), shown_rows
 assert sum("sleep 30" in t for t in shown_rows) == 1, shown_rows
-fit_used = answer(on, "fit-used.json")["screen"]
-assert fit_used["cols"] > 40 and fit_used["rows"] > 12, fit_used
-fit_refocused = answer(on, "fit-refocused.json")["screen"]
-assert fit_refocused["cols"] > 40 and fit_refocused["rows"] > 12, fit_refocused
+assert answer(on, "fit.json")["ok"] is True, answer(on, "fit.json")
 fit_screen = answer(on, "fit-screen.json")["screen"]
-assert (fit_screen["cols"], fit_screen["rows"]) == (40, 12), fit_screen
-assert all(len("".join(r[0] for r in row)) <= 40 for row in fit_screen["lines"]), fit_screen
+assert fit_screen["cols"] > 40 and fit_screen["rows"] > 12, fit_screen
 assert answer(on, "fit-bad.json")["ok"] is False, answer(on, "fit-bad.json")
 assert answer(on, "fit-off.json")["ok"] is True, answer(on, "fit-off.json")
-fit_back = answer(on, "fit-back.json")["screen"]
-assert fit_back["cols"] > 40 and fit_back["rows"] > 12, fit_back
 noscreen = answer(on, "noscreen.json")
 assert noscreen == {"ok": True, "pane": 1, "generation": noscreen.get("generation")} \
     and "screen" not in noscreen, noscreen

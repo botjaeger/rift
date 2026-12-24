@@ -92,6 +92,7 @@ class RiftConnModule : Module() {
       box(id)?.let { RiftConn.nativeRestart(it.handle, lanFirst) }; Unit
     }
     Function("reconnectNow") { id: Int -> box(id)?.let { RiftConn.nativeReconnectNow(it.handle) }; Unit }
+    Function("check") { id: Int -> box(id)?.let { RiftConn.nativeCheck(it.handle) }; Unit }
     Function("giveUp") { id: Int -> box(id)?.let { RiftConn.nativeGiveUp(it.handle) }; Unit }
     Function("probe") { id: Int -> box(id)?.let { RiftConn.nativeProbe(it.handle) }; Unit }
     Function("setProbing") { id: Int, on: Boolean ->

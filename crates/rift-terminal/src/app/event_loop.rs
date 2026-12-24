@@ -235,9 +235,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.win.focused = f;
                 if f {
                     self.note_window_focus(window_id);
-                    self.win.used_at = Instant::now();
                 }
-                self.pause_fits();
                 // the button's release goes to whatever took focus: a drag
                 // in progress ends here, keeping what it selected, or it
                 // would follow (and edge-scroll) the bare pointer
@@ -369,6 +367,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Some((_, tab)) = self.find_tab_of_pane(pane)
                     && let Some(p) = tab.pane_mut(pane)
                 {
+                    p.boot.output(&p.session);
                     let now = std::time::Instant::now();
                     p.last_output = Some(now);
                     p.screen_activity.output(now, p.session.inputs());
@@ -415,6 +414,7 @@ impl ApplicationHandler<UserEvent> for App {
                     w.request_redraw();
                 }
             }
+            UserEvent::PtyAltScreen(pane) => self.settle_pane_owner(pane),
             UserEvent::PtyBell(pane) => {
                 self.on_bell(pane);
             }
@@ -511,14 +511,14 @@ impl ApplicationHandler<UserEvent> for App {
                     && let Some(p) = tab.pane(pane)
                     && let Some(c) = terminal::palette_color(&theme, &p.session, index)
                 {
-                    let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-                    let rgb = rift_pty::alacritty_terminal::vte::ansi::Rgb {
-                        r: to8(c.r),
-                        g: to8(c.g),
-                        b: to8(c.b),
-                    };
-                    p.session.write_report((reply.0)(rgb).as_bytes());
+                    p.session
+                        .write_report((reply.0)(agent_ui::rgb8(c)).as_bytes());
                 }
+            }
+            // `tick_views` looks before the loop waits
+            UserEvent::AgentViews => self.views_next = None,
+            UserEvent::ViewColorRequest(view, index, reply) => {
+                self.answer_view_color(view, index, reply);
             }
             UserEvent::PtyWindowOp(pane, params) => self.window_op(pane, &params),
             UserEvent::PtyExit(pane) => {
@@ -632,6 +632,12 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Some(w) = &self.win.window {
                     w.request_redraw();
                 }
+            }
+            UserEvent::Control(p)
+                if matches!(p.request, crate::control::Request::RemoteSay { .. })
+                    && p.allowed(self.control_level()) =>
+            {
+                self.remote_say(p);
             }
             UserEvent::Control(p) => {
                 let response = if p.allowed(self.control_level()) {
@@ -874,10 +880,12 @@ impl ApplicationHandler<UserEvent> for App {
         // `[[actions]]` runs waiting for a new pane's prompt; ⌃Tab's order
         self.each_window(|app| {
             composer_due = earliest(composer_due, app.tick_user_actions(event_loop));
-            composer_due = earliest(composer_due, app.tick_captures(composer_now));
+            composer_due = earliest(composer_due, app.tick_owners(composer_now));
             composer_due = earliest(composer_due, app.tick_cli_agent_hint(composer_now));
             app.touch_tab_mru();
         });
+        composer_due = earliest(composer_due, self.tick_views(composer_now));
+        composer_due = earliest(composer_due, self.tick_says(composer_now));
         composer_due = earliest(composer_due, self.tick_try_samples(composer_now));
         select_due = earliest(select_due, composer_due);
         select_due = earliest(select_due, self.draw_hidden());
@@ -1037,38 +1045,6 @@ impl App {
         )
     }
 
-    /// A window in use keeps its size, so a phone's pane gets captures: the
-    /// ones due start here (each ends on its own thread). The next one due.
-    fn tick_captures(&mut self, now: Instant) -> Option<Instant> {
-        // a window left alone gives way to the phone's size
-        self.pause_fits();
-        let mut next = None;
-        if self.win.focused
-            && self
-                .win
-                .tabs
-                .iter()
-                .any(|t| t.panes.iter().any(|p| p.fit.is_some()))
-        {
-            next = Some(self.win.used_at + crate::remote::WINDOW_IN_USE).filter(|at| *at > now);
-        }
-        for tab in &self.win.tabs {
-            for p in &tab.panes {
-                let Some(size) = p.capture_size() else {
-                    continue;
-                };
-                match p.session.shadow_due(size, now) {
-                    rift_pty::ShadowDue::Now => {
-                        p.session.shadow_capture(size);
-                    }
-                    rift_pty::ShadowDue::At(due) => next = earliest(next, Some(due)),
-                    rift_pty::ShadowDue::No => {}
-                }
-            }
-        }
-        next
-    }
-
     /// The window's timed repaints (boot grace, toasts, cursor blink): a
     /// repaint when one is due, and when the others are.
     fn window_deadlines(&mut self, now: Instant) -> Vec<Instant> {
@@ -1081,36 +1057,6 @@ impl App {
                 repaint = true;
             } else {
                 deadlines.push(until);
-            }
-        }
-        // a phone's pane size whose lease ran out: the shell goes back to the
-        // window's own size
-        // a pane the gateway held tall and never gave back (it stopped mid-job)
-        for tab in &mut self.win.tabs {
-            for p in &mut tab.panes {
-                let Some((_, at)) = p.tall else { continue };
-                let due = at + rift_remote::TALL_LEASE;
-                if now >= due {
-                    p.tall = None;
-                    p.apply_fit();
-                    repaint = true;
-                } else {
-                    deadlines.push(due);
-                }
-            }
-        }
-        for tab in &mut self.win.tabs {
-            for p in &mut tab.panes {
-                let Some((_, _, at)) = p.fit else { continue };
-                let due = at + rift_remote::FIT_LEASE;
-                if now >= due {
-                    p.fit = None;
-                    p.session.shadow_clear();
-                    p.apply_fit();
-                    repaint = true;
-                } else {
-                    deadlines.push(due);
-                }
             }
         }
         // the Elapsed chip: a repaint when its minutes change

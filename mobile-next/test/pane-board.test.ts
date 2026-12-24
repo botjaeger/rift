@@ -103,7 +103,7 @@ describe("the top bar", () => {
   });
 
   it("the pane wires it: row 2 by rowTwoShown, row 1 always, the ⋯ menu", () => {
-    expect(pane).toContain("const rowTwo = rowTwoShown({ keyboard, keyPanel, finding: find !== null, away: !conn.live }) && !(onSide && keyboard);");
+    expect(pane).toContain("const rowTwo = rowTwoShown({ keyboard, keyPanel, finding: find !== null, away: !conn.live }) && !(onSide && (keyboard || keyPanel));");
     expect(pane).toContain("chips={rowTwo ? topChips : null}");
     expect(pane).toContain("pill={pill}");
     expect(pane).toContain("onMore={openMore}");

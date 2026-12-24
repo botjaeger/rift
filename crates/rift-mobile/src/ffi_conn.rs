@@ -97,6 +97,13 @@ pub extern "C" fn rift_conn_reconnect_now(conn: *const Conn) {
     with(conn, |c| c.reconnect_now())
 }
 
+/// The app came back: an open connection that does not answer within 2 s
+/// is replaced at once; one that waits to retry tries now.
+#[unsafe(no_mangle)]
+pub extern "C" fn rift_conn_check(conn: *const Conn) {
+    with(conn, |c| c.check())
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_conn_give_up(conn: *const Conn) {
     with(conn, |c| c.give_up())

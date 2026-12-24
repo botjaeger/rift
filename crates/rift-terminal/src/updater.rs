@@ -285,6 +285,7 @@ mod tests {
             chips: None,
             waiting: None,
             running: None,
+            start: None,
         }
     }
 

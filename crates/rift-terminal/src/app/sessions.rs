@@ -3,13 +3,14 @@
 use super::*;
 
 /// The pane's screen shows a character other than blanks (its shell has
-/// printed something a person can read, not only escape sequences).
-pub(super) fn screen_has_text(session: &rift_pty::Session) -> bool {
+/// printed something a person can read, not only escape sequences), at or
+/// below row `from`.
+pub(crate) fn screen_has_text(session: &rift_pty::Session, from: usize) -> bool {
     use rift_pty::alacritty_terminal::grid::Dimensions;
     use rift_pty::alacritty_terminal::index::{Column, Line};
     let term = session.term.lock();
     let grid = term.grid();
-    (0..grid.screen_lines() as i32).any(|l| {
+    (from as i32..grid.screen_lines() as i32).any(|l| {
         let row = &grid[Line(l)];
         (0..grid.columns()).any(|c| !matches!(row[Column(c)].c, ' ' | '\0'))
     })
@@ -180,6 +181,7 @@ impl App {
         session.write(&late);
         if let Some(p) = self.win.tabs.iter_mut().find_map(|t| t.pane_mut(pane)) {
             p.session = session;
+            p.boot = Default::default();
             // another shell: another history session
             p.history = Default::default();
         }
@@ -221,9 +223,16 @@ impl App {
                     proxy.send_event(UserEvent::PtyWindowOp(pane, params))
                 }
                 SessionEvent::Exit => proxy.send_event(UserEvent::PtyExit(pane)),
+                SessionEvent::AltScreen => proxy.send_event(UserEvent::PtyAltScreen(pane)),
                 SessionEvent::Bell => proxy.send_event(UserEvent::PtyBell(pane)),
                 SessionEvent::Notify { title, body } => {
                     proxy.send_event(UserEvent::PtyNotify(pane, title, body))
+                }
+                SessionEvent::AgentView { part, block } => {
+                    if let Some(v) = crate::agent_views::views() {
+                        v.part(pane, block, part);
+                    }
+                    Ok(())
                 }
                 SessionEvent::Notice(message) => proxy.send_event(UserEvent::PtyNotice(message)),
                 SessionEvent::ServiceFailed(failure) => {
@@ -269,7 +278,7 @@ impl App {
             clipboard,
             ambiguous_wide,
         };
-        match Session::spawn(opts(service, replay.clone(), kept)) {
+        let session = match Session::spawn(opts(service, replay.clone(), kept)) {
             Ok(s) => s,
             Err(e) if service.is_some() => {
                 log::warn!("session service: {e}");
@@ -280,7 +289,9 @@ impl App {
                 s
             }
             Err(e) => panic!("spawn shell: {e}"),
-        }
+        };
+        crate::remote_stream::register(id, session.stream_source());
+        session
     }
 
     /// Transcript of `pane`'s finished blocks (restored ones included, so a
@@ -1033,6 +1044,7 @@ impl App {
     /// shows its first prompt.
     pub(super) fn flush_pending_commands(&mut self, pane: PaneId) {
         if !self.pending_commands.contains_key(&pane) {
+            self.flush_phone_command(pane);
             return;
         }
         let ready = self

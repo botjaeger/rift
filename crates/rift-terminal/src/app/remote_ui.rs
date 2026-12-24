@@ -1,6 +1,7 @@
 //! Remote access: what a phone asks of a pane, pairing, its Settings page.
 
 use super::*;
+use crate::starting::Queued;
 
 /// This window's view of the remote gateway (`remote.rs`,
 /// `rift_remote::registry`): read from `<data dir>/remote/` at most once a
@@ -58,6 +59,67 @@ impl App {
         )
     }
 
+    /// What phone `phone` holds of `pane` (`remote-fit`): a size, or with
+    /// `keep` only that it is still there, for `FIT_LEASE` (the gateway
+    /// sends it again to keep it); neither releases. The pane has the size
+    /// while that phone owns its full-screen program (`pane_owner`).
+    pub(super) fn remote_fit(
+        &mut self,
+        pane: u64,
+        phone: &str,
+        cols: Option<u16>,
+        rows: Option<u16>,
+        keep: bool,
+    ) -> crate::control::Response {
+        use crate::control::Response;
+        use rift_remote::Hold;
+        if !self.config.remote_access {
+            return Response::error("remote access is off");
+        }
+        let hold = match (cols, rows) {
+            (Some(c), Some(r)) => Hold::Size(
+                c.clamp(*rift_remote::FIT_COLS.start(), *rift_remote::FIT_COLS.end()),
+                r.clamp(*rift_remote::FIT_ROWS.start(), *rift_remote::FIT_ROWS.end()),
+            ),
+            (None, None) if keep => Hold::Keep,
+            (None, None) => Hold::Release,
+            _ => {
+                return Response::error("bad request: cols and rows are both numbers or both null");
+            }
+        };
+        let Some(p) = self
+            .find_tab_of_pane(pane)
+            .and_then(|(_, t)| t.pane_mut(pane))
+        else {
+            return Response::error("no such pane");
+        };
+        p.owner.hold(phone, hold, Instant::now());
+        self.settle_pane_owner(pane);
+        Response {
+            ok: true,
+            pane: Some(pane),
+            ..Default::default()
+        }
+    }
+
+    /// Phone `phone` takes the full-screen program of `pane` (`remote-take`)
+    /// without sending it anything.
+    pub(super) fn remote_take(&mut self, pane: u64, phone: &str) -> crate::control::Response {
+        use crate::control::Response;
+        if !self.config.remote_access {
+            return Response::error("remote access is off");
+        }
+        if self.find_tab_of_pane(pane).is_none() {
+            return Response::error("no such pane");
+        }
+        self.phone_used(pane, phone);
+        Response {
+            ok: true,
+            pane: Some(pane),
+            ..Default::default()
+        }
+    }
+
     /// `remote-input` (from the gateway): a phone's command, keys or text
     /// for `pane`, accepted only while `remote_access` is on. A command
     /// needs the pane at its prompt in the editor (else `busy`) and is
@@ -67,56 +129,11 @@ impl App {
     /// program (else `busy`, also while a submitted command waits for the
     /// shell) and is typed into it. The desktop shows a toast naming the
     /// device (never the text).
-    /// A paired phone's size for `pane` (`remote-fit`): held for
-    /// `FIT_LEASE` (the gateway sends it again to keep it), `None` releases.
-    pub(super) fn remote_fit(
-        &mut self,
-        pane: u64,
-        cols: Option<u16>,
-        rows: Option<u16>,
-    ) -> crate::control::Response {
-        use crate::control::Response;
-        if !self.config.remote_access {
-            return Response::error("remote access is off");
-        }
-        let size = match (cols, rows) {
-            (Some(c), Some(r)) => Some((
-                c.clamp(*rift_remote::FIT_COLS.start(), *rift_remote::FIT_COLS.end()),
-                r.clamp(*rift_remote::FIT_ROWS.start(), *rift_remote::FIT_ROWS.end()),
-            )),
-            (None, None) => None,
-            _ => {
-                return Response::error("bad request: cols and rows are both numbers or both null");
-            }
-        };
-        let Some(i) = self.win.tabs.iter().position(|t| t.pane(pane).is_some()) else {
-            return Response::error("no such pane");
-        };
-        if let Some(p) = self.win.tabs[i].pane_mut(pane) {
-            p.fit = size.map(|(c, r)| (c, r, Instant::now()));
-            p.fit_paused =
-                crate::remote::window_in_use(self.win.focused, self.win.used_at.elapsed());
-            if p.fit.is_none() {
-                p.session.shadow_clear();
-            }
-            // sized now, drawn or not: a window that draws no frame (another
-            // Space, display asleep) or a tab never shown would never get it
-            p.apply_fit();
-        }
-        if let Some(w) = &self.win.window {
-            w.request_redraw();
-        }
-        Response {
-            ok: true,
-            pane: Some(pane),
-            ..Default::default()
-        }
-    }
-
+    /// `(phone, device)`: its registry id and its name.
     pub(super) fn remote_input(
         &mut self,
         pane: u64,
-        device: &str,
+        (phone, device): (&str, &str),
         command: Option<String>,
         keys: Option<Vec<String>>,
         text: Option<String>,
@@ -145,8 +162,16 @@ impl App {
                     );
                 }
                 if route != Route::Editor {
+                    if self.queue_phone_command(pane, (phone, device), &cmd) {
+                        return Response {
+                            ok: true,
+                            pane: Some(pane),
+                            ..Default::default()
+                        };
+                    }
                     return Response::error("busy");
                 }
+                self.phone_used(pane, phone);
                 self.remote_submit(pane, &cmd);
                 self.toast_phone(Some(pane), crate::remote::ran_toast(device, &cmd));
             }
@@ -174,6 +199,7 @@ impl App {
                 {
                     return Response::error(crate::remote::LINE_HAS_TEXT);
                 }
+                self.phone_used(pane, phone);
                 for key in &keys {
                     self.remote_key(pane, *key);
                 }
@@ -195,6 +221,7 @@ impl App {
                 if !route.takes_text() {
                     return Response::error("busy");
                 }
+                self.phone_used(pane, phone);
                 self.remote_text(pane, &text);
                 self.toast_phone(Some(pane), crate::remote::typed_toast(device));
             }
@@ -216,37 +243,31 @@ impl App {
     }
 
     /// The gateway holds `pane`'s program tall while it reads its document
-    /// (`remote-tall`), or gives its size back (`None`). A window in use
-    /// keeps its size: refused there.
-    pub(super) fn remote_tall(&mut self, pane: u64, rows: Option<u16>) -> crate::control::Response {
+    /// for phone `phone` (`remote-tall`), or gives its size back (`None`).
+    /// Refused unless that phone owns the program.
+    pub(super) fn remote_tall(
+        &mut self,
+        pane: u64,
+        phone: &str,
+        rows: Option<u16>,
+    ) -> crate::control::Response {
         use crate::control::Response;
         if !self.config.remote_access {
             return Response::error("remote access is off");
         }
-        let Some(i) = self.win.tabs.iter().position(|t| t.pane(pane).is_some()) else {
+        let Some(p) = self
+            .find_tab_of_pane(pane)
+            .and_then(|(_, t)| t.pane_mut(pane))
+        else {
             return Response::error("no such pane");
         };
-        let in_use = crate::remote::window_in_use(self.win.focused, self.win.used_at.elapsed());
-        if rows.is_some() && in_use {
-            return Response::error("busy: the window is in use");
+        // (its program may have left the alternate screen just now)
+        p.settle_owner();
+        let rows = rows.map(|r| r.clamp(*rift_remote::FIT_ROWS.start(), rift_remote::TALL_ROWS));
+        if !p.owner.hold_tall(phone, rows, Instant::now()) {
+            return Response::error("busy: the phone does not own a full-screen program here");
         }
-        if let Some(p) = self.win.tabs[i].pane_mut(pane) {
-            use rift_pty::alacritty_terminal::term::TermMode;
-            let full_screen = p.session.term.lock().mode().contains(TermMode::ALT_SCREEN);
-            if rows.is_some() && !full_screen {
-                return Response::error("busy: the pane shows no full-screen program");
-            }
-            p.tall = rows.map(|r| {
-                let r = r.clamp(*rift_remote::FIT_ROWS.start(), rift_remote::TALL_ROWS);
-                (r, Instant::now())
-            });
-            p.fit_paused = in_use;
-            // sized now, drawn or not (see `remote_fit`)
-            p.apply_fit();
-        }
-        if let Some(w) = &self.win.window {
-            w.request_redraw();
-        }
+        self.settle_pane_owner(pane);
         Response {
             ok: true,
             pane: Some(pane),
@@ -254,32 +275,14 @@ impl App {
         }
     }
 
-    /// Keys, clicks or the wheel reached this window: someone is at it.
-    pub(super) fn note_window_used(&mut self) {
-        self.win.used_at = Instant::now();
-        self.pause_fits();
-    }
-
-    /// A window in use keeps its own size: a phone's fit waits while it has
-    /// focus and was touched lately, and applies once it is not.
-    pub(super) fn pause_fits(&mut self) {
-        let in_use = crate::remote::window_in_use(self.win.focused, self.win.used_at.elapsed());
-        for tab in &mut self.win.tabs {
-            for p in &mut tab.panes {
-                if (p.fit.is_some() || p.tall.is_some()) && p.fit_paused != in_use {
-                    p.fit_paused = in_use;
-                    p.apply_fit();
-                }
-            }
-        }
-    }
-
     /// A phone's tap: a left click at a cell of `pane`'s screen, for a
     /// program that tracks the mouse. Any other program is refused, so the
-    /// tap does nothing there.
+    /// tap does nothing there. One that gives the program another size only
+    /// takes it: what was under the finger is somewhere else now.
     pub(super) fn remote_mouse(
         &mut self,
         pane: u64,
+        phone: &str,
         col: u16,
         row: u16,
     ) -> crate::control::Response {
@@ -303,25 +306,14 @@ impl App {
         let Some(mode) = mode.filter(|_| self.config.mouse_reporting) else {
             return Response::error(crate::remote::NOT_TRACKING);
         };
-        // the phone sees a capture at its own size: its cells are not the
-        // program's, which runs at the window's
-        if self
-            .find_tab_of_pane(pane)
-            .and_then(|(_, t)| t.pane(pane))
-            .and_then(|p| {
-                p.capture_size()
-                    .map(|size| terminal::capture_shown(&p.session, size))
-            })
-            == Some(true)
-        {
-            return Response::error(crate::remote::TAP_ON_CAPTURE);
-        }
         if col as usize >= cols || row as usize >= rows {
             return Response::error("bad request: the cell is off the screen");
         }
         let cell = (col as usize, row as usize);
-        for pressed in [true, false] {
-            self.send_mouse_with(pane, mode, 0, pressed, false, cell, ModifiersState::empty());
+        if !self.phone_used(pane, phone) {
+            for pressed in [true, false] {
+                self.send_mouse_with(pane, mode, 0, pressed, false, cell, ModifiersState::empty());
+            }
         }
         Response {
             ok: true,
@@ -336,7 +328,7 @@ impl App {
     pub(super) fn remote_paste(
         &mut self,
         pane: u64,
-        device: &str,
+        (phone, device): (&str, &str),
         text: &str,
     ) -> crate::control::Response {
         use crate::control::Response;
@@ -359,12 +351,7 @@ impl App {
             None => return Response::error("no such pane"),
         };
         // the gateway checked it too
-        if text.is_empty()
-            || text.len() > rift_remote::MAX_PASTE
-            || text
-                .chars()
-                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-        {
+        if !crate::remote::paste_ok(text) {
             return Response::error("bad request: a paste is text, line breaks and tabs");
         }
         if !route.takes_text() {
@@ -373,6 +360,7 @@ impl App {
         if !bracketed && input::paste_submits_lines(text) {
             return Response::error(crate::remote::PASTE_ONE_LINE);
         }
+        self.phone_used(pane, phone);
         self.paste_raw(pane, text);
         self.toast_phone(Some(pane), crate::remote::typed_toast(device));
         if let Some(p) = self
@@ -397,10 +385,12 @@ impl App {
     /// pointer, and holds no modifiers), arrows under alternate scroll, else
     /// the phones' own view of the pane (`remote_view`, clamped to the list
     /// their screen draws), never the desktop's. `operate`: the device may
-    /// send the program input; without it only the view moves.
+    /// send the program input; without it only the view moves. `phone`: whose
+    /// finger it was (`None`: the gateway's own steps, no use of the pane).
     pub(super) fn remote_scroll(
         &mut self,
         pane: u64,
+        phone: Option<&str>,
         lines: i32,
         operate: bool,
     ) -> crate::control::Response {
@@ -461,10 +451,21 @@ impl App {
                 let max = terminal::remote_scroll_max(&p.session);
                 p.remote_view.scroll(lines, max);
             }
-        } else if self.apply_wheel(pane, wheel, cell, ModifiersState::empty())
-            && let Some(w) = &self.win.window
-        {
-            w.request_redraw();
+        } else {
+            // the middle of the screen the program has from here on
+            let cell = match phone.is_some_and(|phone| self.phone_used(pane, phone)) {
+                true => self
+                    .find_tab_of_pane(pane)
+                    .and_then(|(_, t)| t.pane(pane))
+                    .map(|p| p.session.size())
+                    .map_or(cell, |s| (s.cols / 2, s.rows / 2)),
+                false => cell,
+            };
+            if self.apply_wheel(pane, wheel, cell, ModifiersState::empty())
+                && let Some(w) = &self.win.window
+            {
+                w.request_redraw();
+            }
         }
         Response {
             ok: true,
@@ -482,7 +483,7 @@ impl App {
     pub(super) fn remote_upload(
         &mut self,
         pane: u64,
-        device: &str,
+        (phone, device): (&str, &str),
         name: &str,
         check: bool,
     ) -> crate::control::Response {
@@ -510,6 +511,7 @@ impl App {
         let Some(path) = crate::remote::upload_path(name) else {
             return Response::error("bad request: not a file the gateway saved");
         };
+        self.phone_used(pane, phone);
         self.paste_raw(pane, &input::paths_text(kind, wsl, &[path]));
         self.toast_phone(Some(pane), crate::remote::pasted_toast(device, name));
         Response {
@@ -607,6 +609,69 @@ impl App {
         }
     }
 
+    /// The panes whose shell may still be starting, looked at for a
+    /// `status`; a phone's command whose prompt came with a wakeup that was
+    /// left out runs now.
+    pub(super) fn look_at_starts(&mut self) {
+        self.each_window(|app| {
+            let panes: Vec<(PaneId, String)> = (app.win.tabs.iter())
+                .flat_map(|t| t.panes.iter())
+                .filter(|p| p.exited.is_none() && !p.boot.settled())
+                .map(|p| (p.session.id, app.pane_program(p)))
+                .collect();
+            for (id, program) in panes {
+                if let Some(p) = app.win.tabs.iter_mut().find_map(|t| t.pane_mut(id)) {
+                    p.boot.look(&p.session, &program);
+                }
+                app.flush_phone_command(id);
+            }
+        });
+    }
+
+    /// Keep a phone's command for the first prompt of `pane`'s shell. False
+    /// when the shell is not starting, or one waits there already.
+    fn queue_phone_command(
+        &mut self,
+        pane: PaneId,
+        (phone, device): (&str, &str),
+        command: &str,
+    ) -> bool {
+        let Some(p) = self.win.tabs.iter().find_map(|t| t.pane(pane)) else {
+            return false;
+        };
+        let program = self.pane_program(p);
+        let Some(p) = self
+            .find_tab_of_pane(pane)
+            .and_then(|(_, t)| t.pane_mut(pane))
+        else {
+            return false;
+        };
+        // (an older gateway names no phone: nobody to ask about at the prompt)
+        if p.exited.is_some() || phone.is_empty() {
+            return false;
+        }
+        let queued = Queued {
+            phone: phone.into(),
+            device: device.into(),
+            command: command.into(),
+        };
+        p.boot.queue(&p.session, &program, queued)
+    }
+
+    /// Run the phone's command that waits for `pane`'s prompt, when the
+    /// prompt is there.
+    pub(super) fn flush_phone_command(&mut self, pane: PaneId) {
+        let queued = self
+            .find_tab_of_pane(pane)
+            .and_then(|(_, t)| t.pane_mut(pane))
+            .and_then(|p| p.boot.take_due(&p.session, crate::remote::may_operate));
+        if let Some(q) = queued {
+            self.phone_used(pane, &q.phone);
+            self.remote_submit(pane, &q.command);
+            self.toast_phone(Some(pane), crate::remote::ran_toast(&q.device, &q.command));
+        }
+    }
+
     /// A phone's command for pane `id` at its prompt: the editor's Enter
     /// path without taking the editor's draft (history, prompt-time
     /// context, the exact text for the block, synchronized siblings).
@@ -614,7 +679,7 @@ impl App {
         if let Some(p) = self.find_tab_of_pane(id).and_then(|(_, t)| t.pane_mut(id)) {
             p.correction = None;
         }
-        self.submit_to(id, cmd);
+        self.submit_line(id, cmd);
         if self.active_pane_id() == Some(id) {
             self.win.completion.close();
         }

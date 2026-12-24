@@ -16,7 +16,6 @@ impl App {
             self.release_left(event_loop, window);
             return;
         }
-        self.note_window_used();
         if self.press_tip_card(window) {
             return;
         }

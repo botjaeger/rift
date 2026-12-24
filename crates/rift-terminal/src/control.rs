@@ -35,7 +35,8 @@
 //! thread, so a response reflects exactly what the window shows — except
 //! `menu`, `diff` and `complete`, which read the filesystem and Git: the
 //! UI thread reads the pane's folder (and history), a thread of their own
-//! answers.
+//! answers; and `remote-stream`, which the connection's thread answers
+//! itself, so a phone can follow a pane while the UI thread hangs.
 //!
 use rift_pty::uds::UnixListener;
 use rift_pty::uds::UnixStream;
@@ -209,6 +210,10 @@ pub enum Request {
     RemoteInput {
         pane: u64,
         device: String,
+        /// The phone's registry id (`pane_owner`); empty from a gateway of an
+        /// earlier version.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        phone: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,6 +227,8 @@ pub enum Request {
     RemotePaste {
         pane: u64,
         device: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        phone: String,
         text: String,
     },
     /// A paired phone's tap, sent by the remote gateway: a left click at a
@@ -229,6 +236,8 @@ pub enum Request {
     /// only while `remote_access` is on, like `remote-input`.
     RemoteMouse {
         pane: u64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        phone: String,
         col: u16,
         row: u16,
     },
@@ -250,8 +259,12 @@ pub enum Request {
     /// reports, arrow keys); without it only the pane's view moves, and a
     /// wheel that would reach the program answers `view only: …`. Accepted
     /// only while `remote_access` is on, like `remote-input`.
+    /// `phone`: the phone whose finger it was; absent for the gateway's own
+    /// steps through a document (stitching), which are no use of the pane.
     RemoteScroll {
         pane: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phone: Option<String>,
         lines: i32,
         #[serde(default)]
         operate: bool,
@@ -267,6 +280,8 @@ pub enum Request {
     RemoteUpload {
         pane: u64,
         device: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        phone: String,
         #[serde(default)]
         name: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -304,30 +319,69 @@ pub enum Request {
         kind: rift_remote::protocol::MoveKind,
         to: usize,
     },
-    /// A paired phone's size for `pane` (the gateway's `fit`, already the
-    /// smallest of its phones and clamped): the pane's shell is sized to the
-    /// smaller of the window's own grid and `cols` × `rows` until released
-    /// (`null` both) or until `FIT_LEASE` passes without the gateway sending
-    /// it again. Accepted only while `remote_access` is on, like
-    /// `remote-input`.
+    /// What a paired phone holds of `pane` (the gateway's `fit`, clamped):
+    /// its size, `cols` × `rows`; with `keep` only that it is still there;
+    /// else (`null` both) that it let go. Kept until `FIT_LEASE` passes
+    /// without another. A full-screen program has the size while that phone
+    /// owns it (`pane_owner`), the shell never. Accepted only while
+    /// `remote_access` is on, like `remote-input`.
     RemoteFit {
         pane: u64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        phone: String,
         #[serde(default)]
         cols: Option<u16>,
         #[serde(default)]
         rows: Option<u16>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep: bool,
     },
-    /// The gateway reads a full-screen program's document for a phone
+    /// A paired phone's `take`, sent by the remote gateway: it owns the
+    /// full-screen program of `pane` from here on, as after input of its.
+    /// Accepted only while `remote_access` is on, like `remote-input`.
+    RemoteTake {
+        pane: u64,
+        phone: String,
+    },
+    /// The gateway reads a full-screen program's document for `phone`
     /// (stitching): the pane's program is held at `rows` rows (its columns
     /// stay) so it draws that much of the document at once, until released
-    /// (`null`) or `TALL_LEASE` passes. Refused (`busy`) while the window is
-    /// in use (it keeps its size) and for a pane that is not on the
-    /// alternate screen (its scrollback is never laid out for a phone).
-    /// Accepted only while `remote_access` is on, like `remote-input`.
+    /// (`null`) or `TALL_LEASE` passes. Refused (`busy`) unless that phone
+    /// owns the program (`pane_owner`). Accepted only while `remote_access`
+    /// is on, like `remote-input`.
     RemoteTall {
         pane: u64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        phone: String,
         #[serde(default)]
         rows: Option<u16>,
+    },
+    /// A paired phone asks for a view of the coding agent in `pane` at its
+    /// own size, or (`open` false) the gateway asks how that view stands
+    /// (`agent_views`). Like the next two, sent by the remote gateway and
+    /// accepted only while `remote_access` is on, like `remote-input`.
+    RemoteView {
+        pane: u64,
+        phone: String,
+        cols: u16,
+        rows: u16,
+        #[serde(default)]
+        operate: bool,
+        #[serde(default)]
+        open: bool,
+    },
+    /// The phone closes its view of `pane`.
+    RemoteUnview {
+        pane: u64,
+        phone: String,
+    },
+    /// A paired phone's message to the coding agent in `pane` (`app/say.rs`).
+    /// Answered once it was sent.
+    RemoteSay {
+        pane: u64,
+        phone: String,
+        device: String,
+        text: String,
     },
     /// A paired phone's Reset on the Time on tab card, sent by the remote
     /// gateway: restarts the clock of the tab holding `pane`, as the
@@ -347,6 +401,12 @@ pub enum Request {
         pane: u64,
         #[serde(default)]
         after: Option<u64>,
+        /// Who follows it: a view (`remote-view`) only its own phone.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        phone: String,
+        /// The gateway knows the owner frames.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        owner: bool,
     },
     /// Sent by the remote gateway whenever its `status.json` changed (it
     /// started, a phone connected or left): the window re-reads it at once
@@ -391,8 +451,12 @@ impl Request {
             | Request::RemoteScroll { .. }
             | Request::RemoteUpload { .. }
             | Request::RemoteFit { .. }
+            | Request::RemoteTake { .. }
             | Request::RemoteTall { .. }
             | Request::RemoteStream { .. }
+            | Request::RemoteView { .. }
+            | Request::RemoteUnview { .. }
+            | Request::RemoteSay { .. }
             | Request::RemoteResetElapsed { .. }
             | Request::RemoteOpen { .. }
             | Request::RemoteMove { .. }
@@ -444,6 +508,10 @@ pub struct PaneInfo {
     /// The running command's start and last line; absent at the prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<rift_remote::protocol::PaneRunning>,
+    /// Whether the pane's shell has come to its first prompt; absent when
+    /// that is not known (and from older windows).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<rift_remote::protocol::PaneStart>,
 }
 
 /// A window that is not an ordinary one.
@@ -492,6 +560,9 @@ pub struct Response {
     /// `status`: the app's resolved theme, as phones get it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<rift_remote::protocol::Theme>,
+    /// `status`: shells that ended before their first prompt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<rift_remote::protocol::PaneFailed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<u64>,
     /// `blocks`: the pane's blocks, newest last.
@@ -539,6 +610,9 @@ pub struct Response {
     /// `complete`: completions and history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complete: Option<rift_remote::CompletePage>,
+    /// `remote-view`: how the phone's view stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<rift_remote::View>,
     /// `remote-stream`: the history rows the pane keeps at most (its
     /// `scrollback`), for the phone's terminal to keep as many.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -592,9 +666,18 @@ pub struct Pending {
     /// dropped, never carried out late (a phone's keys or command arriving
     /// after it was told the window did not answer).
     abandoned: Arc<AtomicBool>,
+    /// When the caller stops waiting.
+    until: std::time::Instant,
 }
 
 impl Pending {
+    /// How long the caller still waits. Work in steps starts only when all
+    /// of them fit: told "did not answer", the user sends it again.
+    pub fn left(&self) -> Duration {
+        self.until
+            .saturating_duration_since(std::time::Instant::now())
+    }
+
     /// Whether the window may carry it out: the socket still serves this
     /// level and the caller still waits for the answer.
     pub fn allowed(&self, level: Level) -> bool {
@@ -605,7 +688,7 @@ impl Pending {
 }
 
 /// How long a connection waits for the window's answer to one request.
-const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+pub const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// The error of a request the window left unanswered that long.
 pub const NO_ANSWER: &str = "window did not answer";
 
@@ -810,6 +893,7 @@ fn handle_conn(
                     reply: tx,
                     active: active.clone(),
                     abandoned: abandoned.clone(),
+                    until: std::time::Instant::now() + REPLY_TIMEOUT,
                 });
                 await_reply(&rx, &abandoned, REPLY_TIMEOUT)
             }
@@ -1110,13 +1194,14 @@ mod tests {
             reply: tx,
             active: Arc::new(AtomicBool::new(true)),
             abandoned: abandoned.clone(),
+            until: std::time::Instant::now() + Duration::from_millis(20),
         };
-        assert!(pending.allowed(Level::Remote));
+        assert!(pending.allowed(Level::Remote) && !pending.left().is_zero());
         // the window was too slow: the caller gives up ...
         let r = await_reply(&rx, &abandoned, Duration::from_millis(20));
         assert_eq!(r.error.as_deref(), Some(NO_ANSWER));
         // ... and the window, reaching it late, drops it
-        assert!(!pending.allowed(Level::Remote));
+        assert!(!pending.allowed(Level::Remote) && pending.left().is_zero());
         // an answer in time stands, and the request stays the window's
         let (tx, rx) = mpsc::channel();
         let abandoned = AtomicBool::new(false);
@@ -1296,6 +1381,7 @@ mod tests {
             Request::RemoteInput {
                 pane: 12,
                 device: "Sam's iPhone".into(),
+                phone: String::new(),
                 command: Some("cargo test".into()),
                 keys: None,
                 text: None
@@ -1312,6 +1398,20 @@ mod tests {
             r#"{"cmd":"remote-tall","pane":12,"rows":null}"#,
             r#"{"cmd":"remote-stream","pane":12,"after":4096}"#,
             r#"{"cmd":"remote-stream","pane":12,"after":null}"#,
+            // which phone it is (`pane_owner`)
+            r#"{"cmd":"remote-input","pane":12,"device":"d","phone":"p1","text":"x"}"#,
+            r#"{"cmd":"remote-paste","pane":12,"device":"d","phone":"p1","text":"x"}"#,
+            r#"{"cmd":"remote-mouse","pane":12,"phone":"p1","col":1,"row":2}"#,
+            r#"{"cmd":"remote-scroll","pane":12,"phone":"p1","lines":2,"operate":true}"#,
+            r#"{"cmd":"remote-fit","pane":12,"phone":"p1","cols":null,"rows":null,"keep":true}"#,
+            r#"{"cmd":"remote-take","pane":12,"phone":"p1"}"#,
+            r#"{"cmd":"remote-tall","pane":12,"phone":"p1","rows":1000}"#,
+            r#"{"cmd":"remote-stream","pane":12,"after":null,"owner":true}"#,
+            // an agent's view (`agent_views`), and a message to it
+            r#"{"cmd":"remote-stream","pane":12,"after":null,"phone":"p1","owner":true}"#,
+            r#"{"cmd":"remote-view","pane":12,"phone":"p1","cols":50,"rows":38,"operate":true,"open":true}"#,
+            r#"{"cmd":"remote-unview","pane":12,"phone":"p1"}"#,
+            r#"{"cmd":"remote-say","pane":12,"phone":"p1","device":"d","text":"a\nb"}"#,
             r#"{"cmd":"screen","pane":12,"force":false}"#,
             r#"{"cmd":"screen","pane":12,"force":true,"since":41}"#,
             r#"{"cmd":"output","pane":12,"block":86,"from":0,"limit":500}"#,
@@ -1461,6 +1561,7 @@ mod tests {
             parse(r#"{"cmd":"remote-scroll","pane":1,"lines":2}"#),
             Request::RemoteScroll {
                 pane: 1,
+                phone: None,
                 lines: 2,
                 operate: false
             }
@@ -1588,6 +1689,8 @@ mod tests {
         let req = Request::RemoteStream {
             pane: 1,
             after: None,
+            phone: String::new(),
+            owner: true,
         };
         let mut feed = open_stream(&path, &req)
             .map_err(|e| format!("{e:?}"))
@@ -1601,5 +1704,146 @@ mod tests {
             }
         ));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A window whose UI thread hangs still starts a phone's stream with the
+    /// pane's present screen; a closed pane has none and leaves nothing
+    /// behind; remote access off refuses it, whatever level the socket has;
+    /// a pane nobody registered is asked of the UI thread.
+    #[cfg(unix)]
+    #[test]
+    fn a_pane_is_followed_while_the_ui_thread_hangs() {
+        use crate::remote_stream::{answer_pending, register, set_remote_access};
+        use rift_remote::{StreamEvent, StreamFeed};
+        let spawn = |id: u64, text: &str| {
+            rift_pty::Session::spawn(rift_pty::SpawnOptions {
+                id,
+                size: rift_pty::GridSize { cols: 40, rows: 10 },
+                cell_size: (8, 16),
+                shell: Some("/bin/sh".into()),
+                args: vec!["-c".into(), "exec cat".into()],
+                working_directory: None,
+                env: Default::default(),
+                scrollback: 1234,
+                observer: Arc::new(|_, _| {}),
+                replay: Some((text.as_bytes().to_vec(), Vec::new())),
+                service: None,
+                kept: None,
+                clipboard: rift_pty::ClipboardAccess::Off,
+                ambiguous_wide: false,
+            })
+            .unwrap()
+        };
+        let path = std::env::temp_dir().join(format!("rift-hang-{}.sock", std::process::id()));
+        let (tx, ui) = mpsc::channel();
+        // the UI thread takes nothing from its queue unless the test does
+        let server = start(path.clone(), Level::Navigate, move |p| {
+            if let Some(p) = answer_pending(p) {
+                let _ = tx.send(p);
+            }
+        })
+        .unwrap();
+        let open = |pane: u64| {
+            open_stream(
+                &path,
+                &Request::RemoteStream {
+                    pane,
+                    after: None,
+                    phone: "p1".into(),
+                    owner: true,
+                },
+            )
+        };
+        let refused = |pane: u64| match open(pane) {
+            Err(StreamRefused::Refused(e)) => e,
+            Err(StreamRefused::Io(e)) => panic!("{e}"),
+            Ok(_) => panic!("a stream"),
+        };
+
+        let session = spawn(1, "on the screen");
+        register(1, session.stream_source());
+        assert_eq!(refused(1), "remote access is off");
+        set_remote_access(true);
+        let begun = std::time::Instant::now();
+        let mut feed = open(1).map_err(|e| format!("{e:?}")).unwrap();
+        let StreamEvent::Start {
+            resume: false,
+            scrollback: Some(1234),
+            repaint,
+            ..
+        } = feed.next(Duration::from_secs(2))
+        else {
+            panic!("no fresh start")
+        };
+        assert!(String::from_utf8_lossy(&repaint).contains("on the screen"));
+        assert!(
+            begun.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            begun.elapsed()
+        );
+        // and what the shell prints from here on
+        session.write(b"live\n");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut live = Vec::new();
+        while !String::from_utf8_lossy(&live).contains("live") {
+            assert!(std::time::Instant::now() < deadline, "no live bytes");
+            if let StreamEvent::Bytes { data, .. } = feed.next(Duration::from_millis(100)) {
+                live.extend(data);
+            }
+        }
+
+        // turned off while the socket stays at its level: an open stream
+        // ends, a new one is refused; and on again
+        set_remote_access(false);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            assert!(std::time::Instant::now() < deadline, "the stream goes on");
+            if let StreamEvent::End(why) = feed.next(Duration::from_millis(100)) {
+                assert_eq!(why, rift_remote::protocol::StreamEndReason::Denied);
+                break;
+            }
+        }
+        drop(feed);
+        assert_eq!(refused(1), "remote access is off");
+        set_remote_access(true);
+
+        // the pane's shell started anew: the new one, though the old one
+        // closes after it
+        let again = spawn(1, "the new shell");
+        register(1, again.stream_source());
+        let old = Arc::downgrade(&session.term);
+        drop(session);
+        let mut feed = open(1).map_err(|e| format!("{e:?}")).unwrap();
+        assert!(matches!(
+            feed.next(Duration::from_secs(2)),
+            StreamEvent::Start { repaint, .. }
+                if String::from_utf8_lossy(&repaint).contains("the new shell")
+        ));
+        drop(feed);
+
+        // closed: gone, and its terminal with it
+        let term = Arc::downgrade(&again.term);
+        drop(again);
+        assert_eq!(refused(1), "no such pane");
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while term.strong_count() + old.strong_count() > 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a closed pane's terminal is still held"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ui.try_recv().is_err(), "none of it needed the UI thread");
+
+        // an id nobody registered: the UI thread's answer
+        let answered = std::thread::spawn(move || {
+            let p: Pending = ui.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(matches!(p.request, Request::RemoteStream { pane: 2, .. }));
+            let _ = p.reply.send(Response::error("no such pane"));
+        });
+        assert_eq!(refused(2), "no such pane");
+        answered.join().unwrap();
+        set_remote_access(false);
+        drop(server);
     }
 }

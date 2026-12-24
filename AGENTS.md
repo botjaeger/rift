@@ -97,7 +97,8 @@ The reasons are in
 - `EditorState::replace_range` is the only place the editor buffer changes.
 - Never call a function that locks `blocks` while holding that lock.
 - Marker handlers (OSC 133) stay idempotent.
-- A phone never resizes a pane of a window in use.
+- A phone never resizes a shell, and a full-screen program only while it owns it
+  (`pane_owner.rs`: the side that used the pane last).
 - Terminal output, images, socket requests, transcripts and history are
   untrusted: keep their size bounds, and never put block output in a command line.
 - Platform differences go in `rift-core/src/sys.rs`, not inline `cfg`.

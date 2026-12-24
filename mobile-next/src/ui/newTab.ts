@@ -23,6 +23,12 @@ export function canNewPane(host: HostView, pane: number): boolean {
   return host.conn.status === "open" && canOperate(host) && hasFeature(host, "open") && !!loc && !loc.window.background;
 }
 
+/** The folder each tab was opened in from here, for Try again when its shell did not start. */
+const openedIn = new Map<string, string | null>();
+
+/** The folder the phone opened `pane` in; null: the computer chose it. */
+export const folderOf = (key: string, pane: number): string | null => openedIn.get(`${key}:${pane}`) ?? null;
+
 /**
  * Opens a tab on `host`: with Rift closed, Face ID first and a shell the computer keeps (as
  * StartTab); else a tab in its window, beside `beside` (the pane the sheet was opened from) or
@@ -45,5 +51,6 @@ export async function openNewTab(
   const base = beside ?? basePane(host);
   if (base === null) return { ok: false, message: `${host.record.name} has no tab to open one beside.` };
   const r = await fleet.openShell(key, base, "tab", cwd);
+  if (r.ok && r.pane !== undefined) openedIn.set(`${key}:${r.pane}`, cwd);
   return r.ok ? { ok: true, pane: r.pane } : { ok: false, message: r.message };
 }

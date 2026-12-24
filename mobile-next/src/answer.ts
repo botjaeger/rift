@@ -32,11 +32,11 @@ export function answerPlan(w: Waiting, pick: Pick): AnswerStep[] | null {
   return steps;
 }
 
-/** The choice a "No, and tell it what to do" field stands for: the last entry, when it starts with "No". */
+/** The choice a "No, and tell it what to do" field stands for: the last entry, when it starts with "No" and is not only a way out ("No, go back"). */
 export function replyChoice(w: Waiting): number | null {
   if (w.kind !== "choice") return null;
   const last = w.choices.length - 1;
-  return last >= 1 && /^no\b/i.test(w.choices[last]!.trim()) ? last : null;
+  return last >= 1 && /^no\b(?!, (?:go back|exit|quit|cancel)\b)/i.test(w.choices[last]!.trim()) ? last : null;
 }
 
 /**

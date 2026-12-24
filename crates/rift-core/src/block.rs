@@ -782,6 +782,13 @@ impl BlockStore {
         self.blocks.back()
     }
 
+    /// The command that runs now (the newest one).
+    pub fn running(&self) -> Option<BlockId> {
+        (self.blocks.iter().rev())
+            .find(|b| matches!(b.state, BlockState::Running { .. }))
+            .map(|b| b.id)
+    }
+
     pub fn any_running(&self) -> bool {
         self.blocks
             .iter()

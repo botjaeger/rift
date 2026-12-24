@@ -78,6 +78,10 @@ impl App {
             return;
         }
         let close_on_exit = self.config.close_on_exit;
+        let Some(p) = self.win.tabs.iter().find_map(|t| t.pane(pane)) else {
+            return;
+        };
+        let program = self.pane_program(p);
         let Some(p) = self.win.tabs.iter_mut().find_map(|t| t.pane_mut(pane)) else {
             return;
         };
@@ -88,14 +92,19 @@ impl App {
             // no exit was seen: closing would hang up a shell that may
             // still run in the service; the bar offers to reconnect
             p.exited = Some(crate::views::exited::LOST);
+            p.settle_owner();
             p.view_offset = 0;
             return;
+        }
+        if let Some(failed) = p.boot.failed(&p.session, &program, code) {
+            self.failed_starts.add(failed);
         }
         if close_on_exit.closes(code) {
             self.close_pane(pane, event_loop);
             return;
         }
         p.exited = Some(code.unwrap_or(-1));
+        p.settle_owner();
         p.view_offset = 0;
         // the command that ended the shell (`exit 3`) is done, with its code
         let abs = {
@@ -222,9 +231,10 @@ impl App {
         fresh.layout_window = p.layout_window;
         fresh.base_grid = p.base_grid;
         fresh.program_grid = p.program_grid;
-        fresh.fit = p.fit;
-        fresh.fit_paused = p.fit_paused;
-        fresh.tall = p.tall;
+        // the new shell shows no program yet: a phone keeps what it holds
+        fresh.owner = std::mem::take(&mut p.owner);
+        fresh.owner.set_program(None);
+        self.failed_starts.forget(pane);
         // the old session (and its PTY) goes with the old state; its grid is
         // freed off the event loop
         let old = std::mem::replace(p, fresh);

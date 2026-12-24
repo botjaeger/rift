@@ -657,6 +657,39 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeRowTop(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeRowBottom(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    row: jint,
+) -> jfloat {
+    let mut b = 0.0;
+    with(handle, |v| b = v.row_bottom(row.max(0) as usize));
+    b
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeHoldPlace(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    y: jfloat,
+) {
+    with(handle, |v| v.hold_place(y));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativePlace(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jfloat {
+    let mut at = -1.0;
+    with(handle, |v| at = v.place().unwrap_or(-1.0));
+    at
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeRowHeight(
     _env: JNIEnv,
     _class: JClass,
@@ -676,4 +709,84 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeFontSize(
     let mut s = 0.0;
     with(handle, |v| s = v.font_size());
     s
+}
+
+/// What lines wider than the view do (`ffi::rift_view_set_long_lines`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeSetLongLines(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    mode: jint,
+    asked: jint,
+) -> jfloat {
+    let mut y = 0.0;
+    let long = crate::chrome::LongLines::from_code(mode as u32);
+    with(handle, |v| y = v.set_long_lines(long, asked as u32));
+    y
+}
+
+/// A tap on a block's switch (`ffi::rift_view_switch_wrap_at`); -1 off them.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeSwitchWrapAt(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    x: jfloat,
+    y: jfloat,
+) -> jfloat {
+    let mut at = -1.0;
+    with(handle, |v| at = v.switch_wrap_at(x, y).unwrap_or(-1.0));
+    at
+}
+
+/// The `index`th switch in view: `left top right bottom wraps command`,
+/// `wraps` 0 or 1; null past the last one.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeSwitch(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    index: jint,
+) -> jni::sys::jstring {
+    let mut t = None;
+    with(handle, |v| {
+        let s = v.switches().into_iter().nth(index.max(0) as usize);
+        t = s.map(|([l, t, r, b], on, command)| {
+            format!("{l} {t} {r} {b} {} {command}", u8::from(on))
+        });
+    });
+    jstring_or_null(&env, t)
+}
+
+/// The block whose output moves sideways under a finger at `y`: `[id, how
+/// far, the most]`; null where none does.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeSideUnder(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    y: jfloat,
+) -> jni::sys::jdoubleArray {
+    let mut b = None;
+    with(handle, |v| b = v.side_under(y));
+    let Some((id, side, most)) = b else {
+        return std::ptr::null_mut();
+    };
+    let Ok(out) = env.new_double_array(3) else {
+        return std::ptr::null_mut();
+    };
+    let _ = env.set_double_array_region(&out, 0, &[id as f64, side.into(), most.into()]);
+    out.into_raw()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeSetSide(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: jlong,
+    x: jfloat,
+) {
+    with(handle, |v| v.set_side(id as u64, x));
 }

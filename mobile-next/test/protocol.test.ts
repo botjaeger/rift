@@ -46,6 +46,7 @@ describe("server fixtures", () => {
       "history",
       "older",
       "output",
+      "owner",
       "page",
       "pong",
       "screen",
@@ -57,15 +58,57 @@ describe("server fixtures", () => {
       "theme",
       "topology",
       "update",
+      "view",
       "welcome",
     ]);
-    expect(server).toHaveLength(47);
+    expect(server).toHaveLength(54);
   });
 
   it.each(server.map((f) => [f.name, f.json] as const))("decodes %s", (_name, json) => {
     const msg = decodeServer(json);
     expect(msg).not.toBeNull();
     expect(msg).toEqual(json);
+  });
+});
+
+describe("owner and take (feature owner)", () => {
+  it("an owner names a pane and says yours; none is a boolean when it is there", () => {
+    const theirs = { t: "owner", pane: 12, yours: false };
+    expect(decodeServer(theirs)).toEqual(theirs);
+    expect(decodeServer({ t: "owner", pane: 12 })).toBeNull();
+    expect(decodeServer({ t: "owner", pane: "12", yours: true })).toBeNull();
+    expect(decodeServer({ ...theirs, none: "yes" })).toBeNull();
+  });
+  it("a take names a pane", () => {
+    expect(isClientMsg({ t: "take" })).toBe(false);
+    expect(isClientMsg({ t: "take", pane: -1 })).toBe(false);
+  });
+});
+
+describe("views and say (feature views)", () => {
+  it("a view has an id with a feed or a program, and none without", () => {
+    for (const kind of ["feed", "program"]) {
+      expect(decodeServer({ t: "view", pane: 12, view: 90, kind })).toEqual({ t: "view", pane: 12, view: 90, kind });
+      expect(decodeServer({ t: "view", pane: 12, kind })).toBeNull();
+    }
+    expect(decodeServer({ t: "view", pane: 12, view: 90, kind: "none" })).toBeNull();
+    expect(decodeServer({ t: "view", pane: 12, view: 90, kind: "picture" })).toBeNull();
+  });
+  it("a view asks with a size, and a say with text that a paste may have", () => {
+    expect(isClientMsg({ t: "view", pane: 12, cols: 0, rows: 38 })).toBe(false);
+    expect(isClientMsg({ t: "view", pane: 12 })).toBe(false);
+    expect(isClientMsg({ t: "unview" })).toBe(false);
+    expect(isClientMsg({ t: "say", id: "s", pane: 12, text: "" })).toBe(false);
+    expect(isClientMsg({ t: "say", pane: 12, text: "hi" })).toBe(false);
+  });
+});
+
+describe("an ack's not_answering", () => {
+  it("is absent from an older gateway's, and is a boolean when it is there", () => {
+    const ack = { t: "ack", id: "x3", ok: false, error: "busy", message: "pane 12 is at its prompt" };
+    expect(decodeServer(ack)).toEqual(ack);
+    expect(decodeServer({ ...ack, not_answering: true })).toEqual({ ...ack, not_answering: true });
+    expect(decodeServer({ ...ack, not_answering: "yes" })).toBeNull();
   });
 });
 
@@ -99,18 +142,22 @@ describe("client fixtures", () => {
       "push",
       "reset_elapsed",
       "run",
+      "say",
       "screen",
       "scroll",
       "start",
       "stream",
       "subscribe",
+      "take",
       "tall",
       "text",
       "unsubscribe",
+      "unview",
       "upload",
+      "view",
       "visible",
     ]);
-    expect(client).toHaveLength(53);
+    expect(client).toHaveLength(57);
   });
 
   it.each(client.map((f) => [f.name, f.json] as const))("%s is a ClientMsg", (_name, json) => {

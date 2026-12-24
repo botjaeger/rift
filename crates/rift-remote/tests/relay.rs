@@ -11,7 +11,7 @@ use rift_remote::protocol::{
 use rift_remote::registry::{self, RelayState, Via};
 use rift_remote::relay::{Leg, Relay, RelayConfig, serve_relay};
 use rift_remote::transport::{self, Channel, HandshakeError, Recv, Timed};
-use rift_remote::{Config, Gateway, Input, InputError, Page, Source, SourceError, serve};
+use rift_remote::{Config, Gateway, Input, InputError, Page, Phone, Source, SourceError, serve};
 use serde_json::{Value, json};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -721,6 +721,7 @@ impl Source for Fake {
                     chips: None,
                     waiting: None,
                     running: None,
+                    start: None,
                 }],
             }],
         }]
@@ -738,7 +739,7 @@ impl Source for Fake {
         })
     }
 
-    fn input(&self, _: u64, _: &str, input: Input) -> Result<(), InputError> {
+    fn input(&self, _: u64, _: Phone, input: Input) -> Result<(), InputError> {
         if let Input::Command(c) = input {
             let mut b = self.0.lock().unwrap();
             let id = b.len() as u64;
@@ -935,15 +936,19 @@ fn the_relay_only_ever_forwards_ciphertext() {
     assert!(ch.send(
         &json!({"t":"run","id":"r1","pane":7,"command":"echo opaque-needle-cmd"}).to_string()
     ));
-    let ack = recv_t(&mut ch, "ack");
-    assert_eq!(ack["ok"], true, "{ack}");
-    let update = loop {
+    // the output can come before the ack: neither waits for the other
+    let (mut ack, mut update) = (None, None);
+    while ack.is_none() || update.is_none() {
         let v = recv(&mut ch);
         plain.push(v.to_string());
-        if v["t"] == "update" && v.to_string().contains("opaque-needle-output") {
-            break v;
+        if v["t"] == "ack" {
+            ack = Some(v);
+        } else if v["t"] == "update" && v.to_string().contains("opaque-needle-output") {
+            update = Some(v);
         }
-    };
+    }
+    let (ack, update) = (ack.unwrap(), update.unwrap());
+    assert_eq!(ack["ok"], true, "{ack}");
     assert!(update.to_string().contains("echo opaque-needle-cmd"));
     ch.close();
     // the needles really travelled (as plaintext at the ends) ...
@@ -1296,5 +1301,48 @@ fn revoking_a_relay_device_closes_it_at_once() {
     // and it cannot come back
     if let Ok(mut ch) = env.dial(relay.local_addr(), &key, None) {
         assert_eq!(recv(&mut ch)["code"], "auth");
+    }
+}
+
+/// A phone that dials the relay beside the computer's own addresses drops it
+/// when one of those wins: no failed handshake. One that sent its first
+/// message and left is, and so is one that says nothing.
+#[test]
+fn relay_sockets_dropped_before_they_say_anything_are_no_failures() {
+    let relay = start_relay(|c| c.connect_rate = 1000);
+    let env = gateway_with(&format!("ws://{}/", relay.local_addr()), |c| {
+        c.handshake_deadline = Duration::from_secs(1);
+    });
+    env.wait_connected();
+    let path = format!("/connect?id={}", env.id);
+    for closes in [false, true] {
+        for _ in 0..5 {
+            let mut ws = open(relay.local_addr(), &path).unwrap();
+            // spliced: the gateway's side answers this ping or the relay does
+            std::thread::sleep(Duration::from_millis(50));
+            if closes {
+                ws.close(None).unwrap();
+                let _ = ws.flush();
+            }
+        }
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    let h = registry::history(&env.dir);
+    assert!(h.is_empty(), "{h:?}");
+
+    let mut said = open(relay.local_addr(), &path).unwrap();
+    said.send(Message::binary(vec![7; 32])).unwrap();
+    wait_until(
+        "left after its first message",
+        Duration::from_secs(3),
+        || registry::history(&env.dir).len() == 1,
+    );
+    let silent = open(relay.local_addr(), &path).unwrap();
+    wait_until("silent until the deadline", Duration::from_secs(4), || {
+        registry::history(&env.dir).len() == 2
+    });
+    drop((said, silent));
+    for e in registry::history(&env.dir) {
+        assert_eq!((e.via, e.reason.as_str()), (Via::Relay, "handshake"));
     }
 }

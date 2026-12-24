@@ -242,24 +242,7 @@ impl App {
     /// Coding agent running in a pane: the running block's command, else the
     /// foreground job (durable sessions, shells without integration).
     pub(super) fn pane_agent(p: &PaneState) -> Option<rift_core::notifications::Agent> {
-        use rift_core::notifications::Agent;
-        let running = p
-            .session
-            .blocks
-            .lock()
-            .unwrap()
-            .last()
-            .filter(|b| matches!(b.state, BlockState::Running { .. }))
-            .map(|b| b.command.clone());
-        running
-            .as_deref()
-            .and_then(Agent::from_command)
-            .or_else(|| {
-                p.session
-                    .foreground_job_name()
-                    .as_deref()
-                    .and_then(Agent::from_command)
-            })
+        crate::state::session_agent(&p.session)
     }
 
     /// Begin an inline rename: the current title is pre-filled and fully

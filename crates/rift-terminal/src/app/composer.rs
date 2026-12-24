@@ -164,6 +164,7 @@ impl App {
         p.editor.submit();
         p.view_offset = 0;
         self.close_composer(id);
+        self.mac_used(id);
         if let Some(p) = self.find_tab_of_pane(id).and_then(|(_, t)| t.pane_mut(id)) {
             p.prepare_program_grid();
             p.session.write(&bytes);

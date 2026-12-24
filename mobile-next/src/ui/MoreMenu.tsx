@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { keptZoom, onKeptZoom, setKeptZoom, ZOOM_MAX, ZOOM_MIN, zoomPercent, zoomStep } from "@/paneView";
 import { Icon, type IconName } from "./Icon";
+import { LongLinesRow } from "./LongLinesRow";
 import { TileMenu } from "./TileMenu";
 import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 
@@ -19,19 +20,21 @@ interface Props {
   onFind?: () => void;
   onSelectAll?: () => void;
   onSettings: () => void;
+  /** A coding agent's pane (feature `views`): *Screen* or *Agent view*, what it changes to. Absent anywhere else, with its row. */
+  view?: { label: "Screen" | "Agent view"; onPress: () => void };
   /** This pane: the pane's chips, connection, pages, wrapping, notifications. */
   onThisPane?: () => void;
 }
 
 /**
  * The pane's ⋯ menu, hanging under ⋯ (TileMenu.tsx): tiles for New tab, Split pane, Close pane and
- * Close tab (red words on the same tile: destructive is never a red fill), then rows for Find,
+ * Close tab (red words on the same tile: destructive is never a red fill), then rows for the agent view (a coding agent's pane only), Find,
  * Select all output, Text size (its value; a tap shows − and + in its place, the zoom a pinch
- * changes), This pane and Settings. Each item closes the menu, then does its thing. The two closes may
+ * changes), Long lines (LongLinesRow.tsx; not over an agent view), This pane and Settings. Each item closes the menu, then does its thing. The two closes may
  * ask in a ConfirmSheet, a Modal as this menu is: iOS drops one presented over the other still going
  * away, so they wait until the menu is gone (the menu stays mounted and turns `visible` off).
  */
-export function MoreMenu({ top, visible, onDismiss: dismiss, onNewTab, onSplit, onClosePane, onCloseTab, onFind, onSelectAll, onSettings, onThisPane }: Props) {
+export function MoreMenu({ top, visible, onDismiss: dismiss, onNewTab, onSplit, onClosePane, onCloseTab, onFind, onSelectAll, onSettings, view, onThisPane }: Props) {
   const colors = useColors();
   const styles = useStyles();
   const [sizing, setSizing] = useState(false);
@@ -93,6 +96,7 @@ export function MoreMenu({ top, visible, onDismiss: dismiss, onNewTab, onSplit, 
       ]}
     >
       <View style={styles.rows}>
+        {view ? row("terminal", view.label, view.onPress) : null}
         {row("search", "Find", onFind)}
         {row("selectAll", "Select all output", onSelectAll)}
         {sizing ? (
@@ -113,6 +117,7 @@ export function MoreMenu({ top, visible, onDismiss: dismiss, onNewTab, onSplit, 
         ) : (
           row("textSize", "Text size", () => setSizing(true), zoomPercent(zoom))
         )}
+        {view?.label === "Screen" ? null : <LongLinesRow />}
         {row("terminal", "This pane", onThisPane)}
         {row("settings", "Settings", onSettings)}
       </View>

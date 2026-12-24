@@ -252,9 +252,9 @@ export function toggleRowKey(ids: readonly string[], id: string): { ids: string[
 
 // --- the key panel (fn) and the Keys page's palette ----------------------------------------
 
-/** The key panel's tabs (the Stitch key panel: Control / Move / Fn / Symbols). */
-export type PanelTab = "Control" | "Move" | "Fn" | "Symbols";
-export const PANEL_TABS: readonly PanelTab[] = ["Control", "Move", "Fn", "Symbols"];
+/** The key panel's tabs: Control / Letters / Move / Fn / Symbols. */
+export type PanelTab = "Control" | "Letters" | "Move" | "Fn" | "Symbols";
+export const PANEL_TABS: readonly PanelTab[] = ["Control", "Letters", "Move", "Fn", "Symbols"];
 
 /** A key of the panel: the key's id. */
 export interface PanelKey {
@@ -263,13 +263,26 @@ export interface PanelKey {
 
 const SYMBOLS = [..."|~/\\-_=+*&$#!?`'\";:<>{}[]()%^@"];
 
-/** Each tab's keys, in the panel's order (the prototype's DECK). */
-export const KEY_PANEL: Readonly<Record<PanelTab, readonly PanelKey[]>> = {
+/** The other tabs' keys, in the panel's order (the prototype's DECK); Letters has `LETTER_KEYS`. */
+export const KEY_PANEL: Readonly<Record<Exclude<PanelTab, "Letters">, readonly PanelKey[]>> = {
   Control: ["esc", "tab", "ctrl+c", "ctrl+d", "ctrl+z", "ctrl+r", "ctrl+l", "ctrl+a", "ctrl+e", "ctrl+u", "ctrl+w", "ctrl+k"].map((id) => ({ id })),
   Move: ["up", "down", "left", "right", "home", "end", "pageup", "pagedown", "shift+tab", "enter"].map((id) => ({ id })),
   Fn: fkeys.map((k) => ({ id: k.id })),
   Symbols: SYMBOLS.map((id) => ({ id })),
 };
+
+/** The Letters tab: four lines of ten characters, `shift` the modifier. Each goes to the program at once. */
+export const LETTER_KEYS: readonly string[] = [..."1234567890", ..."qwertyuiop", ..."asdfghjkl/", "shift", ..."zxcvbnm.-"];
+
+const LETTER_NAMES: Readonly<Record<string, string>> = { "/": "Slash", ".": "Period", "-": "Dash" };
+
+/** What a character of the Letters tab shows and is called with `held`: `^X`, "Control X". A digit or a symbol takes no modifier. */
+export function letterFace(ch: string, held: { ctrl: boolean; alt: boolean; shift: boolean }): { label: string; name: string } {
+  if (!/^[a-z]$/.test(ch)) return { label: ch, name: LETTER_NAMES[ch] ?? ch };
+  const upper = ch.toUpperCase();
+  if (held.ctrl || held.alt) return { label: held.ctrl ? `^${upper}` : ch, name: `${held.ctrl ? "Control " : ""}${held.alt ? "Alt " : ""}${upper}` };
+  return held.shift ? { label: upper, name: `Capital ${upper}` } : { label: ch, name: upper };
+}
 
 /** The Keys page's palette groups: every key a row can hold, once (the prototype's KPAL). */
 export const ROW_PALETTE: readonly { title: string; ids: readonly string[] }[] = [
@@ -348,6 +361,16 @@ export const spendMods = (m: Mods): Mods => ({
   alt: m.alt === "locked" ? "locked" : "off",
   shift: m.shift === "locked" ? "locked" : "off",
 });
+
+/**
+ * The modifiers with a key in the row (`ids`): with the panel gone, its Letters tab's shift would stay
+ * held unseen where the row has no shift, and the next Return would be a new line. The same object
+ * when nothing changes.
+ */
+export function shownMods(m: Mods, ids: readonly string[]): Mods {
+  const unseen = (["ctrl", "alt", "shift"] as const).filter((mod) => m[mod] !== "off" && !ids.includes(mod));
+  return unseen.length === 0 ? m : { ...m, ...Object.fromEntries(unseen.map((mod) => [mod, "off"])) };
+}
 
 // --- the arrow nub -------------------------------------------------------------------------------
 

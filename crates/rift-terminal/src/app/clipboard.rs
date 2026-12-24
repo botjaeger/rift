@@ -259,8 +259,9 @@ impl App {
                     .get(self.win.active)
                     .and_then(|t| t.active())
                     .map(|p| p.session.id)
+                && !self.mac_used(id)
             {
-                self.paste_raw(id, text);
+                self.paste_here(id, text);
             }
             return;
         }
@@ -294,7 +295,7 @@ impl App {
             return;
         }
         if let Some(id) = self.active_pane_id()
-            && self.refuse_read_only(id)
+            && (self.refuse_read_only(id) || (!self.win.editor_active && self.mac_used(id)))
         {
             return;
         }
@@ -376,13 +377,26 @@ impl App {
             }
             return;
         }
-        self.paste_raw(id, text);
+        self.paste_here(id, text);
+    }
+
+    /// [`Self::paste_raw`] by someone at this computer, who used `pane`: a
+    /// synchronized sibling whose program a phone has is taken back, and
+    /// gets no text.
+    pub(super) fn paste_here(&mut self, pane: PaneId, text: &str) {
+        let mut targets = self.raw_targets(pane);
+        targets.retain(|t| *t == pane || !self.mac_used(*t));
+        self.paste_to(targets, text);
     }
 
     /// Paste into `pane`'s program and its raw synchronized siblings, each
     /// framed for its own bracketed-paste mode.
     pub(super) fn paste_raw(&mut self, pane: PaneId, text: &str) {
-        for target in self.raw_targets(pane) {
+        self.paste_to(self.raw_targets(pane), text);
+    }
+
+    fn paste_to(&mut self, targets: Vec<PaneId>, text: &str) {
+        for target in targets {
             if let Some((_, tab)) = self.find_tab_of_pane(target)
                 && let Some(p) = tab.pane_mut(target)
             {

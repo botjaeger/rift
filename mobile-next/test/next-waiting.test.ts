@@ -249,6 +249,6 @@ describe("on its side with the keyboard up the question steps aside", () => {
     expect(askStepsAside({ onSide: true, keyboard: false, replying: false })).toBe(false);
     expect(askStepsAside({ onSide: false, keyboard: true, replying: false })).toBe(false);
     const pane = readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8");
-    expect(pane).toContain("{asking && waiting && !askStepsAside({ onSide, keyboard, replying }) ? (");
+    expect(pane).toContain("{asking && waiting && !askStepsAside({ onSide, keyboard: keyboard || keyPanel, replying }) ? (");
   });
 });

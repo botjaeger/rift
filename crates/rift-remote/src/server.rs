@@ -1,4 +1,10 @@
-//! The gateway: one thread per connection, one poller thread.
+//! The gateway: two threads per connection, one poller thread.
+//!
+//! A connection's own thread ([`session`]) owns its socket and never calls
+//! the [`Source`]: a window may take seconds to answer. What needs the source
+//! goes in order to the connection's worker ([`Worker`]), and a byte stream
+//! to its pump ([`StreamPump`]); pings, live output and the end of a
+//! connection wait for neither.
 //!
 //! Every connection runs the Noise handshake ([`crate::transport`]), then
 //! authenticates the client's static key against the paired devices (or
@@ -9,13 +15,13 @@
 //! block), and broadcasts each change as an `update` with the pane's next
 //! `seq`. The last [`REPLAY_RING`] updates per pane are kept so a client
 //! that reconnects with `subscribe{after}` gets exactly what it missed. It
-//! also re-reads `devices.json` (closing revoked devices' connections),
-//! sends the topology when it changes, and detects finished commands for
+//! also sends the topology when it changes, and detects finished commands for
 //! `done` ([`DoneTracker`]) and for the devices' alerts while their app is
 //! closed ([`crate::push`]; panes are watched then even with nobody
 //! connected). For connections that set a `screen` mode it also reads the
 //! subscribed pane's screen and queues each its own diff
-//! ([`refresh_screen`]).
+//! ([`refresh_screen`]). The accept thread re-reads `devices.json` (closing
+//! revoked devices' connections): the poller can wait for a window.
 //!
 //! A connection is the same whether its socket was accepted on the
 //! listening address or dialed at a relay ([`crate::uplink`]): both go
@@ -25,7 +31,8 @@
 //! `idle`, `too_slow`, `too_large`, `bad_request`, `revoked`,
 //! `permission` (its permission changed), `forgotten`, `stopped` (the
 //! gateway stopped); failed handshakes: `handshake`, `version`, `auth`,
-//! `busy`.
+//! `busy`. A socket whose peer leaves before it sent a byte of the Noise
+//! handshake is neither recorded nor a failure.
 
 use crate::protocol::{
     Block, BlockState, ClientHello, ClientMsg, CloseKind, ClosingReason, ErrorCode, GatewayHello,
@@ -36,12 +43,12 @@ use crate::protocol::{
 use crate::registry::{self, Device, RelayState, RelayStatus, Via};
 use crate::transport::{self, Channel, KEY_LEN, Recv, Socket};
 use crate::{
-    FAILURE_WINDOW, FIT_COLS, FIT_RATE, FIT_ROWS, HANDSHAKE_DEADLINE, IDLE_TIMEOUT, Input,
+    FAILURE_WINDOW, FIT_COLS, FIT_RATE, FIT_ROWS, HANDSHAKE_DEADLINE, Hold, IDLE_TIMEOUT, Input,
     InputError, KEYS_RATE, Key, MAX_BLOCKS, MAX_CLIENT_MESSAGE, MAX_COMMAND, MAX_CONNECTIONS,
     MAX_DIFF_PATH, MAX_FAILURES, MAX_GATEWAY_MESSAGE, MAX_KEYS, MAX_OUTPUT_PAGE_LINES, MAX_PASTE,
     MAX_REQUEST_ID, MAX_SCREEN_COLS, MAX_SCREEN_ROWS, MAX_TEXT, MAX_TRACKED, Menu, MenuKind,
-    OPEN_RATE, OUTPUT_RATE, OutputError, PANE_POLL, PING_INTERVAL, Page, REFUSAL, REPLAY_RING,
-    RUN_RATE, Screen, Source, SourceError, TOPOLOGY_POLL,
+    NOT_ANSWERING, OPEN_RATE, OUTPUT_RATE, OutputError, PANE_POLL, PING_INTERVAL, Page, Phone,
+    REFUSAL, REPLAY_RING, RUN_RATE, Screen, Source, SourceError, TOPOLOGY_POLL,
 };
 use crate::{
     ImageKind, MAX_HELD_UPLOADS, MAX_HISTORY_LINES, MAX_SCROLL_LINES, MAX_UPLOAD_BYTES,
@@ -53,7 +60,10 @@ use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{
+    Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError, channel,
+    sync_channel,
+};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
@@ -72,6 +82,20 @@ const HOT_READ_SLICE: Duration = Duration::from_millis(3);
 /// Frames queued per client before it counts as too slow and is dropped
 /// (it resumes with `subscribe{after}`): a full replay plus headroom.
 const CLIENT_QUEUE: usize = REPLAY_RING + 64;
+/// Requests handed to a connection's [`Worker`] and not done yet, past which
+/// its socket is not read (each is at most [`MAX_UPLOAD_MESSAGE`]).
+const WORK_QUEUE: usize = 64;
+/// How long a connection waits for the answer to a request it just handed
+/// over: a window usually answers within it, and its answer then goes out at
+/// once.
+const ANSWER_WAIT: Duration = Duration::from_millis(10);
+/// A request that waited longer than this behind others is refused, not
+/// carried out: the user has moved on, and a late keystroke or command would
+/// surprise.
+const MAX_REQUEST_WAIT: Duration = Duration::from_secs(5);
+/// How long a connecting client waits for a fresh topology when an earlier
+/// one is known; and a stream, for the requests sent before it.
+const SOURCE_WAIT: Duration = Duration::from_millis(300);
 /// Open sockets past which a new one is dropped without a handshake (the
 /// ones between [`MAX_CONNECTIONS`] and this get `busy`).
 pub(crate) const MAX_SOCKETS: usize = 2 * MAX_CONNECTIONS;
@@ -87,7 +111,7 @@ const DONE_RUNNING: usize = 64;
 /// after the 45 s idle timeout.
 pub const FOLLOW_FRESH: Duration = Duration::from_secs(20);
 /// What this gateway serves beyond Phase 2 (`welcome.features`).
-const FEATURES: [&str; 29] = [
+const FEATURES: [&str; 31] = [
     "screen",
     "text",
     "output",
@@ -117,6 +141,8 @@ const FEATURES: [&str; 29] = [
     "dirs_path",
     "tunnel",
     "open_cwd",
+    "owner",
+    "views",
 ];
 
 /// Gateway settings. [`Config::new`] takes the limits from the protocol;
@@ -172,6 +198,8 @@ pub struct Config {
     /// run of the gateway never lines up with this run's replay ring and
     /// gets a fresh `snapshot` (tests pin 0 for readable sequences).
     pub seq_base: Option<u64>,
+    /// [`crate::FIT_RENEW`].
+    pub fit_renew: Duration,
 }
 
 impl Config {
@@ -198,6 +226,7 @@ impl Config {
             push_url: crate::push::EXPO_PUSH_URL.to_string(),
             ntfy_redirect: Vec::new(),
             follow_fresh: FOLLOW_FRESH,
+            fit_renew: crate::FIT_RENEW,
             seq_base: None,
         }
     }
@@ -392,6 +421,7 @@ pub fn serve<S: Source>(
         stop: AtomicBool::new(false),
         hub: Mutex::new(Hub::default()),
         fit_lock: Mutex::new(()),
+        view_lock: Mutex::new(()),
         poll_lock: Mutex::new(()),
         kicks: (Mutex::new(HashMap::new()), Condvar::new()),
         pages: Mutex::new(HashMap::new()),
@@ -466,6 +496,9 @@ pub(crate) struct Shared<S> {
     hub: Mutex<Hub>,
     /// One [`sync_fits`] at a time, so the source hears them in order.
     fit_lock: Mutex<()>,
+    /// One read of a view at a time, so its phone hears the changes in
+    /// their order ([`show_view`]).
+    view_lock: Mutex<()>,
     /// One fetch-and-diff at a time, so updates apply in fetch order.
     poll_lock: Mutex<()>,
     /// Panes a device just scrolled or typed into, until when their screen
@@ -516,13 +549,27 @@ struct Hub {
     /// a client.
     tunnels: HashMap<u64, TunnelSlot>,
     feeds: HashMap<u64, Feed>,
-    /// Last topology frame sent.
+    /// Last topology frame sent ([`Hub::publish_topology`]).
     topology: Option<Arc<str>>,
-    /// The size last handed to the source per pane ([`Source::fit`]).
-    fits: HashMap<u64, (u16, u16)>,
+    /// What each device holds of a pane, by pane and device id
+    /// ([`Source::fit`], [`sync_fits`]).
+    fits: HashMap<(u64, String), Held>,
+}
+
+/// What a device holds of a pane.
+#[derive(Clone, Copy)]
+struct Held {
+    hold: Hold,
+    /// When the source last heard it (`None`: it has not).
+    sent: Option<Instant>,
 }
 
 impl Hub {
+    /// [`watches`].
+    fn watches(&self, device: &str, pane: u64) -> bool {
+        watches(&self.clients, device, pane)
+    }
+
     /// A device's session whose connection object was made at `started`
     /// ends the device's sessions made no later (an app reloaded on the
     /// phone leaves its old objects connected, each holding a slot): true
@@ -550,6 +597,17 @@ impl Hub {
         self.clients
             .values()
             .any(|c| c.key == *key && c.started.is_some_and(|u| u > t))
+    }
+
+    /// Send the topology `f` to every client that has one, when it changed.
+    fn publish_topology(&mut self, f: Arc<str>) {
+        if self.topology.as_ref() == Some(&f) {
+            return;
+        }
+        for c in self.clients.values().filter(|c| c.listed) {
+            c.push(f.clone());
+        }
+        self.topology = Some(f);
     }
 
     /// Drop the feeds (and their replay rings) of panes that are gone:
@@ -608,16 +666,10 @@ impl Heard {
     }
 }
 
-/// A client's `fit`: the pane and the size (already clamped).
-#[derive(Clone, Copy)]
-struct Fit {
-    pane: u64,
-    cols: u16,
-    rows: u16,
-}
-
 struct Slot {
     tx: SyncSender<Arc<str>>,
+    /// It was sent its first topology (by its own loop) and gets every change.
+    listed: bool,
     pane: Option<u64>,
     /// The pane its last `subscribe` was refused (`no_pane`): the `screen`
     /// the app sends right after it is dropped, not refused again.
@@ -638,20 +690,35 @@ struct Slot {
     key: [u8; KEY_LEN],
     device: String,
     name: String,
-    /// The pane size it asked for (`fit`); counts while it follows that pane.
-    fit: Option<Fit>,
+    /// It said which pane it follows, or that it follows none: until then a
+    /// connection that came back does not let go of what its device held.
+    chose: bool,
     /// The permission it connected with.
     permission: Permission,
     since: SystemTime,
     via: Via,
     /// When its app made the connection object (hello `started`).
     started: Option<u64>,
+    /// The panes it wants a view of, oldest first (at most
+    /// [`crate::MAX_PHONE_VIEWS`]).
+    views: Vec<Wanted>,
+}
+
+/// A view this connection asked for (`view`).
+#[derive(Clone, Copy)]
+struct Wanted {
+    pane: u64,
+    cols: u16,
+    rows: u16,
+    /// What the phone was last told.
+    told: Option<crate::View>,
 }
 
 impl Slot {
     /// Follow `pane` (or nothing): screens stop silently, mode `off`.
     fn follow(&mut self, pane: Option<u64>) {
         self.pane = pane;
+        self.chose = true;
         self.refused = None;
         self.screen = ScreenMode::Off;
         self.out.restart(false);
@@ -1143,7 +1210,18 @@ impl<S> Shared<S> {
 }
 
 fn accept_loop<S: Source>(listener: TcpListener, shared: Arc<Shared<S>>) {
+    let mut last_devices = Instant::now();
     while !shared.stop.load(Ordering::Acquire) {
+        // here, not in the poll loop: that one can wait for a window for
+        // seconds, and a revoked device must be off at once
+        if last_devices.elapsed() >= shared.config.devices_poll {
+            last_devices = Instant::now();
+            reload_devices(&shared);
+            // the computer joined another network: `remote pair` reads the new addresses
+            if *shared.listed.lock().unwrap() != shared.addresses() {
+                write_status(&shared);
+            }
+        }
         let (stream, peer) = match listener.accept() {
             Ok(s) => s,
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
@@ -1291,29 +1369,25 @@ fn wait_polling_kicks<S: Source>(shared: &Shared<S>, next: Instant) {
 fn poll_loop<S: Source>(shared: &Shared<S>) {
     let cfg = &shared.config;
     let mut last_topology: Option<Instant> = None;
-    let mut last_devices = Instant::now();
     let mut copies = None;
     let mut last_copy = Instant::now();
     let mut theme = None;
     let mut last_theme = Instant::now();
+    let mut last_view = Instant::now();
     while !shared.stop.load(Ordering::Acquire) {
-        wait_polling_kicks(shared, Instant::now() + cfg.pane_poll.min(cfg.devices_poll));
+        wait_polling_kicks(shared, Instant::now() + cfg.pane_poll);
         if last_copy.elapsed() >= crate::COPY_POLL {
             last_copy = Instant::now();
             forward_copy(shared, &mut copies);
             alert_agents(shared);
         }
+        if last_view.elapsed() >= crate::VIEW_POLL {
+            last_view = Instant::now();
+            poll_views(shared);
+        }
         if last_theme.elapsed() >= crate::THEME_POLL {
             last_theme = Instant::now();
             forward_theme(shared, &mut theme);
-        }
-        if last_devices.elapsed() >= cfg.devices_poll {
-            last_devices = Instant::now();
-            reload_devices(shared);
-            // the computer joined another network: `remote pair` reads the new addresses
-            if *shared.listed.lock().unwrap() != shared.addresses() {
-                write_status(shared);
-            }
         }
         let (panes, screens, connected) = {
             let hub = shared.hub.lock().unwrap();
@@ -1342,7 +1416,8 @@ fn poll_loop<S: Source>(shared: &Shared<S>) {
                 refresh_screen(shared, pane, force);
             }
         }
-        // a client that stopped following its pane lets go of its fit
+        // a client that stopped following its pane lets go of it, and what
+        // the others hold is refreshed
         let _ = sync_fits(shared, None);
         if !anyone {
             // nobody to tell: the next client starts from where panes stand
@@ -1369,17 +1444,15 @@ fn poll_loop<S: Source>(shared: &Shared<S>) {
                 }
             }
             shared.done.lock().unwrap().retain(&all);
-            let f = frame(&ServerMsg::Topology { windows });
+            let failed = crate::bound_failed(shared.source.failed());
+            let f = frame(&ServerMsg::Topology { windows, failed });
             let mut hub = shared.hub.lock().unwrap();
             hub.forget_feeds(&all, &panes);
-            if hub.topology.as_ref() != Some(&f) {
-                for c in hub.clients.values() {
-                    c.push(f.clone());
-                }
-                hub.topology = Some(f);
-            }
+            hub.publish_topology(f);
         }
     }
+    // a client that left just before the stop (see `SlotGuard`)
+    let _ = sync_fits(shared, None);
 }
 
 /// Queue the push alerts the `done`s in `msgs` call for.
@@ -1670,10 +1743,16 @@ fn refresh_screen<S: Source>(shared: &Shared<S>, pane: u64, force: bool) {
 /// Write connection `id`'s due screen frame, if any: a `screen_end`, or
 /// its pending screen diffed against the one it was last written. What
 /// went out becomes `shown` (unless the mode changed meanwhile); a frame
-/// over [`MAX_GATEWAY_MESSAGE`] is dropped and the next one is full. False
-/// when the socket failed.
-fn flush_screen<S, T: Socket>(shared: &Shared<S>, id: u64, ch: &mut Conn<T>) -> bool {
-    let (pane, prev, s, epoch) = {
+/// over [`MAX_GATEWAY_MESSAGE`] is dropped and the next one is full. What
+/// was queued (`rx`) before the screen was due goes first: the `snapshot` of
+/// a pane comes before its screens. False when the socket failed.
+fn flush_screen<S, T: Socket>(
+    shared: &Shared<S>,
+    id: u64,
+    rx: &Receiver<Arc<str>>,
+    ch: &mut Conn<T>,
+) -> bool {
+    let (queued, pane, prev, s, epoch) = {
         let mut hub = shared.hub.lock().unwrap();
         let Some(c) = hub.clients.get_mut(&id) else {
             return true;
@@ -1684,14 +1763,20 @@ fn flush_screen<S, T: Socket>(shared: &Shared<S>, id: u64, ch: &mut Conn<T>) -> 
         if std::mem::take(&mut c.out.end) {
             c.out.shown = None;
             c.out.basis = None;
+            let queued: Vec<Arc<str>> = rx.try_iter().collect();
             drop(hub);
-            return send_msg(ch, &ServerMsg::ScreenEnd { pane });
+            return queued.iter().all(|f| send(ch, f))
+                && send_msg(ch, &ServerMsg::ScreenEnd { pane });
         }
         let Some(s) = c.out.pending.take() else {
             return true;
         };
-        (pane, c.out.shown.take(), s, c.out.epoch)
+        let queued: Vec<Arc<str>> = rx.try_iter().collect();
+        (queued, pane, c.out.shown.take(), s, c.out.epoch)
     };
+    if !queued.iter().all(|f| send(ch, f)) {
+        return false;
+    }
     let (shown, basis) = match screen_frame(pane, prev.as_ref(), &s) {
         // nothing changed
         None => (prev, Some(s)),
@@ -1921,7 +2006,12 @@ struct SlotGuard<'a, S: Source> {
 impl<S: Source> Drop for SlotGuard<'_, S> {
     fn drop(&mut self) {
         self.shared.hub.lock().unwrap().clients.remove(&self.id);
-        let _ = sync_fits(self.shared, None);
+        // what its device held stays for FIT_LEASE, so a phone that comes
+        // back in time finds its program as it left it. A stopped gateway
+        // gives it back at once.
+        if self.shared.stop.load(Ordering::Acquire) {
+            let _ = sync_fits(self.shared, None);
+        }
         write_status(self.shared);
         let _ = registry::touch(&self.shared.config.dir, &self.device, SystemTime::now());
         self.shared.record(
@@ -1942,7 +2032,7 @@ fn wall(opened: Instant) -> SystemTime {
 
 /// A socket accepted on the listening address.
 fn client<S: Source>(
-    shared: &Shared<S>,
+    shared: &Arc<Shared<S>>,
     stream: TcpStream,
     addr: SocketAddr,
     opened: Instant,
@@ -1968,12 +2058,36 @@ fn client<S: Source>(
     let stream = transport::Timed::new(stream, deadline);
     let ws = match tungstenite::accept_with_config(stream, Some(client_ws_config())) {
         Ok(ws) => ws,
+        Err(HandshakeError::Failure(e)) if peer_left(&e) => {
+            log::debug!("remote: {addr}: closed before its upgrade");
+            return;
+        }
         Err(HandshakeError::Interrupted(_)) | Err(HandshakeError::Failure(_)) => {
             shared.failed(&peer, wall(opened), "handshake");
             return;
         }
     };
     connection(shared, ws, peer, opened, busy);
+}
+
+/// The upgrade failed because the peer closed, not because of what it sent or
+/// how long it took: a phone dials several addresses at once and drops those
+/// that lose, which is no failed handshake.
+fn peer_left(e: &tungstenite::Error) -> bool {
+    use tungstenite::error::ProtocolError;
+    match e {
+        tungstenite::Error::Protocol(ProtocolError::HandshakeIncomplete)
+        | tungstenite::Error::ConnectionClosed => true,
+        tungstenite::Error::Io(e) => matches!(
+            e.kind(),
+            ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::BrokenPipe
+                | ErrorKind::NotConnected
+                | ErrorKind::UnexpectedEof
+        ),
+        _ => false,
+    }
 }
 
 /// The WebSocket limits of a client connection (direct or through a relay)
@@ -2004,7 +2118,7 @@ fn allow_uploads<T: Socket>(ch: &mut Conn<T>) {
 /// the relay): the Noise handshake by `opened + handshake_deadline`,
 /// `busy`, authentication, then the session.
 pub(crate) fn connection<S: Source, T: Socket>(
-    shared: &Shared<S>,
+    shared: &Arc<Shared<S>>,
     mut ws: WebSocket<T>,
     peer: Peer,
     opened: Instant,
@@ -2023,7 +2137,16 @@ pub(crate) fn connection<S: Source, T: Socket>(
         version: cfg.version.clone(),
     })
     .unwrap_or_default();
-    let (noise, payload) = match transport::respond(&mut ws, &shared.key, &hello, deadline) {
+    let first = match transport::first_message(&mut ws, deadline) {
+        Err((_, true)) => {
+            log::debug!("remote: {}: closed before its handshake", peer.address);
+            return;
+        }
+        r => r.map_err(|(e, _)| e),
+    };
+    let answered =
+        first.and_then(|m1| transport::respond_to(&mut ws, &m1, &shared.key, &hello, deadline));
+    let (noise, payload) = match answered {
         Ok(r) => {
             ws.get_mut().end_deadline();
             r
@@ -2217,7 +2340,7 @@ fn serve_tunnel<S: Source, T: Socket>(
 }
 
 fn serve_device<S: Source, T: Socket>(
-    shared: &Shared<S>,
+    shared: &Arc<Shared<S>>,
     mut ch: Conn<T>,
     device: Device,
     peer: Peer,
@@ -2275,9 +2398,6 @@ fn serve_device<S: Source, T: Socket>(
         shared.record(Some((&device.id, &device.name)), &peer, now, "error");
         return;
     }
-    let topology = frame(&ServerMsg::Topology {
-        windows: crate::bound_topology(shared.source.topology()),
-    });
     let id = shared.next_client.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = sync_channel(CLIENT_QUEUE);
     let end = Arc::new(AtomicU8::new(LIVE));
@@ -2298,6 +2418,7 @@ fn serve_device<S: Source, T: Socket>(
             id,
             Slot {
                 tx,
+                listed: false,
                 pane: None,
                 refused: None,
                 visible: true,
@@ -2309,14 +2430,14 @@ fn serve_device<S: Source, T: Socket>(
                 key: ch.remote_static(),
                 device: device.id.clone(),
                 name: device.name.clone(),
-                fit: None,
+                chose: false,
                 permission: device.permission,
                 since: now,
                 via: peer.via,
                 started,
+                views: Vec::new(),
             },
         );
-        hub.topology = Some(topology.clone());
     }
     let via = peer.via;
     let mut slot = SlotGuard {
@@ -2335,9 +2456,6 @@ fn serve_device<S: Source, T: Socket>(
         device.id,
         via.as_str()
     );
-    if !send(&mut ch, &topology) {
-        return;
-    }
     slot.reason = session(shared, id, ch, &device, &rx, &end, via);
     log::info!(
         "remote: {:?} ({}) disconnected: {}",
@@ -2347,15 +2465,16 @@ fn serve_device<S: Source, T: Socket>(
     );
 }
 
-/// An authenticated client's loop: queued frames out, requests in, pings.
-/// Returns why it ended (a history reason).
+/// An authenticated client's loop: its first topology, then queued frames
+/// out, requests in (to its [`Worker`], what needs the source), pings. It
+/// never calls the source itself. Returns why it ended (a history reason).
 fn session<S: Source, T: Socket>(
-    shared: &Shared<S>,
+    shared: &Arc<Shared<S>>,
     id: u64,
     mut ch: Conn<T>,
     device: &Device,
     rx: &Receiver<Arc<str>>,
-    end: &AtomicU8,
+    end: &Arc<AtomicU8>,
     via: Via,
 ) -> &'static str {
     let cfg = &shared.config;
@@ -2370,28 +2489,47 @@ fn session<S: Source, T: Socket>(
         .map(|c| (c.seen.clone(), c.closing.clone()))
         .unwrap_or_else(|| (Arc::new(Heard::new()), Arc::new(AtomicBool::new(false))));
     let closing = &*closing;
+    let mut streams = Rate::new(crate::STREAM_RATE);
+    // the pane this connection follows as a byte stream (feature `stream`)
+    let mut streaming: Option<Streaming> = None;
+    // the read's wait, shortened while this client's pane is kicked (see `HOT_READ_SLICE`)
+    let mut slice = READ_SLICE;
+    let mut worker = match Worker::start(shared, id, device, end) {
+        Ok(w) => w,
+        Err(e) => {
+            log::warn!("remote: cannot start a worker thread: {e}");
+            ch.close();
+            return "error";
+        }
+    };
+    // the first message after `welcome`: the present topology, or the last one
+    // known while the source does not answer (the present one then follows
+    // when it differs)
+    let begun = Instant::now();
+    while end.load(Ordering::Acquire) == LIVE && !shared.stop.load(Ordering::Acquire) {
+        let topology = {
+            let mut hub = shared.hub.lock().unwrap();
+            let due = worker.ended > 0 || begun.elapsed() >= SOURCE_WAIT;
+            let known = hub.topology.clone().filter(|_| due);
+            if let (Some(_), Some(c)) = (&known, hub.clients.get_mut(&id)) {
+                c.listed = true;
+            }
+            known
+        };
+        if let Some(f) = topology {
+            if !send(&mut ch, &f) {
+                return "error";
+            }
+            break;
+        }
+        if worker.answer(&mut ch, rx, READ_SLICE).is_err() {
+            break;
+        }
+    }
     // the phone's last sign of life: through a relay WebSocket pongs come
     // from the relay, so only Noise messages count (the app pings in them)
     let mut heard = Instant::now();
     let mut pinged = Instant::now();
-    let mut runs = Rate::new(RUN_RATE);
-    // `keys` and `text`
-    let mut keys = Rate::new(KEYS_RATE);
-    let mut fits = Rate::new(FIT_RATE);
-    let mut talls = Rate::new(FIT_RATE);
-    let mut opens = Rate::new(OPEN_RATE);
-    let mut moves = Rate::new(FIT_RATE);
-    let mut outputs = Rate::new(OUTPUT_RATE);
-    let mut histories = Rate::new(crate::HISTORY_RATE);
-    let mut scrolls = Rate::new(crate::SCROLL_RATE);
-    let mut page_rate = Rate::new(crate::PAGE_RATE);
-    let mut uploads = Rate::new(UPLOAD_RATE);
-    let mut streams = Rate::new(crate::STREAM_RATE);
-    // the pane this connection follows as a byte stream (feature `stream`)
-    let mut streaming: Option<Streaming> = None;
-    let mut upload = Uploads::default();
-    // the read's wait, shortened while this client's pane is kicked (see `HOT_READ_SLICE`)
-    let mut slice = READ_SLICE;
     loop {
         match end.load(Ordering::Acquire) {
             LIVE => {}
@@ -2429,15 +2567,26 @@ fn session<S: Source, T: Socket>(
             ch.close();
             return "stopped";
         }
-        while let Ok(f) = rx.try_recv() {
-            if !send(&mut ch, &f) {
+        match worker.answer(&mut ch, rx, Duration::ZERO) {
+            Ok(()) => {}
+            Err(Failed::Socket) => return "error",
+            Err(Failed::Worker) => {
+                // it also ends with the connection: the next turn says why
+                if end.load(Ordering::Acquire) != LIVE || shared.stop.load(Ordering::Acquire) {
+                    continue;
+                }
+                log::error!("remote: the worker of client {id} died");
+                ch.close();
                 return "error";
             }
+        }
+        if !flush_queue(rx, &mut ch) {
+            return "error";
         }
         if !send_closing(shared, &mut ch, closing) {
             return "error";
         }
-        if !flush_screen(shared, id, &mut ch) {
+        if !flush_screen(shared, id, rx, &mut ch) {
             return "error";
         }
         if !flush_stream(shared, &mut streaming, &mut ch) {
@@ -2448,18 +2597,26 @@ fn session<S: Source, T: Socket>(
             ch.close();
             return "idle";
         }
-        if let Some(r) = upload.expire(shared, Instant::now())
-            && !send(&mut ch, &fit_reply(&r))
-        {
-            return "error";
-        }
         if pinged.elapsed() >= cfg.ping_interval {
             pinged = Instant::now();
             if ch.ws.send(Message::Ping(Vec::new().into())).is_err() {
                 return "error";
             }
         }
-        let want = if pane_kicked(shared, id) {
+        // enough waits for the source: the client is not read, so it is not
+        // silent either
+        if worker.waiting() >= WORK_QUEUE {
+            heard = Instant::now();
+            seen.mark();
+            if matches!(
+                worker.answer(&mut ch, rx, HOT_READ_SLICE),
+                Err(Failed::Socket)
+            ) {
+                return "error";
+            }
+            continue;
+        }
+        let want = if worker.waiting() > 0 || pane_kicked(shared, id) {
             HOT_READ_SLICE
         } else if streaming.is_some() {
             STREAM_READ_SLICE.min(cfg.read_slice)
@@ -2507,12 +2664,12 @@ fn session<S: Source, T: Socket>(
         };
         heard = Instant::now();
         seen.mark();
-        // only an `upload` chunk or a `paste` may pass MAX_CLIENT_MESSAGE,
+        // only an `upload` chunk, a `paste` or a `say` may pass MAX_CLIENT_MESSAGE,
         // told by its type alone before the message is built (`MsgType`
         // skips the rest without keeping any of it)
         if text.len() > MAX_CLIENT_MESSAGE
             && !serde_json::from_slice::<MsgType>(&text)
-                .is_ok_and(|m| m.t == "upload" || m.t == "paste")
+                .is_ok_and(|m| matches!(m.t, "upload" | "paste" | "say"))
         {
             refuse(
                 ch,
@@ -2522,7 +2679,10 @@ fn session<S: Source, T: Socket>(
         }
         let msg = serde_json::from_slice::<ClientMsg>(&text);
         if text.len() > MAX_CLIENT_MESSAGE
-            && !matches!(msg, Ok(ClientMsg::Upload { .. } | ClientMsg::Paste { .. }))
+            && !matches!(
+                msg,
+                Ok(ClientMsg::Upload { .. } | ClientMsg::Paste { .. } | ClientMsg::Say { .. })
+            )
         {
             refuse(
                 ch,
@@ -2538,22 +2698,6 @@ fn session<S: Source, T: Socket>(
                     c.visible = on;
                 }
                 None
-            }
-            Ok(ClientMsg::Unsubscribe) => {
-                if let Some(c) = shared.hub.lock().unwrap().clients.get_mut(&id) {
-                    c.follow(None);
-                }
-                let _ = sync_fits(shared, None);
-                None
-            }
-            Ok(ClientMsg::Subscribe { pane, after }) => {
-                let reply = subscribe(shared, id, pane, after);
-                let _ = sync_fits(shared, None);
-                reply
-            }
-            Ok(ClientMsg::Screen { pane, mode }) => set_screen(shared, id, pane, mode),
-            Ok(ClientMsg::Tall { id: rid, pane, on }) => {
-                Some(tall_request(shared, device, &mut talls, rid, pane, on))
             }
             Ok(ClientMsg::Stream { pane, after }) => {
                 if !streams.allow(Instant::now()) {
@@ -2576,74 +2720,19 @@ fn session<S: Source, T: Socket>(
                     }
                     match pane {
                         None => None,
-                        Some(pane) => match open_stream(shared, pane, after) {
-                            Ok(s) => {
-                                streaming = Some(s);
-                                None
-                            }
-                            Err(reason) => Some(ServerMsg::StreamEnd { pane, reason }),
-                        },
+                        Some(pane) => {
+                            streaming = Some(open_stream(
+                                shared,
+                                &device.id,
+                                pane,
+                                after,
+                                Some(worker.so_far()),
+                            ));
+                            None
+                        }
                     }
                 }
             }
-            Ok(ClientMsg::Output {
-                id: rid,
-                pane,
-                block,
-                from,
-                limit,
-            }) => Some(output(shared, &mut outputs, rid, pane, block, from, limit)),
-            Ok(ClientMsg::History {
-                id: rid,
-                pane,
-                epoch,
-                from,
-                to,
-            }) => Some(history(shared, &mut histories, rid, pane, epoch, from, to)),
-            Ok(ClientMsg::Dirs {
-                id: rid,
-                pane,
-                path: None,
-            }) => Some(menu(shared, &mut outputs, rid, pane, MenuKind::Dirs)),
-            Ok(ClientMsg::Dirs {
-                id: rid,
-                pane,
-                path: Some(path),
-            }) => Some(dirs_at(shared, device, &mut outputs, rid, pane, &path)),
-            Ok(ClientMsg::Branches { id: rid, pane }) => {
-                Some(menu(shared, &mut outputs, rid, pane, MenuKind::Branches))
-            }
-            Ok(ClientMsg::Changes { id: rid, pane }) => {
-                Some(menu(shared, &mut outputs, rid, pane, MenuKind::Changes))
-            }
-            Ok(ClientMsg::Chip {
-                id: rid,
-                pane,
-                kind,
-            }) => Some(chip(shared, &mut outputs, rid, pane, kind)),
-            Ok(ClientMsg::ResetElapsed { id: rid, pane }) => {
-                Some(reset_elapsed(shared, device, &mut opens, rid, pane))
-            }
-            Ok(ClientMsg::Diff {
-                id: rid,
-                pane,
-                path,
-                staged,
-            }) => Some(diff(shared, device, &mut outputs, rid, pane, path, staged)),
-            Ok(ClientMsg::Complete {
-                id: rid,
-                pane,
-                line,
-                cursor,
-            }) => Some(complete(
-                shared,
-                device,
-                &mut outputs,
-                rid,
-                pane,
-                line,
-                cursor,
-            )),
             Ok(ClientMsg::Push {
                 token,
                 ntfy,
@@ -2684,7 +2773,6 @@ fn session<S: Source, T: Socket>(
                     ))
                 }
             }
-            Ok(ClientMsg::Older { pane, before }) => Some(older(shared, pane, before)),
             Ok(ClientMsg::Forget) => {
                 match registry::forget(&cfg.dir, &device.id) {
                     Ok(_) => log::info!("remote: {:?} ({}) forgot itself", device.name, device.id),
@@ -2694,117 +2782,626 @@ fn session<S: Source, T: Socket>(
                 ch.close();
                 return "forgotten";
             }
-            Ok(ClientMsg::Run {
+            // the source's: in order, by the worker
+            Ok(msg) => {
+                let idle = worker.waiting() == 0;
+                worker.hand(Some(msg));
+                // with others before it its answer is not near: go on
+                let wait = if idle { ANSWER_WAIT } else { Duration::ZERO };
+                if matches!(worker.answer(&mut ch, rx, wait), Err(Failed::Socket)) {
+                    return "error";
+                }
+                None
+            }
+        };
+        if let Some(r) = reply
+            && !(flush_queue(rx, &mut ch) && send(&mut ch, &fit_reply(&r)))
+        {
+            return "error";
+        }
+    }
+}
+
+/// One request for a connection's worker.
+struct Job {
+    /// `None`: read the topology (the first job of every connection).
+    msg: Option<ClientMsg>,
+    /// When it was handed over ([`MAX_REQUEST_WAIT`]).
+    at: Instant,
+}
+
+/// What a worker tells its connection.
+struct Done {
+    /// The answer to send, if any.
+    reply: Option<Arc<str>>,
+    /// A job ended (not when an upload ran out of time between jobs).
+    ended: bool,
+    /// The input this refuses, for what follows it ([`Lost`]).
+    lost: Option<LostInput>,
+}
+
+/// The panes that take no input of this connection for now, because one was
+/// not answered ([`crate::INPUT_REFUSED_FOR`]), each with when its last
+/// refusal went out (`None`: not yet).
+#[derive(Default)]
+struct Lost(Mutex<HashMap<LostInput, Option<Instant>>>);
+
+/// A pane, and whether only typed parts of a line are held there: after one
+/// refused for its rate, a whole command (`run`) may still go.
+type LostInput = (u64, bool);
+
+impl Lost {
+    /// An input is refused.
+    fn refuse(&self, input: LostInput) {
+        let mut panes = self.0.lock().unwrap();
+        // pane ids are the phone's: keep only those still held
+        panes.retain(|_, told| told.is_none_or(|t| t.elapsed() < crate::INPUT_REFUSED_FOR));
+        panes.insert(input, None);
+    }
+
+    /// Its refusal went out.
+    fn told(&self, input: LostInput) {
+        self.0.lock().unwrap().insert(input, Some(Instant::now()));
+    }
+
+    /// Whether an input to `pane` that arrived `at` may follow a lost one
+    /// (`part`: it is typed, not a whole command).
+    fn holds(&self, pane: u64, part: bool, at: Instant) -> bool {
+        let panes = self.0.lock().unwrap();
+        let holds = |parts_only| match panes.get(&(pane, parts_only)) {
+            None => false,
+            Some(None) => true,
+            Some(Some(told)) => at < *told + crate::INPUT_REFUSED_FOR,
+        };
+        holds(false) || (part && holds(true))
+    }
+}
+
+/// Jobs a worker has done, for a stream that waits for those before it.
+#[derive(Default)]
+struct Progress {
+    ended: Mutex<u64>,
+    wake: Condvar,
+}
+
+/// The jobs handed over before a `stream`.
+struct Before {
+    progress: Arc<Progress>,
+    jobs: u64,
+}
+
+impl Before {
+    /// Wait until they are done, `wait` at most.
+    fn wait(&self, wait: Duration) {
+        let ended = self.progress.ended.lock().unwrap();
+        let _ = self
+            .progress
+            .wake
+            .wait_timeout_while(ended, wait, |n| *n < self.jobs);
+    }
+}
+
+/// Why [`Worker::answer`] failed.
+enum Failed {
+    Socket,
+    /// The worker's thread is gone.
+    Worker,
+}
+
+/// A connection's side of its worker: a thread that carries out, one after
+/// another, the requests that need the [`Source`]. It is not waited for when
+/// the connection ends: it finishes what a closed connection had sent, and
+/// drops what one that was ended from outside had ([`work`]).
+struct Worker {
+    jobs: Sender<Job>,
+    done: Receiver<Done>,
+    progress: Arc<Progress>,
+    lost: Arc<Lost>,
+    /// Jobs handed over, and those the connection knows are done.
+    handed: u64,
+    ended: u64,
+}
+
+impl Worker {
+    fn start<S: Source>(
+        shared: &Arc<Shared<S>>,
+        id: u64,
+        device: &Device,
+        end: &Arc<AtomicU8>,
+    ) -> std::io::Result<Worker> {
+        // the connection bounds what waits ([`WORK_QUEUE`])
+        let (jobs, queue) = channel();
+        let (tx, done) = channel();
+        let progress = Arc::new(Progress::default());
+        let lost = Arc::new(Lost::default());
+        {
+            let (shared, device, end) = (shared.clone(), device.clone(), end.clone());
+            let (progress, lost) = (progress.clone(), lost.clone());
+            std::thread::Builder::new()
+                .name("remote-work".into())
+                .spawn(move || {
+                    let requests = Requests::new(&shared, id, &device);
+                    work(requests, &end, &queue, &tx, &progress, &lost)
+                })?;
+        }
+        let mut worker = Worker {
+            jobs,
+            done,
+            progress,
+            lost,
+            handed: 0,
+            ended: 0,
+        };
+        worker.hand(None);
+        Ok(worker)
+    }
+
+    fn hand(&mut self, msg: Option<ClientMsg>) {
+        self.handed += 1;
+        // a worker that is gone is noticed by `answer`
+        let _ = self.jobs.send(Job {
+            msg,
+            at: Instant::now(),
+        });
+    }
+
+    /// Jobs not done yet.
+    fn waiting(&self) -> usize {
+        usize::try_from(self.handed - self.ended).unwrap_or(usize::MAX)
+    }
+
+    /// The requests handed over until now (the first job is none: it reads the
+    /// topology, and changes nothing a stream shows).
+    fn so_far(&self) -> Before {
+        Before {
+            progress: self.progress.clone(),
+            jobs: if self.handed == 1 { 0 } else { self.handed },
+        }
+    }
+
+    /// Send the answers that are ready, waiting up to `wait` for the first.
+    /// What was queued meanwhile goes before each (`open` queues the topology
+    /// with its new pane before its ack).
+    fn answer<T: Socket>(
+        &mut self,
+        ch: &mut Conn<T>,
+        rx: &Receiver<Arc<str>>,
+        wait: Duration,
+    ) -> Result<(), Failed> {
+        let mut next = match self.done.recv_timeout(wait) {
+            Ok(d) => d,
+            Err(RecvTimeoutError::Timeout) => return Ok(()),
+            Err(RecvTimeoutError::Disconnected) => return Err(Failed::Worker),
+        };
+        loop {
+            self.ended += u64::from(next.ended);
+            if let Some(f) = next.reply
+                && !(flush_queue(rx, ch) && send(ch, &f))
+            {
+                return Err(Failed::Socket);
+            }
+            if let Some(pane) = next.lost {
+                self.lost.told(pane);
+            }
+            next = match self.done.try_recv() {
+                Ok(d) => d,
+                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Disconnected) => return Err(Failed::Worker),
+            };
+        }
+    }
+}
+
+/// Send the frames queued for this connection. False when the socket failed.
+fn flush_queue<T: Socket>(rx: &Receiver<Arc<str>>, ch: &mut Conn<T>) -> bool {
+    rx.try_iter().all(|f| send(ch, &f))
+}
+
+/// A worker's thread. It ends with its connection: once `jobs` is empty when
+/// that one closed, at once (dropping what waits) when it was ended from
+/// outside or the gateway stopped.
+fn work<S: Source>(
+    mut requests: Requests<S>,
+    end: &AtomicU8,
+    jobs: &Receiver<Job>,
+    done: &Sender<Done>,
+    progress: &Progress,
+    lost: &Lost,
+) {
+    let (shared, device) = (requests.shared, requests.device);
+    loop {
+        // also between chunks, so a trickle of them holds no memory past it
+        if let Some(r) = requests.upload.expire(shared, Instant::now()) {
+            let _ = done.send(Done {
+                reply: Some(fit_reply(&r)),
+                ended: false,
+                lost: None,
+            });
+        }
+        let job = if requests.upload.current.is_some() {
+            match jobs.recv_timeout(READ_SLICE) {
+                Ok(j) => j,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            match jobs.recv() {
+                Ok(j) => j,
+                Err(_) => return,
+            }
+        };
+        if end.load(Ordering::Acquire) != LIVE || shared.stop.load(Ordering::Acquire) {
+            return;
+        }
+        // revoked since, also after its phone closed the connection (`end`
+        // is then nobody's to set); a key paired again keeps its connections
+        if !registered(shared, |d| d.key == device.key) {
+            let _ = end.compare_exchange(LIVE, REVOKED, Ordering::AcqRel, Ordering::Acquire);
+            return;
+        }
+        let mut lost_pane = None;
+        let reply = match job.msg {
+            None => {
+                push_topology(shared);
+                None
+            }
+            Some(msg) => {
+                let pane = input_pane(&msg);
+                let part = matches!(
+                    msg,
+                    ClientMsg::Keys { .. } | ClientMsg::Text { .. } | ClientMsg::Paste { .. }
+                );
+                let held = pane.is_some_and(|p| lost.holds(p, part, job.at));
+                let reply = refusal(&msg, job.at, held).or_else(|| requests.handle(msg, job.at));
+                if let Some(ServerMsg::Ack {
+                    not_answering,
+                    error,
+                    ..
+                }) = &reply
+                    && (*not_answering || (part && *error == Some(ErrorCode::Rate)))
+                {
+                    lost_pane = pane.map(|p| (p, !not_answering));
+                }
+                reply
+            }
+        };
+        if let Some(p) = lost_pane {
+            lost.refuse(p);
+        }
+        *progress.ended.lock().unwrap() += 1;
+        progress.wake.notify_all();
+        // the connection may be gone; what it sent before is still done
+        let _ = done.send(Done {
+            reply: reply.map(|r| fit_reply(&r)),
+            ended: true,
+            lost: lost_pane,
+        });
+    }
+}
+
+/// The pane `msg` types or clicks into.
+fn input_pane(msg: &ClientMsg) -> Option<u64> {
+    match msg {
+        ClientMsg::Run { pane, .. }
+        | ClientMsg::Keys { pane, .. }
+        | ClientMsg::Text { pane, .. }
+        | ClientMsg::Paste { pane, .. }
+        | ClientMsg::Mouse { pane, .. }
+        | ClientMsg::Say { pane, .. }
+        | ClientMsg::Attach { pane, .. } => Some(*pane),
+        _ => None,
+    }
+}
+
+/// The refusal of a request that waited behind others for longer than
+/// [`MAX_REQUEST_WAIT`], or of an input that may follow a lost one (`held`,
+/// [`Lost`]). Not of one without an answer of its own, nor of an upload's
+/// chunk (it has a deadline, and one missing breaks the rest), nor of a size
+/// given back (the pane would keep the phone's).
+fn refusal(msg: &ClientMsg, at: Instant, held: bool) -> Option<ServerMsg> {
+    let id = match msg {
+        ClientMsg::Run { id, .. }
+        | ClientMsg::Keys { id, .. }
+        | ClientMsg::Text { id, .. }
+        | ClientMsg::Paste { id, .. }
+        | ClientMsg::Mouse { id, .. }
+        | ClientMsg::Say { id, .. }
+        | ClientMsg::Fit {
+            id, cols: Some(_), ..
+        }
+        | ClientMsg::Tall { id, .. }
+        | ClientMsg::Output { id, .. }
+        | ClientMsg::History { id, .. }
+        | ClientMsg::Dirs { id, .. }
+        | ClientMsg::Branches { id, .. }
+        | ClientMsg::Changes { id, .. }
+        | ClientMsg::Diff { id, .. }
+        | ClientMsg::Complete { id, .. }
+        | ClientMsg::Chip { id, .. }
+        | ClientMsg::ResetElapsed { id, .. }
+        | ClientMsg::Open { id, .. }
+        | ClientMsg::Close { id, .. }
+        | ClientMsg::Move { id, .. }
+        | ClientMsg::Start { id }
+        | ClientMsg::Scroll { id, .. }
+        | ClientMsg::PageAhead { id, .. }
+        | ClientMsg::PageSeek { id, .. }
+        | ClientMsg::Attach { id, .. }
+        | ClientMsg::Drop { id, .. } => id,
+        ClientMsg::Upload { .. }
+        | ClientMsg::Fit { cols: None, .. }
+        | ClientMsg::Subscribe { .. }
+        | ClientMsg::Unsubscribe
+        | ClientMsg::Older { .. }
+        | ClientMsg::Screen { .. }
+        | ClientMsg::Stream { .. }
+        | ClientMsg::Visible { .. }
+        | ClientMsg::Take { .. }
+        | ClientMsg::View { .. }
+        | ClientMsg::Unview { .. }
+        | ClientMsg::Push { .. }
+        | ClientMsg::Notify { .. }
+        | ClientMsg::Ping { .. }
+        | ClientMsg::Forget => return None,
+    };
+    // an id too long is refused by its request, not echoed
+    ((held || at.elapsed() > MAX_REQUEST_WAIT) && id.chars().count() <= MAX_REQUEST_ID)
+        .then(|| ServerMsg::ack_not_answering(id.clone()))
+}
+
+/// The requests of one connection that need the source, and their limits.
+struct Requests<'a, S> {
+    shared: &'a Shared<S>,
+    id: u64,
+    device: &'a Device,
+    runs: Rate,
+    /// `keys` and `text`
+    keys: Rate,
+    fits: Rate,
+    takes: Rate,
+    talls: Rate,
+    views: Rate,
+    opens: Rate,
+    moves: Rate,
+    outputs: Rate,
+    histories: Rate,
+    scrolls: Rate,
+    page_rate: Rate,
+    uploads: Rate,
+    upload: Uploads<'a>,
+}
+
+impl<'a, S: Source> Requests<'a, S> {
+    fn new(shared: &'a Shared<S>, id: u64, device: &'a Device) -> Self {
+        Requests {
+            shared,
+            id,
+            device,
+            runs: Rate::new(RUN_RATE),
+            keys: Rate::new(KEYS_RATE),
+            fits: Rate::new(FIT_RATE),
+            takes: Rate::new(FIT_RATE),
+            talls: Rate::new(FIT_RATE),
+            views: Rate::new(FIT_RATE),
+            opens: Rate::new(OPEN_RATE),
+            moves: Rate::new(FIT_RATE),
+            outputs: Rate::new(OUTPUT_RATE),
+            histories: Rate::new(crate::HISTORY_RATE),
+            scrolls: Rate::new(crate::SCROLL_RATE),
+            page_rate: Rate::new(crate::PAGE_RATE),
+            uploads: Rate::new(UPLOAD_RATE),
+            upload: Uploads::default(),
+        }
+    }
+
+    /// Carry `msg` out, which arrived `at`: its answer, if it has one.
+    fn handle(&mut self, msg: ClientMsg, at: Instant) -> Option<ServerMsg> {
+        let Requests {
+            shared,
+            id,
+            device,
+            runs,
+            keys,
+            fits,
+            takes,
+            talls,
+            views,
+            opens,
+            moves,
+            outputs,
+            histories,
+            scrolls,
+            page_rate,
+            uploads,
+            upload,
+        } = self;
+        let (shared, id, device) = (*shared, *id, *device);
+        match msg {
+            ClientMsg::Unsubscribe => {
+                if let Some(c) = shared.hub.lock().unwrap().clients.get_mut(&id) {
+                    c.follow(None);
+                }
+                let _ = sync_fits(shared, None);
+                None
+            }
+            ClientMsg::Subscribe { pane, after } => {
+                let reply = subscribe(shared, id, pane, after);
+                let _ = sync_fits(shared, None);
+                reply
+            }
+            ClientMsg::Screen { pane, mode } => set_screen(shared, id, pane, mode),
+            ClientMsg::Take { pane } => take(shared, device, takes, at, pane),
+            ClientMsg::View { pane, cols, rows } => {
+                want_view(shared, device, id, views, at, pane, cols, rows)
+            }
+            ClientMsg::Unview { pane } => {
+                drop_view(shared, device, id, pane);
+                None
+            }
+            ClientMsg::Say {
+                id: rid,
+                pane,
+                text,
+            } => Some(say(shared, device, keys, at, rid, pane, &text)),
+            ClientMsg::Tall { id: rid, pane, on } => {
+                Some(tall_request(shared, device, talls, rid, pane, on))
+            }
+            ClientMsg::Output {
+                id: rid,
+                pane,
+                block,
+                from,
+                limit,
+            } => Some(output(shared, outputs, rid, pane, block, from, limit)),
+            ClientMsg::History {
+                id: rid,
+                pane,
+                epoch,
+                from,
+                to,
+            } => Some(history(shared, histories, rid, pane, epoch, from, to)),
+            ClientMsg::Dirs {
+                id: rid,
+                pane,
+                path: None,
+            } => Some(menu(shared, outputs, rid, pane, MenuKind::Dirs)),
+            ClientMsg::Dirs {
+                id: rid,
+                pane,
+                path: Some(path),
+            } => Some(dirs_at(shared, device, outputs, rid, pane, &path)),
+            ClientMsg::Branches { id: rid, pane } => {
+                Some(menu(shared, outputs, rid, pane, MenuKind::Branches))
+            }
+            ClientMsg::Changes { id: rid, pane } => {
+                Some(menu(shared, outputs, rid, pane, MenuKind::Changes))
+            }
+            ClientMsg::Chip {
+                id: rid,
+                pane,
+                kind,
+            } => Some(chip(shared, outputs, rid, pane, kind)),
+            ClientMsg::ResetElapsed { id: rid, pane } => {
+                Some(reset_elapsed(shared, device, opens, rid, pane))
+            }
+            ClientMsg::Diff {
+                id: rid,
+                pane,
+                path,
+                staged,
+            } => Some(diff(shared, device, outputs, rid, pane, path, staged)),
+            ClientMsg::Complete {
+                id: rid,
+                pane,
+                line,
+                cursor,
+            } => Some(complete(shared, device, outputs, rid, pane, line, cursor)),
+            ClientMsg::Older { pane, before } => Some(older(shared, pane, before)),
+            ClientMsg::Run {
                 id: rid,
                 pane,
                 command,
-            }) => Some(input(shared, device, &mut runs, rid, pane, || {
+            } => Some(input(shared, device, runs, at, rid, pane, || {
                 check_command(&command).map(|()| Input::Command(command.clone()))
             })),
-            Ok(ClientMsg::Keys {
+            ClientMsg::Keys {
                 id: rid,
                 pane,
                 keys: names,
-            }) => Some(input(shared, device, &mut keys, rid, pane, || {
+            } => Some(input(shared, device, keys, at, rid, pane, || {
                 parse_keys(&names).map(Input::Keys)
             })),
-            Ok(ClientMsg::Text {
+            ClientMsg::Text {
                 id: rid,
                 pane,
                 text,
-            }) => Some(input(shared, device, &mut keys, rid, pane, || {
+            } => Some(input(shared, device, keys, at, rid, pane, || {
                 check_text(&text).map(|()| Input::Text(text.clone()))
             })),
-            Ok(ClientMsg::Paste {
+            ClientMsg::Paste {
                 id: rid,
                 pane,
                 text,
-            }) => Some(input(shared, device, &mut keys, rid, pane, || {
+            } => Some(input(shared, device, keys, at, rid, pane, || {
                 check_paste(&text).map(|()| Input::Paste(text.clone()))
             })),
-            Ok(ClientMsg::Mouse {
+            ClientMsg::Mouse {
                 id: rid,
                 pane,
                 col,
                 row,
-            }) => Some(input(shared, device, &mut keys, rid, pane, || {
+            } => Some(input(shared, device, keys, at, rid, pane, || {
                 Ok(Input::Mouse { col, row })
             })),
-            Ok(ClientMsg::Fit {
+            ClientMsg::Fit {
                 id: rid,
                 pane,
                 cols,
                 rows,
-            }) => Some(fit(shared, device, id, &mut fits, rid, pane, cols, rows)),
-            Ok(ClientMsg::Open {
+            } => Some(fit(shared, device, id, fits, rid, pane, cols, rows)),
+            ClientMsg::Open {
                 id: rid,
                 pane,
                 kind,
                 cwd,
-            }) => Some(open(
-                shared,
-                device,
-                &mut opens,
-                rid,
-                pane,
-                kind,
-                cwd.as_deref(),
-            )),
-            Ok(ClientMsg::Close {
+            } => Some(open(shared, device, opens, rid, pane, kind, cwd.as_deref())),
+            ClientMsg::Close {
                 id: rid,
                 pane,
                 kind,
-            }) => Some(close(shared, device, &mut opens, rid, pane, kind)),
-            Ok(ClientMsg::Move {
+            } => Some(close(shared, device, opens, rid, pane, kind)),
+            ClientMsg::Move {
                 id: rid,
                 pane,
                 kind,
                 to,
-            }) => Some(move_to(shared, device, &mut moves, rid, pane, kind, to)),
-            Ok(ClientMsg::Start { id: rid }) => Some(start(shared, device, &mut opens, rid)),
-            Ok(ClientMsg::Scroll {
+            } => Some(move_to(shared, device, moves, rid, pane, kind, to)),
+            ClientMsg::Start { id: rid } => Some(start(shared, device, opens, rid)),
+            ClientMsg::Scroll {
                 id: rid,
                 pane,
                 lines,
-            }) => Some(scroll(shared, device, &mut scrolls, rid, pane, lines)),
-            Ok(ClientMsg::PageAhead {
+            } => Some(scroll(shared, device, scrolls, rid, pane, lines)),
+            ClientMsg::PageAhead {
                 id: rid,
                 pane,
                 epoch,
                 dir,
                 rows,
-            }) => Some(page_request(
+            } => Some(page_request(
                 shared,
                 device,
-                &mut page_rate,
+                page_rate,
                 StitchJob {
                     client: id,
                     pane,
+                    device: device.id.clone(),
                     epoch,
                     kind: StitchKind::Ahead { dir, rows },
                     operate: false,
                 },
                 rid,
             )),
-            Ok(ClientMsg::PageSeek {
+            ClientMsg::PageSeek {
                 id: rid,
                 pane,
                 epoch,
                 at,
-            }) => Some(page_request(
+            } => Some(page_request(
                 shared,
                 device,
-                &mut page_rate,
+                page_rate,
                 StitchJob {
                     client: id,
                     pane,
+                    device: device.id.clone(),
                     epoch,
                     kind: StitchKind::Seek { at },
                     operate: false,
                 },
                 rid,
             )),
-            Ok(ClientMsg::Upload {
+            ClientMsg::Upload {
                 id: rid,
                 pane,
                 size,
@@ -2812,10 +3409,10 @@ fn session<S: Source, T: Socket>(
                 data,
                 ext,
                 hold,
-            }) => upload.chunk(
+            } => upload.chunk(
                 shared,
                 device,
-                &mut uploads,
+                uploads,
                 Chunk {
                     rid,
                     pane,
@@ -2826,26 +3423,21 @@ fn session<S: Source, T: Socket>(
                     hold,
                 },
             ),
-            Ok(ClientMsg::Attach {
+            ClientMsg::Attach {
                 id: rid,
                 pane,
                 file,
-            }) => Some(attach(shared, device, &mut keys, rid, pane, &file)),
-            Ok(ClientMsg::Drop { id: rid, file }) => {
-                Some(drop_held(shared, device, &mut keys, rid, &file))
+            } => Some(attach(shared, device, keys, at, rid, pane, &file)),
+            ClientMsg::Drop { id: rid, file } => {
+                Some(drop_held(shared, device, keys, at, rid, &file))
             }
-        };
-        // what was queued meanwhile goes first (`open` queues the topology
-        // with its new pane before its ack)
-        while let Ok(f) = rx.try_recv() {
-            if !send(&mut ch, &f) {
-                return "error";
-            }
-        }
-        if let Some(r) = reply
-            && !send(&mut ch, &fit_reply(&r))
-        {
-            return "error";
+            // answered by the connection itself ([`session`])
+            ClientMsg::Stream { .. }
+            | ClientMsg::Visible { .. }
+            | ClientMsg::Push { .. }
+            | ClientMsg::Notify { .. }
+            | ClientMsg::Ping { .. }
+            | ClientMsg::Forget => None,
         }
     }
 }
@@ -2871,6 +3463,8 @@ enum StreamOut {
 /// sends. Dropping it stops the pump.
 struct Streaming {
     pane: u64,
+    /// The connection's device id.
+    device: String,
     rx: Receiver<StreamOut>,
     /// Live bytes queued and not sent yet.
     unsent: Arc<AtomicUsize>,
@@ -2886,65 +3480,103 @@ impl Drop for Streaming {
 }
 
 /// Start following `pane`'s bytes, resuming after `after` when the pane
-/// still holds what followed; why not (its `stream_end`) when it cannot.
+/// still holds what followed. It returns at once: the pump opens the pane,
+/// after the requests in `before` (a `fit` applies first; [`SOURCE_WAIT`] at
+/// most), and says why not (`stream_end`) when it cannot. Dropped meanwhile,
+/// it sends nothing.
 fn open_stream<S: Source>(
-    shared: &Shared<S>,
+    shared: &Arc<Shared<S>>,
+    device: &str,
     pane: u64,
     after: Option<u64>,
-) -> Result<Streaming, StreamEndReason> {
-    if !shared.source.can_stream() {
-        return Err(StreamEndReason::Denied);
-    }
-    let feed = match shared.source.stream(pane, after) {
-        Ok(f) => f,
-        Err(SourceError::NoPane) => return Err(StreamEndReason::Gone),
-        Err(SourceError::Unavailable(why)) => {
-            log::info!("remote: stream of pane {pane} refused: {why}");
-            return Err(StreamEndReason::Denied);
-        }
-    };
+    before: Option<Before>,
+) -> Streaming {
     // unbounded, but bounded in bytes: past STREAM_LAG_BYTES unsent the
     // pump stops (a repaint and the JSON between are bounded by the
     // pane's size)
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = channel();
     let unsent = Arc::new(AtomicUsize::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let lagged = Arc::new(AtomicBool::new(false));
     let pump = StreamPump {
         pane,
-        feed,
-        tx,
+        device: device.to_string(),
+        tx: tx.clone(),
         unsent: unsent.clone(),
         stop: stop.clone(),
         lagged: lagged.clone(),
     };
-    if std::thread::Builder::new()
+    let shared = shared.clone();
+    let spawned = std::thread::Builder::new()
         .name("remote-stream".into())
-        .spawn(move || pump.run())
-        .is_err()
-    {
-        return Err(StreamEndReason::Gone);
+        .spawn(move || {
+            if let Some(b) = before {
+                b.wait(SOURCE_WAIT);
+            }
+            if pump.stop.load(Ordering::Acquire) {
+                return;
+            }
+            match feed_of(&shared, pane, &pump.device, after) {
+                Ok(feed) => {
+                    drop(shared);
+                    pump.run(feed);
+                }
+                Err(reason) => {
+                    pump.json(&ServerMsg::StreamEnd { pane, reason });
+                }
+            }
+        });
+    if spawned.is_err() {
+        let end = ServerMsg::StreamEnd {
+            pane,
+            reason: StreamEndReason::Gone,
+        };
+        let _ = tx.send(StreamOut::Json(frame(&end)));
     }
-    Ok(Streaming {
+    Streaming {
         pane,
+        device: device.to_string(),
         rx,
         unsent,
         stop,
         lagged,
-    })
+    }
+}
+
+/// The source's bytes of `pane`, or why there are none.
+fn feed_of<S: Source>(
+    shared: &Shared<S>,
+    pane: u64,
+    device: &str,
+    after: Option<u64>,
+) -> Result<Box<dyn crate::StreamFeed>, StreamEndReason> {
+    if !shared.source.can_stream() {
+        return Err(StreamEndReason::Denied);
+    }
+    shared
+        .source
+        .stream_for(pane, device, after)
+        .map_err(|e| match e {
+            SourceError::NoPane => StreamEndReason::Gone,
+            SourceError::Unavailable(why) => {
+                log::info!("remote: stream of pane {pane} refused: {why}");
+                StreamEndReason::Denied
+            }
+        })
 }
 
 struct StreamPump {
     pane: u64,
-    feed: Box<dyn crate::StreamFeed>,
-    tx: std::sync::mpsc::Sender<StreamOut>,
+    /// The connection's device id ([`crate::StreamEvent::Owner`]).
+    device: String,
+    tx: Sender<StreamOut>,
     unsent: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     lagged: Arc<AtomicBool>,
 }
 
 impl StreamPump {
-    fn run(mut self) {
+    fn run(mut self, mut feed: Box<dyn crate::StreamFeed>) {
         use crate::StreamEvent;
         // live bytes gathered: their first offset, them, and when they go
         // (the pane quiet for STREAM_QUIET, or STREAM_COALESCE at the latest)
@@ -2958,7 +3590,7 @@ impl StreamPump {
             let wait = gathered.as_ref().map_or(STREAM_PUMP_WAIT, |g| {
                 due(g, last).saturating_duration_since(Instant::now())
             });
-            let ok = match self.feed.next(wait) {
+            let ok = match feed.next(wait) {
                 StreamEvent::Start {
                     seq,
                     cols,
@@ -3007,6 +3639,16 @@ impl StreamPump {
                             seq,
                             cols,
                             rows,
+                        })
+                }
+                StreamEvent::Owner(owner) => {
+                    let none = owner == crate::Owner::NoProgram;
+                    let yours = none || owner == crate::Owner::Phone(self.device.clone());
+                    self.flush(&mut gathered)
+                        && self.json(&ServerMsg::Owner {
+                            pane: self.pane,
+                            yours,
+                            none,
                         })
                 }
                 StreamEvent::End(reason) => {
@@ -3065,7 +3707,7 @@ impl StreamPump {
 /// drops its queue and starts over fresh (no resume); one that ended is
 /// forgotten. False when a write failed.
 fn flush_stream<S: Source, T: Socket>(
-    shared: &Shared<S>,
+    shared: &Arc<Shared<S>>,
     streaming: &mut Option<Streaming>,
     ch: &mut Conn<T>,
 ) -> bool {
@@ -3073,13 +3715,9 @@ fn flush_stream<S: Source, T: Socket>(
         return true;
     };
     if s.lagged.load(Ordering::Acquire) {
-        let pane = s.pane;
+        let (pane, device) = (s.pane, s.device.clone());
         log::info!("remote: stream of pane {pane} fell behind; starting over");
-        *streaming = None;
-        match open_stream(shared, pane, None) {
-            Ok(s) => *streaming = Some(s),
-            Err(reason) => return send_msg(ch, &ServerMsg::StreamEnd { pane, reason }),
-        }
+        *streaming = Some(open_stream(shared, &device, pane, None, None));
     }
     let Some(s) = streaming.as_ref() else {
         return true;
@@ -3102,8 +3740,8 @@ fn flush_stream<S: Source, T: Socket>(
                     return false;
                 }
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => return true,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            Err(TryRecvError::Empty) => return true,
+            Err(TryRecvError::Disconnected) => {
                 // ended (its `stream_end` was the last), or lagged: the
                 // next pass starts it over
                 if !s.lagged.load(Ordering::Acquire) {
@@ -3207,10 +3845,13 @@ fn set_push<S>(shared: &Shared<S>, device: &Device, reg: registry::PushReg) -> O
 }
 
 /// `run` / `keys` / `text`: permission, rate, validation, then the source.
+/// The rate counts when each arrived (`at`): what was typed while the window
+/// hung is carried out in one burst after it.
 fn input<S: Source>(
     shared: &Shared<S>,
     device: &Device,
     rate: &mut Rate,
+    at: Instant,
     rid: String,
     pane: u64,
     build: impl FnOnce() -> Result<Input, (ErrorCode, String)>,
@@ -3224,7 +3865,7 @@ fn input<S: Source>(
     if !operates(shared, device) {
         return ServerMsg::ack_err(rid, ErrorCode::Forbidden, VIEW_ONLY);
     }
-    if !rate.allow(Instant::now()) {
+    if !rate.allow(at) {
         return ServerMsg::ack_err(rid, ErrorCode::Rate, "too many requests; slow down");
     }
     let input = match build() {
@@ -3237,13 +3878,36 @@ fn input<S: Source>(
         }
         _ => format!("pane {pane} is running a command"),
     };
-    match shared.source.input(pane, &device.name, input) {
+    match shared.source.input(pane, by(device), input) {
         Ok(()) => {
+            used(shared, device, pane);
             kick(shared, pane);
             ServerMsg::ack_ok(rid)
         }
         Err(e) => refused_ack(rid, e, busy, format!("no pane {pane}")),
     }
+}
+
+/// `device` as the [`Source`] knows it.
+fn by(device: &Device) -> Phone<'_> {
+    Phone {
+        id: &device.id,
+        name: &device.name,
+    }
+}
+
+/// `device` used `pane`: it holds it from here on, with the size it gave
+/// ([`fit`]) or none, until it lets go ([`sync_fits`]).
+fn used<S>(shared: &Shared<S>, device: &Device, pane: u64) {
+    let mut hub = shared.hub.lock().unwrap();
+    // an input took a while: the phone may have left the pane meanwhile
+    if !hub.watches(&device.id, pane) {
+        return;
+    }
+    hub.fits.entry((pane, device.id.clone())).or_insert(Held {
+        hold: Hold::Keep,
+        sent: Some(Instant::now()),
+    });
 }
 
 /// The ack of a request the source refused with `e`: `busy` says why a busy
@@ -3263,6 +3927,7 @@ fn refused_ack(rid: String, e: InputError, busy: String, no_pane: String) -> Ser
             ErrorCode::NoFile,
             "that upload is no longer held; send it again",
         ),
+        InputError::Unavailable(why) if why == NOT_ANSWERING => ServerMsg::ack_not_answering(rid),
         InputError::Unavailable(why) => ServerMsg::ack_err(rid, ErrorCode::Busy, why),
     }
 }
@@ -3291,8 +3956,12 @@ fn scroll<S: Source>(
     if lines == 0 {
         return ServerMsg::ack_ok(rid);
     }
-    match shared.source.scroll(pane, lines, operates(shared, device)) {
+    let operate = operates(shared, device);
+    match shared.source.scroll(pane, Some(&device.id), lines, operate) {
         Ok(()) => {
+            if operate {
+                used(shared, device, pane);
+            }
             kick(shared, pane);
             ServerMsg::ack_ok(rid)
         }
@@ -3316,6 +3985,8 @@ pub(crate) struct PaneStitch {
 pub(crate) struct StitchJob {
     client: u64,
     pane: u64,
+    /// The device's id: only the pane's owner may hold it tall.
+    device: String,
     epoch: u64,
     kind: StitchKind,
     operate: bool,
@@ -3382,6 +4053,7 @@ fn stitch_loop<S: Source>(shared: &Shared<S>, jobs: std::sync::mpsc::Receiver<St
             continue;
         };
         let (pane, client) = (job.pane, job.client);
+        let device = job.device.clone();
         let what = match job.kind {
             StitchKind::Ahead { .. } => "ahead",
             StitchKind::Seek { .. } => "seek",
@@ -3394,7 +4066,7 @@ fn stitch_loop<S: Source>(shared: &Shared<S>, jobs: std::sync::mpsc::Receiver<St
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_stitch(shared, job)));
         let msgs = ran.unwrap_or_else(|_| {
             log::error!("remote: pane {pane}: the stitch job panicked; its page is dropped");
-            let _ = shared.source.tall(pane, None);
+            let _ = shared.source.tall(pane, &device, None);
             if let Some(p) = shared.pages.lock().unwrap().get_mut(&pane) {
                 p.page = None;
             }
@@ -3535,7 +4207,7 @@ fn wheel<S: Source>(
     let mut left = lines.max(0);
     while left > 0 {
         let n = left.min(MAX_SCROLL_LINES);
-        if let Err(e) = shared.source.scroll(pane, sign * n, operate) {
+        if let Err(e) = shared.source.scroll(pane, None, sign * n, operate) {
             log::debug!("remote: pane {pane}: stitching stopped, the wheel was refused: {e:?}");
             return false;
         }
@@ -3545,15 +4217,21 @@ fn wheel<S: Source>(
 }
 
 /// Hold `pane` tall and its screen once the program drew it, or none when
-/// the pane did not grow (a window in use keeps its size, a source without
+/// the pane did not grow (`device` does not own its program, a source without
 /// the feature): the job then goes on at the pane's own size.
 fn enter_tall<S: Source>(
     shared: &Shared<S>,
     pane: u64,
+    device: &str,
     live: &Screen,
     page: &crate::stitch::Page,
 ) -> Option<Screen> {
-    if live.rows >= MAX_SCREEN_ROWS || shared.source.tall(pane, Some(crate::TALL_ROWS)).is_err() {
+    if live.rows >= MAX_SCREEN_ROWS
+        || shared
+            .source
+            .tall(pane, device, Some(crate::TALL_ROWS))
+            .is_err()
+    {
         return None;
     }
     // the grid is tall at once; the program's redraw follows
@@ -3566,7 +4244,7 @@ fn enter_tall<S: Source>(
     let tall = rested_with(shared, pane, grown.as_ref(), clamp_tall, true, Some(page))
         .filter(|s| s.alt && s.rows > live.rows && s.cols == live.cols);
     if tall.is_none() {
-        let _ = shared.source.tall(pane, None);
+        let _ = shared.source.tall(pane, device, None);
     }
     tall
 }
@@ -3576,10 +4254,11 @@ fn enter_tall<S: Source>(
 fn leave_tall<S: Source>(
     shared: &Shared<S>,
     pane: u64,
+    device: &str,
     live: &Screen,
     page: Option<&crate::stitch::Page>,
 ) -> Option<Screen> {
-    let _ = shared.source.tall(pane, None);
+    let _ = shared.source.tall(pane, device, None);
     let shrunk = shared
         .source
         .screen(pane, false)
@@ -3659,6 +4338,7 @@ fn seek_live<S: Source>(
 fn ahead_tall<S: Source>(
     shared: &Shared<S>,
     pane: u64,
+    device: &str,
     operate: bool,
     page: &mut crate::stitch::Page,
     dir: crate::stitch::Dir,
@@ -3675,7 +4355,7 @@ fn ahead_tall<S: Source>(
     if page.len() >= crate::MAX_PAGE_ROWS {
         return Some(PageState::Stopped);
     }
-    let mut prev = enter_tall(shared, pane, live, page)?;
+    let mut prev = enter_tall(shared, pane, device, live, page)?;
     let started = Instant::now();
     let until = started + shared.config.page_job_time;
     let end = match dir {
@@ -3746,7 +4426,7 @@ fn ahead_tall<S: Source>(
     if !begun {
         log::debug!("remote: pane {pane}: tall: no document found on the tall screen");
         page.set_tall_failed();
-        let _ = leave_tall(shared, pane, live, None);
+        let _ = leave_tall(shared, pane, device, live, None);
         return None;
     }
     while added < want && Instant::now() < until {
@@ -3853,7 +4533,7 @@ fn ahead_tall<S: Source>(
         page.top(),
         page.bottom()
     );
-    match leave_tall(shared, pane, live, Some(page)) {
+    match leave_tall(shared, pane, device, live, Some(page)) {
         Some(mut now) => {
             // A program that shows rows past the page (a row or two where its own
             // screen starts higher than the tall one did, or far off after a jump
@@ -3982,7 +4662,7 @@ fn run_stitch<S: Source>(shared: &Shared<S>, job: StitchJob) -> Vec<ServerMsg> {
             Dir::Up => lines,
             Dir::Down => -lines,
         };
-        match shared.source.scroll(pane, lines, job.operate) {
+        match shared.source.scroll(pane, None, lines, job.operate) {
             Ok(()) => true,
             Err(e) => {
                 log::debug!("remote: pane {pane}: stitching stopped, the wheel was refused: {e:?}");
@@ -4039,6 +4719,7 @@ fn run_stitch<S: Source>(shared: &Shared<S>, job: StitchJob) -> Vec<ServerMsg> {
                 match ahead_tall(
                     shared,
                     pane,
+                    &job.device,
                     job.operate,
                     p,
                     dir,
@@ -4604,12 +5285,13 @@ impl<'a> Uploads<'a> {
             });
         }
         let delivered = match (r.ext.as_deref(), r.kind) {
-            (Some(ext), _) => shared
-                .source
-                .upload_file(r.pane, &device.name, ext, &r.bytes),
-            (None, Some(kind)) => shared.source.upload(r.pane, &device.name, kind, &r.bytes),
+            (Some(ext), _) => shared.source.upload_file(r.pane, by(device), ext, &r.bytes),
+            (None, Some(kind)) => shared.source.upload(r.pane, by(device), kind, &r.bytes),
             (None, None) => unreachable!("an image is sniffed when done"),
         };
+        if delivered.is_ok() {
+            used(shared, device, r.pane);
+        }
         Some(match delivered {
             Ok(()) => ServerMsg::ack_ok(c.rid),
             Err(e) => refused_ack(
@@ -4622,7 +5304,7 @@ impl<'a> Uploads<'a> {
     }
 
     /// The image being received, dropped and answered `busy` once past its
-    /// deadline (also between chunks: the session calls it every slice, so
+    /// deadline (also between chunks: the worker calls it every slice, so
     /// a trickle of chunks holds no memory past it).
     fn expire<S>(&mut self, shared: &Shared<S>, now: Instant) -> Option<ServerMsg> {
         let r = self.current.as_ref().filter(|r| now >= r.deadline)?;
@@ -4679,6 +5361,7 @@ fn held_refusal<S>(
     shared: &Shared<S>,
     device: &Device,
     rate: &mut Rate,
+    at: Instant,
     rid: &str,
 ) -> Option<ServerMsg> {
     if rid.chars().count() > MAX_REQUEST_ID {
@@ -4690,7 +5373,7 @@ fn held_refusal<S>(
     if !operates(shared, device) {
         return Some(ServerMsg::ack_err(rid, ErrorCode::Forbidden, VIEW_ONLY));
     }
-    (!rate.allow(Instant::now()))
+    (!rate.allow(at))
         .then(|| ServerMsg::ack_err(rid, ErrorCode::Rate, "too many requests; slow down"))
 }
 
@@ -4700,20 +5383,22 @@ fn attach<S: Source>(
     shared: &Shared<S>,
     device: &Device,
     rate: &mut Rate,
+    at: Instant,
     rid: String,
     pane: u64,
     file: &str,
 ) -> ServerMsg {
-    if let Some(msg) = held_refusal(shared, device, rate, &rid) {
+    if let Some(msg) = held_refusal(shared, device, rate, at, &rid) {
         return msg;
     }
     let pasted = if take_held(shared, device, file) {
-        shared.source.attach_upload(pane, &device.name, file)
+        shared.source.attach_upload(pane, by(device), file)
     } else {
         Err(InputError::NoFile)
     };
     match pasted {
         Ok(()) => {
+            used(shared, device, pane);
             kick(shared, pane);
             ServerMsg::ack_ok(rid)
         }
@@ -4745,10 +5430,11 @@ fn drop_held<S: Source>(
     shared: &Shared<S>,
     device: &Device,
     rate: &mut Rate,
+    at: Instant,
     rid: String,
     file: &str,
 ) -> ServerMsg {
-    if let Some(msg) = held_refusal(shared, device, rate, &rid) {
+    if let Some(msg) = held_refusal(shared, device, rate, at, &rid) {
         return msg;
     }
     if take_held(shared, device, file) {
@@ -4767,9 +5453,49 @@ fn upload_slot(n: &AtomicUsize) -> Option<ConnGuard<'_>> {
     .map(|_| ConnGuard(n))
 }
 
-/// `fit`: permission and rate like `keys`, then the smallest size of the
-/// clients following the pane goes to the source ([`sync_fits`]); it is
-/// handed over on every `fit`, which is how the desktop's lease is kept.
+/// `take` (feature `owner`): the user takes the pane's full-screen program
+/// without sending it anything. Permission and rate like `fit`. It has no
+/// id: the `owner` of the change answers it, a refusal is an `error`.
+fn take<S: Source>(
+    shared: &Shared<S>,
+    device: &Device,
+    rate: &mut Rate,
+    at: Instant,
+    pane: u64,
+) -> Option<ServerMsg> {
+    if !operates(shared, device) {
+        return Some(ServerMsg::error(ErrorCode::Forbidden, VIEW_ONLY));
+    }
+    if !rate.allow(at) {
+        return Some(ServerMsg::error(
+            ErrorCode::Rate,
+            "too many requests; slow down",
+        ));
+    }
+    match shared.source.take(pane, &device.id) {
+        Ok(()) => {
+            used(shared, device, pane);
+            None
+        }
+        // worded as the ack of any refused request
+        Err(e) => match refused_ack(
+            String::new(),
+            e,
+            "pane is busy".into(),
+            format!("no pane {pane}"),
+        ) {
+            ServerMsg::Ack { error, message, .. } => Some(ServerMsg::error(
+                error.unwrap_or(ErrorCode::Busy),
+                message.unwrap_or_default(),
+            )),
+            other => Some(other),
+        },
+    }
+}
+
+/// `fit`: permission and rate like `keys`, then the size goes to the source
+/// as what this device holds of the pane ([`sync_fits`]), on every `fit`:
+/// that keeps the desktop's lease.
 #[allow(clippy::too_many_arguments)]
 fn fit<S: Source>(
     shared: &Shared<S>,
@@ -4809,23 +5535,30 @@ fn fit<S: Source>(
     };
     {
         let mut hub = shared.hub.lock().unwrap();
-        let Some(c) = hub.clients.get_mut(&client) else {
+        let Some(c) = hub.clients.get(&client) else {
             return ServerMsg::ack_err(rid, ErrorCode::NoPane, format!("no pane {pane}"));
         };
-        if let Some((cols, rows)) = size {
-            if c.pane != Some(pane) {
+        let hold = match size {
+            Some(_) if c.pane != Some(pane) => {
                 return ServerMsg::ack_err(
                     rid,
                     ErrorCode::BadRequest,
                     "subscribe to the pane first",
                 );
             }
-            c.fit = Some(Fit { pane, cols, rows });
-        } else if c.fit.is_some_and(|f| f.pane == pane) {
-            c.fit = None;
+            Some((cols, rows)) => Some(Hold::Size(cols, rows)),
+            // nothing held: nothing to give back
+            None => hub
+                .fits
+                .contains_key(&(pane, device.id.clone()))
+                .then_some(Hold::Release),
+        };
+        if let Some(hold) = hold {
+            hub.fits
+                .insert((pane, device.id.clone()), Held { hold, sent: None });
         }
     }
-    match sync_fits(shared, Some(pane)) {
+    match sync_fits(shared, Some((pane, &device.id))) {
         Ok(()) => ServerMsg::ack_ok(rid),
         Err(e) => refused_ack(rid, e, "pane is busy".into(), format!("no pane {pane}")),
     }
@@ -4833,7 +5566,7 @@ fn fit<S: Source>(
 
 /// `tall` (feature `tall`): an operate device holds the pane's full-screen
 /// program [`crate::TALL_ROWS`] tall, a lease renewed by each `on`, or
-/// gives its size back; the source refuses while its window is in use.
+/// gives its size back; the source refuses unless the device owns it.
 fn tall_request<S: Source>(
     shared: &Shared<S>,
     device: &Device,
@@ -4854,71 +5587,281 @@ fn tall_request<S: Source>(
     if !rate.allow(Instant::now()) {
         return ServerMsg::ack_err(rid, ErrorCode::Rate, "too many requests; slow down");
     }
-    match shared.source.tall(pane, on.then_some(crate::TALL_ROWS)) {
+    match shared
+        .source
+        .tall(pane, &device.id, on.then_some(crate::TALL_ROWS))
+    {
         Ok(()) => ServerMsg::ack_ok(rid),
         Err(e) => refused_ack(rid, e, "pane is busy".into(), format!("no pane {pane}")),
     }
 }
 
-/// Bring the source's pane sizes in line with the clients': per pane the
-/// smallest columns and rows among the clients that follow it with a `fit`
-/// (one that stopped following, or left, is released). The source hears
-/// every change, a release (`None`) for a pane nobody holds any more, and
-/// `force`'s pane even when unchanged (a refreshed lease). The result is of
-/// `force`'s pane; a pane the source refuses drops its clients' fits.
-fn sync_fits<S: Source>(shared: &Shared<S>, force: Option<u64>) -> Result<(), InputError> {
-    let _serial = shared.fit_lock.lock().unwrap();
-    let todo: Vec<(u64, Option<(u16, u16)>)> = {
+/// `view`: rate, the clamp, then the source. A device that may only view
+/// asks too: the source shows it no program. The answer goes through the
+/// connection's queue, in order with the changes [`poll_views`] finds.
+#[allow(clippy::too_many_arguments)]
+fn want_view<S: Source>(
+    shared: &Shared<S>,
+    device: &Device,
+    client: u64,
+    rate: &mut Rate,
+    at: Instant,
+    pane: u64,
+    cols: u16,
+    rows: u16,
+) -> Option<ServerMsg> {
+    if !rate.allow(at) {
+        return Some(ServerMsg::error(
+            ErrorCode::Rate,
+            "too many requests; slow down",
+        ));
+    }
+    let wanted = Wanted {
+        pane,
+        cols: cols.clamp(*FIT_COLS.start(), *FIT_COLS.end()),
+        rows: rows.clamp(*FIT_ROWS.start(), *FIT_ROWS.end()),
+        told: None,
+    };
+    let _serial = shared.view_lock.lock().unwrap();
+    {
         let mut hub = shared.hub.lock().unwrap();
-        let mut want: HashMap<u64, (u16, u16)> = HashMap::new();
-        for c in hub.clients.values_mut() {
-            // a client that follows another pane (or none) lets go of its fit
-            if c.fit.is_some_and(|f| c.pane != Some(f.pane)) {
-                c.fit = None;
-            }
+        let c = hub.clients.get_mut(&client)?;
+        c.views.retain(|w| w.pane != pane);
+        if c.views.len() >= crate::MAX_PHONE_VIEWS {
+            c.views.remove(0);
         }
-        for f in hub.clients.values().filter_map(|c| c.fit) {
-            let w = want.entry(f.pane).or_insert((f.cols, f.rows));
-            *w = (w.0.min(f.cols), w.1.min(f.rows));
+        c.views.push(wanted);
+    }
+    show_view(
+        shared,
+        client,
+        &device.id,
+        operates(shared, device),
+        &wanted,
+        true,
+    );
+    None
+}
+
+/// `unview`: the view closes and nothing more is told of it.
+fn drop_view<S: Source>(shared: &Shared<S>, device: &Device, client: u64, pane: u64) {
+    let _serial = shared.view_lock.lock().unwrap();
+    {
+        let mut hub = shared.hub.lock().unwrap();
+        if let Some(c) = hub.clients.get_mut(&client) {
+            c.views.retain(|w| w.pane != pane);
         }
-        let mut todo: Vec<_> = want
+        // another connection of this phone still shows it
+        if hub
+            .clients
+            .values()
+            .any(|c| c.device == device.id && c.views.iter().any(|w| w.pane == pane))
+        {
+            return;
+        }
+    }
+    let _ = shared.source.unview(pane, &device.id);
+}
+
+/// Ask the source how the view `wanted` of `client` stands, and tell the
+/// client when that is news ([`Wanted::told`]). The caller holds
+/// [`Shared::view_lock`].
+fn show_view<S: Source>(
+    shared: &Shared<S>,
+    client: u64,
+    device: &str,
+    operate: bool,
+    wanted: &Wanted,
+    open: bool,
+) {
+    use crate::protocol::ViewKind;
+    let ask = crate::ViewAsk {
+        cols: wanted.cols,
+        rows: wanted.rows,
+        operate,
+        open,
+    };
+    let (now, gone) = match shared.source.view(wanted.pane, device, ask) {
+        Ok(v) => (v, false),
+        // a window that does not answer keeps what it had
+        Err(InputError::Unavailable(why)) if why == NOT_ANSWERING && !open => return,
+        Err(e) => (crate::View::default(), e == InputError::NoPane),
+    };
+    let mut hub = shared.hub.lock().unwrap();
+    let Some(c) = hub.clients.get_mut(&client) else {
+        return;
+    };
+    let Some(w) = c.views.iter_mut().find(|w| w.pane == wanted.pane) else {
+        return;
+    };
+    // one that closed because nobody streamed it is no news: the phone asks
+    // again when it wants it
+    let closed = now.kind != ViewKind::None && now.view.is_none();
+    let news = w.told != Some(now) && !(closed && !open);
+    if news {
+        w.told = Some(now);
+    }
+    if gone {
+        c.views.retain(|w| w.pane != wanted.pane);
+    }
+    if news {
+        c.push(frame(&ServerMsg::View {
+            pane: wanted.pane,
+            view: now.view,
+            kind: if closed { ViewKind::None } else { now.kind },
+        }));
+    }
+}
+
+/// Look at every view a connection wants, and tell what changed.
+fn poll_views<S: Source>(shared: &Shared<S>) {
+    let wanted: Vec<(u64, String, Permission, u64)> = {
+        let hub = shared.hub.lock().unwrap();
+        hub.clients
             .iter()
-            .filter(|(p, size)| hub.fits.get(p) != Some(size) || force == Some(**p))
-            .map(|(p, size)| (*p, Some(*size)))
-            .collect();
-        todo.extend(
-            hub.fits
-                .keys()
-                .filter(|p| !want.contains_key(p))
-                .map(|p| (*p, None)),
+            .filter(|(_, c)| c.end.load(Ordering::Acquire) == LIVE)
+            .flat_map(|(id, c)| {
+                c.views
+                    .iter()
+                    .map(|w| (*id, c.device.clone(), c.permission, w.pane))
+            })
+            .collect()
+    };
+    for (client, device, permission, pane) in wanted {
+        let _serial = shared.view_lock.lock().unwrap();
+        // it may have changed, or gone, since
+        let now = shared
+            .hub
+            .lock()
+            .unwrap()
+            .clients
+            .get(&client)
+            .and_then(|c| c.views.iter().find(|w| w.pane == pane).copied());
+        if let Some(w) = now {
+            let operate = permission == Permission::Operate;
+            show_view(shared, client, &device, operate, &w, false);
+        }
+    }
+}
+
+/// `say`: permission, rate and limits as `paste`, then the source, which
+/// answers once the agent has the whole message.
+fn say<S: Source>(
+    shared: &Shared<S>,
+    device: &Device,
+    rate: &mut Rate,
+    at: Instant,
+    rid: String,
+    pane: u64,
+    text: &str,
+) -> ServerMsg {
+    if rid.chars().count() > MAX_REQUEST_ID {
+        return ServerMsg::error(
+            ErrorCode::BadRequest,
+            format!("id is longer than {MAX_REQUEST_ID} characters"),
         );
+    }
+    if !operates(shared, device) {
+        return ServerMsg::ack_err(rid, ErrorCode::Forbidden, VIEW_ONLY);
+    }
+    if !rate.allow(at) {
+        return ServerMsg::ack_err(rid, ErrorCode::Rate, "too many requests; slow down");
+    }
+    if let Err((code, why)) = check_paste(text) {
+        return ServerMsg::ack_err(rid, code, why);
+    }
+    match shared.source.say(pane, by(device), text) {
+        Ok(()) => {
+            used(shared, device, pane);
+            kick(shared, pane);
+            ServerMsg::ack_ok(rid)
+        }
+        Err(e) => refused_ack(
+            rid,
+            e,
+            format!("no coding agent runs in pane {pane}"),
+            format!("no pane {pane}"),
+        ),
+    }
+}
+
+/// Tell the source what the devices hold of its panes ([`Hub::fits`]): what
+/// it has not heard yet, `force`'s, a release for a device that let go, and
+/// again every [`crate::FIT_RENEW`] what a device that is heard from holds.
+/// A device lets go when it follows another pane or none, when its app is
+/// not on screen, when it may only view, and when it is not paired any
+/// more. One without a connection keeps what it held until the source's
+/// lease ([`crate::FIT_LEASE`]) ends, unless the gateway stops. The result
+/// is of `force`; what the source has no pane for is dropped.
+fn sync_fits<S: Source>(shared: &Shared<S>, force: Option<(u64, &str)>) -> Result<(), InputError> {
+    let _serial = shared.fit_lock.lock().unwrap();
+    let stopping = shared.stop.load(Ordering::Acquire);
+    let paired: HashSet<String> = shared
+        .devices
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|d| d.id.clone())
+        .collect();
+    let todo: Vec<(u64, String, Hold)> = {
+        let mut hub = shared.hub.lock().unwrap();
+        let Hub { clients, fits, .. } = &mut *hub;
+        let mut todo = Vec::new();
+        fits.retain(|(pane, device), held| {
+            let of_device = || clients.values().filter(|c| c.device == *device);
+            let age = held.sent.map(|t| t.elapsed());
+            if !watches(clients, device, *pane)
+                && (stopping
+                    || !paired.contains(device)
+                    || of_device().any(|c| c.chose || !c.visible))
+            {
+                held.hold = Hold::Release;
+            } else if of_device().next().is_none() && age.is_some_and(|a| a >= crate::FIT_LEASE) {
+                return false;
+            }
+            let renew = shared.config.fit_renew;
+            if held.hold == Hold::Release
+                || age.is_none()
+                || force == Some((*pane, device.as_str()))
+                || (age.is_some_and(|a| a >= renew) && of_device().any(|c| c.seen.within(renew)))
+            {
+                todo.push((*pane, device.clone(), held.hold));
+            }
+            true
+        });
         todo
     };
     let mut result = Ok(());
-    for (pane, size) in todo {
-        let r = shared.source.fit(pane, size);
+    for (pane, device, hold) in todo {
+        let r = shared.source.fit(pane, &device, hold);
+        let key = (pane, device);
         let mut hub = shared.hub.lock().unwrap();
-        match (&r, size) {
-            (Ok(()), Some(size)) => {
-                hub.fits.insert(pane, size);
-            }
-            (Ok(()), None) => {
-                hub.fits.remove(&pane);
-            }
-            (Err(_), _) => {
-                hub.fits.remove(&pane);
-                for c in hub.clients.values_mut() {
-                    if c.fit.is_some_and(|f| f.pane == pane) {
-                        c.fit = None;
-                    }
-                }
+        // a window that did not answer is asked again with the next renewal
+        let gone =
+            hold == Hold::Release || matches!(r, Err(InputError::NoPane | InputError::Denied));
+        // what the device asked for meanwhile stays
+        if let Some(held) = hub.fits.get_mut(&key).filter(|h| h.hold == hold) {
+            held.sent = Some(Instant::now());
+            if gone {
+                hub.fits.remove(&key);
             }
         }
-        if force == Some(pane) {
+        if force == Some((pane, key.1.as_str())) {
             result = r;
         }
     }
     result
+}
+
+/// Whether `device` has a connection that follows `pane` with its app on
+/// screen, and may operate.
+fn watches(clients: &HashMap<u64, Slot>, device: &str, pane: u64) -> bool {
+    clients.values().any(|c| {
+        c.device == device
+            && c.pane == Some(pane)
+            && c.visible
+            && c.permission == Permission::Operate
+    })
 }
 
 /// `open`: permission and rate like `run`, a `cwd` that is a folder here
@@ -5074,14 +6017,9 @@ fn opened<S: Source>(
 /// (the poll loop's, without waiting for the next poll).
 fn push_topology<S: Source>(shared: &Shared<S>) {
     let windows = crate::bound_topology(shared.source.topology());
-    let f = frame(&ServerMsg::Topology { windows });
-    let mut hub = shared.hub.lock().unwrap();
-    if hub.topology.as_ref() != Some(&f) {
-        for c in hub.clients.values() {
-            c.push(f.clone());
-        }
-        hub.topology = Some(f);
-    }
+    let failed = crate::bound_failed(shared.source.failed());
+    let f = frame(&ServerMsg::Topology { windows, failed });
+    shared.hub.lock().unwrap().publish_topology(f);
 }
 
 /// The `forbidden` ack's message for a view device.
@@ -5099,9 +6037,14 @@ struct MsgType<'a> {
 /// nothing runs in between on the old one). The file is read again only
 /// when its stamp changed (every write replaces it).
 fn operates<S>(shared: &Shared<S>, device: &Device) -> bool {
-    if device.permission != Permission::Operate {
-        return false;
-    }
+    device.permission == Permission::Operate
+        && registered(shared, |d| {
+            d.id == device.id && d.permission == Permission::Operate
+        })
+}
+
+/// Whether `devices.json` has a device now that `is` accepts.
+fn registered<S>(shared: &Shared<S>, is: impl Fn(&Device) -> bool) -> bool {
     let dir = &shared.config.dir;
     let Some(stamp) = registry::devices_stamp(dir) else {
         return false;
@@ -5112,10 +6055,7 @@ fn operates<S>(shared: &Shared<S>, device: &Device) -> bool {
         // only makes the next call read again
         *cache = registry::devices(dir).ok().map(|all| (stamp, all));
     }
-    cache
-        .as_ref()
-        .and_then(|(_, all)| all.iter().find(|d| d.id == device.id))
-        .is_some_and(|d| d.permission == Permission::Operate)
+    cache.as_ref().is_some_and(|(_, all)| all.iter().any(is))
 }
 
 /// A `run` command: one line, no control characters, at most

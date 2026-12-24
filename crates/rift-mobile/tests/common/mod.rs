@@ -187,6 +187,7 @@ pub struct Setup {
     pub retry: bool,
     pub pinned: Option<[u8; KEY_LEN]>,
     pub random: f64,
+    pub pair: Option<String>,
     /// The gateway key behind each URL (default: the paired gateway).
     pub gateway_for: Option<GatewayFor>,
 }
@@ -200,6 +201,7 @@ impl Default for Setup {
             retry: true,
             pinned: None,
             random: 0.5,
+            pair: None,
             gateway_for: None,
         }
     }
@@ -232,7 +234,7 @@ pub fn setup(s: Setup) -> T {
         hello: HelloInfo {
             name: "Sam's iPhone".into(),
             platform: "ios".into(),
-            pair: None,
+            pair: s.pair,
             started: None,
         },
         random: Box::new(move || random),

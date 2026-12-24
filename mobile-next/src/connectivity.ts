@@ -11,7 +11,8 @@
 // - The app goes to the background: sockets close 30 s later (battery). A pending "Notify me"
 //   keeps them up to 3 minutes, and they close as soon as it is answered after the first 30 s.
 // - The app comes to the foreground: connect now (backoff reset). Sockets that are still open
-//   stay; after a network change while away, everything restarts LAN first.
+//   stay when they answer within 2 s (the core's `check`); after a network change while away,
+//   everything restarts LAN first.
 
 export const BACKGROUND_GRACE_MS = 30_000;
 export const NOTIFY_GRACE_MS = 3 * 60_000;

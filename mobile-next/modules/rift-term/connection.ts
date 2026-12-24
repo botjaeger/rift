@@ -90,6 +90,8 @@ type Native = {
   suspend(id: number, offline: boolean): void;
   restart(id: number, lanFirst: boolean): void;
   reconnectNow(id: number): void;
+  /** Missing in builds from before it: an over-the-air update reaches those too. */
+  check?(id: number): void;
   giveUp(id: number): void;
   probe(id: number): void;
   setProbing(id: number, on: boolean): void;
@@ -154,6 +156,10 @@ export class Connection {
   }
   reconnectNow() {
     native.reconnectNow(this.id);
+  }
+  /** The app came back: an open connection that does not answer within 2 s is replaced at once. */
+  check() {
+    native.check?.(this.id);
   }
   giveUp() {
     native.giveUp(this.id);

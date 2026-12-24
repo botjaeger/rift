@@ -180,7 +180,7 @@ export function bareScreen(o: { fullScreen: boolean; asking: boolean; agent: boo
  * (it reports neither), runs nothing the gateway can name, and only its screen shows anything.
  */
 export function screenView(p: Pane, alt: boolean, blocksHoldRunning: boolean, noBlocks = false): { tui: boolean; pinned: boolean } {
-  const pinned = runsAgent(p) || ((!!p.running || !!p.job) && !blocksHoldRunning) || (noBlocks && !p.cwd);
+  const pinned = runsAgent(p) || ((!!p.running || !!p.job) && !blocksHoldRunning) || (noBlocks && !p.cwd && !p.start);
   return { tui: alt || pinned, pinned };
 }
 
@@ -403,6 +403,19 @@ export function answerLabel(choice: string): string {
  */
 export function optionText(choice: string): string {
   return choice.trim().replace(/\s*\((?:esc|tab|shift\+tab|ctrl\+\w|enter)\)$/i, "") || choice.trim();
+}
+
+/**
+ * The entry of the menu `w` that `text` names: its number, or its words (as the program or the card
+ * shows them, in any case). Null for any other text, and for words that two entries share.
+ */
+export function typedChoice(w: Waiting, text: string): number | null {
+  const said = text.trim().toLowerCase();
+  if (w.kind !== "choice" || said === "") return null;
+  const number = w.numbered ? w.choices.findIndex((_, i) => String(i + 1) === said) : -1;
+  if (number !== -1) return number;
+  const named = w.choices.flatMap((c, i) => (c.trim().toLowerCase() === said || optionText(c).toLowerCase() === said ? [i] : []));
+  return named.length === 1 ? named[0]! : null;
 }
 
 /**

@@ -258,7 +258,7 @@ impl<'a> Panes<'a> {
                 .session
                 .saw_output
                 .load(std::sync::atomic::Ordering::Acquire)
-                && (pane.first_output.is_some() || screen_has_text(&pane.session) || {
+                && (pane.first_output.is_some() || screen_has_text(&pane.session, 0) || {
                     // nothing readable yet: wait, but not forever
                     let bytes = *pane.first_bytes.get_or_insert_with(Instant::now);
                     let until = bytes + BOOT_TEXT_WAIT;
@@ -372,8 +372,10 @@ impl<'a> Panes<'a> {
             docked_h,
             ..
         } = self;
+        // (a program that came or went since the last event is applied first)
+        pane.settle_owner();
         let text_area: (f32, f32);
-        // the window's own grid, before a phone's `fit`
+        // the window's own grid, whoever has its program
         let desktop_grid: (usize, usize);
         let grid = {
             // inline grid_for (self is destructured)
@@ -433,7 +435,21 @@ impl<'a> Panes<'a> {
             };
             let program_rows = ((ph - program_h).max(line_h) / line_h).floor().max(2.0) as usize;
             pane.program_grid = Some((cols, program_rows, cell_px));
-            let (cols, rows) = pane.fitted(cols, rows);
+            // the program's size: a phone's while that has it. What the
+            // window draws meanwhile (its picture, or the live screen when it
+            // has none) is cut to the pane
+            let (cols, rows) = if pane.on_phone() {
+                let (c, r) = pane.owner.size((cols, rows));
+                pane.session.resize(GridSize { cols: c, rows: r }, cell_px);
+                let shown = pane
+                    .still
+                    .as_ref()
+                    .map_or_else(|| pane.session.size(), |s| s.size);
+                (cols.min(shown.cols), rows.min(shown.rows))
+            } else {
+                pane.session.resize(GridSize { cols, rows }, cell_px);
+                (cols, rows)
+            };
             let y = if editor_vis && input_top {
                 y + editor_h - (if framed { PANE_PAD } else { pad.top - 4.0 })
             } else if !editor_vis && bottom_up {
@@ -466,7 +482,8 @@ impl<'a> Panes<'a> {
                 // the boot placeholder sits in the input zone; no stray
                 // grid cursor at the top while it shows
                 // (the composer too: the program's cursor hides under it)
-                editor_owns_cursor: editor_vis || booting || pane.composer.open,
+                // (nor on a picture of a program a phone has)
+                editor_owns_cursor: editor_vis || booting || pane.composer.open || pane.on_phone(),
                 text_blink_on,
                 // with the input at the top, blocks start under it
                 bottom_up,
@@ -487,13 +504,6 @@ impl<'a> Panes<'a> {
             }
         };
 
-        pane.session.resize(
-            GridSize {
-                cols: grid.cols,
-                rows: grid.rows,
-            },
-            cell_px,
-        );
         pane.base_grid = Some((desktop_grid.0, desktop_grid.1, cell_px));
         pane.text_area = text_area;
         pane.layout_window = (w, h);
@@ -692,6 +702,7 @@ impl<'a> Panes<'a> {
             engine,
             pane_theme.as_ref().unwrap_or(&content_theme),
             &pane.session,
+            pane.still.as_deref(),
             view,
             &mut pane.view_offset,
             // shell-prompt mode keeps the shell's PS1 rows on screen
@@ -735,12 +746,15 @@ impl<'a> Panes<'a> {
             pane.program_copy = None;
         }
         pane.alt_screen = out.alt_screen;
-        layer.sprites.extend(terminal::image_sprites(
-            &pane.session,
-            &pane.rows,
-            view,
-            out.alt_screen,
-        ));
+        // (the images are the live screen's)
+        if pane.still.is_none() {
+            layer.sprites.extend(terminal::image_sprites(
+                &pane.session,
+                &pane.rows,
+                view,
+                out.alt_screen,
+            ));
+        }
         pane.has_selection = {
             // cheap mirror: render computed to_range under the same lock
             pane.session.term.lock().selection.is_some()
@@ -1216,6 +1230,9 @@ impl<'a> Panes<'a> {
                 })
                 .collect();
             hits.splice(0..0, front);
+        }
+        if pane.on_phone() {
+            crate::views::on_phone::render(scene.layer(2), engine, theme, pr.rect);
         }
         if let Some(offer) = pane.subshell.as_ref().filter(|o| o.shown) {
             let _ = offer;

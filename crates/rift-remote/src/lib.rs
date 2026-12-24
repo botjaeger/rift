@@ -80,6 +80,21 @@ pub const MAX_COMMAND: usize = 2 * 1024;
 /// Keys per `keys` message, and `keys` messages per second per connection.
 pub const MAX_KEYS: usize = 20;
 pub const KEYS_RATE: usize = 20;
+/// What a phone shows for a request the computer did not get to: its window is
+/// there but too busy to answer.
+pub const NOT_ANSWERING: &str = if cfg!(target_os = "macos") {
+    "Your Mac is not answering"
+} else {
+    "Your computer is not answering"
+};
+/// Once an input was refused with [`NOT_ANSWERING`], its pane takes no other
+/// input of that connection until none came for this long after the last such
+/// refusal went out: a phone sends what is typed without waiting for answers,
+/// and the end of a line whose start was lost, with Enter, is another command.
+/// It covers a round trip on a weak mobile connection (up to about 1 s), what
+/// the phone sends in batches meanwhile, and the typist's own reaction; a
+/// pause this long is one before typing anew.
+pub const INPUT_REFUSED_FOR: Duration = Duration::from_secs(2);
 /// Longest `id` of `run` / `keys` / `text` / `open` / `output`.
 pub const MAX_REQUEST_ID: usize = 64;
 /// Longest `text`, in bytes (it counts against [`KEYS_RATE`]).
@@ -92,7 +107,7 @@ pub const THEME_POLL: Duration = Duration::from_secs(1);
 /// Longest theme `name`, in UTF-16 code units (the phone's measure; it drops
 /// a theme whose name is longer or empty).
 pub const MAX_THEME_NAME: usize = 64;
-/// Longest `paste`, in bytes (it counts against [`KEYS_RATE`]). Its message
+/// Longest `paste` or `say`, in bytes (it counts against [`KEYS_RATE`]). Its message
 /// may reach [`MAX_UPLOAD_MESSAGE`], which leaves room for JSON escapes.
 pub const MAX_PASTE: usize = 48 * 1024;
 /// Most lines one `scroll` moves (a larger one is clamped).
@@ -279,10 +294,68 @@ pub enum StreamEvent {
     Bytes { seq: u64, data: Vec<u8> },
     /// The pane was resized after the bytes up to `seq`.
     Resize { seq: u64, cols: u16, rows: u16 },
+    /// Who owns the pane's full-screen program (feature `owner`): after
+    /// every start, and on every change.
+    Owner(Owner),
     /// The stream ended.
     End(protocol::StreamEndReason),
     /// Nothing within the wait.
     Idle,
+}
+
+/// Who used a pane's full-screen program last ([`StreamEvent::Owner`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Owner {
+    /// The pane shows no full-screen program.
+    NoProgram,
+    /// The computer.
+    Computer,
+    /// The paired device with this registry id.
+    Phone(String),
+}
+
+/// The paired device a request comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Phone<'a> {
+    /// Its id in the registry: the same for all its connections.
+    pub id: &'a str,
+    /// Its name, for the desktop's messages.
+    pub name: &'a str,
+}
+
+/// What a phone that follows a pane holds of it ([`Source::fit`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// Its size for a full-screen program (columns, rows).
+    Size(u16, u16),
+    /// No size of its own, but it used the pane and still follows it.
+    Keep,
+    /// It let go: what it owned goes back to the computer.
+    Release,
+}
+
+/// What a phone asks of a pane's view ([`Source::view`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewAsk {
+    /// Its size, within [`FIT_COLS`] and [`FIT_ROWS`].
+    pub cols: u16,
+    pub rows: u16,
+    /// The device may operate. One that may only view gets no
+    /// [`protocol::ViewKind::Program`], which runs a program.
+    pub operate: bool,
+    /// The phone asked. Without it only how the view stands now: nothing
+    /// that was closed opens again until the kind changes.
+    pub open: bool,
+}
+
+/// How a phone's view of a pane stands ([`Source::view`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct View {
+    pub kind: protocol::ViewKind,
+    /// The view's id. `None` with a `kind` other than `none`: it closed
+    /// because nobody streamed it, or gave its place to another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<u64>,
 }
 
 /// One pane's byte stream ([`Source::stream`]). Dropping it stops it.
@@ -291,11 +364,23 @@ pub trait StreamFeed: Send {
     /// [`StreamEvent::Start`] (or an `End`).
     fn next(&mut self, wait: Duration) -> StreamEvent;
 }
-/// How long the desktop keeps a `fit` that was not refreshed.
+/// How long the desktop keeps a `fit` that was not refreshed, and what a
+/// phone owns (feature `owner`) without its connection.
 pub const FIT_LEASE: Duration = Duration::from_secs(30);
+/// How often the gateway refreshes both for a phone it hears from.
+pub const FIT_RENEW: Duration = Duration::from_secs(10);
 /// Bounds of a `fit` (columns, rows); a value outside is clamped.
 pub const FIT_COLS: std::ops::RangeInclusive<u16> = 20..=300;
 pub const FIT_ROWS: std::ops::RangeInclusive<u16> = 5..=120;
+/// Views one phone may have, and all phones together (feature `views`); one
+/// more takes the place of the one unused for the longest time.
+pub const MAX_PHONE_VIEWS: usize = 4;
+pub const MAX_VIEWS: usize = 16;
+/// A view closes this long after the phone stopped its stream (or never
+/// started one), also when the phone is gone.
+pub const VIEW_LEASE: Duration = Duration::from_secs(30);
+/// How often the gateway looks whether a view changed.
+pub const VIEW_POLL: Duration = Duration::from_millis(500);
 /// Most lines per `output` answer (also bounded by [`MAX_OUTPUT_BYTES`]).
 pub const MAX_OUTPUT_PAGE_LINES: usize = 500;
 /// Most `dirs`, `branches` or `files` in one chip menu answer.
@@ -332,6 +417,11 @@ pub const MAX_RUNNING_LINE: usize = 200;
 /// (a pasted megabyte run as one command would otherwise push the whole
 /// `topology` past [`MAX_GATEWAY_MESSAGE`], and it would never be sent).
 pub const MAX_PANE_TEXT: usize = 1024;
+/// `topology`'s `failed`: shells kept, and lines kept of each with their
+/// characters. A `queued` command is at most [`MAX_COMMAND`] bytes.
+pub const MAX_FAILED: usize = 8;
+pub const MAX_FAILED_LINES: usize = 8;
+pub const MAX_FAILED_LINE: usize = 200;
 /// Bytes of a block's `command` sent (cut on a character boundary): a block
 /// over [`MAX_GATEWAY_MESSAGE`] could go out in no `snapshot`, `update` or
 /// `older`, and the blocks older than it would not either.
@@ -758,6 +848,23 @@ pub fn bound_topology(mut windows: Vec<Window>) -> Vec<Window> {
     windows
 }
 
+/// `failed` within the wire bounds: the newest [`MAX_FAILED`], each with its
+/// last [`MAX_FAILED_LINES`] lines, one line of shown characters each.
+pub fn bound_failed(mut failed: Vec<protocol::PaneFailed>) -> Vec<protocol::PaneFailed> {
+    failed.drain(..failed.len().saturating_sub(MAX_FAILED));
+    for f in &mut failed {
+        let skip = f.lines.len().saturating_sub(MAX_FAILED_LINES);
+        f.lines.drain(..skip);
+        for line in &mut f.lines {
+            *line = (line.chars())
+                .filter(|&c| registry::shown_char(c))
+                .take(MAX_FAILED_LINE)
+                .collect();
+        }
+    }
+    failed
+}
+
 #[cfg(test)]
 mod chip_bounds {
     use super::*;
@@ -783,6 +890,7 @@ mod chip_bounds {
                 idle: false,
                 agent: false,
             }),
+            start: None,
         };
         let windows = vec![Window {
             pid: 1,
@@ -820,6 +928,7 @@ mod chip_bounds {
             chips: None,
             waiting: None,
             running: None,
+            start: None,
         };
         let windows = vec![Window {
             pid: 1,
@@ -841,8 +950,32 @@ mod chip_bounds {
             pane.last_command.as_ref().unwrap().chars().count(),
             MAX_PANE_TEXT
         );
-        let frame = serde_json::to_string(&protocol::ServerMsg::Topology { windows: out }).unwrap();
+        let frame = serde_json::to_string(&protocol::ServerMsg::Topology {
+            windows: out,
+            failed: vec![],
+        })
+        .unwrap();
         assert!(frame.len() <= MAX_GATEWAY_MESSAGE, "{} bytes", frame.len());
+    }
+
+    #[test]
+    fn a_failed_shells_output_is_cut_and_has_no_control_characters() {
+        let failed = |pane: u64| protocol::PaneFailed {
+            pane,
+            shell: "zsh".into(),
+            exit: Some(1),
+            lines: (0..MAX_FAILED_LINES + 5)
+                .map(|i| format!("{i}\x1b[31m\u{202e}{}", "é".repeat(500)))
+                .collect(),
+            queued: None,
+        };
+        let out = bound_failed((0..MAX_FAILED as u64 + 3).map(failed).collect());
+        assert_eq!(out.len(), MAX_FAILED);
+        assert_eq!(out[0].pane, 3, "the oldest leave");
+        let lines = &out[0].lines;
+        assert_eq!(lines.len(), MAX_FAILED_LINES);
+        assert!(lines[0].starts_with("5[31mé"), "{}", lines[0]);
+        assert_eq!(lines[0].chars().count(), MAX_FAILED_LINE);
     }
 
     #[test]
@@ -1111,7 +1244,8 @@ pub enum InputError {
     ViewOnly,
     /// `attach`: the held upload is gone.
     NoFile,
-    /// The window did not answer, or cannot take input now.
+    /// The window did not answer ([`NOT_ANSWERING`]: it never will), or cannot
+    /// take input now.
     Unavailable(String),
 }
 
@@ -1134,6 +1268,11 @@ pub struct AgentAlert {
 pub trait Source: Send + Sync + 'static {
     /// Every window with its tabs and panes.
     fn topology(&self) -> Vec<Window>;
+    /// The shells that ended before their first prompt, oldest first, as of
+    /// the last [`topology`](Source::topology).
+    fn failed(&self) -> Vec<protocol::PaneFailed> {
+        Vec::new()
+    }
     /// Up to `limit` blocks of `pane` older than block id `before` (the
     /// newest when `None`).
     fn blocks(&self, pane: u64, before: Option<u64>, limit: usize) -> Result<Page, SourceError>;
@@ -1145,8 +1284,9 @@ pub trait Source: Send + Sync + 'static {
     fn blocks_meta(&self, pane: u64, limit: usize) -> Result<Page, SourceError> {
         self.blocks(pane, None, limit)
     }
-    /// Deliver `input` from the device named `device` to `pane`.
-    fn input(&self, pane: u64, device: &str, input: Input) -> Result<(), InputError>;
+    /// Deliver `input` from the phone `by` to `pane`. A use of the pane: a
+    /// full-screen program in it is that phone's from here on.
+    fn input(&self, pane: u64, by: Phone, input: Input) -> Result<(), InputError>;
     /// What a program copied (OSC 52) after copy number `since`, for phones
     /// (`remote_clipboard`): the copy's number and its text. Defaults to none.
     fn clipboard(&self, since: u64) -> Option<(u64, String)> {
@@ -1171,22 +1311,29 @@ pub trait Source: Send + Sync + 'static {
         let _ = (pane, force);
         Ok(None)
     }
-    /// Hold `pane` at most `size` (columns, rows) for the phones following
-    /// it (the smallest of them), or release it (`None`); called again
-    /// within [`FIT_LEASE`] / 3 while held, which keeps the lease. Defaults
-    /// to accepting and ignoring.
-    fn fit(&self, pane: u64, size: Option<(u16, u16)>) -> Result<(), InputError> {
-        let _ = (pane, size);
+    /// What the phone `device` (its registry id) holds of `pane`: a size
+    /// that applies only while it owns a full-screen program there, a sign
+    /// that it still follows the pane, or a release. A lease of
+    /// [`FIT_LEASE`]: called again every [`FIT_RENEW`] while the phone
+    /// follows the pane. Defaults to accepting and ignoring.
+    fn fit(&self, pane: u64, device: &str, hold: Hold) -> Result<(), InputError> {
+        let _ = (pane, device, hold);
         Ok(())
     }
-    /// Hold `pane`'s program at `rows` rows (its columns stay) while a
-    /// stitch job reads its document, or give its size back (`None`); held
-    /// for [`TALL_LEASE`] at most. A pane whose window is in use keeps its
-    /// size: [`Self::screen`] then stays as tall as it was, which is how
-    /// the job knows; an error says so at once. Defaults to
-    /// `Unavailable`.
-    fn tall(&self, pane: u64, rows: Option<u16>) -> Result<(), InputError> {
-        let _ = (pane, rows);
+    /// The phone `device` takes `pane` ([`protocol::ClientMsg::Take`]): a
+    /// use without input. Defaults to accepting and ignoring.
+    fn take(&self, pane: u64, device: &str) -> Result<(), InputError> {
+        let _ = (pane, device);
+        Ok(())
+    }
+    /// Hold `pane`'s program at `rows` rows (its columns stay) while the
+    /// phone `device`, which owns it, reads its document, or give its size
+    /// back (`None`); held for [`TALL_LEASE`] at most. A program the phone
+    /// does not own keeps its size: [`Self::screen`] then stays as tall as
+    /// it was, which is how a stitch job knows; an error says so at once.
+    /// Defaults to `Unavailable`.
+    fn tall(&self, pane: u64, device: &str, rows: Option<u16>) -> Result<(), InputError> {
+        let _ = (pane, device, rows);
         Err(InputError::Unavailable(
             "this computer does not hold a pane tall".into(),
         ))
@@ -1300,6 +1447,40 @@ pub trait Source: Send + Sync + 'static {
             "this computer does not stream panes".into(),
         ))
     }
+    /// [`Source::stream`] for the phone `device` (its registry id): `pane`
+    /// may also be a view of this phone ([`Source::view`]). A view of another
+    /// one is [`SourceError::NoPane`]. Defaults to [`Source::stream`].
+    fn stream_for(
+        &self,
+        pane: u64,
+        device: &str,
+        after: Option<u64>,
+    ) -> Result<Box<dyn StreamFeed>, SourceError> {
+        let _ = device;
+        self.stream(pane, after)
+    }
+    /// The view of `pane` for the phone `device` (feature `views`): opened
+    /// or resized when it asks, else only read. It answers at once; what
+    /// takes time shows in a later answer. Defaults to `Unavailable`.
+    fn view(&self, pane: u64, device: &str, ask: ViewAsk) -> Result<View, InputError> {
+        let _ = (pane, device, ask);
+        Err(InputError::Unavailable("this computer has no views".into()))
+    }
+    /// The phone `device` closes its view of `pane`. Defaults to accepting
+    /// and ignoring.
+    fn unview(&self, pane: u64, device: &str) -> Result<(), InputError> {
+        let _ = (pane, device);
+        Ok(())
+    }
+    /// Send `text` (validated as a paste) from the phone `by` to the coding
+    /// agent in `pane` as one message; `Ok` once it was sent. Defaults to
+    /// `Unavailable`.
+    fn say(&self, pane: u64, by: Phone, text: &str) -> Result<(), InputError> {
+        let _ = (pane, by, text);
+        Err(InputError::Unavailable(
+            "this computer cannot send a message to the agent".into(),
+        ))
+    }
     /// Whether [`start`] may be used: the welcome then lists `start`.
     /// Defaults to false.
     ///
@@ -1320,26 +1501,35 @@ pub trait Source: Send + Sync + 'static {
     /// ±[`MAX_SCROLL_LINES`], not 0) as the desktop's wheel over it would.
     /// `operate`: the device may send the program input; without it only
     /// the pane's own view moves, and a wheel that would reach the program
-    /// is [`InputError::ViewOnly`]. Defaults to `Unavailable`.
-    fn scroll(&self, pane: u64, lines: i32, operate: bool) -> Result<(), InputError> {
-        let _ = (pane, lines, operate);
+    /// is [`InputError::ViewOnly`]. `by`: the phone (its registry id) whose
+    /// user turned the wheel, which uses the pane when it reaches the
+    /// program; `None` for the gateway's own reading of a document
+    /// (`stitch`), which is no use. Defaults to `Unavailable`.
+    fn scroll(
+        &self,
+        pane: u64,
+        by: Option<&str>,
+        lines: i32,
+        operate: bool,
+    ) -> Result<(), InputError> {
+        let _ = (pane, by, lines, operate);
         Err(InputError::Unavailable(
             "this computer cannot scroll from the phone".into(),
         ))
     }
     /// Paste the image `bytes` (validated: [`ImageKind::sniff`] says
-    /// `kind`, at most [`MAX_UPLOAD_BYTES`]) from the device named `device`
-    /// into the program running in `pane`, as a file dropped on the desktop
+    /// `kind`, at most [`MAX_UPLOAD_BYTES`]) from the phone `by` into the
+    /// program running in `pane`, as a file dropped on the desktop
     /// is: saved under a name the desktop makes, its path pasted.
     /// `Busy` when `pane` is at its prompt. Defaults to `Unavailable`.
     fn upload(
         &self,
         pane: u64,
-        device: &str,
+        by: Phone,
         kind: ImageKind,
         bytes: &[u8],
     ) -> Result<(), InputError> {
-        let _ = (pane, device, kind, bytes);
+        let _ = (pane, by, kind, bytes);
         Err(InputError::Unavailable(
             "this computer cannot take images from the phone".into(),
         ))
@@ -1348,14 +1538,8 @@ pub trait Source: Send + Sync + 'static {
     /// [`MAX_UPLOAD_BYTES`]), saved with the extension `ext`
     /// ([`valid_upload_ext`]) under a name the desktop makes; nothing runs
     /// it. Defaults to `Unavailable`.
-    fn upload_file(
-        &self,
-        pane: u64,
-        device: &str,
-        ext: &str,
-        bytes: &[u8],
-    ) -> Result<(), InputError> {
-        let _ = (pane, device, ext, bytes);
+    fn upload_file(&self, pane: u64, by: Phone, ext: &str, bytes: &[u8]) -> Result<(), InputError> {
+        let _ = (pane, by, ext, bytes);
         Err(InputError::Unavailable(
             "this computer cannot take files from the phone".into(),
         ))
@@ -1372,8 +1556,8 @@ pub trait Source: Send + Sync + 'static {
     /// Paste the path of `file`, a name [`Source::hold_upload`] returned, as
     /// [`Source::upload`] does. A refused paste keeps the file; `NoFile` when
     /// it is gone. Defaults to `NoFile`.
-    fn attach_upload(&self, pane: u64, device: &str, file: &str) -> Result<(), InputError> {
-        let _ = (pane, device, file);
+    fn attach_upload(&self, pane: u64, by: Phone, file: &str) -> Result<(), InputError> {
+        let _ = (pane, by, file);
         Err(InputError::NoFile)
     }
     /// Delete `file`, a name [`Source::hold_upload`] returned, not pasted.

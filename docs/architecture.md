@@ -91,6 +91,9 @@ Read the [load-bearing invariants](#load-bearing-invariants) before changing
   worker, shell-integration materializer, transcripts (`transcript.rs`), Rift's
   own command history ranked by directory (`command_history.rs`), SSH
   profiles (`ssh.rs`), session state, update check and install (`update.rs`),
+  the steps of a coding agent from its hooks and session file, painted as
+  terminal bytes (`agent_view/`: `parse_hook` and `Assembler` read the events,
+  `SessionFile` the file, `Feed` holds the steps, `Painter` draws them),
   and every Unix/Windows difference (`sys.rs`: process groups, liveness, file
   modes, PATHEXT, home, `canonicalize`, `rename`) — platform code goes there,
   not inline `cfg` in feature modules.
@@ -128,11 +131,18 @@ Read the [load-bearing invariants](#load-bearing-invariants) before changing
   not keep the app open (`ordinary_window_count`, `App::quits`).
   `dropdown.rs` holds its geometry and the macOS hooks (window level,
   Spaces, pointer screen, reduced motion, handing focus back).
+  `agent_views/` holds the phones' views of coding agents: hidden terminals
+  that no list of panes knows. One worker thread owns the feeds, reads the
+  session files and paints; the PTY readers and the UI thread
+  (`app/agent_ui.rs`) only send it messages, and control connections answer
+  from its shared state. `app/say.rs` types a phone's message into an agent.
 - **rift-remote** — no app or graphics deps: the mobile wire protocol
   (`protocol.rs`, fixtures shared with `mobile-next/` in `fixtures/`), the Noise
   transport (`transport.rs`), the device registry (`registry.rs`), the
   WebSocket gateway (`server.rs`: auth, limits, diff, replay ring) over a
-  `Source` trait, its relay client (`uplink.rs`) and the relay itself
+  `Source` trait (an open connection's own thread never calls it: its worker
+  does, and a stream's pump; the welcome before it reads only the theme and
+  what the source can do), its relay client (`uplink.rs`) and the relay itself
   (`relay.rs`, also the standalone `rift-relay` binary). Spec:
   `docs/remote-protocol.md`; a protocol change edits the fixtures first.
 - **rift-mobile** — the phone's terminal core, built as a static library for
@@ -159,7 +169,7 @@ method goes in the file of its subject, or in a new one.
 | Command line | `completions`, `ghost_chips`, `chips_ui`, `composer`, `inspector`, `history_ui`, `command_history`, `results` |
 | Blocks | `block_nav`, `block_tools`, `find`, `pipes`, `sticky`, `subshell`, `clipboard`, `secrets`, `progress` |
 | Panels and pages | `panels`, `explorer_menu`, `review_git`, `viewer_ui`, `md_run`, `menus`, `palette_ui`, `theme_picker`, `settings_ui`, `settings_text`, `settings_collections`, `profiles_page` |
-| Outside the window | `control_requests`, `remote_ui`, `attention`, `update`, `config_apply`, `install_cli`, `a11y_tree` |
+| Outside the window | `control_requests`, `remote_ui`, `agent_ui`, `say`, `attention`, `update`, `config_apply`, `install_cli`, `a11y_tree` |
 | Scripted runs | `script_steps`, `dump` |
 
 ## Data flow
@@ -206,16 +216,22 @@ method goes in the file of its subject, or in a new one.
   `PaneState.rows` cache filled by `terminal::render`; it never recomputes
   layout. `EditorState::replace_range` is the single buffer-mutation point
   (undo snapshots, selection reset).
-- **Phone captures.** A window in use never resizes a pane for a phone:
-  `Session::shadow_capture` tells an alternate-screen program the phone's size
-  (TIOCSWINSZ only), diverts the redraw to an empty `Term` and signals back.
-  The real `Term` is never resized by it. Only the alternate screen: on the
-  primary screen diverted output would be lost history.
+- **One owner of a full-screen program.** A program on the alternate screen
+  has one size at a time, so one side owns it: the side that used the pane
+  last (`pane_owner.rs` decides, `PaneState::settle_owner` applies). Use is
+  input that reaches the pane, or a phone's `take`; never focus, watching or
+  time. Every phone input goes through `App::phone_used`, every input at the
+  computer through `App::mac_used` (`app/owner_ui.rs`): do not mark a use
+  anywhere else. The shell is nobody's and never gets a phone's size.
+  `settle_owner` runs after every change of the owner and on
+  `SessionEvent::AltScreen`, so a pane that is not drawn is sized too. It
+  tells the stream the owner before it resizes: a phone must know whose the
+  new size is. While a phone owns the program the window draws
+  `PaneState::still`, a copy of the screen it had, never the live `Term`.
 - **Held tall.** A stitch job holds a pane's program at 1000 rows
-  (`remote-tall`, `PaneState::tall`, `PaneState::fitted`) so it draws its
-  document a thousand rows at a time. Only while the window is not in use,
-  for `TALL_LEASE` at most, and never the columns: a width change lays every
-  line out anew.
+  (`remote-tall`, `PaneOwner::hold_tall`) so it draws its document a thousand
+  rows at a time. Only for the phone that owns the program, for `TALL_LEASE`
+  at most, and never the columns: a width change lays every line out anew.
 - **Marker idempotence.** Users' own iTerm2 integration emits OSC 133 next to
   ours; `BlockStore` handlers tolerate duplicated A/B/C/D markers. Keep new
   handlers idempotent.
@@ -226,6 +242,23 @@ method goes in the file of its subject, or in a new one.
   keep the size bounds in `graphics.rs`, `ipc.rs`, `transcript.rs` and
   `command_history.rs`, only direct image transmission (`t=d`), and never
   interpolate block output into a command line.
+
+- **A window can hang.** The gateway's connection thread (`session` in
+  `server.rs`) never calls the `Source` (only the welcome before it does, for
+  `theme`, `can_start` and `can_stream`, which ask no window), waits for its worker 10 ms at most
+  per request, and the worker never holds the connection's slot: one frozen
+  window would else stop pings, live output and reconnects. `remote-stream` is answered on the
+  control connection's thread through `rift_pty::StreamSource`, which holds
+  the pane weakly. `remote-view`, `remote-unview` and what goes to a view's id
+  are answered there too.
+- **A view never touches its pane.** A phone's view of an agent has its own
+  `Term` and size. A phone with an open view never owns the pane
+  (`pane_owner.rs`), and a view's id (from 2^23 up) is never in the topology,
+  the session or a dump.
+- **What starts for a phone.** Only `agent_views/program.rs` starts a program
+  because a phone looked. Its binary is the one that runs in the pane, its
+  argument a session id in a strict pattern, and it ends with its view, with
+  Rift, and with a crash of Rift (`sys::bound_to_this_process`).
 
 ## Assets
 

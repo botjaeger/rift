@@ -78,6 +78,7 @@ describe("the ⋯ menu (Top bar · ⋯ menu)", () => {
     uiDeps("ios", {
       "react-native": { ...(uiDeps("ios")["react-native"] as object), Modal: "Modal" },
       "./ControlRow": { KEY_MIN_FONT_SCALE: 0.6 },
+      "./LongLinesRow": { LongLinesRow: "LongLinesRow" },
       "@/paneView": { keptZoom: { value: 1 }, onKeptZoom: () => () => {}, setKeptZoom: (z: number) => z, ZOOM_MIN: 0.6, ZOOM_MAX: 2, zoomPercent: (z: number) => `${Math.round(z * 100)}%`, zoomStep: (z: number) => z },
     }),
   ) as { MoreMenu: (p: object) => unknown };

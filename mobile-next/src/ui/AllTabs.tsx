@@ -31,6 +31,7 @@ import { SwipeRow } from "@/ui/SwipeRow";
 import { CONTROL_FONT_SCALE, font, radius, space, makeStyles, useColors, useStacked } from "@/ui/theme";
 import { useClose } from "@/ui/useClose";
 import { useNow } from "@/ui/useNow";
+import { useTabRefresh } from "@/ui/useTabRefresh";
 
 const paneRoute = (key: string, id: number) => ({ pathname: "/host/[key]/pane/[id]", params: { key, id: String(id) } }) as const;
 
@@ -197,6 +198,7 @@ function TabList() {
     };
   });
 
+  const refresh = useTabRefresh(host ? [key] : [], drag.band === null);
   const operate = !!host && canOperate(host);
   const render = ({ item }: { item: TabListItem }) => {
     const mine = drag.band !== null && drag.band === item.band?.id;
@@ -234,6 +236,7 @@ function TabList() {
         title="Tabs"
         onClose={close}
         accessory={<IconButton icon="add" label="New tab" hint={host ? `Opens a tab on ${name}` : undefined} disabled={!host || !online || !operate || !canNewTab(host)} onPress={newTab} />}
+        titleActions={refresh.actions}
       />
       {model.search ? (
         <Field icon="search" label="Filter tabs" placeholder="Filter tabs" value={query} onChangeText={setQuery} autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={styles.search} />
@@ -243,6 +246,7 @@ function TabList() {
         <Lifted.Provider value={lifted}>
           <FlashList
             ref={list}
+            refreshControl={refresh.control}
             data={model.items}
             keyExtractor={(it: TabListItem) => it.key}
             renderItem={render}
@@ -258,11 +262,14 @@ function TabList() {
         </Lifted.Provider>
         {model.items.length === 0 ? (
           <View style={styles.emptyOver} pointerEvents="box-none">
-            <View style={styles.emptyBox}>
-              <Text style={styles.emptyTitle} accessibilityRole="header">
-                {!host ? "Computer not found" : line ? awayTitle(host.conn, name) : query.trim() ? "No tab matches" : `No tabs on ${name}`}
-              </Text>
-              <Text style={styles.emptyLine}>{!host ? "It is no longer paired." : line ? line.text : query.trim() ? `Nothing named “${query.trim()}”.` : "Open one with +."}</Text>
+            <View style={styles.emptyBox} pointerEvents="box-none">
+              {/* the words let a pull through to the list under them */}
+              <View style={styles.emptyWords} pointerEvents="none">
+                <Text style={styles.emptyTitle} accessibilityRole="header">
+                  {!host ? "Computer not found" : line ? awayTitle(host.conn, name) : query.trim() ? "No tab matches" : `No tabs on ${name}`}
+                </Text>
+                <Text style={styles.emptyLine}>{!host ? "It is no longer paired." : line ? line.text : query.trim() ? `Nothing named “${query.trim()}”.` : "Open one with +."}</Text>
+              </View>
               {host && line && refusal(host.conn) ? (
                 // a refusal: its name in the red pill, whose tap opens Connection (never Try again)
                 <View style={styles.emptyAction}>
@@ -550,6 +557,7 @@ const useStyles = makeStyles((colors) => ({
   chipNumberOn: { color: colors.textBright },
   emptyOver: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, justifyContent: "center" },
   emptyBox: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 40 },
+  emptyWords: { alignItems: "center", gap: 6 },
   emptyAction: { marginTop: 6 },
   emptyTitle: { ...font.name, color: colors.textBright, textAlign: "center" },
   emptyLine: { ...font.bodySmall, color: colors.textMuted, textAlign: "center" },

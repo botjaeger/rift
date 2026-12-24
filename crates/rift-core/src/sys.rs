@@ -54,6 +54,45 @@ pub fn kill_group(child: &Child) {
     kill_tree(child.id());
 }
 
+/// Whether child `pid` of this process ended. Only peeks: it stays for its
+/// owner to reap, so its number is not another process's meanwhile.
+pub fn child_ended(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: plain syscall that fills `info`
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, flags) == 0
+                && info.si_pid() == pid as libc::pid_t
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// Ask the process group `group` to end (hang-up and terminate), or with
+/// `kill` stop it. Only for the group of a child of this process that was not
+/// reaped yet: its number is no other's then. Unix only.
+pub fn signal_group(group: u32, kill: bool) {
+    #[cfg(unix)]
+    if let Some(group) = libc::pid_t::try_from(group).ok().filter(|g| *g > 1) {
+        let signals: &[libc::c_int] = match kill {
+            true => &[libc::SIGKILL],
+            false => &[libc::SIGHUP, libc::SIGTERM],
+        };
+        for s in signals {
+            // SAFETY: plain syscall on a child's own group
+            unsafe { libc::killpg(group, *s) };
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (group, kill);
+}
+
 /// Windows' own program `name` (`taskkill.exe`) by its full path, never one
 /// earlier on `PATH`.
 #[cfg(windows)]
@@ -412,6 +451,22 @@ pub fn file_id(meta: &Metadata) -> u64 {
     }
 }
 
+/// Whether the file belongs to the user this runs as. Windows has no cheap
+/// equivalent: `true` there (a profile folder is private to its user).
+pub fn owned_by_user(meta: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: a syscall without arguments that cannot fail.
+        meta.uid() == unsafe { libc::geteuid() }
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        true
+    }
+}
+
 /// Unix permission bits for files this opens. Windows files inherit the
 /// folder's ACL (the user's profile folders are private to them already).
 pub trait UnixMode {
@@ -480,9 +535,213 @@ pub fn mode(meta: &Metadata) -> u32 {
     }
 }
 
+/// A running process of this user, as the system tells it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProcessInfo {
+    pub exe: std::path::PathBuf,
+    pub args: Vec<String>,
+    /// Its environment at its start (empty when the system hides it).
+    pub env: Vec<(String, String)>,
+}
+
+/// The process group in the foreground of the terminal that `pid` runs on
+/// (its leader's pid). `None` when the system does not say.
+pub fn foreground_group(pid: u32) -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        let pid = libc::pid_t::try_from(pid).ok()?;
+        // SAFETY: proc_pidinfo fills at most the size it is given
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let n = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        (n == size && info.e_tpgid > 0).then_some(info.e_tpgid)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // after the name in parentheses: state ppid pgrp session tty tpgid
+        let rest = &stat[stat.rfind(')')? + 1..];
+        rest.split_whitespace().nth(5)?.parse().ok()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// What process `pid` runs. `None` for a process of another user, and where
+/// the system does not say.
+pub fn process_info(pid: u32) -> Option<ProcessInfo> {
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let pair = |b: &[u8]| {
+        let s = text(b);
+        s.split_once('=')
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let pid = libc::pid_t::try_from(pid).ok()?;
+        let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+        let mut size: libc::size_t = 0;
+        let none = std::ptr::null_mut();
+        // SAFETY: sysctl with the size it asked for
+        if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, none, &mut size, none, 0) } != 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size];
+        let out = buf.as_mut_ptr().cast();
+        if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, out, &mut size, none, 0) } != 0 {
+            return None;
+        }
+        buf.truncate(size);
+        // argc (an int), the executable's path, NUL padding, the arguments,
+        // then the environment
+        let (argc, rest) = buf.split_at_checked(std::mem::size_of::<libc::c_int>())?;
+        let argc = usize::try_from(libc::c_int::from_ne_bytes(argc.try_into().ok()?)).ok()?;
+        let end = rest.iter().position(|&b| b == 0)?;
+        let exe = text(&rest[..end]).into();
+        let rest = &rest[end..];
+        let rest = &rest[rest.iter().position(|&b| b != 0)?..];
+        let mut words = rest.split(|&b| b == 0);
+        let args = words.by_ref().take(argc).map(text).collect();
+        let env = words
+            .take_while(|w| !w.is_empty())
+            .filter_map(pair)
+            .collect();
+        Some(ProcessInfo { exe, args, env })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let words = |name: &str| -> Option<Vec<Vec<u8>>> {
+            let all = std::fs::read(format!("/proc/{pid}/{name}")).ok()?;
+            let all = all.strip_suffix(b"\0").unwrap_or(&all);
+            Some(all.split(|&b| b == 0).map(<[u8]>::to_vec).collect())
+        };
+        Some(ProcessInfo {
+            exe: std::fs::read_link(format!("/proc/{pid}/exe")).ok()?,
+            args: words("cmdline")?.iter().map(|w| text(w)).collect(),
+            env: words("environ")
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|w| pair(w))
+                .collect(),
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (pid, text, pair);
+        None
+    }
+}
+
+/// The folder process `pid` works in now. `None` for a process of another
+/// user, and where the system does not say.
+pub fn process_dir(pid: u32) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let pid = libc::pid_t::try_from(pid).ok()?;
+        // SAFETY: proc_pidinfo fills at most the size it is given
+        let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+        let out = (&raw mut info).cast();
+        let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, out, size) };
+        if n != size {
+            return None;
+        }
+        let path = info.pvi_cdir.vip_path.as_flattened();
+        let path: Vec<u8> = (path.iter().take_while(|&&c| c != 0))
+            .map(|&c| c as u8)
+            .collect();
+        (!path.is_empty()).then(|| std::ffi::OsStr::from_bytes(&path).into())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// `program` with `args`, wrapped so that it never outlives this process:
+/// a watcher in its process group ends the group when this process is gone,
+/// also after a crash. Unix only (`None` elsewhere).
+pub fn bound_to_this_process(program: &str, args: &[&str]) -> Option<(String, Vec<String>)> {
+    if !cfg!(unix) {
+        return None;
+    }
+    // the watcher keeps neither the terminal nor its hang-up; it ends with
+    // the program, which has the shell's pid ($$)
+    const SCRIPT: &str = "owner=$1; shift
+(
+  trap '' HUP TERM INT QUIT
+  while kill -0 \"$owner\" && kill -0 $$; do sleep 1; done
+  if kill -0 $$; then kill -TERM -$$; sleep 1; kill -KILL -$$; fi
+) </dev/null >/dev/null 2>&1 &
+exec \"$@\"";
+    let mut argv = vec![
+        "-c".to_string(),
+        SCRIPT.to_string(),
+        "rift-view".to_string(),
+        std::process::id().to_string(),
+        program.to_string(),
+    ];
+    argv.extend(args.iter().map(|a| a.to_string()));
+    Some(("/bin/sh".into(), argv))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_process_tells_what_it_runs() {
+        let me = process_info(std::process::id()).unwrap();
+        assert!(me.exe.is_absolute(), "{me:?}");
+        assert_eq!(me.args, std::env::args().collect::<Vec<_>>());
+        let mut child = helper("sleeper");
+        let mut child = child.env("RIFT_SYS_TEST_MARK", "a=b").spawn().unwrap();
+        let mark = ("RIFT_SYS_TEST_MARK".to_string(), "a=b".to_string());
+        // (between fork and exec it is still this process)
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !process_info(child.id()).is_some_and(|p| p.env.contains(&mark)) {
+            assert!(std::time::Instant::now() < end, "no environment");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!child_ended(child.id()));
+        child.kill().unwrap();
+        while !child_ended(child.id()) {
+            assert!(std::time::Instant::now() < end, "never ended");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // it was only looked at
+        assert!(!child.wait().unwrap().success());
+        assert!(!child_ended(child.id()));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_process_tells_its_folder() {
+        let here = std::env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(process_dir(std::process::id()), Some(here));
+        let there = std::env::temp_dir().canonicalize().unwrap();
+        let mut child = helper("sleeper").current_dir(&there).spawn().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while process_dir(child.id()).as_ref() != Some(&there) {
+            assert!(std::time::Instant::now() < end, "another folder");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(process_dir(child.id()), None);
+    }
 
     #[test]
     fn verbatim_paths_lose_the_prefix_only_when_safe() {

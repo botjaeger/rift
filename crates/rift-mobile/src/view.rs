@@ -17,9 +17,13 @@ pub const MIN_FONT: f32 = 7.0;
 pub const MAX_FONT: f32 = 14.0;
 pub const MIN_ZOOM: f32 = 0.6;
 pub const MAX_ZOOM: f32 = 2.0;
+/// The primary screen's text size at zoom 1, in points: the size the app
+/// counts the columns it asks the computer for at (`FIT_BASE_FONT`).
+pub const WRAP_FONT: f32 = 11.0;
 /// A handle answers a touch this wide around its knob (points).
 const HANDLE_REACH: f32 = 44.0;
 
+use crate::chrome::{FADE, LongLines, SWITCH_REACH};
 use crate::render::{self, Cells, Fold, PAD_X, Palette};
 use crate::term::Pane;
 
@@ -47,13 +51,13 @@ pub struct View {
     pane: SharedPane,
     pub palette: Palette,
     pub cells: Cells,
-    /// The pane's fold ([`render::fold`]) and block layout
-    /// ([`crate::chrome::layout`]), and what they were worked out for: the
+    /// The pane's fold ([`render::fold`]) or its layout
+    /// ([`crate::chrome::place_as`]), and what they were worked out for: the
     /// output's generation, its rows, the view's height and width, the text
-    /// size.
+    /// size, what long lines do.
     #[allow(clippy::type_complexity)]
     fold: std::cell::RefCell<(
-        (u64, usize, u32, u32, u32),
+        (u64, usize, u32, u32, u32, LongLines),
         Fold,
         Option<Arc<crate::chrome::Chrome>>,
     )>,
@@ -92,6 +96,12 @@ pub struct View {
     found: Found,
     /// How far round a running block's ring is (0..1).
     turn: f32,
+    /// A place in the document kept over a new layout ([`Port::place`]).
+    place: Option<(Cell, f32)>,
+    /// What lines wider than the view do, and how many times the app chose
+    /// that.
+    long: LongLines,
+    asked: u32,
 }
 
 impl View {
@@ -113,7 +123,11 @@ impl View {
             pane: Arc::new(Mutex::new(Pane::new(cols, rows))),
             palette: Palette::default(),
             cells,
-            fold: std::cell::RefCell::new(((u64::MAX, 0, 0, 0, 0), Fold::NONE, None)),
+            fold: std::cell::RefCell::new((
+                (u64::MAX, 0, 0, 0, 0, LongLines::Auto),
+                Fold::NONE,
+                None,
+            )),
             per_pt,
             width,
             height,
@@ -130,7 +144,114 @@ impl View {
             emoji: EmojiCache::default(),
             found: Found::default(),
             turn: 0.0,
+            place: None,
+            long: LongLines::Auto,
+            asked: 0,
         }
+    }
+
+    /// The app's choice for lines wider than the view, its `asked`th: a new
+    /// one ends the blocks' own switches ([`crate::blocks::Marks::ask`]).
+    /// Returns the scroll offset that keeps the view's first row.
+    pub fn set_long_lines(&mut self, long: LongLines, asked: u32) -> f32 {
+        self.wrap_again(|v, pane| {
+            (v.long, v.asked) = (long, asked);
+            pane.marks.ask(asked)
+        })
+    }
+
+    /// A tap at a point of the view: on a block's switch its long lines wrap,
+    /// or no longer do. Returns the scroll offset that keeps the view's first
+    /// row; None off the switches.
+    pub fn switch_wrap_at(&mut self, x: f32, y: f32) -> Option<f32> {
+        let (id, wraps) = {
+            let pane = self.pane();
+            self.port(&pane).switch_at(x, y)?
+        };
+        Some(self.wrap_again(|_, pane| {
+            pane.marks.set_wrap(id, !wraps);
+            true
+        }))
+    }
+
+    /// Whether a point of the view is on a block's switch.
+    pub fn on_switch(&self, x: f32, y: f32) -> bool {
+        let pane = self.pane();
+        self.port(&pane).switch_at(x, y).is_some()
+    }
+
+    /// The switches in view, for a screen reader: where a finger reaches
+    /// each (`[left, top, right, bottom]`), whether long lines wrap, and its
+    /// block's command.
+    pub fn switches(&self) -> Vec<([f32; 4], bool, String)> {
+        let pane = self.pane();
+        self.port(&pane).switches(self.width)
+    }
+
+    /// `change`s what decides how rows wrap (true: a block's own switch); the
+    /// row under the header kept at the view's top (or at the top) stays
+    /// there.
+    fn wrap_again(&mut self, change: impl FnOnce(&mut View, &mut Pane) -> bool) -> f32 {
+        let pane = Arc::clone(&self.pane);
+        let mut pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let port = self.port(&pane);
+        let y = port.stuck_h();
+        let place = port.hold(&pane, y);
+        if change(self, &mut pane) {
+            pane.generation += 1;
+        }
+        let port = self.port(&pane);
+        let end = render::content_height(&pane, &port.cells) * port.k - port.height;
+        (port.held(&pane, place) - y).clamp(0.0, end.max(0.0))
+    }
+
+    /// The block whose output moves sideways under a finger at view point
+    /// `y`: its id, how far it is moved and the most it can be, in points.
+    pub fn side_under(&self, y: f32) -> Option<(u64, f32, f32)> {
+        let pane = self.pane();
+        self.port(&pane).side_under(&pane, y)
+    }
+
+    /// Block `id`'s output is `x` points moved sideways.
+    pub fn set_side(&mut self, id: u64, x: f32) {
+        let cells = x / self.preview / self.cells.width;
+        self.pane().marks.set_side(id, cells);
+    }
+
+    /// How tall the header kept at the view's top is, in points; 0 without
+    /// one.
+    pub fn stuck_height(&self) -> f32 {
+        let pane = self.pane();
+        self.port(&pane).stuck_h()
+    }
+
+    /// Moves an unwrapped output so the current match on it is in the view.
+    fn show_match(&mut self) {
+        let Some(m) = self.found.current() else {
+            return;
+        };
+        let pane = Arc::clone(&self.pane);
+        let mut pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((id, x)) = self
+            .port(&pane)
+            .side_for(&pane, (m.start, m.end), self.width)
+        {
+            pane.marks.set_side(id, x / self.preview / self.cells.width);
+        }
+    }
+
+    /// Keep the place in the document at view point `y`, before a new text
+    /// size or width wraps its rows again: [`View::place`] finds it.
+    pub fn hold_place(&mut self, y: f32) {
+        let pane = Arc::clone(&self.pane);
+        let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        self.place = Some(self.port(&pane).hold(&pane, y));
+    }
+
+    /// Where the kept place is now, in drawn points from the document's top.
+    pub fn place(&self) -> Option<f32> {
+        let pane = self.pane();
+        Some(self.port(&pane).held(&pane, self.place?))
     }
 
     /// The view's size changed (rotation, keyboard).
@@ -197,6 +318,8 @@ impl View {
         let pane = Arc::clone(&self.pane);
         let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
         self.found.set(&pane, query);
+        drop(pane);
+        self.show_match();
         self.found.matches.len()
     }
 
@@ -213,6 +336,8 @@ impl View {
         let pane = Arc::clone(&self.pane);
         let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
         self.found.step(delta, &pane);
+        drop(pane);
+        self.show_match();
     }
 
     /// Find's count and the current match's index (0 with none).
@@ -228,9 +353,13 @@ impl View {
         Some(self.port(&pane).selection_box(&pane, (m.start, m.end)))
     }
 
-    /// The document's width in points: the pane's columns at this size.
+    /// The document's width in points: the pane's columns at this size on
+    /// the alternate screen; the primary one wraps to the view.
     pub fn content_width(&self) -> f32 {
         let pane = self.pane();
+        if !pane.alt_screen() {
+            return self.width;
+        }
         self.cells.doc_width(pane.cols()) * self.preview
     }
 
@@ -264,11 +393,19 @@ impl View {
         fitted_size(self.width, self.pane().cols(), self.per_pt, zoom)
     }
 
-    /// The size to draw at for `zoom` ([`font_for`]): fitted to the width,
-    /// or the size the computer counted when it sized the program for this
-    /// view (`fit_cols` columns at `fit_font` pt for zoom 1; 0 when not).
+    /// The size to draw at for `zoom`: [`WRAP_FONT`] times it on the primary
+    /// screen, whose rows wrap. A full-screen program's ([`font_for`]):
+    /// fitted to the width, or the size the computer counted when it sized
+    /// the program for this view (`fit_cols` columns at `fit_font` pt for
+    /// zoom 1; 0 when not).
     pub fn font_size_for(&self, zoom: f32, fit_font: f32, fit_cols: u32) -> f32 {
-        let cols = self.pane().cols();
+        let (alt, cols) = {
+            let pane = self.pane();
+            (pane.alt_screen(), pane.cols())
+        };
+        if !alt {
+            return zoomed(WRAP_FONT, zoom);
+        }
         font_for(self.fitted_font_size(zoom), cols, zoom, fit_font, fit_cols)
     }
 
@@ -283,8 +420,13 @@ impl View {
         let pane = self.pane();
         let (a, b) = pane.selection()?;
         let port = self.port(&pane);
+        let top = port.stuck_h();
         let dist = |c: Cell, end: End| {
             let [kx, ky] = port.knob_at(&pane, c, end);
+            if top > 0.0 && ky < top {
+                // under the header kept at the top: not drawn
+                return f32::MAX;
+            }
             ((kx - x).powi(2) + (ky - y).powi(2)).sqrt()
         };
         let (ds, de) = (dist(a, End::Start), dist(b, End::End));
@@ -436,6 +578,12 @@ impl View {
         self.port(&pane).row_top(row)
     }
 
+    /// Its bottom: a wrapped row takes several drawn ones.
+    pub fn row_bottom(&self, row: usize) -> f32 {
+        let pane = self.pane();
+        self.port(&pane).row_bottom(row)
+    }
+
     pub fn row_height(&self) -> f32 {
         self.cells.height * self.preview
     }
@@ -462,16 +610,13 @@ impl View {
             view_h.to_bits(),
             view_w.to_bits(),
             self.cells.font_size.to_bits(),
+            self.long,
         );
         let mut held = self.fold.borrow_mut();
         if held.0 != key {
-            let chrome = crate::chrome::layout(pane, &self.cells, [view_w, view_h]).map(Arc::new);
-            let f = if chrome.is_some() {
-                Fold::NONE
-            } else {
-                render::fold(pane, &self.cells, view_h)
-            };
-            *held = (key, f, chrome);
+            let view = [view_w, view_h];
+            let chrome = crate::chrome::place_as(pane, &self.cells, view, self.long).map(Arc::new);
+            *held = (key, render::fold(pane, &self.cells, view_h), chrome);
         }
         Cells {
             fold: held.1,
@@ -519,7 +664,12 @@ impl View {
         let k = self.preview;
         let (width, height) = (self.width / k, self.height / k);
         let pane = Arc::clone(&self.pane);
-        let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        // another terminal may show since the app chose (a stored one, the
+        // shell under a program's picture)
+        if pane.marks.ask(self.asked) {
+            pane.generation += 1;
+        }
         let cells = self.geo(&pane);
         render::draw(
             &pane,
@@ -725,17 +875,100 @@ impl Port {
             .cell_at(pane, x / k, (y + self.scroll_y) / k, self.scroll_x / k)
     }
 
+    /// The document point drawn at `y`: a header kept at the view's top is
+    /// over the rows there.
+    fn drawn_y(&self, y: f32) -> f32 {
+        let (y, top) = (y / self.k, self.scroll_y / self.k);
+        match &self.cells.chrome {
+            Some(c) => c.drawn_y(y, top),
+            None => y + top,
+        }
+    }
+
     /// The cell drawn at a point, if any ([`Cells::cell_on`]).
     pub fn cell_on(&self, pane: &Pane, x: f32, y: f32) -> Option<Cell> {
         let k = self.k;
         self.cells
-            .cell_on(pane, x / k, (y + self.scroll_y) / k, self.scroll_x / k)
+            .cell_on(pane, x / k, self.drawn_y(y), self.scroll_x / k)
     }
 
     /// The block whose header is at `y`.
     pub fn header_at(&self, y: f32) -> Option<u64> {
         let chrome = self.cells.chrome.as_ref()?;
-        Some(chrome.header_under((y + self.scroll_y) / self.k)?.id)
+        Some(chrome.header_under(self.drawn_y(y))?.id)
+    }
+
+    /// How tall the header kept at the view's top is.
+    pub fn stuck_h(&self) -> f32 {
+        let chrome = self.cells.chrome.as_ref();
+        chrome.map_or(0.0, |c| c.stuck_h(self.scroll_y / self.k)) * self.k
+    }
+
+    /// The block whose switch a finger at a point reaches, and whether its
+    /// long lines wrap.
+    pub fn switch_at(&self, x: f32, y: f32) -> Option<(u64, bool)> {
+        let c = self.cells.chrome.as_ref()?;
+        let (x, top) = (x / self.k, self.scroll_y / self.k);
+        // the header kept at the top first: its switch reaches past its band
+        let at = |b: &crate::chrome::Placed| (b.id, b.flat.is_none());
+        let stuck = c.stuck(top).and_then(|b| {
+            let y = y / self.k + top - b.down(top);
+            c.switch_under(&self.cells, x, y).filter(|s| s.id == b.id)
+        });
+        stuck
+            .or_else(|| {
+                let b = c.switch_under(&self.cells, x, y / self.k + top)?;
+                (b.down(top) == 0.0).then_some(b)
+            })
+            .map(at)
+    }
+
+    /// [`View::switches`] of a view `width` points wide.
+    pub fn switches(&self, width: f32) -> Vec<([f32; 4], bool, String)> {
+        let Some(c) = &self.cells.chrome else {
+            return Vec::new();
+        };
+        let top = self.scroll_y / self.k;
+        let boxed = |b: &crate::chrome::Placed| {
+            let [x, y, w, h] = b.switch(&self.cells, width / self.k)?;
+            let y = y + b.down(top) - top;
+            if y + h <= 0.0 || y >= self.height / self.k {
+                return None;
+            }
+            let (mx, my) = (x + w / 2.0, y + h / 2.0);
+            let [rx, ry] = SWITCH_REACH.map(|r| r / 2.0);
+            let area = [mx - rx, my - ry, mx + rx, my + ry].map(|v| v * self.k);
+            Some((area, b.flat.is_none(), b.command.clone()))
+        };
+        c.blocks.iter().filter_map(boxed).collect()
+    }
+
+    /// [`View::side_under`].
+    pub fn side_under(&self, pane: &Pane, y: f32) -> Option<(u64, f32, f32)> {
+        if y < self.stuck_h() {
+            return None;
+        }
+        let chrome = self.cells.chrome.as_ref()?;
+        let (id, side, max) = chrome.flat_under(pane, (y + self.scroll_y) / self.k)?;
+        Some((id, side * self.k, max * self.k))
+    }
+
+    /// The block whose output must move sideways to show `ends` in a view
+    /// `width` points wide, and how far then; None when they are in view, or
+    /// on rows that wrap.
+    pub fn side_for(&self, pane: &Pane, ends: (Cell, Cell), width: f32) -> Option<(u64, f32)> {
+        let b = self.cells.chrome.as_ref()?.flat_at(ends.0.row)?;
+        let max = b.flat? * self.k;
+        let side = self.cells.chrome.as_ref()?.side_at(pane, ends.0.row) * self.k;
+        let [left, _] = self.knob_at(pane, ends.0, End::Start);
+        let [right, _] = self.knob_at(pane, ends.1, End::End);
+        // clear of the fades, and of the end the fade does not reach
+        let left_free = if side > 0.0 { FADE } else { 0.0 };
+        let right_free = if side < max { width - FADE } else { width };
+        if left >= left_free && right <= right_free {
+            return None;
+        }
+        Some((b.id, (side + left - 1.5 * FADE).clamp(0.0, max)))
     }
 
     /// Where a handle's knob sits.
@@ -768,7 +1001,7 @@ impl Port {
     pub fn visible_rows(&self, pane: &Pane) -> std::ops::Range<usize> {
         let rows = self.cells.rows(pane);
         let (top, bottom) = (
-            self.scroll_y / self.k,
+            (self.scroll_y + self.stuck_h()) / self.k,
             (self.scroll_y + self.height) / self.k,
         );
         // a row that only touches an edge is not in view (nor one whose
@@ -777,7 +1010,10 @@ impl Port {
         if self.cells.row_y(first) + self.cells.row_h(first) <= top + 0.5 {
             first += 1;
         }
-        let mut last = self.cells.row_at(bottom - 0.5);
+        let mut last = match &self.cells.chrome {
+            Some(c) => c.last_row_at(pane, bottom - 0.5),
+            None => self.cells.row_at(bottom - 0.5),
+        };
         if self.cells.row_y(last) < bottom - 0.5 {
             last += 1;
         }
@@ -786,6 +1022,30 @@ impl Port {
 
     pub fn row_top(&self, row: usize) -> f32 {
         self.cells.row_y(row) * self.k - self.scroll_y
+    }
+
+    /// The place in the document at view point `y`: the cell its row starts
+    /// at, and how far under that row's top it is, in rows.
+    pub fn hold(&self, pane: &Pane, y: f32) -> (Cell, f32) {
+        // the row's first cell, also of one moved sideways
+        let cell = self.cell_at(pane, f32::NEG_INFINITY, y);
+        let top = self.cells.spot(pane, cell, false, 0.0)[1];
+        (
+            cell,
+            ((y + self.scroll_y) / self.k - top) / self.cells.height,
+        )
+    }
+
+    /// Where a place is in this layout, in drawn points from the document's
+    /// top.
+    pub fn held(&self, pane: &Pane, (cell, under): (Cell, f32)) -> f32 {
+        let top = self.cells.spot(pane, cell, false, 0.0)[1];
+        (top + under * self.cells.height) * self.k
+    }
+
+    /// The bottom of the last drawn row with cells of `row`.
+    pub fn row_bottom(&self, row: usize) -> f32 {
+        (self.cells.row_y(row) + self.cells.row_h(row)) * self.k - self.scroll_y
     }
 }
 
@@ -824,8 +1084,8 @@ pub fn screen_text(pane: &Pane, max_rows: usize) -> String {
 
 /// The box a selection from `a` to `b` covers in view points, `[left, top,
 /// right, bottom]`: from its first row's top to its last row's bottom; on
-/// one row from its first cell to its last, over several rows the pane's
-/// full width. Where the floating selection bar goes.
+/// one row from its first cell to its last, over several rows as drawn
+/// their full width. Where the floating selection bar goes.
 pub fn selection_box(
     pane: &Pane,
     c: &Cells,
@@ -838,8 +1098,8 @@ pub fn selection_box(
     // over several rows as drawn (a command wraps in its header)
     let (left, right) = if last > top {
         (
-            c.col_x(0.0) - scroll_x,
-            c.col_x(pane.cols() as f32) - scroll_x,
+            c.col_x(0.0) - c.sideways(scroll_x),
+            c.col_x(c.cols(pane) as f32) - c.sideways(scroll_x),
         )
     } else {
         (left, right)
@@ -882,10 +1142,15 @@ pub fn widen(pane: &mut Pane, lines: bool) -> Option<(Cell, Cell)> {
 pub fn font_for(fitted: f32, cols: usize, zoom: f32, fit_font: f32, fit_cols: u32) -> f32 {
     let fit_cols = usize::try_from(fit_cols).unwrap_or(usize::MAX);
     if fit_font > 0.0 && fit_cols > 0 && cols <= fit_cols {
-        (fit_font * zoom.clamp(MIN_ZOOM, MAX_ZOOM) * 10.0).round() / 10.0
+        zoomed(fit_font, zoom)
     } else {
         fitted
     }
+}
+
+/// `font` times the zoom, in tenths of a point.
+fn zoomed(font: f32, zoom: f32) -> f32 {
+    (font * zoom.clamp(MIN_ZOOM, MAX_ZOOM) * 10.0).round() / 10.0
 }
 
 /// What All selects: the whole document, except for a program held tall (a
@@ -975,14 +1240,9 @@ mod tests {
 
     /// `cells` as a view `h` points tall lays `p` out (`View::geo`).
     fn laid(p: &Pane, cells: &Cells, h: f32) -> Cells {
-        let chrome = crate::chrome::layout(p, cells, [390.0, h]).map(Arc::new);
         Cells {
-            fold: if chrome.is_some() {
-                Fold::NONE
-            } else {
-                render::fold(p, cells, h)
-            },
-            chrome,
+            fold: render::fold(p, cells, h),
+            chrome: crate::chrome::place(p, cells, [390.0, h]).map(Arc::new),
             ..cells.clone()
         }
     }
@@ -1332,6 +1592,212 @@ mod tests {
         assert!(checked > 2000, "{checked}");
     }
 
+    /// A view `w` by `h` points at the end of `p`, its cells 6 pt wide.
+    fn port_of(p: &Pane, w: f32, h: f32) -> Port {
+        port_as(p, w, h, LongLines::Auto)
+    }
+
+    fn port_as(p: &Pane, w: f32, h: f32, long: LongLines) -> Port {
+        let cells = Cells {
+            fold: render::fold(p, &cells10(), h),
+            chrome: crate::chrome::place_as(p, &cells10(), [w, h], long).map(Arc::new),
+            ..cells10()
+        };
+        Port {
+            scroll_x: 0.0,
+            scroll_y: follow_offset(p, &cells, h),
+            cells,
+            height: h,
+            k: 1.0,
+        }
+    }
+
+    /// The middle of `cell` in the view.
+    fn middle(port: &Port, p: &Pane, cell: Cell) -> [f32; 2] {
+        let [x, y] = port.knob_at(p, cell, End::Start);
+        [x + 3.0, y + 5.0]
+    }
+
+    // 20 columns: 24 pt of insets and 120 of text
+    const NARROW: f32 = 144.0;
+
+    #[test]
+    fn a_selection_over_a_wrapped_rows_break_copies_one_line() {
+        let mut p = Pane::new(80, 10);
+        p.feed(b"alpha beta gamma delta epsilon\r\nnext");
+        let port = port_of(&p, NARROW, 100.0);
+        // "alpha beta gamma " | "delta epsilon"
+        let (gamma, delta) = (Cell { row: 0, col: 11 }, Cell { row: 0, col: 21 });
+        let (a, b) = (middle(&port, &p, gamma), middle(&port, &p, delta));
+        assert_eq!((a[0], b[0]), (12.0 + 66.0 + 3.0, 12.0 + 24.0 + 3.0));
+        assert_eq!(b[1] - a[1], 10.0, "the next drawn row");
+        assert_eq!(port.cell_at(&p, a[0], a[1]), gamma);
+        assert_eq!(port.cell_at(&p, b[0], b[1]), delta);
+        p.select_word(gamma).unwrap();
+        p.move_end(End::End, delta).unwrap();
+        assert_eq!(p.selected_text().as_deref(), Some("gamma delta"));
+        // the bar's box: both drawn rows, the text's whole width
+        let [l, t, r, bottom] = port.selection_box(&p, p.selection().unwrap());
+        assert_eq!((l, r, bottom - t), (12.0, 132.0, 20.0));
+    }
+
+    #[test]
+    fn a_match_over_a_break_is_drawn_on_both_rows() {
+        let mut p = Pane::new(80, 10);
+        p.feed(b"alpha beta gamma delta epsilon");
+        let mut found = Found::default();
+        found.set(&p, "gamma delta");
+        let m = found.current().expect("one match");
+        let cols = m.cols_on(0, p.cols()).unwrap();
+        let port = port_of(&p, NARROW, 100.0);
+        let chrome = port.cells.chrome.as_ref().unwrap();
+        let on: Vec<_> = chrome
+            .drawn(&p, 0.0, 100.0)
+            .into_iter()
+            .flat_map(|(_, pieces)| pieces)
+            .map(|c| c.cols.start.max(cols.start)..c.cols.end.min(cols.end))
+            .collect();
+        assert_eq!(on, [11..17, 17..22]);
+        // its box is in view: Find scrolls to it
+        let [_, t, _, b] = port.selection_box(&p, (m.start, m.end));
+        assert!(t >= 0.0 && b <= 100.0 && b - t == 20.0);
+    }
+
+    #[test]
+    fn a_link_over_a_break_opens_from_both_parts() {
+        let url = "https://example.com/a/long/path";
+        // wrapped by the phone alone, and by the computer too
+        for cols in [80, 24] {
+            let mut p = Pane::new(cols, 10);
+            p.feed(format!("see {url} there").as_bytes());
+            let port = port_of(&p, NARROW, 100.0);
+            let mut rows = std::collections::BTreeSet::new();
+            for i in 4..4 + url.len() {
+                let cell = Cell {
+                    row: i / cols,
+                    col: i % cols,
+                };
+                let [x, y] = middle(&port, &p, cell);
+                rows.insert(y as i32);
+                let at = port.cell_on(&p, x, y).unwrap();
+                assert_eq!(p.link_at(at).as_deref(), Some(url), "{cols}: {i}");
+            }
+            assert_eq!(rows.len(), 2, "{cols}");
+        }
+    }
+
+    #[test]
+    fn the_cursor_is_drawn_after_the_text_it_follows() {
+        let mut p = Pane::new(80, 10);
+        p.feed(b"$ echo alpha beta gamma");
+        let spot = |p: &Pane| {
+            let port = port_of(p, NARROW, 100.0);
+            let cell = Cell {
+                row: cursor_row(p),
+                col: p.term.grid().cursor.point.column.0,
+            };
+            let [x, y] = port.knob_at(p, cell, End::Start);
+            // exactly one drawn row holds it
+            let chrome = port.cells.chrome.as_ref().unwrap();
+            let drawn = chrome.drawn(p, 0.0, 1000.0);
+            let held = drawn.iter().flat_map(|(_, c)| c);
+            let held = held.filter(|c| c.row == cell.row && c.cols.contains(&cell.col));
+            assert_eq!(held.count(), 1);
+            (x, y)
+        };
+        // "$ echo alpha beta " | "gamma": five cells in, on the last row
+        assert_eq!(spot(&p), (12.0 + 30.0, 82.0));
+        // at the edge it goes to a row of its own
+        p.feed(b"\r\n01234567890123456789");
+        assert_eq!(spot(&p), (12.0, 82.0));
+        // and it is back on the first row with a carriage return
+        p.feed(b"\r");
+        assert_eq!(spot(&p), (12.0, 82.0));
+        p.feed(b"\r\n\x1b[A");
+        assert_eq!(spot(&p).0, 12.0);
+    }
+
+    /// Wrapped output keeps its newest row at the view's bottom: as it grows,
+    /// as the phone turns, and as the computer's window changes.
+    #[test]
+    fn the_view_follows_the_end_of_wrapped_output() {
+        let mut p = Pane::new(80, 10);
+        let ends = |p: &Pane, w: f32, h: f32| {
+            let port = port_of(p, w, h);
+            let last = last_used_row(p);
+            assert_eq!(port.row_bottom(last), h - 8.0, "{w} {h}");
+            assert_eq!(port.visible_rows(p).end, last + 1);
+            port
+        };
+        for i in 0..60 {
+            p.feed(format!("line {i} has words enough to wrap on a phone\r\n").as_bytes());
+            ends(&p, NARROW, 200.0);
+        }
+        // turned: fewer drawn rows, the same end
+        let tall = render::content_height(&p, &ends(&p, NARROW, 200.0).cells);
+        let wide = render::content_height(&p, &ends(&p, 600.0, 100.0).cells);
+        assert!(wide < tall / 2.0, "{wide} {tall}");
+        // the computer's window narrower, then wider: the same lines here
+        for cols in [30, 120] {
+            p.resize(cols, 10);
+            let port = ends(&p, NARROW, 200.0);
+            assert_eq!(render::content_height(&p, &port.cells), tall, "{cols}");
+        }
+    }
+
+    // scrolled up, a turn of the phone or a pinch kept the offset's share of the
+    // document: with the rows wrapped again, that was another part of it
+    #[test]
+    fn the_place_read_stays_put_as_the_rows_wrap_again() {
+        let mut p = Pane::new(80, 10);
+        for i in 0..100 {
+            let words = if i < 50 {
+                "short"
+            } else {
+                "words enough to wrap twice on a phone"
+            };
+            p.feed(format!("line {i} {words}\r\n").as_bytes());
+        }
+        let mut port = port_of(&p, NARROW, 200.0);
+        port.scroll_y /= 2.0;
+        let y = 100.0;
+        let read = port.cell_at(&p, 0.0, y);
+        let place = port.hold(&p, y);
+        for w in [600.0, 300.0] {
+            let mut turned = port_of(&p, w, 200.0);
+            turned.scroll_y = turned.held(&p, place) - y;
+            assert_eq!(turned.cell_at(&p, 0.0, y).row, read.row, "{w}");
+        }
+        // the same layout: the very same point
+        assert_eq!(port.held(&p, place) - port.scroll_y, y);
+    }
+
+    #[test]
+    fn a_blocks_output_wraps_under_the_same_header() {
+        let mut p = Pane::new(80, 30);
+        p.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C;cmdline_url=ls\x07");
+        // wide enough for the switch the long output's header has
+        let header = |p: &Pane| {
+            let port = port_of(p, 200.0, 60.0);
+            let b = port.cells.chrome.as_ref().unwrap().blocks[0].clone();
+            (
+                b.header_h,
+                b.band_h,
+                b.lines,
+                b.bottom - b.band_y - b.band_h,
+            )
+        };
+        p.feed(b"one two\r\n\x1b]133;D;0\x07");
+        let short = header(&p);
+        assert_eq!(short.3, 10.0 + crate::chrome::PAD_BOTTOM);
+        let mut q = Pane::new(80, 30);
+        q.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C;cmdline_url=ls\x07");
+        q.feed(b"one two three four five six seven\r\n\x1b]133;D;0\x07");
+        let long = header(&q);
+        assert_eq!((long.0, long.1, &long.2), (short.0, short.1, &short.2));
+        assert_eq!(long.3, 20.0 + crate::chrome::PAD_BOTTOM, "two drawn rows");
+    }
+
     #[test]
     fn the_fitted_text_runs_between_the_12_pt_insets() {
         // 55 columns of 0.6 em in 390 pt: 366 of them for the text
@@ -1622,5 +2088,328 @@ mod tests {
         let all = p.select_all().unwrap();
         let g = laid(&p, &c, 300.0);
         assert_eq!(selection_box(&p, &g, 0.0, 0.0, all)[3], 300.0 - 8.0);
+    }
+
+    /// Feeds a finished command and its output.
+    fn ran(p: &mut Pane, command: &str, out: &str) {
+        begun(p, command, out);
+        p.feed(b"\x1b]133;D;0\x07");
+    }
+
+    fn begun(p: &mut Pane, command: &str, out: &str) {
+        let url = command.replace(' ', "%20");
+        let head =
+            format!("\x1b]133;A\x07$ \x1b]133;B\x07{command}\r\n\x1b]133;C;cmdline_url={url}\x07");
+        p.feed(head.as_bytes());
+        p.feed(out.replace('\n', "\r\n").as_bytes());
+    }
+
+    /// A table of `rows` rows, each 90 cells: twice a phone's width and more,
+    /// a wide character and a link in it.
+    fn table(rows: usize) -> String {
+        let mut out = format!(
+            "{:<20}{:<12}{:<38}{:<20}\n",
+            "NAME", "STATE", "URL", "PORTS"
+        );
+        for i in 0..rows {
+            let state = ["漢字 up", "Exited", "Up"][i % 3];
+            let pad = if i % 3 == 0 { 10 } else { 12 };
+            out += &format!(
+                "{:<20}{state:<pad$}{:<38}{:<20}\n",
+                format!("service-{}", i * 7),
+                format!("https://a.example/{i}"),
+                format!("{}->5432/tcp", 9000 + i)
+            );
+        }
+        out
+    }
+
+    fn chrome(port: &Port) -> &crate::chrome::Chrome {
+        port.cells.chrome.as_ref().unwrap()
+    }
+
+    /// How each block is drawn: None without a long line, else whether its
+    /// long lines wrap.
+    fn wraps(p: &Pane, long: LongLines) -> Vec<Option<bool>> {
+        let port = port_as(p, 390.0, 600.0, long);
+        let of = |b: &crate::chrome::Placed| b.wide.then_some(b.flat.is_none());
+        chrome(&port).blocks.iter().map(of).collect()
+    }
+
+    /// A short output, a table, a log and an open prompt.
+    fn mixed() -> Pane {
+        let mut p = Pane::new(160, 40);
+        ran(&mut p, "echo ok", "ok\n");
+        ran(&mut p, "docker ps", &table(3));
+        let log: String = (0..4)
+            .map(|i| format!("2026-12-24 10:00:0{i} INFO  request {i} took {i} ms and then some words more to be long\n"))
+            .collect();
+        ran(&mut p, "tail app.log", &log);
+        p.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        p
+    }
+
+    #[test]
+    fn a_table_goes_past_the_edge_and_a_log_wraps_until_told_otherwise() {
+        let mut p = mixed();
+        assert_eq!(
+            wraps(&p, LongLines::Auto),
+            [None, Some(false), Some(true), None]
+        );
+        assert_eq!(
+            wraps(&p, LongLines::Wrap),
+            [None, Some(true), Some(true), None]
+        );
+        assert_eq!(
+            wraps(&p, LongLines::Scroll),
+            [None, Some(false), Some(false), None]
+        );
+        // the switch of one block goes before the choice for all, on that
+        // block alone
+        let table = p.marks.list[1].id;
+        p.marks.set_wrap(table, true);
+        for (long, log) in [(LongLines::Auto, true), (LongLines::Scroll, false)] {
+            assert_eq!(wraps(&p, long), [None, Some(true), Some(log), None]);
+        }
+        // the next choice ends it; the same one told again does not
+        assert!(p.marks.ask(1));
+        assert_eq!(wraps(&p, LongLines::Auto)[1], Some(false));
+        p.marks.set_wrap(table, true);
+        assert!(!p.marks.ask(1));
+        assert_eq!(wraps(&p, LongLines::Auto)[1], Some(true));
+        // a view wide enough for all of it has no switch
+        let port = port_of(&p, 1200.0, 600.0);
+        assert!(chrome(&port).blocks.iter().all(|b| !b.wide));
+        assert!(port.switches(1200.0).is_empty());
+    }
+
+    #[test]
+    fn rows_outside_blocks_wrap_whatever_was_chosen() {
+        let mut p = Pane::new(160, 40);
+        p.feed(table(4).replace('\n', "\r\n").as_bytes());
+        for long in [LongLines::Auto, LongLines::Scroll] {
+            let port = port_as(&p, 390.0, 600.0, long);
+            assert!(port.cells.row_h(1) > port.cells.height, "{long:?}");
+        }
+    }
+
+    #[test]
+    fn a_moved_outputs_points_and_cells_are_each_others() {
+        let mut p = mixed();
+        let id = p.marks.list[1].id;
+        for side in [0.0, 13.0, 21.5, 400.0] {
+            p.marks.set_side(id, side);
+            let port = port_of(&p, 390.0, 600.0);
+            let b = chrome(&port).blocks[1].clone();
+            let moved = (side * 6.0).min(b.flat.unwrap());
+            assert_eq!(chrome(&port).side_at(&p, b.out), moved);
+            let mut seen = 0;
+            for row in b.out..b.end_row {
+                let y = port.row_top(row) + 5.0;
+                for i in 0..62 {
+                    let x = 13.0 + i as f32 * 6.0;
+                    let c = port.cell_at(&p, x, y);
+                    assert_eq!(c.row, row);
+                    let [left, ..] = port.selection_box(&p, (c, c));
+                    let at = (x + moved - 12.0) / 6.0;
+                    // (past the row's text it is its last cell)
+                    if at < 80.0 {
+                        assert_eq!(c.col, at as usize, "{side} {row} {x}");
+                    }
+                    assert!(at >= 80.0 || (left..left + 6.1).contains(&x), "{x} {left}");
+                    if port.cell_on(&p, x, y).is_some() {
+                        assert_eq!(port.cell_on(&p, x, y), Some(c));
+                        seen += 1;
+                    }
+                }
+            }
+            assert!(seen > 100, "{side}: {seen}");
+            // the blocks beside it stay where they are
+            for other in [0, 2] {
+                let out = chrome(&port).blocks[other].out;
+                assert_eq!(chrome(&port).side_at(&p, out), 0.0);
+                assert_eq!(port.cell_at(&p, 13.0, port.row_top(out) + 5.0).col, 0);
+            }
+        }
+        // the link in its third column, moved into view, is tapped there
+        p.marks.set_side(id, 20.0);
+        let port = port_of(&p, 390.0, 600.0);
+        let row = chrome(&port).blocks[1].out + 2;
+        let c = port
+            .cell_on(&p, 12.0 + 14.5 * 6.0, port.row_top(row) + 5.0)
+            .unwrap();
+        assert_eq!((c.row, c.col), (row, 34));
+        assert_eq!(p.link_at(c).as_deref(), Some("https://a.example/1"));
+        // a row of it copies as one line, all of it
+        p.select_word(c).unwrap();
+        widen(&mut p, true).unwrap();
+        let text = p.selected_text().unwrap();
+        assert!(text.starts_with("service-7 ") && text.trim_end().ends_with("9001->5432/tcp"));
+        assert!(!text.trim_end().contains('\n'), "{text:?}");
+    }
+
+    #[test]
+    fn the_switch_takes_its_44_points_and_none_beside_them() {
+        let p = mixed();
+        let port = port_of(&p, 390.0, 600.0);
+        let ids: Vec<u64> = p.marks.list.iter().map(|b| b.id).collect();
+        let all = port.switches(390.0);
+        assert_eq!(all.len(), 2);
+        for (i, (area, wraps, command)) in all.iter().enumerate() {
+            let [l, t, r, b] = *area;
+            assert!(r - l >= 44.0 && b - t >= 44.0 && r <= 390.0, "{area:?}");
+            assert_eq!(command, ["docker ps", "tail app.log"][i]);
+            assert_eq!(*wraps, i == 1);
+            for (x, y) in [
+                (l + 1.0, t + 1.0),
+                (r - 1.0, b - 1.0),
+                ((l + r) / 2.0, (t + b) / 2.0),
+            ] {
+                assert_eq!(port.switch_at(x, y), Some((ids[i + 1], i == 1)), "{x} {y}");
+            }
+            for (x, y) in [
+                (l - 1.0, (t + b) / 2.0),
+                ((l + r) / 2.0, t - 1.0),
+                ((l + r) / 2.0, b + 1.0),
+            ] {
+                assert_eq!(port.switch_at(x, y), None, "{x} {y}");
+                // the header beside it is still the header
+                if x < l {
+                    assert_eq!(port.header_at(y), Some(ids[i + 1]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tall_blocks_header_stays_at_the_top_over_its_rows() {
+        let mut p = Pane::new(160, 40);
+        ran(&mut p, "kubectl get pods", &table(100));
+        ran(&mut p, "echo ok", "ok\n");
+        let id = p.marks.list[0].id;
+        let mut port = port_of(&p, 390.0, 300.0);
+        let b = chrome(&port).blocks[0].clone();
+        assert!(b.sticks && !chrome(&port).blocks[1].sticks);
+        // at its own place nothing is kept
+        port.scroll_y = b.band_y;
+        assert_eq!(port.stuck_h(), 0.0);
+        for scroll in [b.band_y + 1.0, 300.0, 700.0] {
+            port.scroll_y = scroll;
+            assert_eq!(port.stuck_h(), b.band_h, "{scroll}");
+            assert_eq!(port.header_at(b.band_h / 2.0), Some(id));
+            // its switch is in reach, its command under the finger
+            let [(area, false, _)] = &port.switches(390.0)[..] else {
+                panic!()
+            };
+            let y = (area[1] + area[3]) / 2.0;
+            assert!((0.0..b.band_h).contains(&y));
+            assert_eq!(port.switch_at(area[0] + 5.0, y), Some((id, false)));
+            let c = (0..50)
+                .find_map(|i| port.cell_on(&p, i as f32 * 6.0, y))
+                .unwrap();
+            assert!(c.row < b.out, "the command's own cell: {c:?}");
+            // the first row a screen reader hears is under it, and there a
+            // finger moves the output, on the header none
+            let first = port.visible_rows(&p).start;
+            assert!(port.row_top(first) + 10.0 > b.band_h, "{scroll}");
+            assert!(port.side_under(&p, b.band_h + 5.0).is_some());
+            assert!(port.side_under(&p, y).is_none());
+        }
+        // it goes with the block's last rows, and is gone under the next one
+        port.scroll_y = b.bottom - b.band_h / 2.0;
+        assert_eq!(port.stuck_h(), b.band_h / 2.0);
+        port.scroll_y = b.bottom;
+        assert_eq!(port.stuck_h(), 0.0);
+        // a block no taller than the view has none
+        let port = port_of(&p, 390.0, 4000.0);
+        assert!(chrome(&port).blocks.iter().all(|b| !b.sticks));
+    }
+
+    #[test]
+    fn the_row_at_the_top_stays_when_the_switch_changes() {
+        let mut p = Pane::new(160, 40);
+        ran(&mut p, "docker ps", &table(100));
+        let id = p.marks.list[0].id;
+        let mut port = port_of(&p, 390.0, 300.0);
+        port.scroll_y = 500.0;
+        for wrap in [true, false, true] {
+            let y = port.stuck_h();
+            let (row, place) = (port.cell_at(&p, 0.0, y).row, port.hold(&p, y));
+            p.marks.set_wrap(id, wrap);
+            let mut next = port_of(&p, 390.0, 300.0);
+            next.scroll_y = next.held(&p, place) - y;
+            assert_eq!(next.stuck_h(), y);
+            assert_eq!(next.cell_at(&p, 0.0, y).row, row, "{wrap}");
+            port = next;
+        }
+    }
+
+    #[test]
+    fn a_running_table_stays_where_it_was_moved_while_rows_come() {
+        let mut p = Pane::new(160, 40);
+        let rows = table(200);
+        let mut rows = rows.split_inclusive('\n');
+        begun(
+            &mut p,
+            "docker stats",
+            &rows.by_ref().take(3).collect::<String>(),
+        );
+        let id = p.marks.list[0].id;
+        assert_eq!(wraps(&p, LongLines::Auto), [Some(false)]);
+        p.marks.set_side(id, 20.0);
+        for r in rows {
+            p.feed(r.replace('\n', "\r\n").as_bytes());
+            // the next line half written: the cursor is on it
+            p.feed(b"half");
+            let port = port_of(&p, 390.0, 300.0);
+            let out = chrome(&port).blocks[0].out;
+            assert_eq!(chrome(&port).side_at(&p, out + 1), 120.0);
+            assert_eq!(p.marks.list[0].table, Some(true));
+            p.feed(b"\r\x1b[K");
+        }
+        // turned, the same cells are at the left edge, or as many as fill the
+        // view; and turned back they are again
+        for (w, side) in [(400.0, 120.0), (500.0, 28.0), (390.0, 120.0)] {
+            let port = port_of(&p, w, 200.0);
+            let out = chrome(&port).blocks[0].out;
+            assert_eq!(chrome(&port).side_at(&p, out + 1), side);
+        }
+    }
+
+    #[test]
+    fn a_match_off_to_the_side_is_moved_into_view() {
+        let mut p = mixed();
+        let id = p.marks.list[1].id;
+        let row = chrome(&port_of(&p, 390.0, 600.0)).blocks[1].out + 1;
+        let at = |from: usize, to: usize| (Cell { row, col: from }, Cell { row, col: to });
+        let shown = |p: &Pane, ends| {
+            let [l, _, r, _] = port_of(p, 390.0, 600.0).selection_box(p, ends);
+            l >= 0.0 && r <= 390.0
+        };
+        let right = at(70, 78);
+        assert!(!shown(&p, right));
+        let (b, x) = port_of(&p, 390.0, 600.0)
+            .side_for(&p, right, 390.0)
+            .unwrap();
+        assert_eq!(b, id);
+        p.marks.set_side(id, x / 6.0);
+        assert!(shown(&p, right));
+        // in view: it stays; back at the start: to the start
+        assert!(
+            port_of(&p, 390.0, 600.0)
+                .side_for(&p, right, 390.0)
+                .is_none()
+        );
+        let left = at(0, 6);
+        let (_, x) = port_of(&p, 390.0, 600.0).side_for(&p, left, 390.0).unwrap();
+        assert_eq!(x, 0.0);
+        // rows that wrap have nothing to move
+        let log = chrome(&port_of(&p, 390.0, 600.0)).blocks[2].out;
+        let ends = (Cell { row: log, col: 70 }, Cell { row: log, col: 75 });
+        assert!(
+            port_of(&p, 390.0, 600.0)
+                .side_for(&p, ends, 390.0)
+                .is_none()
+        );
     }
 }

@@ -14,7 +14,8 @@ final class MetalHostView: UIView {
 /// a frame needs. Nothing here waits on JS or the network.
 ///
 /// Touch: drag and fling scroll (sideways too when the pane is wider than
-/// the view), pinch zooms (double tap resets), a 0.45 s hold selects the
+/// the view, or one block's output alone when its long lines do not wrap), a
+/// tap on a block's switch wraps its long lines or no longer does, pinch zooms (double tap resets), a 0.45 s hold selects the
 /// word and a drag on from it extends the selection, the handles move the
 /// selection's ends (the system's loupe magnifies under the finger while
 /// either drags), and a tap clears a selection, opens a link or reaches JS
@@ -64,6 +65,9 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   private let host = MetalHostView()
   private let scroller = TermScroller()
   private let spacer = UIView()
+  /// Moves one block's unwrapped output sideways (`sideBlock`).
+  private let sider = SideScroller()
+  private var sideBlock: UInt64 = 0
   private var core: OpaquePointer?
   /// The core (rift_view_new_metal), nil while there is no layer size; RiftConnModule attaches it.
   var coreHandle: OpaquePointer? { core }
@@ -104,8 +108,11 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   private var altScreen = false
   /// The cursor's document row last shown (a program held tall); .max: none yet.
   private var cursorRow: UInt32 = .max
-  /// The height the view was last laid out at (`keepBottomEdge`); 0: not yet.
-  private var laidHeight: CGFloat = 0
+  /// The size the view was last laid out at (`keepBottomEdge`); zero: not yet.
+  private var laidSize = CGSize.zero
+  /// Who waits for the view to be drawn (`drawn`), and the frames since.
+  private var drawnWaiters: [Promise] = []
+  private var drawnTicks = 0
   /// How far the drag has pulled past an end (points, up positive).
   private var overPull: CGFloat = 0
   private var wheelPending: CGFloat = 0
@@ -133,6 +140,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   private lazy var doubleTap: UITapGestureRecognizer = {
     let g = UITapGestureRecognizer(target: self, action: #selector(onDoubleTap(_:)))
     g.numberOfTapsRequired = 2
+    g.delegate = self
     return g
   }()
   private lazy var singleTap: UITapGestureRecognizer = {
@@ -143,6 +151,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   private lazy var hold: UILongPressGestureRecognizer = {
     let g = UILongPressGestureRecognizer(target: self, action: #selector(onHold(_:)))
     g.minimumPressDuration = 0.45
+    g.delegate = self
     return g
   }()
   private lazy var handlePan: UIPanGestureRecognizer = {
@@ -182,6 +191,10 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   /// (`rift_view_font_size_for`), not fitted to the width and zoomed again.
   var fitCols: Int = 0 { didSet { if fitCols != oldValue { fit() } } }
   var fitFont: Float = 0 { didSet { if fitFont != oldValue { fit() } } }
+  /// What lines wider than the view do ("auto", "wrap", "scroll"), and how many times the app
+  /// chose that: a new count ends the blocks' own switches.
+  var longLines = "auto" { didSet { if longLines != oldValue { applyLongLines() } } }
+  var longLinesAsked: Int = 0 { didSet { if longLinesAsked != oldValue { applyLongLines() } } }
   /// Benches only: every frame sleeps this long (the counters' negative
   /// control).
   var debugStallMs: Int = 0 { didSet { rift_view_set_stall(core, UInt32(max(0, debugStallMs))) } }
@@ -212,6 +225,8 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     super.init(appContext: appContext)
     backgroundColor = UIColor(red: 5 / 255, green: 5 / 255, blue: 5 / 255, alpha: 1)
     host.isUserInteractionEnabled = false
+    // until a new size is drawn the last frame keeps its scale, its newest rows at the bottom
+    host.contentMode = .bottomLeft
     addSubview(host)
     scroller.backgroundColor = .clear
     scroller.showsVerticalScrollIndicator = true
@@ -225,8 +240,20 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     for g in [pinch, doubleTap, singleTap, hold, handlePan, tabSwipe] as [UIGestureRecognizer] {
       scroller.addGestureRecognizer(g)
     }
+    // a finger moving sideways on a block's unwrapped output moves that output, never the
+    // document; a drag that began up or down stays the document's
+    sider.begins = { [weak self] g in self?.beginSide(g) ?? false }
+    sider.moved = { [weak self] x in
+      guard let self = self else { return }
+      rift_view_set_side(self.core, self.sideBlock, Float(x))
+      self.dirty = true
+    }
+    addSubview(sider)
+    scroller.addGestureRecognizer(sider.panGestureRecognizer)
+    scroller.taken = { [weak self] g in self?.onSide(g) ?? false }
     // a drag that starts on a handle moves the handle, not the document
     scroller.panGestureRecognizer.require(toFail: handlePan)
+    sider.panGestureRecognizer.require(toFail: handlePan)
     // two fingers up or down scroll as one does; sideways they are the tab swipe's
     // (TermScroller), and spreading or closing they pinch
     scroller.panGestureRecognizer.maximumNumberOfTouches = 2
@@ -236,8 +263,18 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    let old = laidSize
+    // the place at the bottom edge, before another width wraps the rows again
+    if core != nil, old.height > 0 {
+      rift_view_set_scroll(core, docScroll())
+      rift_view_hold_place(core, Float(old.height))
+    }
     host.frame = bounds
     scroller.frame = bounds
+    if sider.frame != bounds {
+      sider.frame = bounds
+      sider.stop()
+    }
     let scale = window?.screen.scale ?? UIScreen.main.scale
     (host.layer as? CAMetalLayer)?.contentsScale = scale
     (host.layer as? CAMetalLayer)?.drawableSize = CGSize(
@@ -247,21 +284,35 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     } else {
       rift_view_resize(core, Float(bounds.width), Float(bounds.height), Float(scale))
       fit()
-      keepBottomEdge(from: laidHeight)
+      keepBottomEdge(from: old)
+      if old != bounds.size { drawInLayout() }
       dirty = true
     }
-    laidHeight = bounds.height
+    laidSize = bounds.size
   }
 
-  /// The view's height changed (the key panel, the keyboard, the controls under them) while it
-  /// was not following: the rows at its bottom edge stay there. Keeping the top edge instead
+  /// Draws a new size in the update that lays it out: a frame later, the old picture would show
+  /// in the new frame first (a black strip where it does not reach).
+  private func drawInLayout() {
+    guard let core = core, window != nil, bounds.width > 0, bounds.height > 0 else { return }
+    let layer = host.layer as? CAMetalLayer
+    layer?.presentsWithTransaction = true
+    rift_view_set_scroll(core, docScroll())
+    rift_view_set_scroll_x(core, Float(scroller.contentOffset.x))
+    rift_view_render(core)
+    layer?.presentsWithTransaction = false
+  }
+
+  /// The view's size changed (the key panel, the keyboard, the controls under them, a turn of the
+  /// phone) while it was not following: the rows at its bottom edge stay there. Keeping the top edge instead
   /// put the newest rows (an agent's message box) under the panel, the view showing the middle.
-  private func keepBottomEdge(from old: CGFloat) {
-    guard !wheelMode, !following, old > 0, old != bounds.height, !scroller.isDragging,
+  private func keepBottomEdge(from old: CGSize) {
+    guard !wheelMode, !following, old.height > 0, old != bounds.size, !scroller.isDragging,
       !scroller.isDecelerating
     else { return }
     let maxY = max(0, scroller.contentSize.height - bounds.height)
-    scroller.contentOffset.y = min(max(0, scroller.contentOffset.y + old - bounds.height), maxY)
+    let edge = CGFloat(rift_view_place(core))
+    scroller.contentOffset.y = min(max(0, edge - bounds.height), maxY)
     // within two rows of the newest output (a drag that stopped just short of it): following
     // again, else the rows the program draws once it is resized came in under the bottom edge
     let rows = 2 * CGFloat(rift_view_row_height(core))
@@ -277,6 +328,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     if window == nil {
       link?.invalidate()
       link = nil
+      tellDrawn()
       return
     }
     guard link == nil else { return }
@@ -321,6 +373,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     zoom = min(max(zoomProp, 0.6), 2)
     rift_view_set_fps(core, Float(window?.screen.maximumFramesPerSecond ?? 60))
     applyPalette()
+    applyLongLines()
     fit()
     // a core built again finds again what Find holds
     if !findQuery.isEmpty { runFind() }
@@ -336,13 +389,36 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     }
   }
 
-  /// The size to draw at for zoom `z`: fitted to the pane's columns, or
-  /// the size the computer counted the program's columns at.
+  /// The app's choice for lines wider than the view; the row at the top stays there (at the
+  /// newest output, the view stays at that).
+  private func applyLongLines() {
+    guard let core = core else { return }
+    sider.stop()
+    rift_view_set_scroll(core, docScroll())
+    let mode: UInt32 = longLines == "wrap" ? 1 : longLines == "scroll" ? 2 : 0
+    keepRow(rift_view_set_long_lines(core, mode, UInt32(clamping: longLinesAsked)))
+  }
+
+  /// The rows wrapped again: the document's new height, scrolled to `y` unless the view follows.
+  private func keepRow(_ y: Float) {
+    rowsKey.2 = .max
+    dirty = true
+    syncContent()
+    guard !wheelMode, !altScreen, !following else { return }
+    let maxY = max(0, scroller.contentSize.height - bounds.height)
+    scroller.contentOffset.y = min(max(0, CGFloat(y)), maxY)
+    following = atBottom()
+    tellFollow()
+  }
+
+  /// The size to draw at for zoom `z`: shell output's own (it wraps to the
+  /// view); a full-screen program's fitted to its columns, or the size the
+  /// computer counted them at.
   private func fontSize(_ core: OpaquePointer, _ z: Float) -> Float {
     rift_view_font_size_for(core, z, fitFont, UInt32(max(0, fitCols)))
   }
 
-  /// Draw at the size that fits the pane's columns, times the pinch zoom.
+  /// Draw at that size for the pinch zoom.
   private func fit() {
     guard let core = core else { return }
     // a pinch under way lays the cells out when it ends
@@ -661,9 +737,11 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     var b: [Float] = [0, 0, 0, 0]
     let found = b.withUnsafeMutableBufferPointer { rift_view_find_bounds(core, $0.baseAddress) }
     guard found else { return }
+    // a block's header kept at the top covers the rows under it
+    let covered = CGFloat(rift_view_stuck_height(core))
     let (left, top, right, bottom) = (CGFloat(b[0]), CGFloat(b[1]), CGFloat(b[2]), CGFloat(b[3]))
     var o = scroller.contentOffset
-    if top < 0 || bottom > bounds.height {
+    if top < covered || bottom > bounds.height {
       let maxY = max(0, scroller.contentSize.height - bounds.height)
       o.y = min(max(0, o.y + top - (bounds.height - (bottom - top)) / 2), maxY)
     }
@@ -700,6 +778,20 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     guard rift_view_generation(core) == 0 else { return false }
     restoreData = data
     return paint(data)
+  }
+
+  /// Resolves once what the view holds now is on the screen: a new view has no renderer yet.
+  func drawn(_ promise: Promise) {
+    guard window != nil else { return promise.resolve(nil) }
+    drawnWaiters.append(promise)
+    drawnTicks = 0
+    dirty = true
+  }
+
+  private func tellDrawn() {
+    let waiting = drawnWaiters
+    drawnWaiters = []
+    for p in waiting { p.resolve(nil) }
   }
 
   @discardableResult
@@ -764,6 +856,13 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   @objc private func onTap(_ g: UITapGestureRecognizer) {
     guard let core = core else { return }
     let p = g.location(in: self)
+    // a block's switch: its long lines wrap, or no longer do; the row at the top stays there
+    let y = rift_view_switch_wrap_at(core, Float(p.x), Float(p.y))
+    if y >= 0 {
+      following = false
+      keepRow(y)
+      return
+    }
     if rift_view_has_selection(core) {
       clearSelection()
       return
@@ -807,12 +906,13 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     }
   }
 
-  /// Zoom keeping the document point under `focus` where it is. Live (the
+  /// Zoom keeping the document's row under `focus` where it is (the rows wrap again). Live (the
   /// fingers still down), the laid-out cells are drawn larger; otherwise
   /// they are laid out at the new size.
   private func zoom(to z: Float, at focus: CGPoint, live: Bool = false) {
     guard let core = core else { return }
-    let oldH = CGFloat(rift_view_content_height(core))
+    rift_view_set_scroll(core, docScroll())
+    rift_view_hold_place(core, Float(focus.y))
     let oldW = CGFloat(rift_view_content_width(core))
     zoom = min(max(z, 0.6), 2)
     let size = fontSize(core, zoom)
@@ -822,14 +922,14 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       rift_view_set_preview(core, 1)
       rift_view_set_font_size(core, size)
     }
-    let h = CGFloat(rift_view_content_height(core))
     let w = CGFloat(rift_view_content_width(core))
     let wasFollowing = following
     following = false
     syncContent()
     var o = scroller.contentOffset
-    if oldH > 0, oldW > 0 {
-      o.y = (o.y + focus.y) * h / oldH - focus.y
+    // a full-screen program's runway stays where it is
+    if !wheelMode { o.y = CGFloat(rift_view_place(core)) - focus.y }
+    if oldW > 0 {
       o.x = (o.x + focus.x) * w / oldW - focus.x
     }
     let maxY = max(0, scroller.contentSize.height - bounds.height)
@@ -842,14 +942,39 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   }
 
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    if g === handlePan { touchDown = touch.location(in: self) }
+    let p = touch.location(in: self)
+    if g === handlePan {
+      touchDown = p
+      // a finger down stops an output that still glides
+      sider.stop()
+    }
+    // on a block's switch a tap is at once, and a hold selects nothing
+    if g === doubleTap || g === hold { return !rift_view_on_switch(core, Float(p.x), Float(p.y)) }
+    return true
+  }
+
+  /// Whether a finger moves sideways on a block's unwrapped output.
+  private func onSide(_ g: UIPanGestureRecognizer) -> Bool {
+    TermScroller.sideways(g.velocity(in: self))
+      && rift_view_side_under(core, Float(g.location(in: self).y), nil, nil, nil)
+  }
+
+  /// A finger begins to move the block's output under it.
+  private func beginSide(_ g: UIPanGestureRecognizer) -> Bool {
+    guard onSide(g) else { return false }
+    var side: Float = 0
+    var most: Float = 0
+    var block: UInt64 = 0
+    guard rift_view_side_under(core, Float(g.location(in: self).y), &block, &side, &most) else { return false }
+    sideBlock = block
+    sider.start(at: CGFloat(side), most: CGFloat(most))
     return true
   }
 
   override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
     if g === tabSwipe {
       // sideways, and not while a selection is being dragged
-      guard let core = core, !rift_view_has_selection(core) else { return false }
+      guard let core = core, !rift_view_has_selection(core), !onSide(tabSwipe) else { return false }
       return TermScroller.sideways(tabSwipe.velocity(in: self))
     }
     guard g === handlePan else { return super.gestureRecognizerShouldBegin(g) }
@@ -931,12 +1056,29 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
         let text = String(cString: s).trimmingCharacters(in: .whitespaces)
         e.accessibilityLabel = text.isEmpty ? "blank" : text
         e.accessibilityTraits = .staticText
-        // to the next row's top: a header is as tall as its command wraps
+        // every drawn row its text wraps to; a header is as tall as its command
         let top = CGFloat(rift_view_row_top(core, r))
         e.accessibilityFrameInContainerSpace = CGRect(
-          x: 0, y: top, width: bounds.width, height: CGFloat(rift_view_row_top(core, r + 1)) - top)
+          x: 0, y: top, width: bounds.width, height: CGFloat(rift_view_row_bottom(core, r)) - top)
         e.accessibilityCustomActions = [action]
         return e
+      }
+      // each switch in view after its header's row (or first: a header kept at the top)
+      var i: UInt32 = 0
+      var area: [Float] = [0, 0, 0, 0]
+      var wraps = false
+      while let s = area.withUnsafeMutableBufferPointer({ rift_view_switch(core, i, $0.baseAddress, &wraps) }) {
+        defer { rift_string_free(s) }
+        i += 1
+        let e = UIAccessibilityElement(accessibilityContainer: self)
+        e.accessibilityLabel = "Wrap lines, \(String(cString: s))"
+        e.accessibilityTraits = wraps ? [.button, .selected] : .button
+        let frame = CGRect(
+          x: CGFloat(area[0]), y: CGFloat(area[1]), width: CGFloat(area[2] - area[0]),
+          height: CGFloat(area[3] - area[1]))
+        e.accessibilityFrameInContainerSpace = frame
+        let row = rowElements.lastIndex { $0.accessibilityFrameInContainerSpace.minY <= frame.midY }
+        rowElements.insert(e, at: row.map { $0 + 1 } ?? 0)
       }
       return rowElements
     }
@@ -1086,6 +1228,11 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       rift_view_set_scroll_x(core, Float(scroller.contentOffset.x))
       rift_view_render(core)
     }
+    if !drawnWaiters.isEmpty {
+      drawnTicks += 1
+      // the frame rendered first is shown a few refreshes later
+      if drawnTicks > 3 { tellDrawn() }
+    }
     if l.timestamp - lastStats >= 1 {
       lastStats = l.timestamp
       let s = rift_view_stats(core)
@@ -1112,6 +1259,9 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
 /// The terminal's scroll view: two fingers moving sideways are the tab swipe's (RiftTermView
 /// `tabSwipe`), never a scroll; up or down they scroll as one finger does.
 final class TermScroller: UIScrollView {
+  /// A pan that is not this view's: it moves a block's output sideways.
+  var taken: (UIPanGestureRecognizer) -> Bool = { _ in false }
+
   /// More sideways than up or down, by half again.
   static func sideways(_ v: CGPoint) -> Bool { abs(v.x) > abs(v.y) * 1.5 }
 
@@ -1121,6 +1271,65 @@ final class TermScroller: UIScrollView {
     {
       return false
     }
+    if g === panGestureRecognizer, taken(panGestureRecognizer) { return false }
     return super.gestureRecognizerShouldBegin(g)
+  }
+}
+
+/// Never seen: its pan is on the terminal's scroll view, and its offset moves one block's output
+/// sideways with the system's momentum, to its ends and no further.
+final class SideScroller: UIScrollView, UIScrollViewDelegate {
+  var begins: (UIPanGestureRecognizer) -> Bool = { _ in false }
+  var moved: (CGFloat) -> Void = { _ in }
+
+  init() {
+    super.init(frame: .zero)
+    isHidden = true
+    bounces = false
+    // the status bar's tap is the terminal's
+    scrollsToTop = false
+    contentInsetAdjustmentBehavior = .never
+    panGestureRecognizer.maximumNumberOfTouches = 2
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  /// The output is moved `x` of at most `most`; what this sets moves nothing.
+  func start(at x: CGFloat, most: CGFloat) {
+    delegate = nil
+    contentSize = CGSize(width: bounds.width + most, height: bounds.height)
+    setContentOffset(CGPoint(x: x, y: 0), animated: false)
+    delegate = self
+  }
+
+  func stop() {
+    if isDecelerating { setContentOffset(contentOffset, animated: false) }
+    if !held { park() }
+  }
+
+  /// A finger moves it (`isDragging` can stay true while it glides).
+  private var held: Bool { [.began, .changed].contains(panGestureRecognizer.state) }
+
+  /// At rest it can move both ways: the system does not ask `begins` for a pan that its own
+  /// content could not follow.
+  func park() {
+    delegate = nil
+    contentSize = CGSize(width: bounds.width * 3, height: bounds.height)
+    setContentOffset(CGPoint(x: bounds.width, y: 0), animated: false)
+    delegate = self
+  }
+
+  func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    if !decelerate { park() }
+  }
+
+  func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    if !held { park() }
+  }
+
+  func scrollViewDidScroll(_ scrollView: UIScrollView) { moved(contentOffset.x) }
+
+  override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+    g === panGestureRecognizer ? begins(panGestureRecognizer) : super.gestureRecognizerShouldBegin(g)
   }
 }

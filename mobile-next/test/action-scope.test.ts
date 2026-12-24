@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
@@ -66,6 +68,7 @@ function harness() {
     runInNewContext(compiled, { module, exports: module.exports, React: react, require: (name: string) => {
       if (name === "react") return react;
       if (name === "@/ui/useActionScope") return load("ui/useActionScope.ts");
+      if (name === "@/ui/useSingleFlight") return load("ui/useSingleFlight.ts");
       if (name in dependencies) return dependencies[name];
       if (path === "app/settings.tsx") return {};
       throw new Error(`Unstubbed import ${name}`);
@@ -83,7 +86,7 @@ function harness() {
   }
   const blur = () => { cleanups.forEach((cleanup) => cleanup()); cleanups = []; };
   const refocus = () => focuses.forEach((effect) => { const cleanup = effect(); if (cleanup) cleanups.push(cleanup); });
-  return { load, find, router, auth, ack, fleet, blur, refocus, keyboard };
+  return { load, dependencies, find, router, auth, ack, fleet, blur, refocus, keyboard };
 }
 
 describe("mobile action visit lifecycle", () => {
@@ -143,6 +146,30 @@ describe("mobile action visit lifecycle", () => {
   it("a late open acknowledgement cannot redirect after leaving and returning", async () => {
     const h = harness(); const open = (h.load("ui/useOpenShell.ts").useOpenShell as (...args: unknown[]) => (kind: string) => void)("host", 12, vi.fn());
     open("tab"); h.blur(); h.refocus(); h.ack.resolve({ ok: true, pane: 13 }); await flush(); expect(h.router.replace).not.toHaveBeenCalled();
+  });
+  // the pane page's guard was a state: two taps before the re-render opened two tabs, and the phone went there after the user had left
+  it("Try again opens one tab, puts the command there, and goes there only while the user stays", async () => {
+    for (const leaves of [false, true]) {
+      const h = harness(); const onPane = vi.fn(); const setDraft = vi.fn();
+      Object.assign(h.fleet, { setDraft }); Object.assign(h.fleet.state, { drafts: {} });
+      const openNewTab = vi.fn(() => h.ack.promise);
+      Object.assign(h.dependencies, { "./newTab": { openNewTab, folderOf: () => "/tmp" }, "@/fleet": { draftKey: (k: string, p: number) => `${k}:${p}` } });
+      const { retry } = (h.load("ui/useRetryTab.ts").useRetryTab as (...a: unknown[]) => { retry: (host: object, failed: object) => void })("host", 12, onPane, vi.fn());
+      retry({}, { queued: "npm run dev" }); retry({}, { queued: "npm run dev" });
+      if (leaves) h.blur();
+      h.ack.resolve({ ok: true, pane: 13 }); await flush();
+      expect(openNewTab).toHaveBeenCalledTimes(1);
+      expect(setDraft).toHaveBeenCalledExactlyOnceWith("host", 13, "npm run dev");
+      expect(onPane).toHaveBeenCalledTimes(leaves ? 0 : 1);
+    }
+  });
+  // every action that opens or answers holds a second tap with a ref: a state is set only at the next render
+  it("no screen guards a second tap with a state alone", () => {
+    const src = fileURLToPath(new URL("../src/", import.meta.url));
+    const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".tsx"));
+    const misses = files.filter((f) => /if \([^)\n]*\b(busy|retrying|opening|starting)\b(?!\.current)[^)\n]*\) return\b/.test(readFileSync(join(src, f), "utf8")));
+    expect(misses).toEqual([]);
+    expect(readFileSync(join(src, "ui/PasswordLine.tsx"), "utf8").match(/sending\.current = true;/g)).toHaveLength(2);
   });
   it("a late close acknowledgement cannot dismiss a different sheet", async () => {
     const h = harness(); const close = (h.load("ui/useClose.ts").useClose as (...args: unknown[]) => (pane: number, kind: string) => void)("host", 12, vi.fn(), undefined, true);

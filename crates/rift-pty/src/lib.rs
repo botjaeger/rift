@@ -13,9 +13,8 @@ pub mod uds;
 pub use alacritty_terminal;
 pub use session::{
     ClipboardAccess, ClipboardReply, ColorReply, EventProxy, GridSize, Observer, PaneId,
-    ProgressReport, Replay, SHADOW_BLOCKED, SHADOW_EVERY, SHADOW_QUIET, ServiceFailure,
-    ServiceTarget, Session, SessionEvent, ShadowDue, ShadowListener, ShadowStats, SpawnOptions,
-    set_default_colors, set_pane_colors,
+    ProgressReport, Replay, ServiceFailure, ServiceTarget, Session, SessionEvent, ShellRef,
+    SpawnOptions, Still, StreamSource, set_default_colors, set_pane_colors,
 };
 
 /// The exit code of child `pid` once it ended: its own code, or 128 + the

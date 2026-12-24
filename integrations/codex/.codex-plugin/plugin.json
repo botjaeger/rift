@@ -1,6 +1,6 @@
 {
   "name": "rift",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Rift terminal integration for Codex: exact agent status in Rift's tabs and notifications when Codex is done or needs you",
   "author": {
     "name": "Rift",

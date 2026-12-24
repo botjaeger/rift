@@ -50,7 +50,7 @@ fn drain(pipe: &mut Option<impl Read>, out: &mut Vec<u8>, max: usize) -> io::Res
 /// Drain excess bytes so a full pipe cannot deadlock it. Timeout stops its
 /// private process group; no pipe-reader threads survive the call.
 #[cfg(unix)]
-pub(crate) fn output(
+pub fn output(
     command: &mut Command,
     input: Option<&[u8]>,
     limit: Duration,
@@ -163,7 +163,7 @@ pub(crate) fn output(
 /// pipes and ends the threads (a thread on a pipe some escaped process still
 /// holds ends when that process does — it is never joined).
 #[cfg(windows)]
-pub(crate) fn output(
+pub fn output(
     command: &mut Command,
     input: Option<&[u8]>,
     limit: Duration,

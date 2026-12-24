@@ -82,6 +82,35 @@ describe("the class: a tile menu on its side", () => {
   });
 });
 
+// The key panel takes the keyboard's height as last seen. Upright that is most of a phone on its side:
+// the panel went past the screen's foot, with ABC, space, delete, return and Edit row.
+describe("the class: a remembered keyboard height on its side", () => {
+  const { panelHeight } = load("ui/KeyPanel.tsx", uiDeps("ios", { "@/controlKeys": { KEY_PANEL: {}, LETTER_KEYS: [], PANEL_TABS: [] }, "@/haptics": {}, "./Icon": { Icon: "Icon" }, "./Rows": { Segmented: "Segmented" }, "./ControlRow": { KEY_GAP: 3, KEY_H: 44, KEY_MIN_FONT_SCALE: 0.6, keyIconSize: () => 18 } })) as {
+    panelHeight: (o: { keyboard: number; own: number; window: number; header: number; above: number }) => number;
+  };
+  const above = 60 + 52;
+  it("the key panel leaves the header, the message box, the key row and a line of the terminal", () => {
+    for (const keyboard of [0, 209, 336, 380]) for (const window of [402, 375, 440]) {
+      const h = panelHeight({ keyboard, own: 262, window, header: 48, above });
+      expect(h + 48 + above).toBeLessThanOrEqual(window - 40);
+      // its tabs and its foot row fit in it
+      expect(h).toBeGreaterThanOrEqual(44 + 4 + 8 + 44 + 21);
+    }
+  });
+  it("upright it is the keyboard's height, or its own where that is more", () => {
+    for (const window of [667, 874, 956]) for (const [keyboard, h] of [[336, 336], [0, 275], [209, 275]] as const) expect(panelHeight({ keyboard, own: 275, window, header: 106, above })).toBe(h);
+  });
+  it("only the key panel reads it, through panelHeight, and the page gives the panel the room it gives the keyboard", () => {
+    const composer = readFileSync(new URL("../src/ui/Composer.tsx", import.meta.url), "utf8");
+    expect(composer.match(/\bseenHeight\b/g)).toHaveLength(2);
+    expect(composer).toMatch(/<KeyPanel\s+height=\{panelHeight\(\{ keyboard: seenHeight,/);
+    const page = readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8");
+    // what steps aside for the keyboard on its side steps aside for the panel too
+    expect([...page.matchAll(/onSide && \(?keyboard\b[^)]*/g)].map((m) => m[0])).toEqual(["onSide && (keyboard || keyPanel"]);
+    expect([...page.matchAll(/askStepsAside\(\{[^}]*\}/g)].map((m) => m[0])).toEqual(["askStepsAside({ onSide, keyboard: keyboard || keyPanel, replying }"]);
+  });
+});
+
 // A Modal that names no orientation is portrait only: the confirm sheet turned a phone on its side upright.
 describe("the class: a Modal that turns the phone upright", () => {
   it("every Modal opens on its side too", () => {

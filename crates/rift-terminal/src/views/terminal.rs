@@ -1610,6 +1610,16 @@ pub fn session_read_text(session: &Session, abs: u64) -> Option<String> {
     copy_line(term.grid(), scrolled, abs).map(|(text, _)| text.trim_end_matches(' ').to_string())
 }
 
+/// [`session_read_text`] of what the window draws of a pane: its picture
+/// while the program is on a phone.
+pub fn shown_read_text(pane: &crate::state::PaneState, abs: u64) -> Option<String> {
+    let Some(s) = pane.still.as_deref() else {
+        return session_read_text(&pane.session, abs);
+    };
+    let term = s.term.lock();
+    copy_line(term.grid(), s.scrolled, abs).map(|(text, _)| text.trim_end_matches(' ').to_string())
+}
+
 /// A link's identity for [`GridLayout::hover_link`].
 pub fn link_key(uri: &str) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -2442,55 +2452,6 @@ pub fn remote_screen(
     (key, Some(screen))
 }
 
-/// A capture behind the pane's output is said to be from this long on, and
-/// replaced by the live frame past [`CAPTURE_STALE`]: phones are told, never
-/// left on an old picture of a program that is working.
-const CAPTURE_LATE: std::time::Duration = std::time::Duration::from_secs(3);
-const CAPTURE_STALE: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// What a phone is shown of a pane whose window is in use, at the phone's
-/// `size`: the pane's capture ([`Session::shadow_capture`]), while it has one
-/// and the program is still on the alternate screen; `None`: the live frame.
-/// The key differs from every generation [`remote_screen`] answers with, and
-/// changes with the capture and the seconds it is behind by.
-pub fn captured_screen(
-    session: &Session,
-    theme: &Theme,
-    size: rift_pty::GridSize,
-    since: Option<u64>,
-) -> Option<(u64, Option<Option<rift_remote::Screen>>)> {
-    if !session.term.lock().mode().contains(TermMode::ALT_SCREEN) {
-        return None;
-    }
-    session
-        .shadow_frame(size, |term, seq, behind| {
-            if behind.is_some_and(|b| b >= CAPTURE_STALE) {
-                return None;
-            }
-            let late = behind.filter(|b| *b >= CAPTURE_LATE).map(|b| b.as_secs());
-            let key = (1 << 63) | (seq << 8) | late.unwrap_or(0);
-            if since == Some(key) {
-                return Some((key, None));
-            }
-            let screen = screen_of(term, theme, true).map(|mut s| {
-                s.age_ms = late.map(|secs| secs * 1000);
-                s
-            });
-            Some((key, Some(screen)))
-        })
-        .flatten()
-}
-
-/// Whether a phone is shown a capture at `size` now ([`captured_screen`]): its
-/// cells are not the pane's, so a tap has nowhere to land. Past
-/// [`CAPTURE_STALE`] it sees the live frame, whose cells are.
-pub fn capture_shown(session: &Session, size: rift_pty::GridSize) -> bool {
-    session.term.lock().mode().contains(TermMode::ALT_SCREEN)
-        && session.shadow_frame(size, |_, _, behind| {
-            !behind.is_some_and(|b| b >= CAPTURE_STALE)
-        }) == Some(true)
-}
-
 /// A paired phone's own view of a pane's styled screen, apart from the
 /// desktop's `view_offset`: display lines scrolled up from the end
 /// (`offset`, 0: following the end) and the length of the list it last
@@ -3180,6 +3141,8 @@ pub fn render(
     engine: &mut TextEngine,
     theme: &Theme,
     session: &Session,
+    // drawn instead of its screen: the program is on a phone
+    still: Option<&rift_pty::Still>,
     grid: &GridLayout,
     view_offset: &mut usize,
     hide_prompt: bool,
@@ -3198,9 +3161,12 @@ pub fn render(
     session.dirty.store(false, Ordering::Release);
 
     let hidden = filter_hidden(session, filter);
-    let (blocks, clear_pad) = {
-        let store = session.blocks.lock().unwrap();
-        (store.snapshot(), store.clear_pad())
+    let (blocks, clear_pad) = match still.and_then(|s| s.blocks.clone()) {
+        Some(blocks) => blocks,
+        None => {
+            let store = session.blocks.lock().unwrap();
+            (store.snapshot(), store.clear_pad())
+        }
     };
     // header notes of the filtered blocks: `filter "q" · shown/total`
     let filter_notes: Vec<(BlockId, String)> = hidden
@@ -3211,8 +3177,13 @@ pub fn render(
             Some((*id, f.note(*shown, *total)))
         })
         .collect();
-    let scrolled = session.scrolled.load(Ordering::Acquire);
-    let term = session.term.lock();
+    let (scrolled, term) = match still {
+        Some(s) => (s.scrolled, s.term.lock()),
+        None => (
+            session.scrolled.load(Ordering::Acquire),
+            session.term.lock(),
+        ),
+    };
 
     let mut out = RenderOutput {
         any_running: blocks

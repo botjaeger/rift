@@ -280,6 +280,12 @@ export class FakeCore implements CoreConn {
     this.attempt(this.preferred);
   }
 
+  /** Checks of the open connection (`check`): the 2 s and the reconnect are the core's. */
+  checks = 0;
+  check() {
+    this.checks++;
+  }
+
   giveUp() {
     if (this.state.status === "open" || this.state.status === "failed") return;
     this.fail("gave_up", this.state.error ?? NO_ANSWER);
@@ -305,8 +311,8 @@ export class FakeCore implements CoreConn {
     if (!s?.authed || s.closed) return false;
     if (!isClientMsg(msg)) throw new Error(`the app sent a malformed message: ${JSON.stringify(msg)}`);
     if (msg.t === "stream" || msg.t === "ping") return false;
-    // the core's limits: an upload chunk or a paste may be larger than the rest
-    const limit = msg.t === "upload" || msg.t === "paste" ? MAX_UPLOAD_MESSAGE_BYTES : MAX_CLIENT_MESSAGE_BYTES;
+    // the core's limits: an upload chunk, a paste or a `say` may be larger than the rest
+    const limit = msg.t === "upload" || msg.t === "paste" || msg.t === "say" ? MAX_UPLOAD_MESSAGE_BYTES : MAX_CLIENT_MESSAGE_BYTES;
     if (new TextEncoder().encode(JSON.stringify(msg)).length > limit) return false;
     s.sent.push(msg);
     return true;

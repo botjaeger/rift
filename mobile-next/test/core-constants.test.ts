@@ -8,11 +8,13 @@ import { describe, expect, it } from "vitest";
 import { STREAM_RETRY_MS } from "../src/fleet";
 import { HANDSHAKE_TIMEOUT_MS, IDLE_TIMEOUT_MS, INPUT_RATE, MAX_RETRIES, PING_INTERVAL_MS } from "../src/protocol/client";
 import type { Tab } from "../src/protocol/types";
+import { FIT_BASE_FONT } from "../src/paneView";
 import { tabTitle } from "../src/topology";
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), "utf8");
 const remote = read("crates/rift-remote/src/lib.rs");
 const core = read("crates/rift-mobile/src/conn/client.rs");
+const view = read("crates/rift-mobile/src/view.rs");
 const push = read("crates/rift-remote/src/push.rs");
 
 /** `pub const NAME: T = <number>;` (underscores allowed), or `Duration::from_secs(n)` / `from_millis(n)` in ms. */
@@ -24,7 +26,7 @@ function rustConst(src: string, name: string): number {
   if (secs) return Number(secs[1]!.replace(/_/g, "")) * 1000;
   const ms = /^Duration::from_millis\(([\d_]+)\)$/.exec(v);
   if (ms) return Number(ms[1]!.replace(/_/g, ""));
-  if (!/^[\d_]+$/.test(v)) throw new Error(`${name} is not a plain number: ${v}`);
+  if (!/^[\d_]+(\.\d+)?$/.test(v)) throw new Error(`${name} is not a plain number: ${v}`);
   return Number(v.replace(/_/g, ""));
 }
 
@@ -37,6 +39,10 @@ describe("values the Rust side owns", () => {
     expect(PING_INTERVAL_MS).toBe(rustConst(remote, "PING_INTERVAL"));
     expect(IDLE_TIMEOUT_MS).toBe(rustConst(remote, "IDLE_TIMEOUT"));
     expect(HANDSHAKE_TIMEOUT_MS).toBe(rustConst(core, "HANDSHAKE_TIMEOUT_MS"));
+  });
+
+  it("shell output and a program sized for the phone are drawn at one font size", () => {
+    expect(FIT_BASE_FONT).toBe(rustConst(view, "WRAP_FONT"));
   });
 
   it("input is paced at the gateway's keys rate", () => {

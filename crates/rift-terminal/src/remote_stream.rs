@@ -14,6 +14,11 @@
 //! | 1 bytes | the first byte's stream offset | the bytes |
 //! | 2 resize | after the bytes up to it | `cols` u16 LE, `rows` u16 LE |
 //! | 3 end | 0 | `reason` u8: 0 gone, 1 stopped, 2 denied |
+//! | 4 owner | 0 | `side` u8: 0 no full-screen program, 1 the computer, 2 a phone, whose device id follows (UTF-8, at most [`MAX_DEVICE_ID`] bytes) |
+//!
+//! The owner goes only to a gateway that asked for it (`owner` in the
+//! request): one of an earlier version ends the stream at a kind it does
+//! not know.
 //!
 //! Bounded both ways: the window writes with the control socket's write
 //! timeout (a gateway that stops reading ends the stream), and the
@@ -21,18 +26,29 @@
 //! ([`QUEUE_FRAMES`]). Either side closing the socket ends it. A start
 //! after the first is fresh: the follower fell out of the pane's ring, or
 //! the pane changed in a way its bytes do not carry.
+//!
+//! The control connection's own thread opens the stream ([`answer_pending`]):
+//! a phone that connects while the UI thread hangs still gets the pane's
+//! present screen and what follows.
 
+use crate::control::{Pending, Request, Response, StreamHandle};
+use rift_pty::StreamSource;
 use rift_pty::stream::{Event, Follower, Next, Start};
 use rift_remote::protocol::StreamEndReason;
-use rift_remote::{StreamEvent, StreamFeed};
-use std::collections::VecDeque;
+use rift_remote::{Owner, StreamEvent, StreamFeed};
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const START: u8 = 0;
 const BYTES: u8 = 1;
 const RESIZE: u8 = 2;
 const END: u8 = 3;
+const OWNER: u8 = 4;
+/// A device id is 8 characters ([`rift_remote::registry`]).
+const MAX_DEVICE_ID: usize = 64;
 
 /// Bytes one frame carries at most: a start's repaint is held to
 /// [`rift_pty::stream::MAX_REPAINT_BYTES`] (fewer history rows past it).
@@ -45,6 +61,104 @@ const LIVE_READ: usize = 256 << 10;
 /// Frames the gateway's reader holds before it stops reading.
 pub const QUEUE_FRAMES: usize = 64;
 
+/// The open panes' streams, of every window of this process.
+static PANES: Mutex<Option<HashMap<u64, StreamSource>>> = Mutex::new(None);
+/// `remote_access`, for the threads that cannot ask the app.
+static REMOTE_ACCESS: AtomicBool = AtomicBool::new(false);
+
+/// The config's `remote_access`, at start and on every change.
+pub fn set_remote_access(on: bool) {
+    REMOTE_ACCESS.store(on, Ordering::Release);
+}
+
+/// Pane `id`'s shell started (or another one in its place): phones follow it
+/// from here on. Panes that closed are let go of.
+pub fn register(id: u64, source: StreamSource) {
+    let mut panes = PANES.lock().unwrap();
+    let panes = panes.get_or_insert_default();
+    panes.retain(|_, s| !s.closed());
+    panes.insert(id, source);
+}
+
+/// Pane `id` is open in a window of this process.
+pub fn registered(id: u64) -> bool {
+    let panes = PANES.lock().unwrap();
+    (panes.as_ref().and_then(|p| p.get(&id))).is_some_and(|s| !s.closed())
+}
+
+/// `remote-stream`'s answer, or `None` for a pane that is not registered.
+fn answer(pane: u64, after: Option<u64>, owner: bool) -> Option<Response> {
+    if !REMOTE_ACCESS.load(Ordering::Acquire) {
+        return Some(Response::error("remote access is off"));
+    }
+    let source = PANES.lock().unwrap().as_ref()?.get(&pane)?.clone();
+    Some(respond(&source, after, owner))
+}
+
+/// The answer that starts `source`'s stream: the control connection pushes
+/// the feed after it. `owner`: the gateway knows the owner frames.
+pub fn respond(source: &StreamSource, after: Option<u64>, owner: bool) -> Response {
+    match source.follow() {
+        Some((follower, scrollback)) => respond_with(follower, scrollback, after, owner),
+        None => Response::error("no such pane"),
+    }
+}
+
+/// [`respond`] for a terminal that is no pane (a view), which keeps
+/// `scrollback` history rows.
+pub fn respond_with<L>(
+    follower: Follower<L>,
+    scrollback: usize,
+    after: Option<u64>,
+    owner: bool,
+) -> Response
+where
+    L: rift_pty::alacritty_terminal::event::EventListener + Send + Sync + 'static,
+{
+    Response {
+        ok: true,
+        scrollback: Some(u32::try_from(scrollback).unwrap_or(u32::MAX)),
+        stream: Some(StreamHandle::new(Box::new(WhileOn(LocalFeed {
+            owner,
+            ..LocalFeed::new(follower, after)
+        })))),
+        ..Default::default()
+    }
+}
+
+/// A pane's feed for the gateway, until `remote_access` is turned off: the
+/// control socket may stay open then (`control_api`), and the gateway may
+/// not be the window's own to stop.
+struct WhileOn<F>(F);
+
+impl<F: StreamFeed> StreamFeed for WhileOn<F> {
+    fn next(&mut self, wait: Duration) -> StreamEvent {
+        if !REMOTE_ACCESS.load(Ordering::Acquire) {
+            return StreamEvent::End(StreamEndReason::Denied);
+        }
+        self.0.next(wait)
+    }
+}
+
+/// Answer `p` here, on the control connection's thread, if it is about a
+/// view or a `remote-stream` of a registered pane; else it is the UI
+/// thread's.
+pub fn answer_pending(p: Pending) -> Option<Pending> {
+    if let Some(response) = crate::agent_views::views().and_then(|v| v.answer(&p.request)) {
+        let _ = p.reply.send(response);
+        return None;
+    }
+    if let Request::RemoteStream {
+        pane, after, owner, ..
+    } = p.request
+        && let Some(response) = answer(pane, after, owner)
+    {
+        let _ = p.reply.send(response);
+        return None;
+    }
+    Some(p)
+}
+
 /// A pane's [`Follower`] as gateway stream events: a start (again after
 /// the follower was lost), then its bytes and resizes.
 pub struct LocalFeed<L> {
@@ -53,6 +167,8 @@ pub struct LocalFeed<L> {
     /// still holds it.
     first: Option<Option<u64>>,
     queued: VecDeque<StreamEvent>,
+    /// Whether the reader knows [`StreamEvent::Owner`].
+    owner: bool,
 }
 
 impl<L> LocalFeed<L> {
@@ -61,6 +177,7 @@ impl<L> LocalFeed<L> {
             follower,
             first: Some(after),
             queued: VecDeque::new(),
+            owner: true,
         }
     }
 }
@@ -134,6 +251,7 @@ fn stream_trace(e: &StreamEvent) {
         ),
         StreamEvent::Bytes { seq, data } => (format!("bytes {seq} {}", data.len()), data),
         StreamEvent::Resize { seq, cols, rows } => (format!("resize {seq} {cols}x{rows}"), &[]),
+        StreamEvent::Owner(owner) => (format!("owner {owner:?}"), &[]),
         StreamEvent::End(_) => ("end".into(), &[]),
     };
     let Ok(mut f) = std::fs::OpenOptions::new()
@@ -172,13 +290,26 @@ impl<L: rift_pty::alacritty_terminal::event::EventListener + Send> LocalFeed<L> 
             // out of the ring, or the pane changed under it: fresh
             Next::Lost => self.start(None),
             Next::Events(events) => {
-                self.queued.extend(events.into_iter().map(|e| match e {
-                    Event::Bytes { seq, data } => StreamEvent::Bytes { seq, data },
-                    Event::Resize { seq, cols, rows } => StreamEvent::Resize { seq, cols, rows },
-                }));
+                let owner = self.owner;
+                self.queued
+                    .extend(events.into_iter().filter_map(|e| match e {
+                        Event::Bytes { seq, data } => Some(StreamEvent::Bytes { seq, data }),
+                        Event::Resize { seq, cols, rows } => {
+                            Some(StreamEvent::Resize { seq, cols, rows })
+                        }
+                        Event::Owner(o) => owner.then(|| StreamEvent::Owner(owner_of(o))),
+                    }));
                 self.queued.pop_front().unwrap_or(StreamEvent::Idle)
             }
         }
+    }
+}
+
+fn owner_of(owner: rift_pty::stream::Owner) -> Owner {
+    match owner {
+        rift_pty::stream::Owner::NoProgram => Owner::NoProgram,
+        rift_pty::stream::Owner::Computer => Owner::Computer,
+        rift_pty::stream::Owner::Phone(id) => Owner::Phone(id),
     }
 }
 
@@ -216,6 +347,14 @@ pub fn write_event(out: &mut impl Write, e: &StreamEvent) -> std::io::Result<()>
             let mut p = cols.to_le_bytes().to_vec();
             p.extend_from_slice(&rows.to_le_bytes());
             (RESIZE, *seq, p)
+        }
+        StreamEvent::Owner(owner) => {
+            let (side, id) = match owner {
+                Owner::NoProgram => (0, ""),
+                Owner::Computer => (1, ""),
+                Owner::Phone(id) => (2, id.as_str()),
+            };
+            (OWNER, 0, [&[side], id.as_bytes()].concat())
         }
         StreamEvent::End(r) => (END, 0, vec![reason_byte(*r)]),
     };
@@ -275,6 +414,15 @@ pub fn read_event(input: &mut impl Read) -> std::io::Result<Option<StreamEvent>>
         RESIZE if len == 4 => {
             let (cols, rows) = size(&p);
             StreamEvent::Resize { seq, cols, rows }
+        }
+        OWNER if (1..=1 + MAX_DEVICE_ID).contains(&len) => {
+            let id = String::from_utf8(p.split_off(1)).map_err(|_| bad("device id"))?;
+            StreamEvent::Owner(match p[0] {
+                0 => Owner::NoProgram,
+                1 => Owner::Computer,
+                2 => Owner::Phone(id),
+                _ => return Err(bad("unknown owner")),
+            })
         }
         END if len == 1 => StreamEvent::End(match p[0] {
             0 => StreamEndReason::Gone,
@@ -420,6 +568,9 @@ mod tests {
                 cols: 100,
                 rows: 30,
             },
+            StreamEvent::Owner(Owner::NoProgram),
+            StreamEvent::Owner(Owner::Computer),
+            StreamEvent::Owner(Owner::Phone("a1b2c3d4".into())),
             StreamEvent::End(StreamEndReason::Gone),
             StreamEvent::End(StreamEndReason::Denied),
         ];
@@ -440,6 +591,8 @@ mod tests {
             &[9u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..],
             &[2u8, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7][..],
             &[1u8, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, b'a'][..],
+            &[4u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..],
+            &[4u8, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3][..],
         ] {
             assert!(read_event(&mut &bad[..]).is_err(), "{bad:?}");
         }
@@ -502,5 +655,35 @@ mod tests {
             feed.next(Duration::from_secs(1)),
             StreamEvent::End(StreamEndReason::Gone)
         );
+    }
+
+    /// The owner of the pane goes to a gateway that asked for it, and to an
+    /// older one nothing.
+    #[test]
+    fn the_owner_goes_only_to_a_gateway_that_knows_it() {
+        use rift_pty::alacritty_terminal::event::VoidListener;
+        use rift_pty::alacritty_terminal::sync::FairMutex;
+        use rift_pty::alacritty_terminal::term::{Config, Term};
+        use std::sync::Arc;
+        let size = rift_pty::GridSize { cols: 20, rows: 5 };
+        let term = Term::new(Config::default(), &size, VoidListener);
+        let term = Arc::new(FairMutex::new(term));
+        let log = Arc::new(rift_pty::stream::StreamLog::new());
+        for knows in [true, false] {
+            let mut feed = LocalFeed {
+                owner: knows,
+                ..LocalFeed::new(log.follow(term.clone()), None)
+            };
+            assert!(matches!(
+                feed.next(Duration::ZERO),
+                StreamEvent::Start { .. }
+            ));
+            log.set_owner(rift_pty::stream::Owner::Phone("p".into()));
+            let want = match knows {
+                true => StreamEvent::Owner(Owner::Phone("p".into())),
+                false => StreamEvent::Idle,
+            };
+            assert_eq!(feed.next(Duration::ZERO), want);
+        }
     }
 }

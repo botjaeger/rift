@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 rift-color.workspace = true
+# text widths as the terminal measures them (agent_view)
+alacritty_terminal.workspace = true
 serde.workspace = true
 toml.workspace = true
 toml_edit.workspace = true

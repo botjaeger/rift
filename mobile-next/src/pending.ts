@@ -363,6 +363,9 @@ export interface OutMessage {
 
 type SendResult = { ok: true } | { ok: false; message: string };
 
+/** Why a message that waited is back in the box (after "Not sent: "). */
+const QUESTION_FIRST: SendResult = { ok: false, message: "a question came first. Your message is in the box." };
+
 /** What the outbox needs of the app (fleet.ts), passed in so this file stays free of it. */
 export interface OutboxDeps {
   /** The computer is connected and has sent its tabs since. */
@@ -371,6 +374,10 @@ export interface OutboxDeps {
   program(host: string, pane: number): string | null | undefined;
   sendText(host: string, pane: number, text: string): Promise<SendResult>;
   sendKeys(host: string, pane: number, keys: string[]): Promise<SendResult>;
+  /** The whole message to a coding agent, Return included (`say`); null: nothing went, it is typed as text and Return. */
+  say?(host: string, pane: number, text: string): Promise<SendResult | null>;
+  /** A menu or a password waits in the pane: a message that waited here must not answer it. */
+  asks?(host: string, pane: number): boolean;
   /** A message that did not go: back into the pane's box, with why. */
   giveBack(host: string, pane: number, text: string, why: string): void;
 }
@@ -475,7 +482,10 @@ export class Outbox {
           return;
         }
         this.set(box, [{ ...m, sending: true }, ...list.slice(1)]);
-        const t = await deps.sendText(m.host, m.pane, m.text);
+        // its user has not seen a question that came meanwhile: looked for before each step
+        const asked = () => deps.asks?.(m.host, m.pane) ?? false;
+        const said = asked() ? QUESTION_FIRST : m.enter && deps.say ? await deps.say(m.host, m.pane, m.text) : null;
+        const t = said ?? (asked() ? QUESTION_FIRST : await deps.sendText(m.host, m.pane, m.text));
         // accepted or not, it leaves the queue: it never goes twice
         const rest = (this.boxes.get(box) ?? []).filter((x) => x.id !== m.id);
         if (!t.ok) {
@@ -485,7 +495,11 @@ export class Outbox {
           return;
         }
         this.set(box, rest);
-        if (m.enter) {
+        if (m.enter && !said) {
+          if (asked()) {
+            deps.giveBack(m.host, m.pane, "", "Typed, but a question came first: its Return was not sent.");
+            return;
+          }
           const k = await deps.sendKeys(m.host, m.pane, ["enter"]);
           if (!k.ok) {
             deps.giveBack(m.host, m.pane, "", `Sent, but its Return did not go: ${k.message}`);

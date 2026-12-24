@@ -276,11 +276,21 @@ export interface Settings {
   appearance: Appearance;
   /** Settings › Text size: the terminal's zoom every pane starts at (a pinch and ⋯ › Text size change it too). */
   textZoom: number;
+  /**
+   * ⋯ › Long lines: what a block's lines wider than the screen do. `auto`: a table scrolls sideways,
+   * all else wraps. A block's own switch goes before it, until the next choice here
+   * (`longLinesAsked` counts them).
+   */
+  longLines: LongLines;
+  longLinesAsked: number;
   /** Settings › Haptics: the app's own small vibrations (haptics.ts); the system's settings still apply. */
   haptics: boolean;
   /** How Home shows the tabs: a list, or a grid of small screens. */
   tabsView: "list" | "grid";
 }
+
+export const LONG_LINES = ["auto", "wrap", "scroll"] as const;
+export type LongLines = (typeof LONG_LINES)[number];
 
 export type NotifyPolicy = "off" | "failures" | "all";
 
@@ -332,6 +342,8 @@ export const DEFAULT_SETTINGS: Settings = {
   autoUpdate: true,
   appearance: DEFAULT_APPEARANCE,
   textZoom: 1,
+  longLines: "auto",
+  longLinesAsked: 0,
   haptics: true,
   tabsView: "list",
 };
@@ -358,7 +370,7 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
       // as the user asked, it is not carried over and the new setting starts off.
       askBeforeRun: bool("askBeforeRun"),
       notifyMyCommands: bool("notifyMyCommands"),
-      // "Wrap long lines" (`wrapLines`) went with the block cards: every pane is the terminal
+      // "Wrap long lines" (`wrapLines`) went with the block cards: `longLines` starts at Auto
       // Before Phase 3 a boolean `notifyDone` (long commands, failed or not).
       notifyPolicy:
         v.notifyPolicy === "off" || v.notifyPolicy === "failures" || v.notifyPolicy === "all"
@@ -392,6 +404,9 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
       appearance: validAppearance(v.appearance, v.appearanceVersion ?? 1),
       // absent before Settings › Text size (the zoom was kept for one run): 100%
       textZoom: typeof v.textZoom === "number" ? clampZoom(v.textZoom) : DEFAULT_SETTINGS.textZoom,
+      // absent before ⋯ › Long lines: Auto
+      longLines: LONG_LINES.find((m) => m === v.longLines) ?? DEFAULT_SETTINGS.longLines,
+      longLinesAsked: Number.isSafeInteger(v.longLinesAsked) ? Math.max(0, v.longLinesAsked as number) % 0x7fffffff : 0,
       // absent before Settings › Haptics: on, as they always were
       haptics: bool("haptics"),
       tabsView: v.tabsView === "grid" ? "grid" : "list",

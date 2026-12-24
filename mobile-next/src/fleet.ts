@@ -3,6 +3,25 @@
 // the platform pieces (storage, randomness, notifications) come in as dependencies
 // (src/runtime.ts in the app, fakes in the tests).
 
+import {
+  answerView,
+  askView,
+  endsPane,
+  endView,
+  inputPane,
+  leaveView,
+  messageWay,
+  nothingTyped,
+  ownsScreen,
+  silentView,
+  startView,
+  VIEW_AGAIN_MS,
+  VIEW_ANSWER_MS,
+  VIEW_ENDS_MS,
+  wantsView,
+  type AgentView,
+  type MessageWay,
+} from "./agentView";
 import { answerPlan, questionKey, sameQuestion, type Pick as AnswerPick } from "./answer";
 import { askText, doneText } from "./notifyText";
 import { programName } from "./now";
@@ -21,6 +40,7 @@ import {
   type AskCategory,
   type PushRegistration,
 } from "./notify";
+import { hasMove, withMoves, type Move } from "./moves";
 import { MAX_HOST_NAME, type PairLink } from "./pairing";
 import { BatchedStore, FRAME_MS } from "./protocol/batch";
 import { MAX_TEXT_BYTES, MAX_UPLOAD_BYTES, textProblem } from "./protocol/types";
@@ -28,6 +48,8 @@ import { UPLOAD_GAP_MS, UPLOAD_TIMEOUT_MS, uploadChunks, uploadRefusal } from ".
 import { IDLE_TIMEOUT_MS, RiftClient, type ConnState, type CoreFactory, type Failure, type SocketFactory, type TunnelTarget } from "./protocol/client";
 import type { SpeedSnapshot } from "./protocol/speed";
 import { reducePane, type PaneState } from "./protocol/store";
+import { runsAgent } from "./paneView";
+import { settleWait, withText, type Wait } from "./shellStart";
 import { findPane, tabTitle } from "./topology";
 import {
   isPushToken,
@@ -46,6 +68,7 @@ import {
   type Theme,
   type Waiting,
   type WelcomeMsg,
+  type PaneFailed,
   type Window,
 } from "./protocol/types";
 import {
@@ -123,6 +146,32 @@ export const ANSWER_SETTLE_MS = 2_500;
  */
 export const QUIET_RECONNECT_MS = 5_000;
 
+/**
+ * An accepted move that the computer's list does not show is dropped after this time. The list
+ * comes before the answer, but a busy window's part of it can be old: the next poll, a second
+ * later, has the move.
+ */
+export const MOVE_SETTLE_MS = 2_500;
+
+/** A pull on the tab list ends at the latest after this time (`refreshTabs`). */
+export const REFRESH_TIMEOUT_MS = 5_000;
+
+/** A pull that waits for one computer (`refreshTabs`). */
+interface Refresh {
+  done: Promise<void>;
+  end: () => void;
+  /** A dial was seen since the pull: a `closed` after it is the end of that round. */
+  dialing: boolean;
+}
+
+/** What the user moved on one computer and its list does not show yet (`moveShell`). */
+interface Moving {
+  /** The computer's last list, without the moves. */
+  list: Window[];
+  /** Oldest first; the computer carries them out in this order. */
+  moves: (Move & { accepted?: ReturnType<typeof setTimeout> })[];
+}
+
 interface Asked {
   host: string;
   pane: number;
@@ -182,6 +231,8 @@ export interface HostView {
   windows: Window[];
   /** A topology came on this connection: `windows` is the computer's, even when empty (else not yet known). */
   topology: boolean;
+  /** The computer's shells that ended before their first prompt (absent: none, or an older computer). */
+  failed?: PaneFailed[];
   /** Last gateway error other than auth (busy, no_pane, …). */
   notice: string | null;
   /** When a program on the computer last copied to this phone (`clipboard`). */
@@ -215,6 +266,13 @@ export interface PaneView {
   screen: PaneScreen | null;
   /** The pane's byte stream ended (`gone`: the pane closed; `denied`: the computer does not stream). */
   streamEnd: "gone" | "denied" | null;
+  /**
+   * Who has the pane's full-screen program (feature `owner`): this phone, or the computer or
+   * another phone (`theirs`), when it has the size of theirs; `none` without one, null until told.
+   */
+  owner: "none" | "mine" | "theirs" | null;
+  /** The agent view (feature `views`, agentView.ts), and with it the pane id whose bytes are streamed. */
+  view: AgentView;
 }
 
 /** What the followed pane's terminal shows (the terminal view's `onScreen`). */
@@ -256,6 +314,8 @@ export interface AppState {
   activity: ActivityItem[];
   /** Unsent command text per `host:pane`. */
   drafts: Record<string, string>;
+  /** Commands sent to a shell that starts, per `host:pane`, until the computer says what became of them. */
+  waits?: Record<string, Wait>;
   /** Alerts while the app is closed (push): on, or why not. */
   push: PushStatus;
   /** "Notify me" requests waiting for their command to finish. */
@@ -291,8 +351,14 @@ function pushChanged(a: Settings, b: Settings): boolean {
  */
 export type PushStatus = { state: "on" } | { state: "off" } | { state: "unavailable"; reason: string };
 
-/** `pane`: the new pane of an `open`. */
-export type ActionResult = { ok: true; pane?: number; file?: string } | { ok: false; code: string; message: string };
+/**
+ * `pane`: the new pane of an `open`. `unanswered`: `busy` because the computer did not answer (an
+ * older one never says so); nothing was carried out, and `message` is its sentence. `untyped`: a
+ * `say` refused before anything was typed (agentView.ts `nothingTyped`).
+ */
+export type ActionResult =
+  | { ok: true; pane?: number; file?: string }
+  | { ok: false; code: string; message: string; unanswered?: true; untyped?: true };
 
 /** `storage`: paired, but this device could not save the host (keychain / keystore refused). */
 export type PairFailure = Failure | "invalid" | "storage";
@@ -334,7 +400,7 @@ export function describeCode(code: string, hostName: string, fallback: string): 
       // on a capture): only "pane N is running a command", or none, is this sentence
       if (fallback === "" || /^pane \d+ is running/.test(fallback))
         return "This pane is running a command. Commands only run at a prompt; the command line sends text to the program.";
-      return `${fallback.replace(/^pane \d+/, "This pane").replace(/^./, (c) => c.toUpperCase())}.`;
+      return `${fallback.replace(/^pane \d+/, "This pane").replace(/ in pane \d+$/, " in this pane").replace(/^./, (c) => c.toUpperCase())}.`;
     case "forbidden":
       // the gateway's words when the desktop turned remote access off (server.rs)
       return fallback === "remote access is off on the desktop"
@@ -455,6 +521,12 @@ export class Fleet {
   private visible = true;
   /** Each quiet host's timer, while the app is on screen. */
   private readonly quietTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The computers a pull on the tab list waits for (`refreshTabs`). */
+  private readonly refreshes = new Map<string, Refresh>();
+  /** The moves each computer has not shown yet: `HostView.windows` has them already. */
+  private readonly moving = new Map<string, Moving>();
+  /** The size a pane was last asked to take (`sendFit`), until released. */
+  private fitted: { host: string; pane: number; size: { cols: number; rows: number } } | null = null;
   private viewing: { host: string; pane: number } | null = null;
   private activityN = 0;
   private initStarted = false;
@@ -627,6 +699,7 @@ export class Fleet {
           const was = this.host(key)?.conn.status;
           this.patchHost(key, conn.status === "open" || was === "open" ? { conn, lastSeen: this.now() } : { conn });
           this.followQuiet(key, conn, was === "open");
+          this.followRefresh(key, conn);
           if (conn.status !== "open") this.failPending(key, "disconnected");
           // a round that ended without a welcome (the relay may still have reached it)
           const ended = conn.status === "closed" || conn.status === "failed";
@@ -647,11 +720,21 @@ export class Fleet {
           if (welcome.theme) this.setHostTheme(key, welcome.theme);
           // the core resumes the stream it follows; one that ended (gone, denied) it dropped
           if (client.streamedPane === null) this.restream(key);
+          // the agent view is asked for on each connection, once its tabs are in
+          if (this.store.peek().pane?.host === key) this.viewSent = null;
+          this.syncView(key);
         },
         onTheme: (theme) => this.setHostTheme(key, theme),
+        // alive: its list is the present one, unless this connection has had none yet
+        onPong: () => {
+          if (this.host(key)?.topology) this.refreshes.get(key)?.end();
+        },
         onTopology: (msg) => {
-          this.patchHost(key, { windows: msg.windows, topology: true });
+          this.patchHost(key, { windows: this.withMoving(key, msg.windows), topology: true, failed: msg.failed });
+          this.settleWaits(key, msg.windows);
+          this.refreshes.get(key)?.end();
           this.rememberTitles(key, msg.windows);
+          this.syncView(key);
           const since = this.welcomedAt.get(key);
           // the questions already waiting when it connected are on Now, not news
           this.alertAsks(key, msg.windows, since !== undefined);
@@ -682,11 +765,27 @@ export class Fleet {
         onStreamEnd: (msg) => {
           if (msg.reason === "stopped") return;
           const reason = msg.reason;
+          const p = this.store.peek().pane;
+          if (p?.host !== key) return;
+          const left = endView(p.view, msg.pane);
+          if (left !== p.view) return this.viewEnded(left);
+          if (!endsPane(p.view, p.paneId, msg.pane)) return;
           this.store.update((s) =>
             s.pane?.host === key && s.pane.paneId === msg.pane ? { ...s, pane: { ...s.pane, streamEnd: reason } } : s,
           );
+          if (reason === "denied") askStreamAgain(DENIED_RETRY_MS);
+        },
+        onView: (msg) => {
           const p = this.store.peek().pane;
-          if (reason === "denied" && p?.host === key && p.paneId === msg.pane) askStreamAgain(DENIED_RETRY_MS);
+          if (p?.host !== key || p.paneId !== msg.pane) return;
+          this.stopViewTimers();
+          this.setView(answerView(p.view, msg, p.paneId));
+        },
+        onOwner: (msg) => {
+          const owner = msg.none ? "none" : msg.yours ? "mine" : "theirs";
+          this.store.update((s) =>
+            s.pane?.host === key && s.pane.paneId === msg.pane ? { ...s, pane: { ...s.pane, owner } } : s,
+          );
         },
         onAck: (msg) => this.onAck(key, msg),
         onDone: (msg) => this.onDone(key, msg),
@@ -699,9 +798,10 @@ export class Fleet {
         },
         onError: (msg) => {
           if (msg.code === "auth" || msg.code === "version") return;
-          // Only a `stream` is refused with a top-level `rate` (quick pane switches): the screen
-          // would stay empty, so it is asked again once the second is over, once, unannounced.
+          // Only a `stream` (quick pane switches) and a `view` are refused with a top-level `rate`: the
+          // screen would stay empty, so what waits is asked again once the second is over, unannounced.
           if (msg.code === "rate") {
+            if (this.viewSilent && this.store.peek().pane?.host === key) this.askViewIn(STREAM_RETRY_MS);
             askStreamAgain(STREAM_RETRY_MS);
             return;
           }
@@ -721,7 +821,7 @@ export class Fleet {
     this.clients.set(key, client);
     // the followed pane's bytes, on this host
     const p = this.store.peek().pane;
-    if (p?.host === key) client.stream(p.paneId);
+    if (p?.host === key && p.view.stream !== null) client.stream(p.view.stream);
     if (this.paused) client.suspend(this.paused);
     else client.start();
   }
@@ -864,13 +964,16 @@ export class Fleet {
    * The app went to the background (false) or came back (true). Only `background` counts: an
    * `inactive` app (Face ID prompt, Control Center) is still on screen. A backgrounded app keeps
    * its sockets for a while but cannot notify (iOS suspends it): the computers then post ntfy
-   * alerts about the pane it follows again (`visible`).
+   * alerts about the pane it follows again (`visible`). In the background no program keeps this
+   * phone's size: the fit held is released, and asked again on the return.
    */
   setVisible(visible: boolean): void {
     if (this.visible === visible) return;
     this.visible = visible;
     for (const h of this.store.peek().hosts) if (h.quiet) this.armQuiet(h.record.key);
     for (const [key, c] of this.clients) this.sendVisible(key, c, false);
+    const f = this.fitted;
+    if (f) void this.request(f.host, (c) => c.fit(f.pane, visible ? f.size : null));
   }
 
   /**
@@ -889,13 +992,14 @@ export class Fleet {
   suspendConnections(status: "offline" | "closed"): void {
     this.paused = status;
     for (const c of this.clients.values()) c.suspend(status);
+    this.endRefreshes();
   }
 
   /**
-   * Connects again at once with the backoff reset. `force` also drops connections that are
-   * open (the network changed under them); `lanFirst` tries the LAN addresses before the
-   * last path that worked. Hosts that failed wait for the user, except a key mismatch on a
-   * network change: on the new network the addresses may reach the right computer.
+   * Connects again at once with the backoff reset; connections that are open are asked whether
+   * they still are. `force` drops those too (the network changed under them); `lanFirst` tries
+   * the LAN addresses before the last path that worked. Hosts that failed wait for the user, except
+   * a key mismatch on a network change: on the new network the addresses may reach the right computer.
    */
   resumeConnections(opts: { lanFirst: boolean; force: boolean }): void {
     this.paused = null;
@@ -905,10 +1009,70 @@ export class Fleet {
       const f = c.connState.failure;
       const again = f === "gave_up" || f === "host_quit" || f === "remote_off" || (opts.force && f === "key_mismatch");
       if (st === "failed" && !again) continue;
-      if (!opts.force && (st === "open" || st === "connecting")) continue;
-      if (!opts.force && st === "closed" && c.connState.retryInMs !== null) c.reconnectNow();
+      if (!opts.force && st === "connecting") continue;
+      // an open one may have died while the app was away, with no word from its socket
+      if (!opts.force && st === "open") c.check();
+      else if (!opts.force && st === "closed" && c.connState.retryInMs !== null) c.reconnectNow();
       else c.restart({ lanFirst: opts.lanFirst });
     }
+  }
+
+  /**
+   * A pull on the tab list: asks each computer in `keys` now. Resolves when each one answered or
+   * failed, after `REFRESH_TIMEOUT_MS` at the latest, and at once while connections are held closed
+   * (no network, background). It never rejects. A second pull joins the one that waits.
+   */
+  async refreshTabs(keys: readonly string[]): Promise<void> {
+    await Promise.all(keys.map((key) => this.refreshHost(key)));
+    // the new list shows before the control ends
+    this.store.flush();
+  }
+
+  private refreshHost(key: string): Promise<void> {
+    const waiting = this.refreshes.get(key);
+    if (waiting) return waiting.done;
+    const client = this.clients.get(key);
+    if (!client || this.paused) return Promise.resolve();
+    const { status, failure, retryInMs } = client.connState;
+    // The gateway sends each change of the tabs to an open connection (it looks each second). Only a
+    // dead connection can have an old list. The core replaces it, and the new one starts with a list.
+    const ask =
+      status === "open"
+        ? () => client.check()
+        : status === "closed" && retryInMs !== null
+          ? () => client.reconnectNow()
+          : // one quiet round: "Rift quit" stays said unless the computer answers
+            failure === "gave_up" || failure === "host_quit" || failure === "remote_off"
+            ? () => client.probe()
+            : null;
+    const dialing = status === "connecting" || status === "idle";
+    // stopped, or a failure that needs the user
+    if (!ask && !dialing) return Promise.resolve();
+    let resolve!: () => void;
+    const done = new Promise<void>((r) => (resolve = r));
+    const end = () => {
+      clearTimeout(timer);
+      this.refreshes.delete(key);
+      resolve();
+    };
+    const timer = setTimeout(end, REFRESH_TIMEOUT_MS);
+    this.refreshes.set(key, { done, end, dialing });
+    ask?.();
+    return done;
+  }
+
+  /** `conn` is `host`'s new state: a pull that waits for it ends when the round found no answer. */
+  private followRefresh(host: string, conn: ConnState): void {
+    const r = this.refreshes.get(host);
+    if (!r) return;
+    if (conn.status === "connecting") r.dialing = true;
+    // the core tells `closed` before it dials: that one is not the end
+    const closed = conn.status === "closed" && (r.dialing || conn.retryInMs === null);
+    if (closed || conn.status === "offline" || (conn.status === "failed" && conn.failure !== null)) r.end();
+  }
+
+  private endRefreshes(): void {
+    for (const r of [...this.refreshes.values()]) r.end();
   }
 
   /** One quiet round for each computer that stopped answering: called now and then while the app is open. */
@@ -1183,6 +1347,10 @@ export class Fleet {
       this.clients.delete(key);
     }
     this.failPending(key, "disconnected");
+    this.refreshes.get(key)?.end();
+    this.forgetMoves(key);
+    if (this.store.peek().pane?.host === key) this.forgetView();
+    for (const k of [...this.screenChosen]) if (k.startsWith(`${key}:`)) this.screenChosen.delete(k);
     await this.hostsStore.remove(key);
     this.setAsked(this.asked.filter((a) => a.host !== key));
     for (const a of this.answered.keys()) if (a.startsWith(`${key}\n`)) this.answered.delete(a);
@@ -1192,6 +1360,7 @@ export class Fleet {
       pane: s.pane?.host === key ? null : s.pane,
       activity: s.activity.filter((a) => a.host !== key),
       drafts: Object.fromEntries(Object.entries(s.drafts).filter(([k]) => !k.startsWith(`${key}:`))),
+      waits: Object.fromEntries(Object.entries(s.waits ?? {}).filter(([k]) => !k.startsWith(`${key}:`))),
       paneTitles: Object.fromEntries(Object.entries(s.paneTitles).filter(([k]) => !k.startsWith(`${key}:`))),
       recentFolders: Object.fromEntries(Object.entries(s.recentFolders).filter(([k]) => k !== key)),
     }));
@@ -1279,6 +1448,8 @@ export class Fleet {
     if (!same) this.paneHolders.clear();
     this.paneHolders.add(holder);
     if (same && client?.subscribedPane === paneId) return;
+    if (!same) this.forgetView();
+    const view = same ? cur.view : startView(this.viewWanted(host, paneId), paneId);
     if (cur && cur.host !== host) {
       this.clients.get(cur.host)?.unsubscribe();
       this.clients.get(cur.host)?.stream(null);
@@ -1291,12 +1462,228 @@ export class Fleet {
         state: s.pane?.host === host && s.pane.paneId === paneId ? s.pane.state : null,
         screen: s.pane?.host === host && s.pane.paneId === paneId ? s.pane.screen : null,
         streamEnd: null,
+        owner: s.pane?.host === host && s.pane.paneId === paneId ? s.pane.owner : null,
+        view,
       },
     }));
     this.patchHost(host, { notice: null });
     client?.subscribe(paneId);
-    // its bytes too (the core asks again after every reconnect, and says when the computer cannot)
-    client?.stream(paneId);
+    // its bytes too (the core asks again after every reconnect, and says when the computer cannot);
+    // none while its agent's view may come
+    client?.stream(view.stream);
+    if (view.phase === "asking") this.waitForView();
+    this.syncView(host);
+  }
+
+  // --- the agent view (feature `views`, agentView.ts) --------------------------------------------
+
+  /** The panes whose own screen the user chose over their agent's view (`draftKey`), until the agent quits. */
+  private readonly screenChosen = new Set<string>();
+  /** The phone's size as last counted: a pane opened later asks with it at once. */
+  private viewSize: { cols: number; rows: number } | null = null;
+  /** The size the open pane's `view` was last sent with on this connection; null: not sent. */
+  private viewSent: { cols: number; rows: number } | null = null;
+  /** No answer to `view` by then: the pane's own screen. Set while an answer is waited for. */
+  private viewSilent: ReturnType<typeof setTimeout> | null = null;
+  /** The `view` to send again (its stream ended, or the computer's rate). */
+  private viewAgain: ReturnType<typeof setTimeout> | null = null;
+  /** When a view of the open pane last ended by itself. */
+  private viewEndedAt = -Infinity;
+  /** Who waits for what *Agent view* brings (`showAgentView`). */
+  private viewAsker: ((shown: boolean | null) => void) | null = null;
+
+  private stopViewTimers(): void {
+    if (this.viewSilent) clearTimeout(this.viewSilent);
+    if (this.viewAgain) clearTimeout(this.viewAgain);
+    this.viewSilent = this.viewAgain = null;
+  }
+
+  /** The open pane is left. Its view stays for 30 s on the computer: back by then, it shows at once. */
+  private forgetView(): void {
+    this.stopViewTimers();
+    this.viewSent = null;
+    this.viewEndedAt = -Infinity;
+    this.tellAsker(null);
+  }
+
+  private tellAsker(shown: boolean | null): void {
+    const tell = this.viewAsker;
+    this.viewAsker = null;
+    tell?.(shown);
+  }
+
+  /** Whether `host`'s `pane` is to show its agent's view; null while the computer or its tabs are not in. */
+  private viewWanted(host: string, pane: number): boolean | null {
+    const h = this.host(host);
+    if (!h?.welcome) return null;
+    const loc = h?.topology ? findPane(h.windows, pane) : null;
+    const agent = h?.topology ? !!loc && runsAgent(loc.pane) : null;
+    // the next agent in the pane opens in its view again
+    if (agent === false) this.screenChosen.delete(draftKey(host, pane));
+    return wantsView({ views: hasFeature(h, "views"), agent, screen: this.screenChosen.has(draftKey(host, pane)) });
+  }
+
+  /** Asks for the open pane's view, or leaves it, as what runs there, the user and the connection say. */
+  private syncView(host: string): void {
+    const p = this.store.peek().pane;
+    if (p?.host !== host) return;
+    const want = this.viewWanted(host, p.paneId);
+    if (want === null) {
+      if (p.view.phase === "asking") this.waitForView();
+      return;
+    }
+    if (!want) {
+      if (p.view.phase === "off") return;
+      // an older computer does not know the message: it answers with an error, which would show
+      if (hasFeature(this.host(host), "views")) this.clients.get(host)?.unview(p.paneId);
+      this.stopViewTimers();
+      this.viewSent = null;
+      this.setView(leaveView(p.paneId));
+      return;
+    }
+    if (p.view.phase === "off") this.setView(askView(p.view));
+    if (this.viewSent === null) this.sendView();
+  }
+
+  /** Sends `view` for the open pane and waits for its answer; without a size yet it only waits (`setViewSize`). */
+  private sendView(): void {
+    const p = this.store.peek().pane;
+    const client = p ? this.clients.get(p.host) : undefined;
+    if (!p || !client?.isOpen) return;
+    if (this.viewAgain) clearTimeout(this.viewAgain);
+    this.viewAgain = null;
+    this.waitForView();
+    if (!this.viewSize) return;
+    if (client.view(p.paneId, this.viewSize)) this.viewSent = this.viewSize;
+  }
+
+  /** Without a `view` from the computer within VIEW_ANSWER_MS the pane's own screen shows. */
+  private waitForView(): void {
+    this.viewSilent ??= setTimeout(() => {
+      this.viewSilent = null;
+      const p = this.store.peek().pane;
+      // out of reach: what shows stays, and the next connection asks again; a view that shows and
+      // only waits for its new size stays too
+      if (p?.view.phase === "asking" && this.clients.get(p.host)?.isOpen) this.setView(silentView(p.view, p.paneId));
+    }, VIEW_ANSWER_MS);
+  }
+
+  private askViewIn(ms: number): void {
+    this.stopViewTimers();
+    this.viewAgain = setTimeout(() => {
+      this.viewAgain = null;
+      const phase = this.store.peek().pane?.view.phase;
+      if (phase && phase !== "off") this.sendView();
+    }, ms);
+  }
+
+  /** The view that showed ended by itself (`left`: without it): unused for 30 s, replaced, or its agent quit. */
+  private viewEnded(left: AgentView): void {
+    const p = this.store.peek().pane!;
+    const soon = this.now() - this.viewEndedAt < VIEW_ENDS_MS;
+    this.viewEndedAt = this.now();
+    if (soon) return this.setView(silentView(left, p.paneId));
+    this.setView(left);
+    this.askViewIn(VIEW_AGAIN_MS);
+  }
+
+  /** The open pane's view is now `v`: its stream follows. */
+  private setView(v: AgentView): void {
+    const p = this.store.peek().pane;
+    if (!p) return;
+    const was = p.view;
+    if (v.phase !== was.phase || v.id !== was.id || v.stream !== was.stream) {
+      const moved = v.stream !== was.stream;
+      this.store.update((s) => (s.pane ? { ...s, pane: { ...s.pane, view: v, ...(moved ? { streamEnd: null, owner: null } : {}) } } : s));
+      const client = this.clients.get(p.host);
+      // the pane is the computer's again: no `fit` goes out while a view is open or asked for
+      if (!ownsScreen(v) && this.fitted?.host === p.host && this.fitted.pane === p.paneId) {
+        this.fitted = null;
+        void this.request(p.host, (c) => c.fit(p.paneId, null));
+      }
+      // an ended stream is not asked for again while its follower is on its way
+      if (moved || (v.phase !== "asking" && client?.streamedPane !== v.stream)) client?.stream(v.stream);
+      this.store.flush();
+    }
+    if (v.phase !== "asking") this.tellAsker(v.id !== null);
+  }
+
+  /**
+   * The size the pane's agent view is to have: what `fit` counts, once it settled. A new one goes to
+   * the computer (the view keeps its id); any device, a view-only one too.
+   */
+  setViewSize(host: string, pane: number, size: { cols: number; rows: number }): void {
+    this.viewSize = size;
+    const p = this.store.peek().pane;
+    if (p?.host !== host || p.paneId !== pane || p.view.phase === "off" || !this.viewWanted(host, pane)) return;
+    if (this.viewSent?.cols === size.cols && this.viewSent.rows === size.rows) return;
+    this.sendView();
+  }
+
+  /** *Screen*: the open pane's own screen in place of its agent's view, until *Agent view* or the agent quits. */
+  showScreen(host: string, pane: number): void {
+    this.screenChosen.add(draftKey(host, pane));
+    this.syncView(host);
+  }
+
+  /** *Agent view*: asks for the open pane's again. Resolves with whether it shows; null when the pane was left first. */
+  showAgentView(host: string, pane: number): Promise<boolean | null> {
+    this.screenChosen.delete(draftKey(host, pane));
+    const p = this.store.peek().pane;
+    if (p?.host !== host || p.paneId !== pane) return Promise.resolve(null);
+    if (!this.viewWanted(host, pane)) return Promise.resolve(false);
+    this.tellAsker(null);
+    return new Promise((resolve) => {
+      this.viewAsker = resolve;
+      this.setView(askView(p.view));
+      // what waited for an answer waits anew
+      this.stopViewTimers();
+      this.viewSent = null;
+      this.waitForView();
+      this.syncView(host);
+    });
+  }
+
+  /** The pane id that takes `what` typed or pointed into `pane` (agentView.ts `inputPane`); null: nothing takes it. */
+  private inputTo(host: string, pane: number, what: "type" | "point"): number | null {
+    const p = this.store.peek().pane;
+    return p?.host === host && p.paneId === pane ? inputPane(p.view, pane, what) : pane;
+  }
+
+  /** Whether an agent view of `pane` is open or asked for: the pane's own screen is not this phone's. */
+  private viewOpen(host: string, pane: number): boolean {
+    const p = this.store.peek().pane;
+    return p?.host === host && p.paneId === pane && !ownsScreen(p.view);
+  }
+
+  /** How a message for what runs in the pane goes as things stand now (agentView.ts `messageWay`). */
+  messageWay(host: string, pane: number, o: { attachment: boolean; enter: boolean }): MessageWay {
+    const h = this.host(host);
+    const at = h ? findPane(h.windows, pane)?.pane : undefined;
+    const p = this.store.peek().pane;
+    return messageWay({
+      ...o,
+      views: hasFeature(h, "views"),
+      agent: !!at && runsAgent(at),
+      phase: p?.host === host && p.paneId === pane ? p.view.phase : "off",
+      asks: at?.waiting?.kind ?? null,
+    });
+  }
+
+  /** A message by `way`. Null: it is to be typed, into the pane itself (nothing of it went). */
+  async message(host: string, pane: number, text: string, way: MessageWay): Promise<ActionResult | null> {
+    if (way === "type" || way === "answer") return null;
+    const r = await this.say(host, pane, text);
+    return way === "sayElseType" && !r.ok && r.untyped ? null : r;
+  }
+
+  /**
+   * One message for the coding agent in the pane: the computer types and sends it, and the draft it has
+   * stays. A refusal says why, and nothing says it again by itself.
+   */
+  async say(host: string, pane: number, text: string): Promise<ActionResult> {
+    const r = await (this.operating(host) ?? this.request(host, (c) => c.say(pane, text)));
+    return !r.ok && r.code === "too_large" ? { ...r, message: "That is too long to send at once." } : r;
   }
 
   /** Asks the followed pane again (a page still waiting for it: Try again), from the start. */
@@ -1307,13 +1694,16 @@ export class Fleet {
     // its bytes too: a stream that ended (`denied` by a window that could not answer) or never
     // started is what the screen still waits for
     this.restream(host);
+    if (cur.view.phase === "asking") this.sendView();
   }
 
   /** Asks the followed pane's byte stream of `host` again, its last end forgotten. */
   private restream(host: string): void {
     const p = this.store.peek().pane;
-    if (p?.host !== host) return;
-    this.clients.get(host)?.stream(p.paneId);
+    if (p?.host !== host || p.view.stream === null) return;
+    // a view that ended is not streamed again: its next id is on its way
+    if (p.view.phase === "asking" && p.view.stream !== p.paneId) return;
+    this.clients.get(host)?.stream(p.view.stream);
     if (p.streamEnd !== null)
       this.store.update((s) =>
         s.pane?.host === host && s.pane.paneId === p.paneId ? { ...s, pane: { ...s.pane, streamEnd: null } } : s,
@@ -1325,14 +1715,15 @@ export class Fleet {
     if (cur?.host !== host || cur.paneId !== paneId) return;
     this.paneHolders.delete(holder);
     if (this.paneHolders.size > 0) return;
+    this.forgetView();
     this.clients.get(host)?.unsubscribe();
     this.clients.get(host)?.stream(null);
     this.store.update((s) => ({ ...s, pane: null }));
   }
 
   /**
-   * The followed pane's bytes go into the terminal view with tag `viewTag` (findNodeHandle);
-   * false when the host is not connected here or the view is not a terminal.
+   * The bytes of `pane` (the followed pane's id, or its agent view's) go into the terminal view with
+   * tag `viewTag` (findNodeHandle); false when the host is not connected here or the view is not a terminal.
    */
   attachTerminal(host: string, pane: number, viewTag: number): Promise<boolean> {
     return this.clients.get(host)?.attach(pane, viewTag) ?? Promise.resolve(false);
@@ -1389,6 +1780,25 @@ export class Fleet {
     if (this.store.peek().drafts[draftKey(host, pane)] === sent) this.setDraft(host, pane, "");
   }
 
+  /** Each command that waits for a first prompt, as this topology shows its pane: one that never runs goes back to the message box. */
+  private settleWaits(host: string, windows: Window[]): void {
+    for (const [k, wait] of Object.entries(this.store.peek().waits ?? {})) {
+      if (!k.startsWith(`${host}:`)) continue;
+      const pane = Number(k.slice(host.length + 1));
+      const now = settleWait(wait, findPane(windows, pane)?.pane ?? null);
+      if (now === wait) continue;
+      this.setWait(k, typeof now === "string" ? null : now);
+      if (now === "back") this.setDraft(host, pane, withText(this.store.peek().drafts[k] ?? "", wait.text));
+    }
+  }
+
+  private setWait(k: string, wait: Wait | null): void {
+    this.store.update((s) => {
+      const { [k]: _, ...others } = s.waits ?? {};
+      return { ...s, waits: wait ? { ...others, [k]: wait } : others };
+    });
+  }
+
   // --- operate ---------------------------------------------------------------------------------
 
   /**
@@ -1410,9 +1820,11 @@ export class Fleet {
     const result = this.request(host, (c) => c.run(pane, command));
     const permission = notify ? this.notifyWhenDone(host, pane, command) : Promise.resolve();
     return result.then(async (r) => {
+      // sent before the shell's first prompt: the computer keeps it for then
+      const h = r.ok ? this.host(host) : undefined;
+      if (h && findPane(h.windows, pane)?.pane.start?.state === "starting") this.setWait(draftKey(host, pane), { text: command, seen: false, missed: 0 });
       if (r.ok && opts.fromDraft !== false) this.clearDraft(host, pane, command);
-      else if (!r.ok && notify)
-        this.setAsked(this.asked.filter((a) => !(a.host === host && a.pane === pane && a.command === command)));
+      else if (!r.ok && notify) this.dropAsk(host, pane, command, r.code);
       await permission;
       return r;
     });
@@ -1433,6 +1845,21 @@ export class Fleet {
     return this.alertPermission().then(() => undefined);
   }
 
+  /**
+   * The ask of a run that failed with `code`. The computer waits for the pane's next command,
+   * whatever it is, so a refused run's wait is taken back there too, unless another ask still
+   * needs it. A run whose answer never came may have started: its wait stays.
+   */
+  private dropAsk(host: string, pane: number, command: string, code: string): void {
+    const i = this.asked.findLastIndex((a) => a.host === host && a.pane === pane && a.command === command);
+    if (i === -1) return;
+    const { sent } = this.asked[i]!;
+    this.setAsked(this.asked.filter((_, j) => j !== i));
+    if (!sent || code === "timeout" || code === "disconnected") return;
+    if (this.asked.some((a) => a.host === host && a.pane === pane)) return;
+    if (hasFeature(this.host(host), "notify_off")) this.clients.get(host)?.notify(pane, true);
+  }
+
   /** Sends the "Notify me" requests a push host has not received yet (asked while disconnected). */
   private sendAsked(host: string, client: RiftClient): void {
     if (!this.pushHosts.has(host)) return;
@@ -1450,8 +1877,12 @@ export class Fleet {
     return this.clients.get(host)?.inputDelayMs ?? 0;
   }
 
-  sendKeys(host: string, pane: number, keys: string[]): Promise<ActionResult> {
-    return this.operating(host) ?? this.request(host, (c) => c.keys(pane, keys));
+  /**
+   * Sends keys to the program in the pane, or its agent view's. `own`: to the pane itself in any case,
+   * as an attachment goes there and the words around it belong with it (`sendText`, `sendPaste` too).
+   */
+  sendKeys(host: string, pane: number, keys: string[], own = false): Promise<ActionResult> {
+    return this.operating(host) ?? this.request(host, (c) => c.keys(own ? pane : this.inputTo(host, pane, "type")!, keys));
   }
 
   /**
@@ -1497,7 +1928,7 @@ export class Fleet {
     if (!hasFeature(h, "prompt_chips"))
       return { ok: false, code: "unsupported", message: `Rift on ${name} cannot reset the time from the phone. Update it.` };
     const r = await (this.operating(host) ?? this.request(host, (c) => c.resetElapsed(pane)));
-    if (!r.ok && r.code === "busy") return { ...r, message: `${name} could not reset it. Try again.` };
+    if (!r.ok && r.code === "busy" && !r.unanswered) return { ...r, message: `${name} could not reset it. Try again.` };
     return r;
   }
 
@@ -1567,14 +1998,16 @@ export class Fleet {
     const k = draftKey(host, pane);
     if (this.answering.has(k)) return { ok: false, code: "busy", message: "An answer to this pane is still on its way." };
     this.answering.add(k);
+    // every step goes to the same place, also when the agent view changes meanwhile
+    const to = this.inputTo(host, pane, "type")!;
     try {
       for (const step of plan) {
         const r =
           "pauseMs" in step
             ? await new Promise<ActionResult>((resolve) => setTimeout(() => resolve({ ok: true }), step.pauseMs))
             : "text" in step
-              ? await this.sendText(host, pane, step.text)
-              : await this.sendKeys(host, pane, step.keys);
+              ? await this.sendText(host, to, step.text, true)
+              : await this.sendKeys(host, to, step.keys, true);
         if (!r.ok) return r;
       }
       this.noteAnswered(host, pane, now);
@@ -1605,24 +2038,41 @@ export class Fleet {
     }, ANSWER_SETTLE_MS);
   }
 
-  /** Types text into the program running in the pane (only a gateway with `text`). */
-  sendText(host: string, pane: number, text: string): Promise<ActionResult> {
-    return this.operating(host) ?? this.request(host, (c) => c.text(pane, text));
+  /** Types text into the program running in the pane, or its agent view's (only a gateway with `text`). */
+  sendText(host: string, pane: number, text: string, own = false): Promise<ActionResult> {
+    return this.operating(host) ?? this.request(host, (c) => c.text(own ? pane : this.inputTo(host, pane, "type")!, text));
   }
 
   /** Pastes text into the program running in the pane as one paste (only a gateway with `paste`). */
-  sendPaste(host: string, pane: number, text: string): Promise<ActionResult> {
-    return this.operating(host) ?? this.request(host, (c) => c.paste(pane, text));
+  sendPaste(host: string, pane: number, text: string, own = false): Promise<ActionResult> {
+    return this.operating(host) ?? this.request(host, (c) => c.paste(own ? pane : this.inputTo(host, pane, "type")!, text));
   }
 
   /** A tap on the pane's screen as a click, for a program that tracks the mouse (only a gateway with `mouse`). */
   sendMouse(host: string, pane: number, col: number, row: number): Promise<ActionResult> {
-    return this.operating(host) ?? this.request(host, (c) => c.mouse(pane, col, row));
+    const to = this.inputTo(host, pane, "point");
+    if (to === null) return Promise.resolve({ ok: true });
+    return this.operating(host) ?? this.request(host, (c) => c.mouse(to, col, row));
   }
 
-  /** Sizes the pane's program to the phone's view, or releases it with null (only a gateway with `fit`). */
+  /**
+   * Sizes the pane's program to the phone's view, or releases it with null (only a gateway with
+   * `fit`). In the background the size waits for the return (`setVisible`). Nothing goes out while an
+   * agent view of the pane is open: it gave the size back before it was asked for.
+   */
   sendFit(host: string, pane: number, size: { cols: number; rows: number } | null): Promise<ActionResult> {
-    return this.operating(host) ?? this.request(host, (c) => c.fit(pane, size));
+    const refused = this.operating(host);
+    if (refused) return refused;
+    if (this.viewOpen(host, pane)) return Promise.resolve({ ok: true });
+    if (size) this.fitted = { host, pane, size };
+    else if (this.fitted?.host === host && this.fitted.pane === pane) this.fitted = null;
+    if (size && !this.visible) return Promise.resolve({ ok: true });
+    return this.request(host, (c) => c.fit(pane, size));
+  }
+
+  /** Takes the pane's full-screen program for this phone, nothing sent to it (only a gateway with `owner`). */
+  takePane(host: string, pane: number): boolean {
+    return this.operating(host) === null && !this.viewOpen(host, pane) && (this.clients.get(host)?.take(pane) ?? false);
   }
 
   /**
@@ -1635,7 +2085,9 @@ export class Fleet {
     const name = h?.record.name ?? "the computer";
     if (!hasFeature(h, "scroll"))
       return { ok: false, code: "unsupported", message: `Rift on ${name} cannot scroll from the phone. Update it.` };
-    const r = await this.request(host, (c) => c.scroll(pane, lines));
+    const to = this.inputTo(host, pane, "point");
+    if (to === null) return { ok: true };
+    const r = await this.request(host, (c) => c.scroll(to, lines));
     if (!r.ok && r.code === "forbidden" && h && !canOperate(h))
       return { ...r, message: "View only: scrolling this program sends it input." };
     return r;
@@ -1667,7 +2119,7 @@ export class Fleet {
     if (refused) return refused;
     const r = await this.request(host, (c) => c.attachHeld(pane, file), ACK_TIMEOUT_MS, true);
     if (r.ok) return r;
-    return { ...r, message: uploadRefusal(r.code, r.message, undefined, what) ?? describeCode(r.code, this.host(host)?.record.name ?? "the computer", r.message) };
+    return { ...r, message: (r.unanswered ? null : uploadRefusal(r.code, r.message, undefined, what)) ?? describeCode(r.code, this.host(host)?.record.name ?? "the computer", r.message) };
   }
 
   /** Deletes what `holdUpload` sent and nothing attached. Out of reach, the computer deletes it itself within a day. */
@@ -1726,7 +2178,7 @@ export class Fleet {
     );
     if (r.ok) return r;
     // worded by the gateway's reason, not only its code (a pane at its prompt, a slow link, …)
-    return { ...r, message: uploadRefusal(r.code, r.message, undefined, what) ?? describeCode(r.code, name, r.message) };
+    return { ...r, message: (r.unanswered ? null : uploadRefusal(r.code, r.message, undefined, what)) ?? describeCode(r.code, name, r.message) };
   }
 
   /**
@@ -1743,7 +2195,7 @@ export class Fleet {
     const folder = cwd !== null && opensIn(h) ? cwd : undefined;
     const r = await (this.operating(host) ?? this.request(host, (c) => c.openShell(pane, kind, folder)));
     // busy is the desktop's own reason here, not a running command
-    if (!r.ok && r.code === "busy") return { ...r, message: `${name} could not open it. Try again.` };
+    if (!r.ok && r.code === "busy" && !r.unanswered) return { ...r, message: `${name} could not open it. Try again.` };
     // the gateway checks the folder before anything opens: bad_request is the folder
     if (!r.ok && r.code === "bad_request" && folder !== undefined) {
       this.forgetFolder(host, folder);
@@ -1759,22 +2211,76 @@ export class Fleet {
     if (!hasFeature(h, "close"))
       return { ok: false, code: "unsupported", message: `Rift on ${name} cannot close panes from the phone. Update it.` };
     const r = await (this.operating(host) ?? this.request(host, (c) => c.closeShell(pane, kind)));
-    if (!r.ok && r.code === "busy") return { ...r, message: `${name} could not close it. Try again.` };
+    if (!r.ok && r.code === "busy" && !r.unanswered) return { ...r, message: `${name} could not close it. Try again.` };
     return r;
   }
 
   /**
    * Moves the pane's tab (`kind` tab; `to` is the tab's place in the topology) or the pane (`to` is
    * its place in its tab) on the computer (feature `move`); the topology update follows before the ack.
+   * `windows` shows the new order at once, and the computer's own again when the move fails.
    */
   async moveShell(host: string, pane: number, kind: MoveKind, to: number): Promise<ActionResult> {
     const h = this.host(host);
     const name = h?.record.name ?? "the computer";
     if (!hasFeature(h, "move"))
       return { ok: false, code: "unsupported", message: `Rift on ${name} cannot reorder tabs from the phone. Update it.` };
-    const r = await (this.operating(host) ?? this.request(host, (c) => c.moveShell(pane, kind, to)));
-    if (!r.ok && r.code === "busy") return { ...r, message: `${name} could not move it. Try again.` };
+    const refused = this.operating(host);
+    const m: Move = { pane, kind, to };
+    if (!refused && h?.conn.status === "open") this.startMove(host, m);
+    const r = await (refused ?? this.request(host, (c) => c.moveShell(pane, kind, to)));
+    this.answerMove(host, m, r.ok);
+    if (!r.ok && r.code === "busy" && !r.unanswered) return { ...r, message: `${name} could not move it. Try again.` };
     return r;
+  }
+
+  private startMove(host: string, m: Move): void {
+    const at = this.moving.get(host) ?? { list: this.host(host)?.windows ?? [], moves: [] };
+    at.moves.push(m);
+    this.moving.set(host, at);
+    this.showMoves(host);
+  }
+
+  /** The computer answered `m`, or nothing did: a refused or lost move goes, an accepted one stays until the list has it. */
+  private answerMove(host: string, m: Move, ok: boolean): void {
+    const at = this.moving.get(host);
+    // the list that has it came first, as it does unless the computer's window is busy
+    if (!at?.moves.includes(m)) return;
+    const drop = () => {
+      at.moves = at.moves.filter((x) => x !== m);
+      if (this.moving.get(host) === at) this.showMoves(host);
+    };
+    if (!ok) return drop();
+    at.moves[at.moves.indexOf(m)]!.accepted = setTimeout(drop, MOVE_SETTLE_MS);
+    this.showMoves(host);
+  }
+
+  /** `list`, the computer's new one, with the moves it does not have yet. */
+  private withMoving(host: string, list: Window[]): Window[] {
+    const at = this.moving.get(host);
+    if (!at) return list;
+    at.list = list;
+    // Carried out in order: the list has the oldest one, or an accepted one and all before it.
+    for (let n = at.moves.length; n > 0; n--) {
+      const m = at.moves[n - 1]!;
+      if ((n > 1 && !m.accepted) || !hasMove(list, m)) continue;
+      for (const x of at.moves.splice(0, n)) clearTimeout(x.accepted);
+      n = at.moves.length + 1;
+    }
+    if (at.moves.length === 0) this.moving.delete(host);
+    return withMoves(list, at.moves);
+  }
+
+  /** Shows `host`'s list with its moves in the same render as the drop. */
+  private showMoves(host: string): void {
+    const at = this.moving.get(host);
+    if (at) this.patchHost(host, { windows: this.withMoving(host, at.list) });
+    this.store.flush();
+  }
+
+  private forgetMoves(host: string): void {
+    for (const m of this.moving.get(host)?.moves ?? []) clearTimeout(m.accepted);
+    this.moving.delete(host);
   }
 
   /**
@@ -1793,7 +2299,7 @@ export class Fleet {
     const r = await (this.operating(host) ?? this.request(host, (c) => c.startShell()));
     if (!r.ok && r.code === "forbidden" && h && canOperate(h))
       return { ...r, message: `${name} no longer opens tabs while Rift is closed.` };
-    if (!r.ok && r.code === "busy") return { ...r, message: `${name} could not open it. Try again.` };
+    if (!r.ok && r.code === "busy" && !r.unanswered) return { ...r, message: `${name} could not open it. Try again.` };
     return r;
   }
 
@@ -1855,6 +2361,8 @@ export class Fleet {
             ok: false,
             code,
             message: p.raw ? (msg.message ?? "") : describeCode(code, name, msg.message ?? ""),
+            ...(msg.not_answering ? { unanswered: true as const } : {}),
+            ...(code === "busy" && nothingTyped(msg.message ?? "") ? { untyped: true as const } : {}),
           },
     );
   }
@@ -2276,6 +2784,9 @@ export class Fleet {
   shutdown(): void {
     for (const c of this.clients.values()) c.close();
     this.clients.clear();
+    this.forgetView();
+    this.endRefreshes();
+    for (const host of [...this.moving.keys()]) this.forgetMoves(host);
   }
 }
 

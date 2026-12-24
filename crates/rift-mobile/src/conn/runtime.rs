@@ -46,6 +46,7 @@ enum Cmd {
     Suspend(ConnStatus),
     Restart(bool),
     ReconnectNow,
+    Check,
     GiveUp,
     Probe,
     SetProbing(bool),
@@ -211,6 +212,10 @@ impl Conn {
     }
     pub fn reconnect_now(&self) {
         self.cmd(Cmd::ReconnectNow)
+    }
+    /// The app came back: find out now whether an open connection is alive.
+    pub fn check(&self) {
+        self.cmd(Cmd::Check)
     }
     pub fn give_up(&self) {
         self.cmd(Cmd::GiveUp)
@@ -558,6 +563,7 @@ impl Engine {
             Cmd::Suspend(s) => client.suspend(now, net, s),
             Cmd::Restart(lan_first) => client.restart(now, net, lan_first),
             Cmd::ReconnectNow => client.reconnect_now(now, net),
+            Cmd::Check => client.check(now, net),
             Cmd::GiveUp => client.give_up(now, net),
             Cmd::Probe => client.probe(now, net),
             Cmd::SetProbing(on) => client.set_probing(now, net, on),

@@ -540,6 +540,13 @@ pub fn devices(dir: &Path) -> io::Result<Vec<Device>> {
     read_list(&dir.join(DEVICES_FILE))
 }
 
+/// Whether the device `id` is paired now and may operate. No when the list
+/// cannot be read.
+pub fn may_operate(dir: &Path, id: &str) -> bool {
+    devices(dir)
+        .is_ok_and(|all| (all.iter()).any(|d| d.id == id && d.permission == Permission::Operate))
+}
+
 /// What tells one `devices.json` from the next: every write replaces the
 /// file (a new inode, a new modification time), so an unchanged stamp
 /// means an unchanged list. `None` when there is no file.
@@ -1578,7 +1585,10 @@ mod tests {
             set_permission(&dir, &d.id, Permission::View).unwrap(),
             "unchanged"
         );
+        assert!(!may_operate(&dir, &d.id));
         assert!(set_permission(&dir, &d.id, Permission::Operate).unwrap());
+        assert!(may_operate(&dir, &d.id) && !may_operate(&dir, "") && !may_operate(&dir, "x"));
+        assert!(!may_operate(&dir.join("none"), &d.id));
         assert_eq!(devices(&dir).unwrap()[0].permission, Permission::Operate);
         assert!(!set_permission(&dir, "nope", Permission::View).unwrap());
         // everything else about the device stays

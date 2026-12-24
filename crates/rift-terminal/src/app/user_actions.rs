@@ -256,6 +256,7 @@ impl App {
     /// Type `text` into pane `id` as keys would: at a prompt into its
     /// editor (`\n` submits), else to its program (`\n` is Enter).
     fn type_into_pane(&mut self, id: PaneId, text: &str) {
+        self.mac_used(id);
         if self.pane_at_prompt(id) {
             let active = self.active_pane_id() == Some(id);
             for (i, part) in text.split('\n').enumerate() {

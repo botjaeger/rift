@@ -173,6 +173,10 @@ pub trait Socket: Read + Write + Send + 'static {
     fn set_read_timeout(&self, timeout: Option<std::time::Duration>) -> std::io::Result<()>;
     /// Lift the deadline of a [`Timed`] socket (others have none).
     fn end_deadline(&mut self) {}
+    /// Bytes read from a [`Timed`] socket so far (others do not count).
+    fn received(&self) -> Option<u64> {
+        None
+    }
 }
 
 impl Socket for std::net::TcpStream {
@@ -192,6 +196,7 @@ pub struct Timed {
     /// of it and the time left).
     timeout: std::cell::Cell<Option<std::time::Duration>>,
     nonblocking: std::cell::Cell<bool>,
+    received: u64,
 }
 
 impl Timed {
@@ -210,6 +215,7 @@ impl Timed {
             deadline: None,
             timeout: std::cell::Cell::new(timeout),
             nonblocking: std::cell::Cell::new(false),
+            received: 0,
         }
     }
 
@@ -259,7 +265,9 @@ impl Read for Timed {
         {
             return Err(std::io::Error::from(ErrorKind::TimedOut));
         }
-        self.stream.read(buf)
+        let n = self.stream.read(buf)?;
+        self.received += n as u64;
+        Ok(n)
     }
 }
 
@@ -280,6 +288,9 @@ impl Socket for Timed {
         if self.deadline.take().is_some() {
             let _ = self.socket_timeout(self.timeout.get());
         }
+    }
+    fn received(&self) -> Option<u64> {
+        Some(self.received)
     }
 }
 
@@ -465,11 +476,26 @@ fn read_binary<S: Read + Write>(
     ws: &mut WebSocket<S>,
     deadline: Option<Instant>,
 ) -> Result<Vec<u8>, HandshakeError> {
+    read_binary_past(ws, deadline, |_| {})
+}
+
+/// [`read_binary`]; `other` sees every frame that is not binary.
+fn read_binary_past<S: Read + Write>(
+    ws: &mut WebSocket<S>,
+    deadline: Option<Instant>,
+    mut other: impl FnMut(&Message),
+) -> Result<Vec<u8>, HandshakeError> {
     loop {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(HandshakeError::Timeout);
         }
-        match ws.read() {
+        let read = ws.read();
+        if let Ok(m) = &read
+            && !m.is_binary()
+        {
+            other(m);
+        }
+        match read {
             Ok(Message::Binary(b)) => return Ok(b.to_vec()),
             Ok(Message::Text(_)) => return Err(HandshakeError::Violation("text frame")),
             Ok(Message::Close(_)) => return Err(HandshakeError::Closed),
@@ -489,6 +515,34 @@ fn write_binary<S: Read + Write>(ws: &mut WebSocket<S>, b: &[u8]) -> Result<(), 
         .map_err(|_| HandshakeError::Closed)
 }
 
+/// The gateway's wait for the client's first handshake message
+/// ([`respond_to`]). With the error: whether the peer only left, closing
+/// before it sent a byte of that message (a phone dials several addresses at
+/// once and drops those that lose). On a socket that does not count its bytes
+/// (a relay's, [`Socket::received`]) any close before the whole message is
+/// one: nothing there limits an address by its failures.
+pub(crate) fn first_message<S: Socket>(
+    ws: &mut WebSocket<S>,
+    deadline: Instant,
+) -> Result<Vec<u8>, (HandshakeError, bool)> {
+    let before = ws.get_ref().received();
+    // what whole control frames took on the wire: a header of 2 bytes, a mask
+    // of 4, and at most 125 bytes. Anything past them is a message's.
+    let mut control = 0;
+    read_binary_past(ws, Some(deadline), |m| {
+        control += 6 + match m {
+            // its code of 2 bytes, then its reason
+            Message::Close(f) => f.as_ref().map_or(0, |f| 2 + f.reason.len() as u64),
+            m => m.len() as u64,
+        };
+    })
+    .map_err(|e| {
+        let read = ws.get_ref().received().zip(before).map(|(now, b)| now - b);
+        let left = matches!(e, HandshakeError::Closed) && read.is_none_or(|n| n <= control);
+        (e, left)
+    })
+}
+
 /// The gateway's side: run the handshake on `ws` with the static key
 /// `private`, sending `hello` (JSON) in message 2. Returns the transport, the
 /// client's message-3 payload and the client's static key.
@@ -498,13 +552,24 @@ pub fn respond<S: Read + Write>(
     hello: &[u8],
     deadline: Instant,
 ) -> Result<(snow::TransportState, Vec<u8>), HandshakeError> {
+    let m1 = read_binary(ws, Some(deadline))?;
+    respond_to(ws, &m1, private, hello, deadline)
+}
+
+/// [`respond`] once the client's first message `m1` arrived.
+pub(crate) fn respond_to<S: Read + Write>(
+    ws: &mut WebSocket<S>,
+    m1: &[u8],
+    private: &[u8; KEY_LEN],
+    hello: &[u8],
+    deadline: Instant,
+) -> Result<(snow::TransportState, Vec<u8>), HandshakeError> {
     let mut hs = builder()
         .local_private_key(private)
         .and_then(|b| b.build_responder())
         .map_err(HandshakeError::Noise)?;
     let mut buf = vec![0u8; NOISE_MAX];
-    let m1 = read_binary(ws, Some(deadline))?;
-    hs.read_message(&m1, &mut buf)
+    hs.read_message(m1, &mut buf)
         .map_err(HandshakeError::Noise)?;
     let n = hs
         .write_message(hello, &mut buf)

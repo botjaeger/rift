@@ -11,13 +11,13 @@ use rift_remote::protocol::{
 use rift_remote::protocol::{
     ChipDetail, ChipKind, ClosingReason, ComposeContainer, PaneChip, Part, Scrollback, Theme, Tone,
 };
-use rift_remote::protocol::{StreamEndReason, StreamKind, parse_stream_frame};
+use rift_remote::protocol::{StreamEndReason, StreamKind, ViewKind, parse_stream_frame};
 use rift_remote::registry::{self, PairingLink};
 use rift_remote::transport::{self, Channel, HandshakeError, Recv, Timed};
 use rift_remote::{
-    CompletePage, Config, DiffPage, Gateway, HistoryPage, ImageKind, Input, InputError, Key,
-    KeyBase, Menu, MenuKind, OutputError, OutputPage, Page, Screen, Source, SourceError,
-    StreamEvent, StreamFeed, serve,
+    CompletePage, Config, DiffPage, Gateway, HistoryPage, Hold, ImageKind, Input, InputError, Key,
+    KeyBase, MAX_PASTE, Menu, MenuKind, NOT_ANSWERING, OutputError, OutputPage, Owner, Page, Phone,
+    Screen, Source, SourceError, StreamEvent, StreamFeed, View, ViewAsk, serve,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -34,6 +34,8 @@ struct State {
     inputs: Vec<(u64, String, Input)>,
     /// What `input` answers next (`None`: ok).
     input_error: Option<InputError>,
+    /// What the next `input` alone answers.
+    fails_once: Option<InputError>,
     /// Panes read through `blocks_meta` (the `done` probe), and through
     /// `blocks` (with output).
     meta_reads: Vec<u64>,
@@ -64,6 +66,12 @@ struct State {
     starts: Vec<String>,
     /// What `fit` was told: (pane, size or release).
     fits: Vec<(u64, Option<(u16, u16)>)>,
+    /// All that `fit` was told, and by which device id.
+    holds: Vec<(u64, String, Hold)>,
+    /// What `take` was asked: (pane, device id).
+    takes: Vec<(u64, String)>,
+    /// Device ids of what reached the pane's program, in order.
+    users: Vec<String>,
     /// Panes whose clock was reset: (pane, device name).
     resets: Vec<(u64, String)>,
     /// Panes whose program tracks the mouse: a wheel there is input.
@@ -127,6 +135,21 @@ struct State {
     can_stream: bool,
     /// Every stream asked for: (pane, after, where the test sends its events).
     streams: Vec<(u64, Option<u64>, std::sync::mpsc::Sender<StreamEvent>)>,
+    /// Calls that wait while they are named here (a frozen window):
+    /// `topology`, `blocks`, `input`, `stream`, `fit`.
+    blocked: Vec<&'static str>,
+    /// Calls that came to wait, in order.
+    waited: Vec<&'static str>,
+    /// How long every `input` takes (a window's usual answer).
+    input_takes: Duration,
+    /// What `view` answers (`None`: no view), and what the source heard of
+    /// views.
+    view: Option<Result<View, InputError>>,
+    view_asks: Vec<(u64, String, ViewAsk)>,
+    unviews: Vec<(u64, String)>,
+    /// Views that stream, and the device of each.
+    view_of: BTreeMap<u64, String>,
+    says: Vec<(u64, String, String)>,
 }
 
 /// A stream the test feeds ([`State::streams`]).
@@ -220,6 +243,36 @@ impl Fake {
     fn fits(&self) -> Vec<(u64, Option<(u16, u16)>)> {
         self.0.lock().unwrap().fits.clone()
     }
+    /// Wait while the test holds `call` back ([`State::blocked`]).
+    fn gate(&self, call: &'static str) {
+        let held = || self.0.lock().unwrap().blocked.contains(&call);
+        if held() {
+            self.0.lock().unwrap().waited.push(call);
+        }
+        while held() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    fn block(&self, calls: &[&'static str]) {
+        self.0.lock().unwrap().blocked = calls.to_vec();
+    }
+    /// `n` calls of `call` waited so far.
+    fn wait_blocked(&self, call: &str, n: usize) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self
+            .0
+            .lock()
+            .unwrap()
+            .waited
+            .iter()
+            .filter(|w| **w == call)
+            .count()
+            < n
+        {
+            assert!(Instant::now() < deadline, "{call} never waited");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
     fn fail_input(&self, e: Option<InputError>) {
         self.0.lock().unwrap().input_error = e;
     }
@@ -227,6 +280,7 @@ impl Fake {
 
 impl Source for Fake {
     fn topology(&self) -> Vec<Window> {
+        self.gate("topology");
         let st = self.0.lock().unwrap();
         vec![Window {
             pid: 4242,
@@ -272,6 +326,7 @@ impl Source for Fake {
                         }),
                         waiting: st.waiting.get(&id).cloned(),
                         running: None,
+                        start: None,
                     })
                     .collect(),
             }],
@@ -299,6 +354,7 @@ impl Source for Fake {
     }
 
     fn blocks(&self, pane: u64, before: Option<u64>, limit: usize) -> Result<Page, SourceError> {
+        self.gate("blocks");
         self.0.lock().unwrap().full_reads.push(pane);
         self.page(pane, before, limit)
     }
@@ -321,6 +377,7 @@ impl Source for Fake {
     }
 
     fn stream(&self, pane: u64, after: Option<u64>) -> Result<Box<dyn StreamFeed>, SourceError> {
+        self.gate("stream");
         let mut st = self.0.lock().unwrap();
         if !st.panes.contains_key(&pane) {
             return Err(SourceError::NoPane);
@@ -330,15 +387,19 @@ impl Source for Fake {
         Ok(Box::new(FakeFeed(rx)))
     }
 
-    fn input(&self, pane: u64, device: &str, input: Input) -> Result<(), InputError> {
+    fn input(&self, pane: u64, by: Phone, input: Input) -> Result<(), InputError> {
+        self.gate("input");
+        let takes = self.0.lock().unwrap().input_takes;
+        std::thread::sleep(takes);
         let mut st = self.0.lock().unwrap();
-        if let Some(e) = st.input_error.clone() {
+        if let Some(e) = st.fails_once.take().or(st.input_error.clone()) {
             return Err(e);
         }
         if !st.panes.contains_key(&pane) {
             return Err(InputError::NoPane);
         }
-        st.inputs.push((pane, device.to_string(), input));
+        st.inputs.push((pane, by.name.to_string(), input));
+        st.users.push(by.id.to_string());
         Ok(())
     }
 
@@ -349,7 +410,7 @@ impl Source for Fake {
     /// A viewer like Claude Code: at its document's end it keeps its last rows
     /// when its screen changes height; scrolled away from it, its first row
     /// (as far as the document's end lets it).
-    fn tall(&self, pane: u64, rows: Option<u16>) -> Result<(), InputError> {
+    fn tall(&self, pane: u64, _: &str, rows: Option<u16>) -> Result<(), InputError> {
         let mut st = self.0.lock().unwrap();
         st.talls.push((pane, rows));
         if !st.can_hold {
@@ -377,12 +438,71 @@ impl Source for Fake {
         Ok(())
     }
 
-    fn fit(&self, pane: u64, size: Option<(u16, u16)>) -> Result<(), InputError> {
+    fn stream_for(
+        &self,
+        pane: u64,
+        device: &str,
+        after: Option<u64>,
+    ) -> Result<Box<dyn StreamFeed>, SourceError> {
+        {
+            let mut st = self.0.lock().unwrap();
+            if let Some(owner) = st.view_of.get(&pane) {
+                if owner != device {
+                    return Err(SourceError::NoPane);
+                }
+                let (tx, rx) = std::sync::mpsc::channel();
+                st.streams.push((pane, after, tx));
+                return Ok(Box::new(FakeFeed(rx)));
+            }
+        }
+        self.stream(pane, after)
+    }
+
+    fn view(&self, pane: u64, device: &str, ask: ViewAsk) -> Result<View, InputError> {
         let mut st = self.0.lock().unwrap();
         if !st.panes.contains_key(&pane) {
             return Err(InputError::NoPane);
         }
-        st.fits.push((pane, size));
+        st.view_asks.push((pane, device.to_string(), ask));
+        st.view.clone().unwrap_or(Ok(View::default()))
+    }
+
+    fn unview(&self, pane: u64, device: &str) -> Result<(), InputError> {
+        let mut st = self.0.lock().unwrap();
+        st.unviews.push((pane, device.to_string()));
+        Ok(())
+    }
+
+    fn say(&self, pane: u64, by: Phone, text: &str) -> Result<(), InputError> {
+        let mut st = self.0.lock().unwrap();
+        if let Some(e) = st.input_error.clone() {
+            return Err(e);
+        }
+        st.says.push((pane, by.id.to_string(), text.to_string()));
+        Ok(())
+    }
+
+    fn take(&self, pane: u64, device: &str) -> Result<(), InputError> {
+        let mut st = self.0.lock().unwrap();
+        if !st.panes.contains_key(&pane) {
+            return Err(InputError::NoPane);
+        }
+        st.takes.push((pane, device.to_string()));
+        Ok(())
+    }
+
+    fn fit(&self, pane: u64, device: &str, hold: Hold) -> Result<(), InputError> {
+        self.gate("fit");
+        let mut st = self.0.lock().unwrap();
+        if !st.panes.contains_key(&pane) {
+            return Err(InputError::NoPane);
+        }
+        st.holds.push((pane, device.to_string(), hold));
+        match hold {
+            Hold::Size(c, r) => st.fits.push((pane, Some((c, r)))),
+            Hold::Release => st.fits.push((pane, None)),
+            Hold::Keep => {}
+        }
         Ok(())
     }
 
@@ -487,7 +607,13 @@ impl Source for Fake {
 
     /// A wheel over a mouse-tracking pane is input (operate only); any
     /// other pane's view moves for every device.
-    fn scroll(&self, pane: u64, lines: i32, operate: bool) -> Result<(), InputError> {
+    fn scroll(
+        &self,
+        pane: u64,
+        by: Option<&str>,
+        lines: i32,
+        operate: bool,
+    ) -> Result<(), InputError> {
         let mut st = self.0.lock().unwrap();
         if !st.panes.contains_key(&pane) {
             return Err(InputError::NoPane);
@@ -496,6 +622,7 @@ impl Source for Fake {
             return Err(InputError::ViewOnly);
         }
         st.scrolls.push((pane, lines, operate));
+        st.users.extend(by.map(String::from));
         let reads = st.screen_reads.len();
         st.scroll_reads.push(reads);
         st.stale_layout = false;
@@ -528,7 +655,7 @@ impl Source for Fake {
     fn upload(
         &self,
         pane: u64,
-        device: &str,
+        by: Phone,
         kind: ImageKind,
         bytes: &[u8],
     ) -> Result<(), InputError> {
@@ -540,17 +667,11 @@ impl Source for Fake {
             return Err(InputError::NoPane);
         }
         st.uploads
-            .push((pane, device.to_string(), kind, bytes.to_vec()));
+            .push((pane, by.name.to_string(), kind, bytes.to_vec()));
         Ok(())
     }
 
-    fn upload_file(
-        &self,
-        pane: u64,
-        device: &str,
-        ext: &str,
-        bytes: &[u8],
-    ) -> Result<(), InputError> {
+    fn upload_file(&self, pane: u64, by: Phone, ext: &str, bytes: &[u8]) -> Result<(), InputError> {
         let mut st = self.0.lock().unwrap();
         if let Some(e) = st.input_error.clone() {
             return Err(e);
@@ -559,7 +680,7 @@ impl Source for Fake {
             return Err(InputError::NoPane);
         }
         st.files
-            .push((pane, device.to_string(), ext.to_string(), bytes.to_vec()));
+            .push((pane, by.name.to_string(), ext.to_string(), bytes.to_vec()));
         Ok(())
     }
 
@@ -571,7 +692,7 @@ impl Source for Fake {
         Ok(name)
     }
 
-    fn attach_upload(&self, pane: u64, device: &str, file: &str) -> Result<(), InputError> {
+    fn attach_upload(&self, pane: u64, by: Phone, file: &str) -> Result<(), InputError> {
         let mut st = self.0.lock().unwrap();
         if let Some(e) = st.input_error.clone() {
             return Err(e);
@@ -580,7 +701,7 @@ impl Source for Fake {
             return Err(InputError::NoFile);
         }
         st.attached
-            .push((pane, device.to_string(), file.to_string()));
+            .push((pane, by.name.to_string(), file.to_string()));
         Ok(())
     }
 
@@ -861,6 +982,10 @@ struct Env {
 
 impl Drop for Env {
     fn drop(&mut self) {
+        // a failed test must not leave the gateway's threads waiting
+        if let Ok(mut st) = self.fake.0.lock() {
+            st.blocked.clear();
+        }
         drop(self.gw.take());
         if let Some(root) = self.dir.parent() {
             let _ = std::fs::remove_dir_all(root);
@@ -951,6 +1076,12 @@ fn new_key() -> [u8; 32] {
 }
 
 impl Env {
+    /// The paired devices' ids, oldest first.
+    fn device_ids(&self) -> Vec<String> {
+        let devices = registry::devices(&self.dir).unwrap();
+        devices.into_iter().map(|d| d.id).collect()
+    }
+
     fn link(&self, permission: Permission) -> PairingLink {
         registry::start_pairing(&self.dir, &[self.addr], "test-host", permission).unwrap()
     }
@@ -1132,7 +1263,7 @@ fn pairing_then_reconnecting_gets_welcome_and_topology() {
     assert_eq!(
         welcome,
         json!({"t":"welcome","v":2,"host":"test-host","os":"linux","version":"9.9.9",
-               "device":d.id,"permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","upload_hold","paste","mouse","clipboard","history","stitch","dirs_path","tunnel","open_cwd"],
+               "device":d.id,"permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","upload_hold","paste","mouse","clipboard","history","stitch","dirs_path","tunnel","open_cwd","owner","views"],
                // where it listens now (a specific address: that one)
                "addresses":[env.addr.to_string()]})
     );
@@ -1354,6 +1485,154 @@ fn failed_handshakes_are_rate_limited_per_address() {
     assert!(tungstenite::client(format!("ws://{}/", env.addr), stream).is_err());
     std::thread::sleep(Duration::from_millis(900));
     env.login(&key);
+}
+
+/// Wait until the gateway is done with what the test did: `n` history lines.
+fn wait_history(env: &Env, n: usize) {
+    let t = Instant::now();
+    while registry::history(&env.dir).len() < n {
+        assert!(t.elapsed() < Duration::from_secs(5), "no history entry");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// `addr` refuses this address: closed before the WebSocket upgrade.
+fn refuses_the_address(addr: SocketAddr) -> bool {
+    let stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    tungstenite::client(format!("ws://{addr}/"), stream).is_err()
+}
+
+/// A phone dials several addresses at once and drops the sockets that lose.
+/// Those say nothing, at whatever step they close, and are no failed
+/// handshakes: neither counted nor recorded.
+#[test]
+fn sockets_dropped_before_they_say_anything_are_no_failures() {
+    use std::io::Write;
+    let env = start(|_| {});
+    let (key, ch, _) = env.pair(Permission::Operate);
+    ch.close();
+    wait_history(&env, 1);
+    let n = 3 * rift_remote::MAX_FAILURES;
+    // (one after another: the gateway takes 16 sockets at once)
+    let addr = env.addr;
+    let after_connect = || drop(TcpStream::connect(addr).unwrap());
+    let in_upgrade = || {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nUpgr").unwrap();
+    };
+    let after_upgrade = || drop(ws(addr));
+    let with_a_close_frame = || {
+        let mut s = ws(addr);
+        s.send(Message::Ping(vec![1, 2, 3].into())).unwrap();
+        s.close(Some(tungstenite::protocol::CloseFrame {
+            code: tungstenite::protocol::frame::coding::CloseCode::Away,
+            reason: "lost the race".into(),
+        }))
+        .unwrap();
+        let _ = s.flush();
+    };
+    let drops: [(&str, &dyn Fn()); 4] = [
+        ("after the connect", &after_connect),
+        ("in the upgrade", &in_upgrade),
+        ("after the upgrade", &after_upgrade),
+        ("with a close frame", &with_a_close_frame),
+    ];
+    for (when, dropped) in drops {
+        for _ in 0..n {
+            dropped();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        // panics when the address is refused
+        env.login(&key).close();
+        assert!(!refuses_the_address(env.addr), "refused {when}");
+    }
+    let reasons: Vec<String> = registry::history(&env.dir)
+        .into_iter()
+        .map(|e| e.reason)
+        .collect();
+    assert!(!reasons.iter().any(|r| r == "handshake"), "{reasons:?}");
+}
+
+/// What still counts: garbage, for the upgrade and for the first message.
+#[test]
+fn garbage_handshakes_refuse_the_address() {
+    use std::io::Write;
+    for upgraded in [false, true] {
+        let env = start(|_| {});
+        for i in 0..rift_remote::MAX_FAILURES {
+            if upgraded {
+                let mut s = ws(env.addr);
+                s.send(Message::binary(vec![1, 2, 3])).unwrap();
+            } else {
+                let mut s = TcpStream::connect(env.addr).unwrap();
+                s.write_all(b"\x00\x01 no upgrade\r\n\r\n").unwrap();
+            }
+            wait_history(&env, i + 1);
+        }
+        assert!(refuses_the_address(env.addr), "upgraded: {upgraded}");
+    }
+}
+
+/// A peer that began the Noise handshake and closed, after its whole first
+/// message or a part of it, counts; so does one that says nothing until the
+/// deadline.
+#[test]
+fn a_handshake_begun_and_left_and_a_silent_socket_count_as_failures() {
+    use std::io::Write;
+    for how in ["whole", "part", "silent"] {
+        let env = start(|c| c.handshake_deadline = Duration::from_millis(400));
+        let mut held = Vec::new();
+        for i in 0..rift_remote::MAX_FAILURES {
+            let mut s = ws(env.addr);
+            let mut first = vec![0u8; 256];
+            let mut noise = transport::builder()
+                .local_private_key(&new_key())
+                .unwrap()
+                .build_initiator()
+                .unwrap();
+            let len = noise.write_message(&[], &mut first).unwrap();
+            match how {
+                "whole" => {
+                    s.send(Message::binary(first[..len].to_vec())).unwrap();
+                    drop(s);
+                }
+                // a masked binary frame's header and half its bytes
+                "part" => {
+                    let mut raw = vec![0x82, 0x80 | len as u8, 0, 0, 0, 0];
+                    raw.extend(&first[..len / 2]);
+                    s.get_mut().write_all(&raw).unwrap();
+                    drop(s);
+                }
+                _ => {
+                    held.push(s);
+                    continue;
+                }
+            }
+            wait_history(&env, i + 1);
+        }
+        wait_history(&env, rift_remote::MAX_FAILURES);
+        assert!(refuses_the_address(env.addr), "{how}");
+    }
+}
+
+/// Silent sockets are bounded all the same: with 16 open the next is closed
+/// at once, and each that leaves makes room.
+#[test]
+fn abandoned_sockets_stay_within_the_socket_cap() {
+    let env = start(|_| {});
+    let (key, ch, _) = env.pair(Permission::Operate);
+    ch.close();
+    wait_history(&env, 1);
+    let held: Vec<_> = (0..2 * rift_remote::MAX_CONNECTIONS)
+        .map(|_| ws(env.addr))
+        .collect();
+    assert!(refuses_the_address(env.addr), "a 17th socket was served");
+    drop(held);
+    env.login_when_free(&key, &hello(None));
 }
 
 #[test]
@@ -3408,7 +3687,7 @@ fn view_devices_are_forbidden_to_fit() {
 }
 
 #[test]
-fn a_fit_is_released_when_the_client_unsubscribes_or_disconnects() {
+fn a_fit_is_released_when_the_client_unsubscribes_and_kept_when_it_disconnects() {
     let env = start(|_| {});
     let (_k, mut ch, _) = env.pair(Permission::Operate);
     put(&mut ch, json!({"t":"subscribe","pane":12,"after":null}));
@@ -3425,7 +3704,8 @@ fn a_fit_is_released_when_the_client_unsubscribes_or_disconnects() {
     recv_t(&mut ch, "snapshot");
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(env.fake.fits().last(), Some(&(12, None)));
-    // a fit, then the connection drops
+    // a fit, then the connection drops: the size stays for the lease of the
+    // window, which hears no more of it
     put(
         &mut ch,
         json!({"t":"fit","id":"f2","pane":12,"cols":50,"rows":30}),
@@ -3433,11 +3713,14 @@ fn a_fit_is_released_when_the_client_unsubscribes_or_disconnects() {
     recv_t(&mut ch, "ack");
     assert!(last_fit(&env, Some((50, 30))));
     drop(ch);
-    assert!(last_fit(&env, None), "{:?}", env.fake.fits());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(env.fake.fits().last(), Some(&(12, Some((50, 30)))));
 }
 
+/// Each phone holds its own size: which one a pane has is the source's to
+/// say, from who used it last.
 #[test]
-fn several_phones_fit_to_the_smallest() {
+fn several_phones_each_hold_their_own_fit() {
     let env = start(|_| {});
     let (_k, mut a, _) = env.pair(Permission::Operate);
     let (_k2, mut b, _) = env.pair(Permission::Operate);
@@ -3455,16 +3738,17 @@ fn several_phones_fit_to_the_smallest() {
         json!({"t":"fit","id":"b","pane":12,"cols":60,"rows":40}),
     );
     recv_t(&mut b, "ack");
-    assert_eq!(env.fake.fits().last(), Some(&(12, Some((60, 24)))));
-    // the smaller one leaves: the other's size holds
-    drop(b);
-    assert!(last_fit(&env, Some((80, 24))), "{:?}", env.fake.fits());
-    put(
-        &mut a,
-        json!({"t":"fit","id":"a2","pane":12,"cols":null,"rows":null}),
-    );
-    recv_t(&mut a, "ack");
-    assert_eq!(env.fake.fits().last(), Some(&(12, None)));
+    let holds = env.fake.0.lock().unwrap().holds.clone();
+    assert_eq!(holds.len(), 2, "{holds:?}");
+    assert_eq!(holds[0].2, Hold::Size(80, 24));
+    assert_eq!(holds[1].2, Hold::Size(60, 40));
+    assert_ne!(holds[0].1, holds[1].1, "by device");
+    // one leaves: only its own size is given back
+    put(&mut b, json!({"t":"unsubscribe"}));
+    assert!(last_fit(&env, None), "{:?}", env.fake.fits());
+    let holds = env.fake.0.lock().unwrap().holds.clone();
+    assert_eq!(holds.last().unwrap().1, holds[1].1);
+    assert_eq!(holds.len(), 3, "{holds:?}");
 }
 
 // --- Phase 3: text ------------------------------------------------------------
@@ -6072,6 +6356,7 @@ fn a_page_grows_by_hundreds_of_rows_a_step_with_the_pane_held_tall() {
     assert!(text[new..].iter().all(String::is_empty));
     assert_eq!(text[..new], doc[page_top..page_top + new]);
     let st = env.fake.0.lock().unwrap();
+    assert!(st.users.is_empty(), "reading a page is no use of the pane");
     // held tall once and given back; `at` is where the program is, at its own size
     assert_eq!(
         st.talls,
@@ -7062,4 +7347,1268 @@ fn a_gateway_without_stream_offers_no_tall() {
             .unwrap()
             .contains(&json!("tall"))
     );
+}
+
+// --- a window that does not answer ----------------------------------------
+
+/// Median and 95th percentile.
+fn percentiles(mut v: Vec<Duration>) -> (Duration, Duration) {
+    v.sort_unstable();
+    (v[v.len() / 2], v[v.len() * 95 / 100])
+}
+
+/// Not a check: the round trip of 200 `text`s one after another (paced under
+/// the `keys` rate, so each reaches the source), for a source that answers at
+/// once, in 5 ms and in 20 ms. Run it on two versions to compare them:
+/// `cargo test -p rift-remote --test gateway -- --ignored --nocapture ack_latency`.
+#[test]
+#[ignore = "a measurement"]
+fn ack_latency() {
+    for takes in [0, 5, 20] {
+        // the poll as in the app: it kicks nothing here
+        let env = start(|c| {
+            c.pane_poll = rift_remote::PANE_POLL;
+            c.topology_poll = rift_remote::TOPOLOGY_POLL;
+        });
+        env.fake.0.lock().unwrap().input_takes = Duration::from_millis(takes);
+        let (_k, mut ch, _) = env.pair(Permission::Operate);
+        let mut took = Vec::new();
+        for i in 0..200 {
+            let sent = Instant::now();
+            put(
+                &mut ch,
+                json!({"t":"text","id":format!("x{i}"),"pane":12,"text":"a"}),
+            );
+            assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+            took.push(sent.elapsed());
+            std::thread::sleep(Duration::from_millis(52).saturating_sub(sent.elapsed()));
+        }
+        let (median, p95) = percentiles(took);
+        println!("source {takes} ms: median {median:?} p95 {p95:?}");
+    }
+}
+
+/// Within this the gateway answers what does not need the window. A blocked
+/// call lasts until the test ends it, so a gateway that waits for one never
+/// answers in time; the rest is room for a loaded machine.
+const PROMPT: Duration = Duration::from_secs(3);
+
+/// How long a pane takes no input after a refused one (`INPUT_REFUSED_FOR`).
+const AFTER_REFUSAL: Duration = Duration::from_secs(2);
+
+/// An `ack` that says the computer did not answer.
+fn unanswered(v: &Value) -> bool {
+    ack(v) == (false, "busy") && v["not_answering"] == true
+}
+
+fn text_msg(id: &str) -> Value {
+    json!({"t":"text","id":id,"pane":12,"text":id})
+}
+
+/// The texts the source took, in order.
+fn texts(env: &Env) -> Vec<String> {
+    env.fake
+        .inputs()
+        .into_iter()
+        .map(|(_, _, i)| match i {
+            Input::Text(t) | Input::Command(t) => t,
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+/// The panes a `topology` lists.
+fn panes_of(v: &Value) -> Vec<u64> {
+    assert_eq!(v["t"], "topology", "{v}");
+    v["windows"][0]["tabs"][0]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_u64().unwrap())
+        .collect()
+}
+
+/// A stream of pane 12 that started: its event sender.
+fn started_stream(env: &Env, ch: &mut Ch) -> std::sync::mpsc::Sender<StreamEvent> {
+    ch.accept_streams();
+    let n = env.fake.0.lock().unwrap().streams.len();
+    put(ch, json!({"t":"stream","pane":12,"after":null}));
+    let (_, _, tx) = stream_n(env, n);
+    tx.send(start_event()).unwrap();
+    assert!(matches!(got(ch), Got::Json(v) if v["t"] == "stream_start"));
+    tx
+}
+
+fn start_event() -> StreamEvent {
+    StreamEvent::Start {
+        seq: 0,
+        cols: 80,
+        rows: 24,
+        resume: false,
+        ambiguous_wide: false,
+        scrollback: None,
+        repaint: Vec::new(),
+    }
+}
+
+/// While one request waits for a window that does not answer, a ping is
+/// answered and live output arrives; the request is answered once it does.
+#[test]
+fn a_blocked_request_holds_up_neither_pings_nor_live_output() {
+    let env = start(|_| {});
+    env.fake.0.lock().unwrap().can_stream = true;
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    let tx = started_stream(&env, &mut ch);
+    env.fake.block(&["input", "topology", "blocks"]);
+    put(&mut ch, text_msg("x1"));
+    env.fake.wait_blocked("input", 1);
+    let t = Instant::now();
+    put(&mut ch, json!({"t":"ping","n":1}));
+    assert_eq!(got(&mut ch), Got::Json(json!({"t":"pong","n":1})));
+    assert!(t.elapsed() < PROMPT, "pong after {:?}", t.elapsed());
+    let t = Instant::now();
+    tx.send(StreamEvent::Bytes {
+        seq: 0,
+        data: b"live".to_vec(),
+    })
+    .unwrap();
+    assert_eq!(
+        got(&mut ch),
+        Got::Frame(StreamKind::Live, 12, 0, b"live".to_vec())
+    );
+    assert!(t.elapsed() < PROMPT, "frame after {:?}", t.elapsed());
+    env.fake.block(&[]);
+    assert_eq!(
+        got(&mut ch),
+        Got::Json(json!({"t":"ack","id":"x1","ok":true}))
+    );
+}
+
+/// A request that waited over 5 s behind another is refused in words and
+/// never carried out; an upload's chunk still is.
+#[test]
+fn a_request_that_waited_too_long_is_refused_and_never_runs() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    env.fake.block(&["input"]);
+    for id in ["r1", "r2"] {
+        put(
+            &mut ch,
+            json!({"t":"run","id":id,"pane":12,"command":format!("echo {id}")}),
+        );
+    }
+    for m in upload_msgs("u1", 12, &png(100)) {
+        put(&mut ch, m);
+    }
+    env.fake.wait_blocked("input", 1);
+    std::thread::sleep(Duration::from_secs(6));
+    env.fake.block(&[]);
+    let first = recv_t(&mut ch, "ack");
+    assert_eq!((&first["id"], ack(&first)), (&json!("r1"), (true, "")));
+    let late = recv_t(&mut ch, "ack");
+    assert_eq!((&late["id"], ack(&late)), (&json!("r2"), (false, "busy")));
+    let says = late["message"].as_str().unwrap();
+    assert!(
+        says == "Your Mac is not answering" || says == "Your computer is not answering",
+        "{late}"
+    );
+    let upload = recv_t(&mut ch, "ack");
+    assert_eq!((&upload["id"], ack(&upload)), (&json!("u1"), (true, "")));
+    // one sent now runs again (past the time inputs stay refused)
+    std::thread::sleep(AFTER_REFUSAL + Duration::from_millis(100));
+    put(
+        &mut ch,
+        json!({"t":"run","id":"r3","pane":12,"command":"echo r3"}),
+    );
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    assert_eq!(texts(&env), ["echo r1", "echo r3"]);
+}
+
+/// A burst that waits in the queue reaches the source, and is answered, in
+/// the order it was sent.
+#[test]
+fn a_burst_of_text_keeps_its_order() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    env.fake.block(&["input"]);
+    let sent: Vec<String> = (0..20).map(|i| format!("t{i}")).collect();
+    for id in &sent {
+        put(&mut ch, text_msg(id));
+    }
+    // all read: the pong follows them
+    put(&mut ch, json!({"t":"ping","n":1}));
+    assert_eq!(recv(&mut ch), json!({"t":"pong","n":1}));
+    env.fake.block(&[]);
+    let acked: Vec<String> = sent
+        .iter()
+        .map(|_| {
+            let v = recv_t(&mut ch, "ack");
+            assert_eq!(ack(&v), (true, ""));
+            v["id"].as_str().unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(acked, sent);
+    assert_eq!(texts(&env), sent);
+}
+
+/// More requests than the queue holds behind one that waits: the
+/// connection stays (also past its idle timeout: it is not read, not
+/// silent), live output goes on, and every request is answered.
+#[test]
+fn a_full_queue_neither_drops_the_connection_nor_a_request() {
+    let env = start(|c| c.idle_timeout = Duration::from_millis(1500));
+    env.fake.0.lock().unwrap().can_stream = true;
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    let tx = started_stream(&env, &mut ch);
+    env.fake.block(&["input"]);
+    let sent: Vec<String> = (0..200).map(|i| format!("q{i}")).collect();
+    for id in &sent {
+        put(&mut ch, text_msg(id));
+    }
+    env.fake.wait_blocked("input", 1);
+    let begun = Instant::now();
+    let mut seq = 0;
+    while begun.elapsed() < Duration::from_secs(3) {
+        let t = Instant::now();
+        tx.send(StreamEvent::Bytes {
+            seq,
+            data: b"live".to_vec(),
+        })
+        .unwrap();
+        assert_eq!(
+            got(&mut ch),
+            Got::Frame(StreamKind::Live, 12, seq, b"live".to_vec())
+        );
+        assert!(t.elapsed() < PROMPT, "frame after {:?}", t.elapsed());
+        seq += 4;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    env.fake.block(&[]);
+    // past the `keys` rate most are refused; none goes unanswered
+    let acked: Vec<String> = sent
+        .iter()
+        .map(|_| recv_t(&mut ch, "ack")["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(acked, sent);
+}
+
+/// A device revoked while the window does not answer is off within a
+/// second, though the gateway's own reads wait for that window too; what it
+/// had queued never runs. Nor does what a session queued that its device
+/// replaced (the phone sends it again itself).
+#[test]
+fn a_connection_ended_while_a_request_waits_drops_what_it_queued() {
+    let env = start(|c| c.devices_poll = rift_remote::DEVICES_POLL);
+    let (key, first, _) = env.pair(Permission::Operate);
+    drop(first);
+    let mut ch = env.login_at(&key, 1_000);
+    env.fake.block(&["input", "topology", "blocks"]);
+    // the poll loop waits as well
+    env.fake.wait_blocked("topology", 1);
+    put(&mut ch, text_msg("a1"));
+    put(&mut ch, text_msg("a2"));
+    env.fake.wait_blocked("input", 1);
+    // both read: the pong follows them
+    put(&mut ch, json!({"t":"ping","n":1}));
+    assert_eq!(recv_t(&mut ch, "pong")["n"], 1);
+    let mut newer = env.login_at(&key, 2_000);
+    assert_closed(&mut ch);
+    env.fake.block(&["topology", "blocks"]);
+    std::thread::sleep(Duration::from_millis(300));
+    // only what the source already had
+    assert_eq!(texts(&env), ["a1"]);
+
+    put(&mut newer, text_msg("b1"));
+    put(&mut newer, text_msg("b2"));
+    put(&mut newer, json!({"t":"ping","n":2}));
+    assert_eq!(recv_t(&mut newer, "pong")["n"], 2);
+    let id = registry::devices(&env.dir).unwrap()[0].id.clone();
+    let t = Instant::now();
+    assert!(registry::revoke(&env.dir, &id).unwrap());
+    assert_eq!(code(&recv_t(&mut newer, "error")), ("error", "auth"));
+    assert_closed(&mut newer);
+    assert!(
+        t.elapsed() < Duration::from_millis(1100),
+        "{:?}",
+        t.elapsed()
+    );
+    env.fake.block(&[]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(texts(&env), ["a1"]);
+}
+
+/// What a phone sent before it closed is still carried out.
+#[test]
+fn requests_sent_before_a_close_are_still_done() {
+    let env = start(|_| {});
+    env.fake.0.lock().unwrap().input_takes = Duration::from_millis(30);
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    let sent: Vec<String> = (0..5).map(|i| format!("t{i}")).collect();
+    for id in &sent {
+        put(&mut ch, text_msg(id));
+    }
+    ch.close();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while texts(&env).len() < sent.len() {
+        assert!(Instant::now() < deadline, "{:?}", texts(&env));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(texts(&env), sent);
+}
+
+/// Ten reconnects while the window does not answer, each with a request
+/// that waits, the first also with a size it holds: none is `busy`.
+#[test]
+fn reconnects_while_a_window_does_not_answer_hold_no_slot() {
+    let env = start(|_| {});
+    let (key, first, _) = env.pair(Permission::Operate);
+    drop(first);
+    let mut ch = env.login_at(&key, 1_000);
+    put(&mut ch, json!({"t":"subscribe","pane":12,"after":null}));
+    recv_t(&mut ch, "snapshot");
+    put(
+        &mut ch,
+        json!({"t":"fit","id":"f1","pane":12,"cols":50,"rows":20}),
+    );
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    env.fake
+        .block(&["input", "topology", "blocks", "fit", "stream"]);
+    let mut open = vec![ch];
+    for i in 0..10 {
+        // panics on `busy`
+        let t = Instant::now();
+        let mut ch = env.login_at(&key, 2_000 + i);
+        assert!(t.elapsed() < PROMPT, "{:?}", t.elapsed());
+        put(&mut ch, text_msg("x"));
+        assert_closed(open.last_mut().unwrap());
+        open.push(ch);
+    }
+    // the slots, not only the sessions: the connections of a phone that says
+    // no `started` do not end one another
+    for ch in open {
+        ch.close();
+    }
+    let kept: Vec<Ch> = (0..rift_remote::MAX_CONNECTIONS)
+        .map(|_| env.login_when_free(&key, &hello(None)))
+        .collect();
+    // a reconnect gives no size back: it stays for the lease
+    env.fake.block(&[]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(env.fake.fits().last(), Some(&(12, Some((50, 20)))));
+    drop(kept);
+}
+
+/// A stream that waits to open holds up nothing; stopped meanwhile, it
+/// sends nothing and lets go of the pane.
+#[test]
+fn a_stream_stopped_while_it_opens_sends_nothing() {
+    let env = start(|c| c.topology_poll = Duration::from_secs(60));
+    env.fake.0.lock().unwrap().can_stream = true;
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    ch.accept_streams();
+    env.fake.block(&["stream"]);
+    put(&mut ch, json!({"t":"stream","pane":12,"after":null}));
+    env.fake.wait_blocked("stream", 1);
+    let t = Instant::now();
+    put(&mut ch, json!({"t":"ping","n":1}));
+    assert_eq!(got(&mut ch), Got::Json(json!({"t":"pong","n":1})));
+    assert!(t.elapsed() < PROMPT, "pong after {:?}", t.elapsed());
+    put(&mut ch, json!({"t":"stream","pane":null}));
+    assert_eq!(
+        got(&mut ch),
+        Got::Json(json!({"t":"stream_end","pane":12,"reason":"stopped"}))
+    );
+    env.fake.block(&[]);
+    let (_, _, tx) = stream_n(&env, 0);
+    // its thread drops the feed
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while tx.send(start_event()).is_ok() {
+        assert!(Instant::now() < deadline, "the feed is still read");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    put(&mut ch, json!({"t":"ping","n":2}));
+    assert_eq!(got(&mut ch), Got::Json(json!({"t":"pong","n":2})));
+}
+
+/// A `fit` sent just before a `stream` applies first; one the window does
+/// not answer holds the stream up for 300 ms, not longer.
+#[test]
+fn a_stream_opens_after_the_fit_before_it_but_does_not_wait_for_a_blocked_one() {
+    let env = start(|c| c.topology_poll = Duration::from_secs(60));
+    env.fake.0.lock().unwrap().can_stream = true;
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    ch.accept_streams();
+    put(&mut ch, json!({"t":"subscribe","pane":12,"after":null}));
+    recv_t(&mut ch, "snapshot");
+    let opened = |n: usize| env.fake.0.lock().unwrap().streams.len() > n;
+    for (n, held) in [(0, 100u64), (1, 2000)] {
+        env.fake.block(&["fit"]);
+        put(
+            &mut ch,
+            json!({"t":"fit","id":"f","pane":12,"cols":50,"rows":20 + n}),
+        );
+        put(&mut ch, json!({"t":"stream","pane":12,"after":null}));
+        env.fake.wait_blocked("fit", n + 1);
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(held) && !opened(n) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let waited = t.elapsed();
+        assert_eq!(opened(n), n == 1, "after {waited:?}");
+        env.fake.block(&[]);
+        stream_n(&env, n);
+        if n == 1 {
+            assert!(
+                (Duration::from_millis(200)..Duration::from_millis(1000)).contains(&waited),
+                "{waited:?}"
+            );
+        }
+    }
+}
+
+/// A connecting phone gets one `topology`, the present one, first after its
+/// `welcome`; a phone already there gets the change that read found.
+#[test]
+fn a_connecting_phone_gets_one_fresh_topology_and_the_others_its_change() {
+    // no poll sees the change first
+    let env = start(|c| c.topology_poll = Duration::from_secs(60));
+    let (key, mut first, _) = env.pair(Permission::Operate);
+    put(&mut first, json!({"t":"ping","n":1}));
+    assert_eq!(recv_t(&mut first, "pong")["n"], 1);
+    std::thread::sleep(Duration::from_millis(100));
+    env.fake.set(13, Vec::new());
+    let mut ch = env.handshake(&key, &hello(None)).unwrap();
+    assert_eq!(recv(&mut ch)["t"], "welcome");
+    assert_eq!(panes_of(&recv(&mut ch)), [12, 13]);
+    std::thread::sleep(Duration::from_millis(200));
+    put(&mut ch, json!({"t":"ping","n":2}));
+    // `recv` skips nothing: no second topology
+    assert_eq!(recv(&mut ch), json!({"t":"pong","n":2}));
+    assert_eq!(panes_of(&recv_within(&mut first, PROMPT)), [12, 13]);
+}
+
+/// A phone that connects while the window does not answer gets the list the
+/// gateway last knew at once, and is served; the present one follows if it
+/// differs, and only then.
+#[test]
+fn a_phone_connecting_to_a_blocked_window_gets_the_last_topology() {
+    let env = start(|c| c.topology_poll = Duration::from_secs(60));
+    let (key, first, _) = env.pair(Permission::Operate);
+    drop(first);
+    std::thread::sleep(Duration::from_millis(100));
+    for changed in [false, true] {
+        env.fake.block(&["topology"]);
+        let mut ch = env.handshake(&key, &hello(None)).unwrap();
+        assert_eq!(recv(&mut ch)["t"], "welcome");
+        assert_eq!(panes_of(&recv_within(&mut ch, PROMPT)), [12]);
+        put(&mut ch, json!({"t":"ping","n":1}));
+        assert_eq!(recv_within(&mut ch, PROMPT), json!({"t":"pong","n":1}));
+        if changed {
+            env.fake.set(13, Vec::new());
+        }
+        env.fake.block(&[]);
+        if changed {
+            assert_eq!(panes_of(&recv(&mut ch)), [12, 13]);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        put(&mut ch, json!({"t":"ping","n":2}));
+        assert_eq!(recv(&mut ch), json!({"t":"pong","n":2}));
+        ch.close();
+    }
+}
+
+/// With no list known yet the first phone waits for it: `topology` stays the
+/// first message after `welcome`.
+#[test]
+fn the_first_phone_waits_for_the_first_topology() {
+    let env = start(|_| {});
+    env.fake.block(&["topology"]);
+    let secret = link_secret(&env.link(Permission::Operate));
+    let mut ch = env.handshake(&new_key(), &hello(Some(&secret))).unwrap();
+    assert_eq!(recv(&mut ch)["t"], "welcome");
+    put(&mut ch, json!({"t":"ping","n":1}));
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(800) {
+        assert!(
+            matches!(ch.recv(), Recv::Idle | Recv::Alive),
+            "nothing before the list"
+        );
+    }
+    env.fake.block(&[]);
+    assert_eq!(panes_of(&recv(&mut ch)), [12]);
+    assert_eq!(recv(&mut ch), json!({"t":"pong","n":1}));
+}
+
+/// A line typed in pieces while the window hangs, Enter last: once a piece
+/// is refused, nothing that follows it reaches the program, however late it
+/// was sent. Another pane goes on, and typing works again after a pause.
+#[test]
+fn a_line_that_lost_its_start_never_reaches_the_program() {
+    let env = start(|_| {});
+    env.fake.set(13, vec![block(1, "one\n")]);
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    env.fake.block(&["input"]);
+    let begun = Instant::now();
+    let mut sent = Vec::new();
+    for i in 0..14 {
+        sent.push(format!("p{i}"));
+        put(&mut ch, text_msg(sent.last().unwrap()));
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    put(
+        &mut ch,
+        json!({"t":"text","id":"o1","pane":13,"text":"other"}),
+    );
+    put(
+        &mut ch,
+        json!({"t":"keys","id":"enter","pane":12,"keys":["enter"]}),
+    );
+    assert!(begun.elapsed() >= Duration::from_secs(7));
+    put(&mut ch, json!({"t":"ping","n":1}));
+    assert_eq!(recv_t(&mut ch, "pong")["n"], 1);
+    env.fake.block(&[]);
+    // the piece the window had is its own; all after it is refused
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    for id in &sent[1..] {
+        let v = recv_t(&mut ch, "ack");
+        assert_eq!(v["id"], json!(id));
+        assert!(unanswered(&v), "{v}");
+    }
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""), "the other pane");
+    let v = recv_t(&mut ch, "ack");
+    assert!(v["id"] == "enter" && unanswered(&v), "{v}");
+    // still on its way when the refusal went out; each one refused holds the
+    // next, so the end of a line typed on does not run either
+    for i in 0..3 {
+        std::thread::sleep(Duration::from_millis(900));
+        put(&mut ch, text_msg(&format!("late{i}")));
+        let v = recv_t(&mut ch, "ack");
+        assert!(unanswered(&v), "{v}");
+    }
+    assert_eq!(texts(&env), ["p0", "other"]);
+    std::thread::sleep(AFTER_REFUSAL + Duration::from_millis(100));
+    put(&mut ch, text_msg("again"));
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    assert_eq!(texts(&env), ["p0", "other", "again"]);
+}
+
+/// The window's own silence (the source gave up waiting) refuses what
+/// follows as well, for every kind of input, and any other refusal does not.
+#[test]
+fn what_follows_an_input_the_window_did_not_answer_is_refused() {
+    let png = png(100);
+    let first = [
+        json!({"t":"run","id":"a","pane":12,"command":"echo a"}),
+        json!({"t":"keys","id":"a","pane":12,"keys":["up"]}),
+        json!({"t":"text","id":"a","pane":12,"text":"a"}),
+        json!({"t":"paste","id":"a","pane":12,"text":"a"}),
+        json!({"t":"mouse","id":"a","pane":12,"col":1,"row":1}),
+    ];
+    for lost in first {
+        let env = start(|_| {});
+        let (_k, mut ch, _) = env.pair(Permission::Operate);
+        // a held upload to attach
+        let mut hold = upload_msgs("u1", 12, &png);
+        hold[0]["hold"] = json!(true);
+        for m in hold {
+            put(&mut ch, m);
+        }
+        let file = recv_t(&mut ch, "ack")["file"].clone();
+        env.fake.block(&["input"]);
+        let silent = InputError::Unavailable(rift_remote::NOT_ANSWERING.into());
+        env.fake.0.lock().unwrap().fails_once = Some(silent);
+        put(&mut ch, lost.clone());
+        let after = [
+            json!({"t":"text","id":"b1","pane":12,"text":"b"}),
+            json!({"t":"paste","id":"b2","pane":12,"text":"b"}),
+            json!({"t":"mouse","id":"b3","pane":12,"col":1,"row":1}),
+            json!({"t":"attach","id":"b4","pane":12,"file":file}),
+            json!({"t":"run","id":"b5","pane":12,"command":"b"}),
+            json!({"t":"keys","id":"b6","pane":12,"keys":["enter"]}),
+        ];
+        for m in &after {
+            put(&mut ch, m.clone());
+        }
+        put(&mut ch, json!({"t":"ping","n":1}));
+        assert_eq!(recv_t(&mut ch, "pong")["n"], 1);
+        env.fake.block(&[]);
+        for _ in 0..=after.len() {
+            let v = recv_t(&mut ch, "ack");
+            assert!(unanswered(&v), "after {lost}: {v}");
+        }
+        assert!(env.fake.inputs().is_empty(), "after {lost}");
+        assert!(env.fake.0.lock().unwrap().attached.is_empty());
+    }
+    // a pane that is only busy refuses that one input
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    env.fake.0.lock().unwrap().fails_once = Some(InputError::Busy);
+    put(&mut ch, text_msg("c1"));
+    let v = recv_t(&mut ch, "ack");
+    assert_eq!(ack(&v), (false, "busy"));
+    assert!(v.get("not_answering").is_none(), "{v}");
+    put(&mut ch, text_msg("c2"));
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+}
+
+/// Text typed within the rate while the window hangs is all taken once it
+/// answers: the rate counts when it was sent, not the burst that waited.
+/// Twice the rate, sent over more than a second, waits together and is
+/// carried out in one burst.
+#[test]
+fn text_that_waited_keeps_the_rate_it_was_sent_at() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    env.fake.block(&["input"]);
+    let sent: Vec<String> = (0..2 * rift_remote::KEYS_RATE)
+        .map(|i| format!("t{i}"))
+        .collect();
+    let (first, second) = sent.split_at(rift_remote::KEYS_RATE);
+    for (n, part) in [(1, first), (2, second)] {
+        if n == 2 {
+            // just over the second the rate counts
+            std::thread::sleep(Duration::from_millis(1100));
+        }
+        for id in part {
+            put(&mut ch, text_msg(id));
+        }
+        // the connection answers a ping itself: all before it have arrived
+        put(&mut ch, json!({"t":"ping","n":n}));
+        assert_eq!(recv_t(&mut ch, "pong")["n"], n);
+    }
+    env.fake.block(&[]);
+    for _ in &sent {
+        let v = recv_t(&mut ch, "ack");
+        assert_eq!(ack(&v), (true, ""), "{v}");
+    }
+    assert_eq!(texts(&env), sent);
+}
+
+/// Text refused for its rate takes the rest of its line with it: the end of
+/// the line, with Enter, would be another command.
+#[test]
+fn text_over_the_rate_takes_the_rest_of_its_line_with_it() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    let sent: Vec<String> = (0..=rift_remote::KEYS_RATE)
+        .map(|i| format!("b{i}"))
+        .collect();
+    for id in &sent {
+        put(&mut ch, text_msg(id));
+    }
+    for id in &sent[..rift_remote::KEYS_RATE] {
+        let v = recv_t(&mut ch, "ack");
+        assert!(v["id"] == id.as_str() && v["ok"] == true, "{v}");
+    }
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (false, "rate"));
+    // the rate has room again, but this is still the same line
+    std::thread::sleep(Duration::from_millis(1100));
+    put(&mut ch, text_msg("end"));
+    let v = recv_t(&mut ch, "ack");
+    assert!(v["id"] == "end" && unanswered(&v), "{v}");
+    std::thread::sleep(rift_remote::INPUT_REFUSED_FOR + Duration::from_millis(200));
+    put(&mut ch, text_msg("new"));
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    let mut reached = sent[..rift_remote::KEYS_RATE].to_vec();
+    reached.push("new".into());
+    assert_eq!(texts(&env), reached);
+}
+
+/// A size given back is given back however long it waited: the pane would
+/// keep the phone's size.
+#[test]
+fn a_release_of_a_size_is_never_too_late() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    put(&mut ch, json!({"t":"subscribe","pane":12,"after":null}));
+    recv_t(&mut ch, "snapshot");
+    put(
+        &mut ch,
+        json!({"t":"fit","id":"f1","pane":12,"cols":50,"rows":20}),
+    );
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    env.fake.block(&["input"]);
+    put(&mut ch, text_msg("x1"));
+    env.fake.wait_blocked("input", 1);
+    put(
+        &mut ch,
+        json!({"t":"fit","id":"f2","pane":12,"cols":60,"rows":20}),
+    );
+    put(
+        &mut ch,
+        json!({"t":"fit","id":"f3","pane":12,"cols":null,"rows":null}),
+    );
+    std::thread::sleep(Duration::from_secs(6));
+    env.fake.block(&[]);
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    let v = recv_t(&mut ch, "ack");
+    assert!(v["id"] == "f2" && unanswered(&v), "{v}");
+    let v = recv_t(&mut ch, "ack");
+    assert_eq!((&v["id"], ack(&v)), (&json!("f3"), (true, "")), "{v}");
+    assert_eq!(env.fake.fits().last(), Some(&(12, None)));
+}
+
+/// What a phone queued behind a window that hangs, one of each kind that
+/// changes something there.
+fn queue_changes(ch: &mut Ch) {
+    for m in [
+        text_msg("a1"),
+        text_msg("a2"),
+        json!({"t":"run","id":"a3","pane":12,"command":"echo a3"}),
+        json!({"t":"scroll","id":"a4","pane":12,"lines":3}),
+        json!({"t":"open","id":"a5","pane":12,"kind":"tab"}),
+        json!({"t":"close","id":"a6","pane":12,"kind":"pane"}),
+    ] {
+        put(ch, m);
+    }
+}
+
+/// What reached the source of [`queue_changes`] after the first.
+fn changes_made(env: &Env) -> usize {
+    let st = env.fake.0.lock().unwrap();
+    st.inputs.len() + st.scrolls.len() + st.opens.len() + st.closes.len()
+}
+
+/// A phone that forgets the computer has nothing of what it queued carried
+/// out after it.
+#[test]
+fn a_forgotten_device_has_nothing_more_carried_out() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    env.fake.block(&["input"]);
+    queue_changes(&mut ch);
+    env.fake.wait_blocked("input", 1);
+    put(&mut ch, json!({"t":"forget"}));
+    assert_closed(&mut ch);
+    assert!(registry::devices(&env.dir).unwrap().is_empty());
+    env.fake.block(&[]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(changes_made(&env), 1, "only what the source already had");
+}
+
+/// Nor has a device that is revoked after its phone closed the connection.
+#[test]
+fn a_device_revoked_after_it_closed_has_nothing_more_carried_out() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::Operate);
+    env.fake.block(&["input"]);
+    queue_changes(&mut ch);
+    env.fake.wait_blocked("input", 1);
+    put(&mut ch, json!({"t":"ping","n":1}));
+    assert_eq!(recv_t(&mut ch, "pong")["n"], 1);
+    ch.close();
+    // the connection is gone before the device is
+    wait_history(&env, 1);
+    let id = registry::devices(&env.dir).unwrap()[0].id.clone();
+    assert!(registry::revoke(&env.dir, &id).unwrap());
+    // the gateway reads the devices again
+    std::thread::sleep(Duration::from_millis(500));
+    env.fake.block(&[]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(changes_made(&env), 1, "only what the source already had");
+}
+
+// --- feature `owner` -----------------------------------------------------------
+
+/// A gateway whose panes stream, with one `operate` phone: its device id.
+fn owner_env(tweak: impl FnOnce(&mut Config)) -> (Env, Ch, String) {
+    let env = start(|c| {
+        c.topology_poll = Duration::from_millis(100);
+        tweak(c);
+    });
+    env.fake.0.lock().unwrap().can_stream = true;
+    let (_k, ch, _) = env.pair(Permission::Operate);
+    let id = env.device_ids()[0].clone();
+    (env, ch, id)
+}
+
+/// [`started_stream`] of a phone that follows the pane too, as the app does.
+fn followed_stream(env: &Env, ch: &mut Ch) -> std::sync::mpsc::Sender<StreamEvent> {
+    put(ch, json!({"t":"subscribe","pane":12,"after":null}));
+    recv_t(ch, "snapshot");
+    started_stream(env, ch)
+}
+
+/// The next `owner` message, past anything else.
+fn owner(ch: &mut Ch) -> Value {
+    loop {
+        if let Got::Json(v) = got(ch)
+            && v["t"] == "owner"
+        {
+            return v;
+        }
+    }
+}
+
+/// Where `owner` sits in the stream: after the whole repaint of a start, and
+/// before the resize it brings, with the live bytes of before in front.
+#[test]
+fn the_owner_comes_after_the_repaint_and_before_the_resize_it_brings() {
+    let (env, mut ch, _) = owner_env(|c| c.topology_poll = Duration::from_secs(60));
+    ch.accept_streams();
+    put(&mut ch, json!({"t":"stream","pane":12,"after":null}));
+    let (_, _, tx) = stream_n(&env, 0);
+    let repaint = vec![b'r'; 70_000];
+    for event in [
+        StreamEvent::Start {
+            seq: 0,
+            cols: 40,
+            rows: 12,
+            resume: false,
+            ambiguous_wide: false,
+            scrollback: None,
+            repaint: repaint.clone(),
+        },
+        StreamEvent::Owner(Owner::Phone("another".into())),
+        StreamEvent::Bytes {
+            seq: 0,
+            data: b"old".to_vec(),
+        },
+        StreamEvent::Owner(Owner::Computer),
+        StreamEvent::Resize {
+            seq: 3,
+            cols: 120,
+            rows: 40,
+        },
+    ] {
+        tx.send(event).unwrap();
+    }
+    let not_yours = || Got::Json(json!({"t":"owner","pane":12,"yours":false}));
+    assert!(matches!(got(&mut ch), Got::Json(v) if v["t"] == "stream_start"));
+    let two = [
+        Got::Frame(StreamKind::Repaint, 12, 0, repaint[..64_000].to_vec()),
+        Got::Frame(StreamKind::Repaint, 12, 64_000, repaint[64_000..].to_vec()),
+    ];
+    assert_eq!([got(&mut ch), got(&mut ch)], two);
+    assert_eq!(got(&mut ch), not_yours());
+    assert_eq!(
+        got(&mut ch),
+        Got::Frame(StreamKind::Live, 12, 0, b"old".to_vec())
+    );
+    assert_eq!(got(&mut ch), not_yours());
+    assert_eq!(
+        got(&mut ch),
+        Got::Json(json!({"t":"stream_resize","pane":12,"seq":3,"cols":120,"rows":40}))
+    );
+}
+
+/// Each phone hears of the owner as itself or not, at once, in the order
+/// of the changes; without a program the pane is nobody's.
+#[test]
+fn the_owner_is_pushed_to_each_phone_that_follows_the_pane() {
+    let (env, mut a, a_id) = owner_env(|c| c.topology_poll = Duration::from_secs(60));
+    let (_k, mut b, _) = env.pair(Permission::Operate);
+    let ta = followed_stream(&env, &mut a);
+    let tb = followed_stream(&env, &mut b);
+    let told = |o: Owner| {
+        for t in [&ta, &tb] {
+            t.send(StreamEvent::Owner(o.clone())).unwrap();
+        }
+    };
+    let yours = |y: bool| json!({"t":"owner","pane":12,"yours":y});
+    told(Owner::NoProgram);
+    let none = json!({"t":"owner","pane":12,"yours":true,"none":true});
+    assert_eq!((owner(&mut a), owner(&mut b)), (none.clone(), none));
+    told(Owner::Computer);
+    assert_eq!((owner(&mut a), owner(&mut b)), (yours(false), yours(false)));
+    let t = Instant::now();
+    told(Owner::Phone(a_id));
+    assert_eq!((owner(&mut a), owner(&mut b)), (yours(true), yours(false)));
+    assert!(t.elapsed() < PROMPT, "waited for a poll: {:?}", t.elapsed());
+}
+
+/// `take` reaches the source as the device's and holds the pane from then
+/// on; a missing pane is an error.
+#[test]
+fn take_reaches_the_source_and_holds_the_pane() {
+    let (env, mut ch, id) = owner_env(|c| c.fit_renew = Duration::from_millis(200));
+    let _tx = followed_stream(&env, &mut ch);
+    put(&mut ch, json!({"t":"take","pane":12}));
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let holds = env.fake.0.lock().unwrap().holds.clone();
+        if holds.contains(&(12, id.clone(), Hold::Keep)) {
+            break;
+        }
+        assert!(Instant::now() < end, "not renewed: {holds:?}");
+        put(&mut ch, json!({"t":"ping","n":1}));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(env.fake.0.lock().unwrap().takes, [(12, id)]);
+    put(&mut ch, json!({"t":"take","pane":99}));
+    // (after the pongs of the pings above)
+    let error = loop {
+        let v = recv(&mut ch);
+        if v["t"] != "pong" {
+            break v;
+        }
+    };
+    assert_eq!(error["code"], "no_pane", "{error}");
+}
+
+#[test]
+fn view_devices_are_forbidden_to_take() {
+    let (env, _ch, _) = owner_env(|_| {});
+    let (_k, mut view, _) = env.pair(Permission::View);
+    put(&mut view, json!({"t":"take","pane":12}));
+    assert_eq!(recv_t(&mut view, "error")["code"], "forbidden");
+    assert!(env.fake.0.lock().unwrap().takes.is_empty());
+}
+
+#[test]
+fn takes_have_the_rate_of_fits() {
+    let (env, mut ch, _) = owner_env(|_| {});
+    for _ in 0..12 {
+        put(&mut ch, json!({"t":"take","pane":12}));
+    }
+    assert_eq!(recv_t(&mut ch, "error")["code"], "rate");
+    let n = env.fake.0.lock().unwrap().takes.len();
+    assert!((1..12).contains(&n), "{n}");
+}
+
+/// Device ids of the releases the source heard.
+fn releases(env: &Env) -> Vec<String> {
+    let st = env.fake.0.lock().unwrap();
+    st.holds
+        .iter()
+        .filter(|h| h.2 == Hold::Release)
+        .map(|h| h.1.clone())
+        .collect()
+}
+
+fn wait_releases(env: &Env, want: &[&str]) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while releases(env) != want {
+        assert!(Instant::now() < end, "{want:?}: {:?}", releases(env));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Older phones only send input: it holds the pane too. An app that goes
+/// to the background, and a phone that leaves the pane, release it.
+#[test]
+fn input_holds_the_pane_until_the_phone_leaves_it_or_is_locked() {
+    let (env, mut ch, id) = owner_env(|_| {});
+    env.fake.set(13, vec![block(1, "one\n")]);
+    let _tx = followed_stream(&env, &mut ch);
+    put(&mut ch, text_msg("x"));
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    assert_eq!(env.fake.0.lock().unwrap().users, std::slice::from_ref(&id));
+    assert!(releases(&env).is_empty());
+    put(&mut ch, json!({"t":"visible","on":false}));
+    wait_releases(&env, &[&id]);
+    put(&mut ch, json!({"t":"visible","on":true}));
+    put(&mut ch, json!({"t":"take","pane":12}));
+    put(&mut ch, json!({"t":"subscribe","pane":13,"after":null}));
+    wait_releases(&env, &[&id, &id]);
+}
+
+/// A phone that is gone is not heard: nothing renews what it held, and
+/// nothing releases it, so the window's lease decides.
+#[test]
+fn a_lost_connection_leaves_the_pane_to_the_lease() {
+    let (env, mut ch, _) = owner_env(|c| c.fit_renew = Duration::from_millis(200));
+    let _tx = followed_stream(&env, &mut ch);
+    put(&mut ch, text_msg("x"));
+    recv_t(&mut ch, "ack");
+    drop(ch);
+    // what was under way when it dropped
+    std::thread::sleep(Duration::from_millis(500));
+    let n = env.fake.0.lock().unwrap().holds.len();
+    std::thread::sleep(Duration::from_millis(700));
+    let holds = env.fake.0.lock().unwrap().holds.clone();
+    assert_eq!(holds.len(), n, "renewed while gone: {holds:?}");
+    assert!(releases(&env).is_empty(), "{holds:?}");
+}
+
+/// Two phones use one pane: each input is told as its own device's, and
+/// the first one's leaving says nothing about the second.
+#[test]
+fn two_phones_that_use_a_pane_are_told_apart() {
+    let (env, mut a, a_id) = owner_env(|_| {});
+    let (_k, mut b, _) = env.pair(Permission::Operate);
+    let b_id = env.device_ids().into_iter().find(|d| *d != a_id).unwrap();
+    let _ta = followed_stream(&env, &mut a);
+    let _tb = followed_stream(&env, &mut b);
+    for (i, ch) in [&mut a, &mut b].into_iter().enumerate() {
+        put(ch, text_msg(&format!("x{i}")));
+        assert_eq!(ack(&recv_t(ch, "ack")), (true, ""));
+    }
+    assert_eq!(env.fake.0.lock().unwrap().users, [a_id.clone(), b_id]);
+    put(&mut a, json!({"t":"visible","on":false}));
+    wait_releases(&env, &[&a_id]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(releases(&env), [a_id]);
+}
+
+// --- feature `views` -----------------------------------------------------------
+
+fn a_view(kind: ViewKind, view: Option<u64>) -> Result<View, InputError> {
+    Ok(View { kind, view })
+}
+
+fn set_view(env: &Env, view: Result<View, InputError>) {
+    env.fake.0.lock().unwrap().view = Some(view);
+}
+
+fn asks(env: &Env) -> Vec<(u64, String, ViewAsk)> {
+    env.fake.0.lock().unwrap().view_asks.clone()
+}
+
+/// Nothing of a view arrives while the gateway looks at it more than once.
+fn no_view_news(env: &Env, ch: &mut Ch) {
+    let n = asks(env).len();
+    let end = Instant::now() + Duration::from_secs(5);
+    while asks(env).len() < n + 2 {
+        assert!(Instant::now() < end, "the gateway does not look");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    put(ch, json!({"t":"ping","n":77}));
+    loop {
+        let v = recv(ch);
+        assert_ne!(v["t"], "view", "{v}");
+        if v["n"] == 77 {
+            return;
+        }
+    }
+}
+
+/// The answer comes at once, the size within the bounds of a `fit`; each
+/// change comes unasked and one time.
+#[test]
+fn a_view_is_answered_and_every_change_of_it_is_told_once() {
+    let (env, mut ch, id) = owner_env(|_| {});
+    put(&mut ch, json!({"t":"view","pane":12,"cols":5,"rows":900}));
+    let none = json!({"t":"view","pane":12,"kind":"none"});
+    assert_eq!(recv_t(&mut ch, "view"), none);
+    let first = asks(&env)[0].clone();
+    assert_eq!((first.0, first.1.as_str()), (12, id.as_str()));
+    let want = ViewAsk {
+        cols: 20,
+        rows: 120,
+        operate: true,
+        open: true,
+    };
+    assert_eq!(first.2, want);
+    no_view_news(&env, &mut ch);
+    // after the first the gateway only looks
+    assert!(asks(&env)[1..].iter().all(|a| !a.2.open));
+    set_view(&env, a_view(ViewKind::Feed, Some(900)));
+    let feed = json!({"t":"view","pane":12,"view":900,"kind":"feed"});
+    assert_eq!(recv_t(&mut ch, "view"), feed);
+    no_view_news(&env, &mut ch);
+    set_view(&env, a_view(ViewKind::None, None));
+    assert_eq!(recv_t(&mut ch, "view"), none);
+    set_view(&env, a_view(ViewKind::Program, Some(901)));
+    assert_eq!(
+        recv_t(&mut ch, "view"),
+        json!({"t":"view","pane":12,"view":901,"kind":"program"})
+    );
+    // a window that hangs has not lost the view
+    set_view(&env, Err(InputError::Unavailable(NOT_ANSWERING.into())));
+    no_view_news(&env, &mut ch);
+    // the pane closed: told, and not looked at any more
+    env.fake.close(12);
+    assert_eq!(recv_t(&mut ch, "view"), none);
+    let n = asks(&env).len();
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(asks(&env).len(), n);
+}
+
+/// A view that closed because nobody streamed it is no news; the phone asks
+/// again and gets a new one.
+#[test]
+fn a_view_that_closed_unused_opens_when_the_phone_asks_again() {
+    let (env, mut ch, _) = owner_env(|_| {});
+    set_view(&env, a_view(ViewKind::Feed, Some(900)));
+    let ask = json!({"t":"view","pane":12,"cols":50,"rows":38});
+    put(&mut ch, ask.clone());
+    assert_eq!(recv_t(&mut ch, "view")["view"], 900);
+    set_view(&env, a_view(ViewKind::Feed, None));
+    no_view_news(&env, &mut ch);
+    set_view(&env, a_view(ViewKind::Feed, Some(901)));
+    put(&mut ch, ask);
+    assert_eq!(recv_t(&mut ch, "view")["view"], 901);
+    // its agent quit after it closed: that is a change
+    set_view(&env, a_view(ViewKind::Feed, None));
+    no_view_news(&env, &mut ch);
+    set_view(&env, a_view(ViewKind::None, None));
+    assert_eq!(recv_t(&mut ch, "view")["kind"], "none");
+}
+
+/// A pane that is not there, an older window and one that hangs have no view;
+/// a gateway that asked too often says so.
+#[test]
+fn a_view_that_cannot_be_is_none_and_asking_has_the_rate_of_fits() {
+    let (env, mut ch, _) = owner_env(|_| {});
+    for (pane, answer) in [
+        (99, a_view(ViewKind::Feed, Some(900))),
+        (12, Err(InputError::Unavailable("bad request".into()))),
+        (12, Err(InputError::Unavailable(NOT_ANSWERING.into()))),
+    ] {
+        set_view(&env, answer);
+        put(&mut ch, json!({"t":"view","pane":pane,"cols":50,"rows":38}));
+        let none = json!({"t":"view","pane":pane,"kind":"none"});
+        assert_eq!(recv_t(&mut ch, "view"), none);
+    }
+    for _ in 0..12 {
+        put(&mut ch, json!({"t":"view","pane":12,"cols":50,"rows":38}));
+    }
+    let refused = loop {
+        let v = recv(&mut ch);
+        if v["t"] == "error" {
+            break v;
+        }
+    };
+    assert_eq!(refused["code"], "rate");
+}
+
+/// `unview` reaches the source when no other connection of the phone shows
+/// the pane, and ends the looking; so does the end of a connection, which
+/// closes nothing (the phone may come back).
+#[test]
+fn a_view_ends_with_unview_and_a_lost_connection_leaves_it() {
+    let (env, mut ch, id) = owner_env(|_| {});
+    set_view(&env, a_view(ViewKind::Feed, Some(900)));
+    let ask = json!({"t":"view","pane":12,"cols":50,"rows":38});
+    put(&mut ch, ask.clone());
+    recv_t(&mut ch, "view");
+    put(&mut ch, json!({"t":"unview","pane":12}));
+    let end = Instant::now() + Duration::from_secs(5);
+    while env.fake.0.lock().unwrap().unviews != [(12, id.clone())] {
+        assert!(Instant::now() < end, "never closed");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let n = asks(&env).len();
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(asks(&env).len(), n, "looked at after unview");
+    put(&mut ch, ask);
+    recv_t(&mut ch, "view");
+    drop(ch);
+    std::thread::sleep(Duration::from_millis(700));
+    let n = asks(&env).len();
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(asks(&env).len(), n, "looked at without a phone");
+    assert_eq!(env.fake.0.lock().unwrap().unviews.len(), 1);
+}
+
+/// A phone streams its own view; another phone's is no pane to it, nor is an
+/// id nobody has.
+#[test]
+fn a_phone_streams_only_its_own_view() {
+    let (env, mut a, a_id) = owner_env(|_| {});
+    let (_k, mut b, _) = env.pair(Permission::Operate);
+    env.fake.0.lock().unwrap().view_of = BTreeMap::from([(900, a_id)]);
+    put(&mut b, json!({"t":"stream","pane":900,"after":null}));
+    let gone = |pane: u64| json!({"t":"stream_end","pane":pane,"reason":"gone"});
+    assert_eq!(recv_t(&mut b, "stream_end"), gone(900));
+    put(&mut a, json!({"t":"stream","pane":901,"after":null}));
+    assert_eq!(recv_t(&mut a, "stream_end"), gone(901));
+    assert!(env.fake.0.lock().unwrap().streams.is_empty());
+    put(&mut a, json!({"t":"stream","pane":900,"after":7}));
+    let (pane, after, _tx) = stream_n(&env, 0);
+    assert_eq!((pane, after), (900, Some(7)));
+}
+
+/// A device that may only view asks for a view (the source hears that it may
+/// not operate) and never says anything.
+#[test]
+fn a_view_device_may_view_and_never_say() {
+    let (env, _ch, _) = owner_env(|_| {});
+    let (_k, mut view, _) = env.pair(Permission::View);
+    set_view(&env, a_view(ViewKind::Feed, Some(900)));
+    put(&mut view, json!({"t":"view","pane":12,"cols":50,"rows":38}));
+    assert_eq!(recv_t(&mut view, "view")["view"], 900);
+    no_view_news(&env, &mut view);
+    assert!(asks(&env).iter().all(|a| !a.2.operate));
+    put(&mut view, json!({"t":"say","id":"s","pane":12,"text":"hi"}));
+    assert_eq!(ack(&recv_t(&mut view, "ack")), (false, "forbidden"));
+    assert!(env.fake.0.lock().unwrap().says.is_empty());
+}
+
+/// Nothing a device that may only view sends reaches a program, the hidden
+/// one of a view (its own or another's id) or the pane's.
+#[test]
+fn a_view_device_sends_nothing_to_a_views_program() {
+    let (env, _ch, _) = owner_env(|_| {});
+    let (_k, mut view, _) = env.pair(Permission::View);
+    set_view(&env, a_view(ViewKind::Program, Some(900)));
+    // the wheel would reach both programs
+    env.fake.0.lock().unwrap().tracking = vec![900, 12];
+    for pane in [900, 12] {
+        for m in [
+            json!({"t":"keys","id":"x","pane":pane,"keys":["enter"]}),
+            json!({"t":"text","id":"x","pane":pane,"text":"hi"}),
+            json!({"t":"paste","id":"x","pane":pane,"text":"hi"}),
+            json!({"t":"mouse","id":"x","pane":pane,"col":4,"row":7}),
+            json!({"t":"run","id":"x","pane":pane,"command":"ls"}),
+            json!({"t":"say","id":"x","pane":pane,"text":"hi"}),
+            json!({"t":"fit","id":"x","pane":pane,"cols":64,"rows":40}),
+        ] {
+            put(&mut view, m.clone());
+            assert_eq!(ack(&recv_t(&mut view, "ack")), (false, "forbidden"), "{m}");
+        }
+        put(&mut view, json!({"t":"take","pane":pane}));
+        assert_eq!(recv_t(&mut view, "error")["code"], "forbidden");
+        put(
+            &mut view,
+            json!({"t":"scroll","id":"x","pane":pane,"lines":3}),
+        );
+        assert!(!ack(&recv_t(&mut view, "ack")).0);
+    }
+    let st = env.fake.0.lock().unwrap();
+    assert!(st.inputs.is_empty() && st.says.is_empty() && st.takes.is_empty());
+    assert!(st.fits.is_empty() && st.users.is_empty());
+    assert!(st.scrolls.is_empty(), "{:?}", st.scrolls);
+}
+
+/// Two connections of one phone (a reconnect before the old one ended) share
+/// the view: it closes when the last one lets go of it.
+#[test]
+fn a_view_stays_while_another_connection_of_the_phone_has_it() {
+    let (env, _ch, _) = owner_env(|_| {});
+    let (key, mut a, _) = env.pair(Permission::Operate);
+    let id = env.device_ids()[1].clone();
+    let mut b = env.login(&key);
+    set_view(&env, a_view(ViewKind::Feed, Some(900)));
+    for ch in [&mut a, &mut b] {
+        put(ch, json!({"t":"view","pane":12,"cols":50,"rows":38}));
+        recv_t(ch, "view");
+    }
+    let unviews = || env.fake.0.lock().unwrap().unviews.clone();
+    // (the answer to the text says that `unview` was carried out)
+    let let_go = |ch: &mut Ch| {
+        put(ch, json!({"t":"unview","pane":12}));
+        put(ch, json!({"t":"text","id":"x","pane":12,"text":"hi"}));
+        recv_t(ch, "ack");
+    };
+    let_go(&mut a);
+    assert_eq!(unviews(), []);
+    let_go(&mut b);
+    assert_eq!(unviews(), [(12, id)]);
+}
+
+/// A `say` reaches the source whole, also one larger than other messages,
+/// and its refusal reaches the phone in the source's words.
+#[test]
+fn a_say_is_one_message_with_the_limits_of_a_paste() {
+    let (env, mut ch, id) = owner_env(|_| {});
+    let long = "word\n\t".repeat(3000);
+    for text in ["/model", long.as_str()] {
+        put(&mut ch, json!({"t":"say","id":"s","pane":12,"text":text}));
+        assert_eq!(ack(&recv_t(&mut ch, "ack")), (true, ""));
+    }
+    let said = env.fake.0.lock().unwrap().says.clone();
+    assert_eq!(said, [(12, id.clone(), "/model".into()), (12, id, long)]);
+    for text in ["", "a\u{1b}[201~b", &"x".repeat(MAX_PASTE + 1)] {
+        put(&mut ch, json!({"t":"say","id":"s","pane":12,"text":text}));
+        assert!(!ack(&recv_t(&mut ch, "ack")).0, "{text:.20}");
+    }
+    env.fake
+        .fail_input(Some(InputError::Unavailable("answer it first".into())));
+    put(&mut ch, json!({"t":"say","id":"s","pane":12,"text":"hi"}));
+    let refused = recv_t(&mut ch, "ack");
+    assert_eq!(ack(&refused), (false, "busy"));
+    assert_eq!(refused["message"], "answer it first");
+    assert_eq!(env.fake.0.lock().unwrap().says.len(), 2);
 }

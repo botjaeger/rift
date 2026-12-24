@@ -1011,6 +1011,17 @@ pub fn key_to_bytes(event: &KeyPress, mods: ModifiersState, enc: KeyEncoding) ->
     }
 }
 
+/// How `session`'s program wants keys encoded.
+pub fn session_encoding(session: &rift_pty::Session, option_as_meta: bool) -> KeyEncoding {
+    use rift_pty::alacritty_terminal::term::TermMode;
+    let mode = *session.term.lock().mode();
+    KeyEncoding {
+        app_cursor: mode.contains(TermMode::APP_CURSOR),
+        option_as_meta,
+        kitty_flags: crate::keyboard::flags_from_mode(mode),
+    }
+}
+
 /// Bracketed paste (DECSET 2004): the text between the markers, with any
 /// embedded end marker removed so it cannot terminate the paste early.
 pub fn bracketed_paste(text: &str) -> Vec<u8> {

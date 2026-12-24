@@ -471,6 +471,7 @@ fn apply(b: &mut Replica, follower: &mut Follower<VoidListener>, pos: &mut u64) 
                             assert_eq!(seq, *pos, "resize out of order");
                             b.resize(cols as usize, rows as usize);
                         }
+                        Event::Owner(_) => {}
                     }
                 }
             }
@@ -1067,4 +1068,85 @@ fn a_ring_nobody_follows_gives_back_the_room_a_long_string_took() {
     assert!(!g.active);
     assert_eq!(g.ring.len(), 0);
     assert!(g.ring.capacity() <= IDLE_RING_ROOM, "{}", g.ring.capacity());
+}
+
+/// An owner set before a resize is heard before it, also by a follower that
+/// reads both at once: the phone knows whose size it is.
+#[test]
+fn an_owner_is_heard_before_the_resize_it_brings() {
+    let mut pane = Pane::new(20, 4);
+    let mut f = pane.log.follow(pane.term.clone());
+    let Some(Start::Fresh { seq, .. }) = f.start(None) else {
+        panic!()
+    };
+    pane.feed(b"hi");
+    pane.log.set_owner(Owner::Computer);
+    pane.resize(30, 6);
+    let Next::Events(events) = f.next(Duration::ZERO, 100) else {
+        panic!()
+    };
+    let at = |e: &Event| events.iter().position(|x| x == e);
+    let resize = Event::Resize {
+        seq: seq + 2,
+        cols: 30,
+        rows: 6,
+    };
+    let owner = at(&Event::Owner(Owner::Computer));
+    assert!(owner.is_some() && owner < at(&resize), "{events:?}");
+}
+
+/// A follower hears who owns the full-screen program first thing after
+/// every start (a resumed one too: it may have missed a change), then every
+/// change once and at once, with the bytes in between. Only a first, fresh
+/// start says nothing while there is no program.
+#[test]
+fn a_follower_hears_the_owner_after_a_start_and_on_every_change() {
+    let mut pane = Pane::new(20, 4);
+    let mut f = pane.log.follow(pane.term.clone());
+    let owner = |f: &mut Follower<VoidListener>| match f.next(Duration::ZERO, 100) {
+        Next::Events(e) => e,
+        Next::Idle => Vec::new(),
+        other => panic!("{other:?}"),
+    };
+    let Some(Start::Fresh { seq, .. }) = f.start(None) else {
+        panic!()
+    };
+    assert_eq!(owner(&mut f), []);
+    pane.log.set_owner(Owner::Phone("a".into()));
+    pane.log.set_owner(Owner::Phone("a".into()));
+    pane.feed(b"hi");
+    assert_eq!(
+        owner(&mut f),
+        [
+            Event::Owner(Owner::Phone("a".into())),
+            Event::Bytes {
+                seq,
+                data: b"hi".to_vec()
+            }
+        ]
+    );
+    assert_eq!(owner(&mut f), [], "the same owner is no change");
+    assert!(matches!(f.start(Some(seq + 2)), Some(Start::Resume { .. })));
+    assert_eq!(owner(&mut f), [Event::Owner(Owner::Phone("a".into()))]);
+    // a waiting follower is woken
+    let log = pane.log.clone();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        log.set_owner(Owner::Computer);
+    });
+    let begun = Instant::now();
+    assert_eq!(
+        f.next(Duration::from_secs(5), 100),
+        Next::Events(vec![Event::Owner(Owner::Computer)])
+    );
+    assert!(begun.elapsed() < Duration::from_secs(4));
+    writer.join().unwrap();
+    // it was told of a program that is gone by the next start: said
+    pane.log.set_owner(Owner::NoProgram);
+    assert!(matches!(f.start(None), Some(Start::Fresh { .. })));
+    assert_eq!(owner(&mut f), [Event::Owner(Owner::NoProgram)]);
+    // so is one that resumes a stream another follower began
+    let mut g = pane.log.follow(pane.term.clone());
+    assert!(matches!(g.start(Some(seq + 2)), Some(Start::Resume { .. })));
+    assert_eq!(owner(&mut g), [Event::Owner(Owner::NoProgram)]);
 }

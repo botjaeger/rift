@@ -1332,6 +1332,24 @@ notifications (OSC 9, 777 and 99) are dropped as duplicates.
 also alerts your phone, as *Notify me* does for a command (see
 [remote access](remote-access.md)).
 
+**A shell's start on a phone**: Rift tells paired phones whether a pane's shell
+starts, is ready or ended before its first prompt, from the prompt marks of the
+shell integration. A phone's command for a shell that starts waits for that
+prompt ([remote access](remote-access.md)). The Mac's own behavior, also
+`close_on_exit`, stays the same.
+
+**Data for a phone's view** (Rift 0.49 and later): each hook also sends the
+event itself, shortened to what a view shows, for the
+[views of a coding agent](remote-protocol.md#views-of-a-coding-agent-feature-views).
+It is an OSC 777 notification titled `rift://agent-view` with the body
+`<id>;<n>/<m>;<part>`: part `n` of `m` of the event's JSON, each under 4 KiB,
+an event 64 KiB at most. The plugin sends it only when `TERM_PROGRAM_VERSION`
+is 0.49 or later, because an older Rift shows it as a notification. Rift adds
+what the hooks do not say (the messages of a resumed session, Codex's text)
+from the agent's session file, only from its own folder
+(`~/.claude/projects`, `~/.codex/sessions`, or below `CLAUDE_CONFIG_DIR` /
+`CODEX_HOME`).
+
 The message is pane output: Rift reads at most 8 KiB (the OSC parser keeps
 4 KiB), cuts every field to 200 characters without control characters,
 only shows it and never acts on it. A body under the title that is not such

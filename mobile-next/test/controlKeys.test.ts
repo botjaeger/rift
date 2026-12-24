@@ -61,9 +61,9 @@ describe("control keys", () => {
     expect(ROW_PALETTE.map((g) => g.title)).toEqual(["Control", "Move", "Fn", "Symbols", "More"]);
   });
 
-  it("the key panel: Control / Move / Fn / Symbols, each key a known one", () => {
-    expect(PANEL_TABS).toEqual(["Control", "Move", "Fn", "Symbols"]);
-    for (const t of PANEL_TABS) for (const p of KEY_PANEL[t]) expect(controlKey(p.id), p.id).toBeDefined();
+  it("the key panel: Control / Letters / Move / Fn / Symbols, each key a known one", () => {
+    expect(PANEL_TABS).toEqual(["Control", "Letters", "Move", "Fn", "Symbols"]);
+    for (const t of PANEL_TABS) for (const p of t === "Letters" ? [] : KEY_PANEL[t]) expect(controlKey(p.id), p.id).toBeDefined();
     // two whole lines of six
     expect(KEY_PANEL.Control.map((p) => p.id)).toEqual(["esc", "tab", "ctrl+c", "ctrl+d", "ctrl+z", "ctrl+r", "ctrl+l", "ctrl+a", "ctrl+e", "ctrl+u", "ctrl+w", "ctrl+k"]);
     // the panel sends: ⌃C is the protocol's ctrl+c (it stops `sleep 9`)

@@ -9,15 +9,17 @@ import { formatClock } from "./ui/format";
 
 /**
  * What runs in the pane, as people call it: its foreground program, unless that is no name
- * (Claude Code's process is called by its version, "2.1.296"): then the first word of its
- * command's last part ("cd x && claude" → "claude"); with no program (a shell builtin such as
- * `read`), the command's first word.
+ * (Claude Code's process is called by its version, "2.1.296", and an agent installed with npm
+ * "node"): then the first word of its command's last part ("cd x && claude" → "claude"); with no
+ * program (a shell builtin such as `read`), the command's first word.
  */
 export function programName(p: Pick<Pane, "job" | "last_command">): string | null {
   const parts = p.last_command?.split(/;|&&|\|\||\|/).map((x) => x.trim()).filter(Boolean) ?? [];
   const first = (s: string | undefined) => s?.split(/\s+/)[0]?.split("/").at(-1) || null;
   if (!p.job) return first(parts[0]);
   if (/^[\d.]+$/.test(p.job)) return first(parts.at(-1)) ?? p.job;
+  const last = first(parts.at(-1));
+  if (/^(node|bun|deno)$/i.test(p.job) && isAgentPane({ job: null, last_command: null }, last)) return last;
   return p.job;
 }
 

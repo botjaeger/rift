@@ -17,8 +17,8 @@ use rift_remote::protocol::ClosingReason;
 use rift_remote::protocol::{CloseKind, MoveKind, OpenKind, Pane, Tab, Window};
 use rift_remote::registry::{self, Permission};
 use rift_remote::{
-    CompletePage, DiffPage, Input, InputError, Menu, MenuKind, OutputError, OutputPage, Page,
-    Screen, Source, SourceError,
+    CompletePage, DiffPage, Hold, Input, InputError, Menu, MenuKind, NOT_ANSWERING, OutputError,
+    OutputPage, Page, Phone, Screen, Source, SourceError,
 };
 use std::collections::HashMap;
 use std::net::{SocketAddr, TcpListener};
@@ -95,6 +95,8 @@ pub struct ControlSource {
     /// there but does not answer (busy, stopped) keeps the tabs it last
     /// had; only a window that is gone (no socket, refused) leaves the list.
     answered: Mutex<HashMap<PathBuf, Answered>>,
+    /// Shells that did not start, as of the last topology.
+    failed: Mutex<Vec<rift_remote::protocol::PaneFailed>>,
     /// The newest phone alert number of each Rift process (by pid) the
     /// gateway has read (`remote-agent-alerts`).
     agent_alerts: Mutex<HashMap<u32, u64>>,
@@ -105,6 +107,11 @@ pub struct ControlSource {
 struct Answered {
     window: Window,
     theme: Option<rift_remote::protocol::Theme>,
+    failed: Vec<rift_remote::protocol::PaneFailed>,
+}
+
+fn starting(start: &rift_remote::protocol::PaneStart) -> bool {
+    start.state == rift_remote::protocol::StartState::Starting
 }
 
 /// Whether a failed request means the window is gone rather than slow.
@@ -114,13 +121,6 @@ fn window_gone(e: &std::io::Error) -> bool {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
     )
 }
-
-/// What a phone shows when the window is there but too busy to answer.
-const NOT_ANSWERING: &str = if cfg!(target_os = "macos") {
-    "Your Mac is not answering"
-} else {
-    "Your computer is not answering"
-};
 
 /// A failed request's error in the phone's words: a timeout says
 /// [`NOT_ANSWERING`] (its own text is "Resource temporarily unavailable (os
@@ -250,6 +250,12 @@ fn local_pane(pane: u64) -> u64 {
 
 impl ControlSource {
     fn owner_of(&self, pane: u64) -> Option<PathBuf> {
+        // a view is in no window's list of panes: its number names the process
+        if crate::agent_views::is_view(local_pane(pane)) && !is_background(pane) {
+            let process = (pane >> LOCAL_BITS).to_string();
+            return (control::sockets().into_iter())
+                .find(|p| p.file_stem().is_some_and(|n| *n == *process));
+        }
         self.owner.lock().unwrap().get(&pane).cloned()
     }
 
@@ -302,7 +308,7 @@ impl ControlSource {
     fn deliver_upload(
         &self,
         pane: u64,
-        device: &str,
+        by: Phone,
         ext: &str,
         bytes: &[u8],
     ) -> Result<(), InputError> {
@@ -312,7 +318,7 @@ impl ControlSource {
             ));
         }
         let name = self.hold_upload(ext, bytes)?;
-        let result = self.attach_upload(pane, device, &name);
+        let result = self.attach_upload(pane, by, &name);
         if result.is_err() {
             self.drop_upload(&name);
         }
@@ -329,11 +335,18 @@ impl ControlSource {
     ) -> Vec<Window> {
         let mut owner = HashMap::new();
         let mut windows = Vec::new();
+        let mut failed = Vec::new();
         let mut theme = None;
         let mut answered = self.answered.lock().unwrap().clone();
         let mut seen = std::collections::HashSet::new();
         for path in socks {
-            let r = match status(&path) {
+            // a window whose UI thread hangs is answered for by its control
+            // thread once that gave up on it
+            let answer = status(&path).and_then(|r| match r.error.as_deref() {
+                Some(control::NO_ANSWER) => Err(std::io::ErrorKind::TimedOut.into()),
+                _ => Ok(r),
+            });
+            let r = match answer {
                 Ok(r) => r,
                 Err(e) if !window_gone(&e) => {
                     // there but not answering: the tabs it last had
@@ -343,6 +356,7 @@ impl ControlSource {
                             owner.insert(p.id, path.clone());
                         }
                         theme = theme.or(a.theme.clone());
+                        failed.extend(a.failed.clone());
                         windows.push(a.window.clone());
                     }
                     continue;
@@ -353,6 +367,14 @@ impl ControlSource {
                 continue;
             };
             let window_theme = r.theme;
+            let window_failed: Vec<_> = (r.failed.into_iter())
+                .filter(|f| f.pane < 1 << LOCAL_BITS)
+                .map(|f| rift_remote::protocol::PaneFailed {
+                    pane: remote_pane(pid, f.pane),
+                    ..f
+                })
+                .collect();
+            failed.extend(window_failed.clone());
             theme = theme.or(window_theme.clone());
             let tabs = r
                 .tabs
@@ -369,18 +391,21 @@ impl ControlSource {
                         .map(|p| {
                             let id = remote_pane(pid, p.id);
                             owner.insert(id, path.clone());
+                            let starting = p.start.as_ref().is_some_and(starting);
                             Pane {
                                 id,
                                 active: p.active,
                                 cwd: p.cwd,
-                                job: p.job,
+                                // what the shell's startup files run is no command
+                                job: p.job.filter(|_| !starting),
                                 last_command: p.last_command,
                                 last_exit: p.last_exit,
                                 shell: p.shell,
                                 git: p.git,
                                 chips: p.chips,
                                 waiting: p.waiting,
-                                running: p.running,
+                                running: p.running.filter(|_| !starting),
+                                start: p.start,
                             }
                         })
                         .collect(),
@@ -397,6 +422,7 @@ impl ControlSource {
                 Answered {
                     window: window.clone(),
                     theme: window_theme,
+                    failed: window_failed,
                 },
             );
             windows.push(window);
@@ -405,6 +431,7 @@ impl ControlSource {
         *self.answered.lock().unwrap() = answered;
         if windows.is_empty() {
             windows.extend(self.background.window());
+            failed = self.background.failed();
         } else {
             // Rift is open: it shows the background shells as tabs
             self.background.release();
@@ -416,6 +443,7 @@ impl ControlSource {
             .retain(|pane, _| owner.contains_key(pane) || is_background(*pane));
         *self.owner.lock().unwrap() = owner;
         *self.theme.lock().unwrap() = theme;
+        *self.failed.lock().unwrap() = failed;
         windows
     }
 }
@@ -425,6 +453,10 @@ impl Source for ControlSource {
         self.windows_from(control::sockets(), |path| {
             control::request(path, &Request::Status)
         })
+    }
+
+    fn failed(&self) -> Vec<rift_remote::protocol::PaneFailed> {
+        self.failed.lock().unwrap().clone()
     }
 
     fn theme(&self) -> Option<rift_remote::protocol::Theme> {
@@ -505,9 +537,9 @@ impl Source for ControlSource {
         }
     }
 
-    fn input(&self, pane: u64, device: &str, input: Input) -> Result<(), InputError> {
+    fn input(&self, pane: u64, by: Phone, input: Input) -> Result<(), InputError> {
         if is_background(pane) {
-            return self.background.input(pane, input);
+            return self.background.input(pane, by.id, input);
         }
         let (mut command, mut keys, mut text) = (None, None, None);
         match input {
@@ -517,7 +549,8 @@ impl Source for ControlSource {
             Input::Paste(text) => {
                 let req = Request::RemotePaste {
                     pane: local_pane(pane),
-                    device: device.to_string(),
+                    device: by.name.to_string(),
+                    phone: by.id.to_string(),
                     text,
                 };
                 return self.act(pane, &req).map(|_| ());
@@ -525,6 +558,7 @@ impl Source for ControlSource {
             Input::Mouse { col, row } => {
                 let req = Request::RemoteMouse {
                     pane: local_pane(pane),
+                    phone: by.id.to_string(),
                     col,
                     row,
                 };
@@ -533,7 +567,8 @@ impl Source for ControlSource {
         }
         let req = Request::RemoteInput {
             pane: local_pane(pane),
-            device: device.to_string(),
+            device: by.name.to_string(),
+            phone: by.id.to_string(),
             command,
             keys,
             text,
@@ -582,7 +617,13 @@ impl Source for ControlSource {
         out
     }
 
-    fn scroll(&self, pane: u64, lines: i32, operate: bool) -> Result<(), InputError> {
+    fn scroll(
+        &self,
+        pane: u64,
+        by: Option<&str>,
+        lines: i32,
+        operate: bool,
+    ) -> Result<(), InputError> {
         if is_background(pane) {
             return Err(InputError::Unavailable(
                 "a shell kept while Rift is closed has no view to scroll".into(),
@@ -590,6 +631,7 @@ impl Source for ControlSource {
         }
         let req = Request::RemoteScroll {
             pane: local_pane(pane),
+            phone: by.map(str::to_string),
             lines,
             operate,
         };
@@ -600,22 +642,16 @@ impl Source for ControlSource {
     fn upload(
         &self,
         pane: u64,
-        device: &str,
+        by: Phone,
         kind: rift_remote::ImageKind,
         bytes: &[u8],
     ) -> Result<(), InputError> {
-        self.deliver_upload(pane, device, kind.extension(), bytes)
+        self.deliver_upload(pane, by, kind.extension(), bytes)
     }
 
     /// As [`Source::upload`]; nothing runs the file, only its path is pasted.
-    fn upload_file(
-        &self,
-        pane: u64,
-        device: &str,
-        ext: &str,
-        bytes: &[u8],
-    ) -> Result<(), InputError> {
-        self.deliver_upload(pane, device, ext, bytes)
+    fn upload_file(&self, pane: u64, by: Phone, ext: &str, bytes: &[u8]) -> Result<(), InputError> {
+        self.deliver_upload(pane, by, ext, bytes)
     }
 
     fn hold_upload(&self, ext: &str, bytes: &[u8]) -> Result<String, InputError> {
@@ -633,7 +669,7 @@ impl Source for ControlSource {
     }
 
     /// The owning window pastes the saved file's path.
-    fn attach_upload(&self, pane: u64, device: &str, file: &str) -> Result<(), InputError> {
+    fn attach_upload(&self, pane: u64, by: Phone, file: &str) -> Result<(), InputError> {
         if is_background(pane) {
             return Err(InputError::Unavailable(
                 "images and files go to a shell in a Rift window".into(),
@@ -644,7 +680,8 @@ impl Source for ControlSource {
         }
         let req = Request::RemoteUpload {
             pane: local_pane(pane),
-            device: device.to_string(),
+            device: by.name.to_string(),
+            phone: by.id.to_string(),
             name: file.to_string(),
             check: false,
         };
@@ -668,21 +705,38 @@ impl Source for ControlSource {
         let req = Request::RemoteUpload {
             pane: local_pane(pane),
             device: String::new(),
+            phone: String::new(),
             name: String::new(),
             check: true,
         };
         self.act(pane, &req).map(|_| ())
     }
 
-    fn fit(&self, pane: u64, size: Option<(u16, u16)>) -> Result<(), InputError> {
-        // a background shell has no window to size it for
+    fn fit(&self, pane: u64, device: &str, hold: Hold) -> Result<(), InputError> {
         if is_background(pane) {
-            return Ok(());
+            return self.background.hold(pane, device, hold);
         }
+        let (cols, rows) = match hold {
+            Hold::Size(cols, rows) => (Some(cols), Some(rows)),
+            Hold::Keep | Hold::Release => (None, None),
+        };
         let req = Request::RemoteFit {
             pane: local_pane(pane),
-            cols: size.map(|s| s.0),
-            rows: size.map(|s| s.1),
+            phone: device.to_string(),
+            cols,
+            rows,
+            keep: hold == Hold::Keep,
+        };
+        self.act(pane, &req).map(|_| ())
+    }
+
+    fn take(&self, pane: u64, device: &str) -> Result<(), InputError> {
+        if is_background(pane) {
+            return self.background.take(pane, device);
+        }
+        let req = Request::RemoteTake {
+            pane: local_pane(pane),
+            phone: device.to_string(),
         };
         self.act(pane, &req).map(|_| ())
     }
@@ -694,6 +748,67 @@ impl Source for ControlSource {
     fn stream(
         &self,
         pane: u64,
+        after: Option<u64>,
+    ) -> Result<Box<dyn rift_remote::StreamFeed>, SourceError> {
+        self.stream_for(pane, "", after)
+    }
+
+    fn view(
+        &self,
+        pane: u64,
+        device: &str,
+        ask: rift_remote::ViewAsk,
+    ) -> Result<rift_remote::View, InputError> {
+        // no window keeps an agent's messages for a background shell
+        if is_background(pane) {
+            return Ok(rift_remote::View::default());
+        }
+        let req = Request::RemoteView {
+            pane: local_pane(pane),
+            phone: device.to_string(),
+            cols: ask.cols,
+            rows: ask.rows,
+            operate: ask.operate,
+            open: ask.open,
+        };
+        let view = self.act(pane, &req)?.view.unwrap_or_default();
+        Ok(rift_remote::View {
+            // (the pane's own process has the view)
+            view: view.view.map(|v| (pane & !local_pane(u64::MAX)) | v),
+            ..view
+        })
+    }
+
+    fn unview(&self, pane: u64, device: &str) -> Result<(), InputError> {
+        if is_background(pane) {
+            return Ok(());
+        }
+        let req = Request::RemoteUnview {
+            pane: local_pane(pane),
+            phone: device.to_string(),
+        };
+        self.act(pane, &req).map(|_| ())
+    }
+
+    fn say(&self, pane: u64, by: Phone, text: &str) -> Result<(), InputError> {
+        if is_background(pane) {
+            return Err(InputError::Unavailable(
+                "Rift is closed on the computer; type in the terminal instead".into(),
+            ));
+        }
+        let req = Request::RemoteSay {
+            pane: local_pane(pane),
+            phone: by.id.to_string(),
+            device: by.name.to_string(),
+            text: text.to_string(),
+        };
+        self.act(pane, &req).map(|_| ())
+    }
+
+    fn stream_for(
+        &self,
+        pane: u64,
+        device: &str,
         after: Option<u64>,
     ) -> Result<Box<dyn rift_remote::StreamFeed>, SourceError> {
         // a background shell is this process's own
@@ -711,6 +826,8 @@ impl Source for ControlSource {
         let req = Request::RemoteStream {
             pane: local_pane(pane),
             after,
+            phone: device.to_string(),
+            owner: true,
         };
         for attempt in 0..2 {
             let path = match self.owner_of(pane) {
@@ -743,7 +860,7 @@ impl Source for ControlSource {
         Err(SourceError::NoPane)
     }
 
-    fn tall(&self, pane: u64, rows: Option<u16>) -> Result<(), InputError> {
+    fn tall(&self, pane: u64, device: &str, rows: Option<u16>) -> Result<(), InputError> {
         // a background shell has no window: nothing sizes it
         if is_background(pane) {
             return Err(InputError::Unavailable(
@@ -752,6 +869,7 @@ impl Source for ControlSource {
         }
         let req = Request::RemoteTall {
             pane: local_pane(pane),
+            phone: device.to_string(),
             rows,
         };
         self.act(pane, &req).map(|_| ())
@@ -1168,20 +1286,15 @@ pub const SCROLL_VIEW_ONLY: &str = "view only: the wheel goes to the program";
 /// `remote-paste` of several lines to a program without bracketed paste:
 /// each line break would press Enter. The phone sends the lines another way.
 pub const PASTE_ONE_LINE: &str = "the program takes one line at a time";
-/// A focused window untouched this long counts as left alone: a phone may size
-/// its panes (someone may have walked off with Rift in front).
-pub const WINDOW_IN_USE: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Whether someone is at the window: it has focus and was touched lately.
-pub fn window_in_use(focused: bool, untouched: std::time::Duration) -> bool {
-    focused && untouched < WINDOW_IN_USE
+/// What a phone may paste or say: text, line breaks and tabs.
+pub fn paste_ok(text: &str) -> bool {
+    let control = |c: char| c.is_control() && !matches!(c, '\n' | '\r' | '\t');
+    !text.is_empty() && text.len() <= rift_remote::MAX_PASTE && !text.chars().any(control)
 }
 
 /// `remote-mouse` to a program that does not track the mouse.
 pub const NOT_TRACKING: &str = "the program does not track the mouse";
-
-/// `remote-mouse` to a pane whose phone is shown a capture at its own size.
-pub const TAP_ON_CAPTURE: &str = "the window in use keeps its size: a tap has no cell to land on";
 
 /// A window's `remote-input` error as the gateway's.
 fn input_error(msg: &str) -> InputError {
@@ -1265,6 +1378,12 @@ fn remote_config_from(loaded: Result<Option<rift_core::Config>, String>) -> Remo
 /// This user's registry directory (`<data dir>/remote`).
 pub(crate) fn registry_dir() -> Option<PathBuf> {
     rift_core::shell_integration::data_dir().map(|d| registry::remote_dir(&d))
+}
+
+/// Whether the phone `id` may still type here: a command of it that waited
+/// asks again, because the gateway checked it when it came.
+pub(crate) fn may_operate(id: &str) -> bool {
+    registry_dir().is_some_and(|dir| registry::may_operate(&dir, id))
 }
 
 /// Images and files pasted from phones (`upload`): `<registry dir>/uploads`, 0700,
@@ -2191,14 +2310,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn a_window_is_in_use_only_with_focus_and_a_recent_touch() {
-        use std::time::Duration;
-        assert!(window_in_use(true, Duration::from_secs(5)));
-        assert!(!window_in_use(true, WINDOW_IN_USE));
-        assert!(!window_in_use(false, Duration::ZERO));
-    }
-
     use super::*;
 
     /// A window that stops answering (stopped, or busy past the timeout)
@@ -2229,6 +2340,12 @@ mod tests {
             assert_eq!(hung, first, "{kind:?}");
             assert_eq!(src.owner_of(pane), Some(sock.clone()));
         }
+        // the window's control thread gave up on its UI thread first
+        let hung = src.windows_from(vec![sock.clone()], |_| {
+            Ok(Response::error(control::NO_ANSWER))
+        });
+        assert_eq!(hung, first, "{}", control::NO_ANSWER);
+        assert_eq!(src.owner_of(pane), Some(sock.clone()));
         let gone = src.windows_from(vec![sock.clone()], |_| {
             Err(Error::from(ErrorKind::ConnectionRefused))
         });

@@ -197,10 +197,6 @@ impl App {
             }
             Step::Focus(f) => {
                 self.win.focused = f;
-                if f {
-                    self.win.used_at = Instant::now();
-                }
-                self.pause_fits();
                 self.hotkey_window_focus(f);
                 self.sync_focus();
             }

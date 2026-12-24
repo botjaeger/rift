@@ -36,11 +36,12 @@ function makeRow(first: Props) {
   const dy = new Animated.Value(0);
   const reset = () => {
     box.lifted = false;
-    dy.setValue(0);
     latest().setDrag({ active: null, slot: 0 });
   };
   function onStart() {
     box.lifted = true;
+    // here, not at the drop: the row would jump back to its old place before the list renders its new one
+    dy.setValue(0);
     dragLift();
     const p = latest();
     p.setDrag({ active: p.index, slot: p.index });
@@ -55,7 +56,8 @@ function makeRow(first: Props) {
     const [lo, hi] = p.heightsOf ? dragRange(p.index, p.heightsOf()) : [-p.index * p.rowH, (p.count - 1 - p.index) * p.rowH];
     dy.setValue(Math.min(hi, Math.max(lo, along(e))));
     const slot = slotOf(p, along(e));
-    if (slot !== p.drag.slot) p.setDrag({ active: p.index, slot });
+    // `active` too: a tab opened or closed on the computer moves the row under the finger
+    if (slot !== p.drag.slot || p.index !== p.drag.active) p.setDrag({ active: p.index, slot });
   }
   function onEnd(e: { translationX: number; translationY: number }) {
     if (!box.lifted) return;

@@ -10,14 +10,21 @@
 //! A selected block is a shade lighter with an accent "Selected". A
 //! full-screen program's own screen draws no block chrome.
 //!
-//! [`layout`] places the rows: a block's prompt rows give way to its header
+//! [`place_as`] places the rows: a block's prompt rows give way to its header
 //! (the shell's prompt is not drawn, as on the desktop; nor is the open
 //! prompt at the end, where the phone's command line is the input), its
 //! output follows;
 //! [`Chrome::row_y`] / [`Chrome::row_at`] map document rows to points and
-//! back, so selection, find and scrolling follow the layout. Within a
+//! back, so selection, find and scrolling follow the layout. The rows
+//! themselves are wrapped to the view ([`crate::wrap`]). Within a
 //! header, [`Chrome::spot`] / [`Chrome::cell_at`] map the command as drawn
 //! to the cells the shell echoed it in.
+//!
+//! A block with a line wider than the view has a switch at its header's end:
+//! its long lines wrap, or its output moves sideways alone under the header
+//! ([`LongLines`]). A table ([`crate::table`]) starts unwrapped, all else
+//! wrapped. Rows outside the blocks always wrap. The header of a block taller
+//! than the view stays at the view's top while its output scrolls under it.
 
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -27,12 +34,13 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::width::char_width;
 use rift_color::Color;
 use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, Weight};
-use rift_renderer::{FONT_SANS, Scene, TextEngine, mono_family, text_color};
+use rift_renderer::{FONT_SANS, Layer, Scene, TextEngine, mono_family, text_color};
 
 use crate::blocks::State;
 use crate::render::{Cells, Marked, PAD_X, Palette};
 use crate::select::Cell;
 use crate::term::Pane;
+use crate::wrap::{Piece, Wrap};
 
 /// Space between a block's hairline and its band (the desktop's
 /// `BLOCK_GAP`), and under its output (`--md`).
@@ -73,16 +81,60 @@ pub const HAIRLINE: f32 = 0.28;
 pub const LIFT: f32 = 0.07;
 /// "Selected", before the rest of the end column.
 pub const SELECTED: &str = "Selected";
+/// The wrap switch: its box, its corners, its icon's size and stroke, the
+/// space before it, and what a finger reaches it in.
+pub const SWITCH: [f32; 2] = [28.0, 19.0];
+const SWITCH_RADIUS: f32 = 4.0;
+const SWITCH_ICON: f32 = 16.0;
+const SWITCH_STROKE: f32 = 1.2;
+const SWITCH_GAP: f32 = 10.0;
+pub const SWITCH_REACH: [f32; 2] = [44.0, 45.0];
+/// The fade at an edge an unwrapped output goes on past, and how far from
+/// its end it must be to show.
+pub const FADE: f32 = 28.0;
+const FADE_FROM: f32 = 4.0;
 /// Prompt rows looked through for a command's echo, at most.
 const ECHO_ROWS: usize = 64;
 
-/// A run of document rows of one height, from `y`.
+/// A run of document rows from `y`: a header's row, rows not drawn (no
+/// height), or rows wrapped to `lines` drawn rows (the first is `line`) of
+/// one height.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Seg {
     row: usize,
     y: f32,
     h: f32,
     n: usize,
+    line: usize,
+    lines: usize,
+}
+
+impl Seg {
+    /// A header's row, or rows not drawn.
+    fn plain(row: usize, y: f32, h: f32, n: usize) -> Seg {
+        Seg {
+            row,
+            y,
+            h,
+            n,
+            line: 0,
+            lines: 0,
+        }
+    }
+
+    fn last(&self) -> usize {
+        self.row + self.n - 1
+    }
+
+    /// The drawn row at `y`, the nearest one past the run's ends.
+    fn line_at(&self, y: f32) -> usize {
+        let i = ((y - self.y) / self.h).floor().max(0.0) as usize;
+        self.line + i.min(self.lines - 1)
+    }
+
+    fn line_y(&self, line: usize) -> f32 {
+        self.y + (line - self.line) as f32 * self.h
+    }
 }
 
 /// One row of a header: the command's bytes on it and the column they start
@@ -91,6 +143,28 @@ struct Seg {
 pub struct Line {
     pub bytes: Range<usize>,
     pub col: usize,
+}
+
+/// What the lines wider than the view do, for every block without a choice
+/// of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LongLines {
+    /// A table's go on past the edge, all others wrap.
+    #[default]
+    Auto,
+    Wrap,
+    Scroll,
+}
+
+impl LongLines {
+    /// As the app sends it: 0 auto, 1 wrap, 2 scroll.
+    pub fn from_code(code: u32) -> LongLines {
+        match code {
+            1 => LongLines::Wrap,
+            2 => LongLines::Scroll,
+            _ => LongLines::Auto,
+        }
+    }
 }
 
 /// How a placed block is drawn.
@@ -139,6 +213,18 @@ pub struct Placed {
     /// The top of the line a full-screen program's block says it left no
     /// rows with.
     pub note_y: Option<f32>,
+    /// One past its output's last document row, and the output's top and
+    /// bottom.
+    pub end_row: usize,
+    pub body: (f32, f32),
+    /// A line of its output is wider than the view: its header has the
+    /// switch.
+    pub wide: bool,
+    /// Its output does not wrap though it is `wide`: the most it moves
+    /// sideways, in points.
+    pub flat: Option<f32>,
+    /// Taller than the view: its header stays at the view's top.
+    pub sticks: bool,
 }
 
 /// What the end column is made of, left to right.
@@ -186,10 +272,32 @@ fn parts<'a>(
 }
 
 impl Placed {
+    /// How far down its place the header is drawn, the view `scroll_y` into
+    /// the document.
+    pub fn down(&self, scroll_y: f32) -> f32 {
+        if !self.sticks {
+            return 0.0;
+        }
+        let room = self.bottom - self.band_h - self.band_y;
+        (scroll_y - self.band_y).clamp(0.0, room.max(0.0))
+    }
+
+    /// The switch's box, `[left, top, width, height]`, its top from the
+    /// document's; None without one.
+    pub fn switch(&self, cells: &Cells, view_w: f32) -> Option<[f32; 4]> {
+        let [w, h] = SWITCH;
+        let mid = self.header_y + (self.end_line() as f32 + 0.5) * cells.height;
+        self.wide
+            .then_some([view_w - PAD_X - w, mid - h / 2.0, w, h])
+    }
+
     /// The end column's parts with their left edges and widths, at the right
-    /// edge of a view `view_w` points wide.
+    /// edge of a view `view_w` points wide, before the switch.
     pub fn end(&self, cells: &Cells, view_w: f32) -> Vec<(Part<'_>, f32, f32)> {
         let mut x = view_w - PAD_X;
+        if self.wide {
+            x -= SWITCH[0] + SWITCH_GAP;
+        }
         let mut out = Vec::new();
         let all = parts(
             self.selected,
@@ -353,10 +461,12 @@ fn wrap(command: &str, cols: usize) -> Vec<Line> {
     lines
 }
 
-/// The block layout of a pane's primary screen.
+/// The layout of a pane's primary screen: its rows wrapped to the view, in
+/// their blocks.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Chrome {
     segs: Vec<Seg>,
+    wrap: Wrap,
     pub blocks: Vec<Placed>,
     /// The document's last row's bottom, and the space under it too.
     end: f32,
@@ -366,25 +476,124 @@ pub struct Chrome {
     gap: (f32, f32, usize),
     rows: usize,
     height: f32,
+    /// The view's width, and a cell's.
+    view_w: f32,
+    cell_w: f32,
 }
 
 impl Chrome {
-    /// Row `row`'s top, in points from the document's top.
+    /// How far block `b`'s output is moved sideways, in points.
+    fn side(&self, pane: &Pane, b: &Placed) -> f32 {
+        let moved = |max: f32| (pane.marks.side(b.id) * self.cell_w).min(max);
+        b.flat.map_or(0.0, moved)
+    }
+
+    /// The block whose unwrapped output row `row` is part of.
+    pub fn flat_at(&self, row: usize) -> Option<&Placed> {
+        self.block_at(row)
+            .filter(|b| b.flat.is_some() && (b.out..b.end_row).contains(&row))
+    }
+
+    /// How far row `row` is moved sideways, in points.
+    pub fn side_at(&self, pane: &Pane, row: usize) -> f32 {
+        self.flat_at(row).map_or(0.0, |b| self.side(pane, b))
+    }
+
+    /// The block whose unwrapped output is at document point `y`, how far it
+    /// is moved sideways and the most it can be.
+    pub fn flat_under(&self, pane: &Pane, y: f32) -> Option<(u64, f32, f32)> {
+        let i = self.blocks.partition_point(|b| b.top <= y);
+        let b = self.blocks[..i].last()?;
+        let max = b.flat.filter(|_| y >= b.body.0 && y < b.body.1)?;
+        Some((b.id, self.side(pane, b), max))
+    }
+
+    /// The block whose header is at the view's top away from its place, the
+    /// view `scroll_y` into the document.
+    pub fn stuck(&self, scroll_y: f32) -> Option<&Placed> {
+        let i = self.blocks.partition_point(|b| b.top <= scroll_y);
+        self.blocks[..i].last().filter(|b| b.down(scroll_y) > 0.0)
+    }
+
+    /// The bottom of that header, in points from the view's top; 0 without
+    /// one.
+    pub fn stuck_h(&self, scroll_y: f32) -> f32 {
+        self.stuck(scroll_y).map_or(0.0, |b| {
+            (b.band_y + b.down(scroll_y) + b.band_h - scroll_y).max(0.0)
+        })
+    }
+
+    /// The document point of what is drawn at `y` points from the view's top:
+    /// on a header kept there, that header's own.
+    pub fn drawn_y(&self, y: f32, scroll_y: f32) -> f32 {
+        let down = self
+            .stuck(scroll_y)
+            .filter(|_| y >= 0.0 && y < self.stuck_h(scroll_y))
+            .map_or(0.0, |b| b.down(scroll_y));
+        y + scroll_y - down
+    }
+
+    /// The block whose switch a finger at `x`, `y` (document points) reaches.
+    pub fn switch_under(&self, cells: &Cells, x: f32, y: f32) -> Option<&Placed> {
+        let i = self
+            .blocks
+            .partition_point(|b| b.top <= y + SWITCH_REACH[1]);
+        self.blocks[..i].iter().rev().take(3).find(|b| {
+            b.switch(cells, self.view_w).is_some_and(|[l, t, w, h]| {
+                (x - l - w / 2.0).abs() <= SWITCH_REACH[0] / 2.0
+                    && (y - t - h / 2.0).abs() <= SWITCH_REACH[1] / 2.0
+            })
+        })
+    }
+
+    /// The run that holds row `row` (`row < self.rows`).
+    fn seg(&self, row: usize) -> &Seg {
+        &self.segs[self.segs.partition_point(|s| s.row <= row) - 1]
+    }
+
+    /// The last run with a height that starts at or above `y`.
+    fn seg_at(&self, y: f32) -> Option<&Seg> {
+        let i = self.segs.partition_point(|s| s.y <= y);
+        self.segs[..i].iter().rev().find(|s| s.h > 0.0)
+    }
+
+    /// The view's columns, which the rows wrap at.
+    pub fn cols(&self) -> usize {
+        self.wrap.cols()
+    }
+
+    /// Row `row`'s top, in points from the document's top: of the drawn row
+    /// that holds its first cell.
     pub fn row_y(&self, row: usize) -> f32 {
         if row >= self.rows {
             return self.end + (row - self.rows) as f32 * self.height;
         }
-        let i = self.segs.partition_point(|s| s.row <= row) - 1;
-        let s = self.segs[i];
-        s.y + (row - s.row) as f32 * s.h
+        let s = self.seg(row);
+        if s.lines == 0 {
+            return s.y + (row - s.row) as f32 * s.h;
+        }
+        s.line_y(self.wrap.first(row))
     }
 
-    /// How tall row `row` is drawn: a header's rows, 0 for a hidden one.
+    /// How tall row `row` is drawn: a header's rows, every drawn row a
+    /// wrapped one has cells on, 0 for a hidden one.
     pub fn row_h(&self, row: usize) -> f32 {
         if row >= self.rows {
             return self.height;
         }
-        self.segs[self.segs.partition_point(|s| s.row <= row) - 1].h
+        let s = self.seg(row);
+        if s.lines == 0 {
+            return s.h;
+        }
+        let last = if row == s.last() {
+            s.line + s.lines - 1
+        } else {
+            self.wrap.line_of(Cell {
+                row,
+                col: u32::MAX as usize,
+            })
+        };
+        (last - self.wrap.first(row) + 1) as f32 * s.h
     }
 
     /// Whether `y` is in the space above output shorter than the view.
@@ -393,8 +602,9 @@ impl Chrome {
         y >= top && y < top + gap
     }
 
-    /// The row at `y` points (a block's padding belongs to its nearest row,
-    /// the space above short output to the row under it).
+    /// The row at `y` points, the first of a drawn row's (a block's padding
+    /// belongs to its nearest row, the space above short output to the row
+    /// under it).
     pub fn row_at(&self, y: f32) -> usize {
         if self.blank_at(y) {
             return self.gap.2;
@@ -402,12 +612,80 @@ impl Chrome {
         if y >= self.end {
             return self.rows + ((y - self.end) / self.height).floor() as usize;
         }
-        // the last run starting at or above y with rows of a height
-        let i = self.segs.partition_point(|s| s.y <= y);
-        let Some(s) = self.segs[..i].iter().rev().find(|s| s.h > 0.0) else {
-            return 0;
+        match self.seg_at(y) {
+            None => 0,
+            Some(s) if s.lines == 0 => s.row,
+            Some(s) => self.wrap.row(s.line_at(y)),
+        }
+    }
+
+    /// The last row with a cell on the drawn row at `y`.
+    pub fn last_row_at(&self, pane: &Pane, y: f32) -> usize {
+        match self.seg_at(y) {
+            Some(s) if s.lines > 0 && !self.blank_at(y) && y < self.end => {
+                self.wrap.end(pane, s.line_at(y), s.last()).row
+            }
+            _ => self.row_at(y),
+        }
+    }
+
+    /// The wrapped cell at `x` points from the view's left and `y` from the
+    /// document's top, the nearest one; None on a header's row.
+    pub fn wrapped_at(&self, pane: &Pane, cells: &Cells, x: f32, y: f32) -> Option<Cell> {
+        let (s, line) = if self.blank_at(y) {
+            let s = Some(self.seg(self.gap.2)).filter(|s| s.lines > 0)?;
+            (s, self.wrap.first(self.gap.2))
+        } else {
+            let s = self.seg_at(y).filter(|s| s.lines > 0)?;
+            (s, s.line_at(y))
         };
-        s.row + (((y - s.y) / s.h).floor().max(0.0) as usize).min(s.n - 1)
+        let side = self.side_at(pane, self.wrap.row(line));
+        let col = ((x + side - PAD_X) / cells.width).floor().max(0.0) as usize;
+        Some(self.wrap.cell(pane, line, col, s.last()))
+    }
+
+    /// Where a wrapped row's cell is drawn (its left edge, or `after` it), in
+    /// points from the view's left and the document's top.
+    pub fn wrapped_spot(&self, pane: &Pane, cells: &Cells, cell: Cell, after: bool) -> [f32; 2] {
+        let s = self.seg(cell.row);
+        if s.lines == 0 {
+            return [cells.col_x(0.0), self.row_y(cell.row)];
+        }
+        let line = self.wrap.line_of(cell);
+        // a blank that hangs past the width, or a rule's cut end, is at the edge
+        let col = self
+            .wrap
+            .col_of(pane, line, cell)
+            .min(self.wrap.cols_of(line) - 1);
+        [
+            cells.col_x((col + usize::from(after)) as f32) - self.side_at(pane, cell.row),
+            s.line_y(line),
+        ]
+    }
+
+    /// The wrapped rows between `top` and `bottom` (document points): each
+    /// drawn row's top and the cells on it (of an unwrapped one, those in the
+    /// view).
+    pub fn drawn(&self, pane: &Pane, top: f32, bottom: f32) -> Vec<(f32, Vec<Piece>)> {
+        let mut out = Vec::new();
+        let from = self
+            .segs
+            .partition_point(|s| s.y + s.lines.max(s.n) as f32 * s.h <= top);
+        for s in self.segs[from..].iter().take_while(|s| s.y < bottom) {
+            if s.lines == 0 {
+                continue;
+            }
+            let first = ((self.side_at(pane, s.row) - PAD_X) / self.cell_w).max(0.0) as usize;
+            let shown = first..first + (self.view_w / self.cell_w) as usize + 2;
+            for line in s.line_at(top)..s.line + s.lines {
+                let y = s.line_y(line);
+                if y >= bottom {
+                    break;
+                }
+                out.push((y, self.wrap.parts(pane, line, s.last(), shown.clone())));
+            }
+        }
+        out
     }
 
     /// A prompt row under a header: not drawn.
@@ -415,8 +693,7 @@ impl Chrome {
         if row >= self.rows {
             return false;
         }
-        let i = self.segs.partition_point(|s| s.row <= row) - 1;
-        self.segs[i].h == 0.0
+        self.seg(row).h == 0.0
     }
 
     /// The last block that begins at or above document row `row`.
@@ -443,7 +720,10 @@ impl Chrome {
     /// Whether a running block's ring is drawn between `top` and `bottom`
     /// (document points).
     pub fn ring_shows(&self, top: f32, bottom: f32) -> bool {
-        let shows = |b: &Placed| b.header_y < bottom && b.header_y + b.header_h > top;
+        let shows = |b: &Placed| {
+            let y = b.header_y + b.down(top);
+            y < bottom && y + b.header_h > top
+        };
         let last = self.blocks.last();
         last.is_some_and(|b| b.header && b.state == State::Running && shows(b))
     }
@@ -528,18 +808,11 @@ impl Chrome {
         if let Some(s) = i.checked_sub(1).map(|i| self.segs[i])
             && s.row + s.n > fresh
         {
-            // the run of rows parts there
+            // rows not drawn part there (wrapped ones already did, `place`)
             let n = fresh - s.row;
             self.segs[i - 1].n = n;
-            self.segs.insert(
-                i,
-                Seg {
-                    row: fresh,
-                    y: s.y + n as f32 * s.h,
-                    h: s.h,
-                    n: s.n - n,
-                },
-            );
+            self.segs
+                .insert(i, Seg::plain(fresh, s.y + n as f32 * s.h, s.h, s.n - n));
         }
         for s in &mut self.segs[i..] {
             s.y += gap;
@@ -554,6 +827,7 @@ impl Chrome {
             b.bottom += gap;
             b.header_y += gap;
             b.band_y += gap;
+            b.body = (b.body.0 + gap, b.body.1 + gap);
             if let Some(n) = &mut b.note_y {
                 *n += gap;
             }
@@ -565,54 +839,95 @@ impl Chrome {
     }
 }
 
-/// The block layout for `pane` in a view `view_w` by `view_h` points; none
-/// on the alternate screen or with no blocks (a shell without integration
-/// draws as before).
-pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<Chrome> {
-    if pane.alt_screen() || pane.marks.list.is_empty() {
+/// [`place`] for a pane with blocks; none on the alternate screen or with no
+/// blocks.
+#[cfg(test)]
+pub fn layout(pane: &Pane, cells: &Cells, view: [f32; 2]) -> Option<Chrome> {
+    place(pane, cells, view).filter(|c| !c.blocks.is_empty())
+}
+
+/// [`place_as`] with each block's long lines as they come.
+#[cfg(test)]
+pub fn place(pane: &Pane, cells: &Cells, view: [f32; 2]) -> Option<Chrome> {
+    place_as(pane, cells, view, LongLines::Auto)
+}
+
+/// The layout of `pane`'s primary screen in a view `view_w` by `view_h`
+/// points, with its blocks if it has any; None on the alternate screen.
+pub fn place_as(
+    pane: &Pane,
+    cells: &Cells,
+    [view_w, view_h]: [f32; 2],
+    long: LongLines,
+) -> Option<Chrome> {
+    if pane.alt_screen() {
         return None;
     }
     let total = crate::render::used_rows(pane);
     let oldest = pane.oldest_abs();
     let doc = |abs: u64| abs.checked_sub(oldest).map(|r| (r as usize).min(total));
+    // a block's own rows that left the history: at its first row (a block
+    // with a row left keeps its header, over that row)
+    let held = |abs: u64| doc(abs).unwrap_or(0);
     let h = cells.height;
+    let fits = |w: f32| ((w / cells.width + 0.001).floor().max(1.0)) as usize;
+    let avail = view_w - 2.0 * PAD_X;
     let mut c = Chrome {
+        wrap: Wrap::new(fits(avail)),
         rows: total,
         height: h,
+        view_w,
+        cell_w: cells.width,
         ..Chrome::default()
     };
+    let fresh = pane.fresh_row();
     let mut y = 0.0;
     let mut row = 0usize;
-    let raw = |c: &mut Chrome, y: &mut f32, from: usize, to: usize| {
+    // the rows `from..to` at `y`, and the cells of their widest line
+    let rows = |c: &mut Chrome, y: &mut f32, from: usize, to: usize, flat: bool| {
+        let mut widest = 0;
         if to > from {
             if *y == 0.0 {
                 // rows before any block: the plain output's inset
                 *y = cells.pad;
             }
-            c.segs.push(Seg {
-                row: from,
-                y: *y,
-                h,
-                n: to - from,
-            });
-            *y += (to - from) as f32 * h;
+            // a line never crosses the space above a fresh screen
+            let part = fresh.clamp(from, to);
+            for (from, to) in [(from, part), (part, to)] {
+                if to == from {
+                    continue;
+                }
+                let line = c.wrap.len();
+                widest = widest.max(c.wrap.add(pane, from, to, flat));
+                let lines = c.wrap.len() - line;
+                c.segs.push(Seg {
+                    line,
+                    lines,
+                    ..Seg::plain(from, *y, h, to - from)
+                });
+                *y += lines as f32 * h;
+            }
         }
+        widest
+    };
+    let raw = |c: &mut Chrome, y: &mut f32, from: usize, to: usize| {
+        rows(c, y, from, to, false);
     };
     let list = &pane.marks.list;
     for (i, b) in list.iter().enumerate() {
-        let Some(p) = doc(b.prompt) else { continue };
+        let p = held(b.prompt);
         if p < row || p >= total {
             continue;
         }
         // where the next block starts bounds this one's rows
         let next = list
             .range(i + 1..)
-            .find_map(|n| doc(n.prompt))
-            .unwrap_or(total)
+            .next()
+            .map_or(total, |n| held(n.prompt))
             .max(p);
         raw(&mut c, &mut y, row, p);
         let top = y;
-        let output = b.output.and_then(doc).filter(|_| b.state != State::Prompt);
+        let output = b.output.map(held).filter(|_| b.state != State::Prompt);
         let open = output.is_none() && i + 1 == list.len();
         let hairline = !open && (!c.blocks.is_empty() || p > 0);
         if hairline {
@@ -630,12 +945,7 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
                     .map_or(p + 1, |r| r + 1)
                     .clamp(p, next);
                 if to > p {
-                    c.segs.push(Seg {
-                        row: p,
-                        y,
-                        h: 0.0,
-                        n: to - p,
-                    });
+                    c.segs.push(Seg::plain(p, y, 0.0, to - p));
                 }
                 raw(&mut c, &mut y, to, next);
             } else {
@@ -668,6 +978,11 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
                 ok: false,
                 started: None,
                 note_y: None,
+                end_row: p,
+                body: (header_y, header_y),
+                wide: false,
+                flat: None,
+                sticks: false,
             });
             row = next;
             continue;
@@ -681,10 +996,23 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
             o.clamp(p + 1, next.max(p + 1)).min(total)
         };
         let end = match b.state {
-            State::Done => b.end.and_then(doc).unwrap_or(next),
+            State::Done => b.end.map_or(next, held),
             _ => next,
         }
         .clamp(o, next.max(o));
+        // the output first: whether it is wider than the view is told in the
+        // header; it is moved under that then
+        let flat = match (b.wrap, long) {
+            (Some(wrap), _) => !wrap,
+            (None, LongLines::Auto) => b.table == Some(true),
+            (None, long) => long == LongLines::Scroll,
+        };
+        let line = c.wrap.len();
+        let at = c.segs.len();
+        let mut out_y = y;
+        let wide = rows(&mut c, &mut out_y, o, end, flat) > c.wrap.cols();
+        let (out, out_h) = (c.segs.split_off(at), out_y - y);
+        let flat = (wide && flat).then(|| cells.doc_width(c.wrap.cols_of(line)) - view_w);
         let code = b.exit.filter(|_| b.failed() || b.interrupted());
         let took = b.took();
         let end_w: f32 = parts(b.selected, b.state, code, took.as_deref(), cells)
@@ -692,9 +1020,8 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
             .flatten()
             .map(|(_, w)| w + PART_GAP)
             .sum::<f32>()
-            - PART_GAP;
-        let fits = |w: f32| ((w / cells.width + 0.001).floor().max(1.0)) as usize;
-        let avail = view_w - 2.0 * PAD_X;
+            - PART_GAP
+            + if wide { SWITCH[0] + SWITCH_GAP } else { 0.0 };
         let beside = fits(avail - end_w - END_GAP);
         let below = beside < MIN_COMMAND;
         let lines = wrap(&b.command, if below { fits(avail) } else { beside });
@@ -703,24 +1030,18 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
         let band_y = y;
         // the prompt row's run is the whole band: a tap on it is the header
         if !inserted {
-            c.segs.push(Seg {
-                row: p,
-                y,
-                h: band_h,
-                n: 1,
-            });
+            c.segs.push(Seg::plain(p, y, band_h, 1));
         }
         let header_y = y + (band_h - header_h) / 2.0;
         y += band_h;
         if o > p + 1 {
-            c.segs.push(Seg {
-                row: p + 1,
-                y,
-                h: 0.0,
-                n: o - p - 1,
-            });
+            c.segs.push(Seg::plain(p + 1, y, 0.0, o - p - 1));
         }
-        raw(&mut c, &mut y, o, end);
+        let down = y - out_y + out_h;
+        c.segs
+            .extend(out.into_iter().map(|s| Seg { y: s.y + down, ..s }));
+        let body = (y, y + out_h);
+        y += out_h;
         // a full-screen program that left no rows: one line says so
         let note_y = (b.full && b.state == State::Done && end <= o).then(|| {
             let at = y;
@@ -754,6 +1075,12 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
             ok: b.state == State::Done && b.exit == Some(0),
             started: b.started.filter(|_| b.state == State::Running),
             note_y,
+            end_row: end,
+            body,
+            wide,
+            flat,
+            // one its command fills half the view with never covers the output
+            sticks: y - top > view_h && band_h * 2.0 <= view_h,
         });
         row = end;
     }
@@ -761,7 +1088,7 @@ pub fn layout(pane: &Pane, cells: &Cells, [view_w, view_h]: [f32; 2]) -> Option<
     raw(&mut c, &mut y, row, total);
     c.end = y;
     c.foot = if tail { y + cells.pad } else { y };
-    c.rest(pane.fresh_row(), view_h);
+    c.rest(fresh, view_h);
     Some(c)
 }
 
@@ -781,6 +1108,93 @@ pub fn ink(pal: &Palette) -> Ink {
         band: pal.bg.mix(pal.fg, BAND),
         selected_band: pal.bg.mix(pal.fg, SELECTED_BAND),
         wash: pal.error.with_alpha(WASH),
+    }
+}
+
+/// The ground a block's output is on, as one opaque colour.
+fn ground(b: &Placed, pal: &Palette) -> Color {
+    if b.selected {
+        ink(pal).lift
+    } else if b.code.is_some() {
+        pal.bg.mix(pal.error, WASH)
+    } else {
+        pal.bg
+    }
+}
+
+/// A header's band, `y` its top in the view.
+pub fn draw_band(b: &Placed, pal: &Palette, y: f32, view_w: f32, layer: &mut Layer) {
+    let ink = ink(pal);
+    let band = if b.selected {
+        ink.selected_band
+    } else {
+        ink.band
+    };
+    layer.rect([0.0, y], [view_w, b.band_h], band, 0.0);
+}
+
+/// The fades over the edges the unwrapped outputs in view go on past, over
+/// their rows.
+pub fn draw_fades(
+    chrome: &Chrome,
+    pane: &Pane,
+    pal: &Palette,
+    scroll_y: f32,
+    view_h: f32,
+    layer: &mut Layer,
+) {
+    let view_w = chrome.view_w;
+    let top = chrome.stuck_h(scroll_y);
+    for b in &chrome.blocks {
+        let Some(max) = b.flat else { continue };
+        let y = (b.body.0 - scroll_y).max(top);
+        let h = (b.body.1 - scroll_y).min(view_h) - y;
+        if h <= 0.0 {
+            continue;
+        }
+        let side = chrome.side(pane, b);
+        let ground = ground(b, pal);
+        let clear = ground.with_alpha(0.0);
+        if side > FADE_FROM {
+            layer.gradient([0.0, y], [FADE, h], ground, clear, false, 0.0);
+        }
+        if side < max - FADE_FROM {
+            layer.gradient([view_w - FADE, y], [FADE, h], clear, ground, false, 0.0);
+        }
+    }
+}
+
+/// The wrap switch, its box's left top corner at `x`, `y`: the icon in the
+/// dim colour, or (`on`: long lines wrap) in the ground's on a dim box.
+fn draw_switch(pal: &Palette, [x, y]: [f32; 2], on: bool, layer: &mut Layer) {
+    if on {
+        layer.rect([x, y], SWITCH, pal.dim, SWITCH_RADIUS);
+    }
+    let ink = if on { pal.bg } else { pal.dim };
+    let k = SWITCH_ICON / 24.0;
+    let (x, y) = (
+        x + (SWITCH[0] - SWITCH_ICON) / 2.0,
+        y + (SWITCH[1] - SWITCH_ICON) / 2.0,
+    );
+    // a line of text; one that turns back under itself, with an arrowhead;
+    // the short one it goes on to
+    let turn = (0..=8).map(|i| {
+        let a = (i as f32 / 8.0 - 0.5) * std::f32::consts::PI;
+        [17.0 + 3.0 * a.cos(), 15.0 + 3.0 * a.sin()]
+    });
+    let mut back = vec![[4.0, 12.0]];
+    back.extend(turn);
+    back.push([14.0, 18.0]);
+    for path in [
+        &[[4.0, 6.0], [20.0, 6.0]][..],
+        &back,
+        &[[16.0, 16.0], [14.0, 18.0], [16.0, 20.0]],
+        &[[4.0, 18.0], [9.0, 18.0]],
+    ] {
+        for ends in path.windows(2) {
+            let [a, b] = [ends[0], ends[1]].map(|[px, py]| [x + px * k, y + py * k]);
+            layer.line(a, b, SWITCH_STROKE, ink);
+        }
     }
 }
 
@@ -810,13 +1224,8 @@ pub fn draw_grounds(
         if b.hairline {
             layer.rect([0.0, top], [view_w, 1.0], ink.hairline, 0.0);
         }
-        if b.header {
-            let band = if b.selected {
-                ink.selected_band
-            } else {
-                ink.band
-            };
-            layer.rect([0.0, b.band_y - scroll_y], [view_w, b.band_h], band, 0.0);
+        if b.header && b.down(scroll_y) == 0.0 {
+            draw_band(b, pal, b.band_y - scroll_y, view_w, layer);
         }
     }
 }
@@ -986,7 +1395,8 @@ fn pieces<'a>(
 }
 
 /// A header: the command's rows with find's and the selection's marks, and
-/// the end column. `turn`: how far round a running block's ring is (0..1).
+/// the end column. `turn`: how far round a running block's ring is (0..1);
+/// `on`: the scene's layer it is drawn on.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_header(
     b: &Placed,
@@ -998,6 +1408,7 @@ pub fn draw_header(
     scroll_y: f32,
     view_w: f32,
     turn: f32,
+    on: usize,
     scene: &mut Scene,
 ) {
     let y = b.header_y - scroll_y;
@@ -1028,7 +1439,7 @@ pub fn draw_header(
         for (line, col, n, ground) in runs.into_iter().flatten() {
             let at = [PAD_X + col as f32 * cells.width, y + line as f32 * h];
             let size = [n as f32 * cells.width, h];
-            scene.layer(0).rect(at, size, ground, 0.0);
+            scene.layer(on).rect(at, size, ground, 0.0);
         }
     }
     for line in 0..b.lines.len() {
@@ -1037,14 +1448,17 @@ pub fn draw_header(
         for (col, runs) in pieces(&runs, alone) {
             let buf = shaped_text(engine, &runs, size, h, mono_family(), 500);
             let x = PAD_X + col as f32 * cells.width;
-            scene.layer(0).text(buf, x, y + line as f32 * h, pal.fg);
+            scene.layer(on).text(buf, x, y + line as f32 * h, pal.fg);
         }
     }
     // the gutter mark drawn as geometry, so every font draws it, in the
     // first cell: the ring while it runs, the ✕ after a failure or ⌃C
     let k = size * MARK / 14.0;
     let (cx, mid) = (PAD_X + cells.width / 2.0, y + h / 2.0);
-    let layer = scene.layer(0);
+    let layer = scene.layer(on);
+    if let Some([x, y, ..]) = b.switch(cells, view_w) {
+        draw_switch(pal, [x, y - scroll_y], b.flat.is_none(), layer);
+    }
     if b.state == State::Running {
         // three quarters round
         let r = 5.0 * k;
@@ -1064,7 +1478,7 @@ pub fn draw_header(
     }
     let y = y + b.end_line() as f32 * h;
     for (part, x, w) in b.end(cells, view_w) {
-        let layer = scene.layer(0);
+        let layer = scene.layer(on);
         let (text, color) = match part {
             Part::Selected => {
                 let size = size * SELECTED_SCALE;
@@ -1108,6 +1522,8 @@ pub(crate) mod tests {
     }
 
     /// A view short enough that every document here is taller.
+    use rift_pty::stream::{MarkedBlock, block_marks};
+
     const SHORT: [f32; 2] = [390.0, 40.0];
 
     /// One done command.
@@ -1442,6 +1858,70 @@ pub(crate) mod tests {
             q.select_word(glyphs[5].cell).unwrap();
             assert_eq!(q.selected_text().as_deref(), Some("commit"));
         }
+    }
+
+    /// A block whose command left the history keeps its header, with the
+    /// command, over the rows it has left: while it runs, once it is done,
+    /// and after a reconnect (the desktop's list, or a stored snapshot).
+    #[test]
+    fn a_block_whose_command_left_the_history_keeps_its_header() {
+        let check = |p: &Pane, state: State, what: &str| {
+            let c = layout(p, &cells(), [390.0, 300.0]).unwrap_or_else(|| panic!("{what}"));
+            let b = &c.blocks[0];
+            assert!(b.header && b.inserted, "{what}");
+            assert_eq!((b.command.as_str(), b.state), ("make all", state), "{what}");
+            assert_eq!((b.row, b.top), (0, 0.0), "{what}");
+            assert!(b.sticks, "{what}: it stays at the view's top");
+            // the oldest row left is output: it shows, under the header
+            assert!(!c.hidden(0), "{what}");
+            assert!(p.row_text(0).starts_with("step "), "{what}");
+            assert!(c.row_y(0) >= b.band_y + b.band_h, "{what}");
+        };
+        let mut p = Pane::with_scrollback(40, 6, Some(50));
+        p.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C;cmdline_url=ls\x07a\r\n\x1b]133;D;0\x07");
+        p.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07make all\r\n\x1b]133;C;cmdline_url=make%20all\x07");
+        for i in 0..200 {
+            p.feed(format!("step {i}\r\n").as_bytes());
+        }
+        assert_eq!(p.marks.list.len(), 1, "the one before it is gone");
+        let id = p.marks.list[0].id;
+        check(&p, State::Running, "running");
+        let stored = p.snapshot(1 << 20).unwrap();
+        check(
+            &Pane::from_snapshot(stored.as_bytes()).unwrap(),
+            State::Running,
+            "from a snapshot",
+        );
+        // a resize that re-wraps the rows keeps it too
+        p.resize(30, 6);
+        check(&p, State::Running, "resized");
+        // the switch still finds it: its choice holds
+        p.marks.set_wrap(id, false);
+        assert_eq!(p.marks.list[0].wrap, Some(false));
+        p.feed(b"\x1b]133;D;2\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        check(&p, State::Done, "done");
+        // a new stream: the rows again, then the desktop's list
+        let mut q = Pane::with_scrollback(40, 6, Some(50));
+        for i in 0..55 {
+            q.feed_repaint(format!("step {i}\r\n").as_bytes());
+        }
+        let list = [MarkedBlock {
+            prompt: -20_000_000,
+            output: Some(-19_999_999),
+            end: None,
+            exit: None,
+            ms: 5,
+            state: 'r',
+            command: "make all".into(),
+            full: false,
+        }];
+        q.feed_repaint(&block_marks(&list, q.history_rows()));
+        check(&q, State::Running, "from the desktop's list");
+        // it goes with its last row
+        for i in 0..80 {
+            p.feed(format!("later {i}\r\n").as_bytes());
+        }
+        assert!(p.marks.list.iter().all(|b| b.command != "make all"));
     }
 
     #[test]

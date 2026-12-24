@@ -38,6 +38,14 @@ class RiftTermModule : Module() {
         view.setFit(view.fitColsNow(), size.toFloat())
       }
 
+      Prop("longLines") { view: RiftTermView, mode: String? ->
+        view.longLines = mode ?: "auto"
+      }
+
+      Prop("longLinesAsked") { view: RiftTermView, count: Int? ->
+        view.longLinesAsked = count ?: 0
+      }
+
       Prop("debugStallMs") { view: RiftTermView, ms: Int ->
         view.setStall(ms)
       }

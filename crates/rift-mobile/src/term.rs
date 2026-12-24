@@ -139,6 +139,96 @@ impl Pane {
         }
         self.advance(&bytes[start..]);
         self.marks.prune(self.oldest_abs());
+        self.judge();
+    }
+
+    /// Whether the newest blocks' outputs are tables ([`crate::table`]),
+    /// for those not told yet: from the first lines they have.
+    pub(crate) fn judge(&mut self) {
+        use crate::blocks::State;
+        if self.alt_screen() {
+            return;
+        }
+        let mut told = Vec::new();
+        for (i, b) in self.marks.list.iter().enumerate().rev() {
+            if b.table.is_some() {
+                break;
+            }
+            let Some(output) = b.output else { continue };
+            let done = b.state == State::Done;
+            // the line the cursor is on is not whole yet
+            let end = match b.end.filter(|_| done) {
+                Some(end) => end,
+                None => self.row_abs(self.line_start(crate::view::cursor_row(self))),
+            };
+            let oldest = self.oldest_abs();
+            let row = |abs: u64| abs.saturating_sub(oldest) as usize;
+            let lines = self.first_lines(row(output), row(end).min(self.total_rows()));
+            if let Some(table) = crate::table::judge(&lines, done) {
+                told.push((i, table));
+            }
+        }
+        for (i, table) in told {
+            self.marks.list[i].table = Some(table);
+        }
+    }
+
+    /// Whether document row `row` goes on onto the next one.
+    fn wraps(&self, row: usize) -> bool {
+        use alacritty_terminal::term::cell::Flags;
+        let last = alacritty_terminal::index::Column(self.cols() - 1);
+        self.term.grid()[self.line(row)][last]
+            .flags
+            .contains(Flags::WRAPLINE)
+    }
+
+    /// The first row of the logical line row `row` is part of.
+    fn line_start(&self, mut row: usize) -> usize {
+        while row > 0 && self.wraps(row - 1) {
+            row -= 1;
+        }
+        row
+    }
+
+    /// The first logical lines with text on rows `from..to`, as many and as
+    /// long as [`crate::table`] looks at, without a table's frame lines.
+    fn first_lines(&self, from: usize, to: usize) -> Vec<crate::table::Line> {
+        use crate::table::{LINE, LOOK, Line, ROWS, is_frame};
+        use alacritty_terminal::index::Column;
+        use alacritty_terminal::term::cell::Flags;
+        let mut out = Vec::new();
+        let mut line = Line::new();
+        for row in from..to.min(from + ROWS) {
+            let cells = &self.term.grid()[self.line(row)];
+            for col in 0..self.cols() {
+                let c = &cells[Column(col)];
+                if line.len() >= LINE {
+                    break;
+                }
+                if c.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                line.push(match c.c {
+                    // a wide character's second cell is its own
+                    _ if c.flags.contains(Flags::WIDE_CHAR_SPACER) => {
+                        line.last().copied().unwrap_or(' ')
+                    }
+                    '\t' | '\0' => ' ',
+                    c => c,
+                });
+            }
+            if row + 1 < to && self.wraps(row) {
+                continue;
+            }
+            let whole = std::mem::take(&mut line);
+            if !is_frame(&whole) {
+                out.push(whole);
+            }
+            if out.len() >= LOOK {
+                break;
+            }
+        }
+        out
     }
 
     /// The parser over `bytes`, counting the rows they push into the
@@ -203,9 +293,9 @@ impl Pane {
                 let oldest = self.oldest_abs();
                 // a repaint's last frames may land after it was shown: what
                 // the person selected meanwhile stays selected
-                let keys = self.marks.selection();
+                let picks = self.marks.picks();
                 self.marks.on_list(list, self.scrolled, oldest, now);
-                self.marks.select(&keys);
+                self.marks.pick(&picks);
             }
             Event::Full(rows) => self.marks.on_full_list(&rows, self.scrolled),
             Event::Clear => self.marks.clear(),
@@ -343,6 +433,43 @@ impl Pane {
     /// grid line: negative in the history.
     pub fn line(&self, i: usize) -> alacritty_terminal::index::Line {
         alacritty_terminal::index::Line(i as i32 - self.history_rows() as i32)
+    }
+
+    /// The full-screen program's screen as it is now, for a view to keep
+    /// while the program goes on elsewhere: its cells, its colours, its
+    /// cursor and what is selected on it. No stream feeds it.
+    pub fn picture(&self) -> Pane {
+        use std::fmt::Write;
+        let mut p = Pane::with_scrollback(self.cols(), self.screen_rows(), Some(0));
+        let mut modes = String::from("\x1b[?1049h");
+        if !self.cursor_shown() {
+            modes.push_str("\x1b[?25l");
+        }
+        // the colours it changed (OSC 4; then its text, ground and cursor)
+        let colors = self.term.colors();
+        for i in 0..=258 {
+            let Some(c) = colors[i] else { continue };
+            let _ = match i {
+                0..=255 => write!(modes, "\x1b]4;{i};"),
+                _ => write!(modes, "\x1b]{};", i - 256 + 10),
+            };
+            let _ = write!(modes, "rgb:{:02x}/{:02x}/{:02x}\x07", c.r, c.g, c.b);
+        }
+        p.feed(modes.as_bytes());
+        *p.term.grid_mut() = self.term.grid().clone();
+        p.term.selection = self.term.selection.clone();
+        p.generation = self.generation + 1;
+        p
+    }
+
+    /// Nothing was printed yet, as while a shell starts: the app's line under
+    /// the output tells that, and a cursor over it would look like a prompt.
+    pub fn untouched(&self) -> bool {
+        let at = self.term.grid().cursor.point;
+        !self.alt_screen()
+            && (at.line.0, at.column.0) == (0, 0)
+            && self.history_rows() == 0
+            && (0..self.screen_rows()).all(|r| self.row_blank(r))
     }
 
     /// Whether document row `i` has no text.
@@ -604,10 +731,15 @@ mod tests {
         }
     }
 
-    /// Every block's prompt row shows its own command line.
+    /// Every block's prompt row shows its own command line (but the oldest
+    /// one's, once it left the history before the end of its output).
     fn anchored(p: &Pane) -> usize {
         let mut n = 0;
-        for b in &p.marks.list {
+        for (i, b) in p.marks.list.iter().enumerate() {
+            if i == 0 && b.prompt < p.oldest_abs() {
+                assert!(b.end.unwrap() > p.oldest_abs());
+                continue;
+            }
             let row = (b.prompt - p.oldest_abs()) as usize;
             assert_eq!(
                 p.row_text(row),
@@ -667,13 +799,13 @@ mod tests {
     fn a_full_screen_program_pushes_no_rows_and_the_blocks_stay() {
         let mut p = Pane::with_scrollback(40, 6, Some(50));
         commands(&mut p, 30, 2);
-        let before = p.marks.list.len();
         p.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07vim\r\n\x1b]133;C;cmdline_url=vim\x07\x1b[?1049h");
+        let before = p.marks.list.len();
         for i in 0..100 {
             p.feed(format!("\x1b[6;1Hline {i}\r\n").as_bytes());
         }
         p.feed(b"\x1b[?1049l\x1b]133;D;0\x07");
-        assert_eq!(p.marks.list.len(), before + 1);
+        assert_eq!(p.marks.list.len(), before);
         let vim = p.marks.list.back().unwrap();
         assert_eq!(p.row_text((vim.prompt - p.oldest_abs()) as usize), "$ vim");
     }
@@ -805,6 +937,41 @@ mod tests {
         assert_eq!(p.marks.list.len(), 3);
         p.feed(b"\x1b[H\x1b[2J\x1b[3J");
         assert!(p.marks.list.is_empty());
+    }
+
+    #[test]
+    fn a_pane_is_untouched_until_its_first_text() {
+        let fresh = |bytes: &[u8]| {
+            let mut p = Pane::new(20, 5);
+            p.feed(bytes);
+            p.untouched()
+        };
+        assert!(fresh(b"") && fresh(b"\x1b[?2004h"));
+        assert!(!fresh(b"$ ") && !fresh(b"\r\n") && !fresh(b"loading\r"));
+        assert!(!fresh(b"\x1b[?1049h"), "a program's own screen");
+        // a command that cleared the screen and waits for a line (`clear; cat`)
+        let ran = b"\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C;cmdline_url=x\x07";
+        assert!(!fresh(&[&ran[..], b"\x1b[H\x1b[2J"].concat()));
+        // the prompt's mark comes before its text
+        assert!(fresh(b"\x1b]133;A\x07"));
+    }
+
+    /// An output without text to judge (blank lines, rules) was read to its
+    /// end again on every read: 25 times the work at a full history.
+    #[test]
+    fn only_the_first_rows_of_an_output_are_judged() {
+        let mut p = Pane::with_scrollback(20, 5, Some(5000));
+        p.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C;cmdline_url=x\x07");
+        let first = p.total_rows();
+        p.feed("\r\n".repeat(crate::table::ROWS - 1).as_bytes());
+        p.feed(b"near\r\nfar\r\n");
+        let end = p.total_rows();
+        assert!(end > first);
+        let lines = p.first_lines(1, end);
+        let text: Vec<String> = lines.iter().map(|l| l.iter().collect()).collect();
+        assert_eq!(text.iter().map(|t| t.trim()).collect::<Vec<_>>(), ["near"]);
+        // as many rows as the lines looked at can take on a narrow screen
+        const { assert!(crate::table::ROWS * 20 >= crate::table::LOOK * crate::table::LINE) };
     }
 
     #[test]

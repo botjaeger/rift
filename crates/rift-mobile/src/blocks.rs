@@ -76,9 +76,59 @@ pub struct Block {
     /// Its program showed the alternate screen while it ran: the rows it
     /// left hold little or nothing of what it showed.
     pub full: bool,
+    /// Its output is a table ([`crate::table`]); None until its first lines
+    /// told. Never worked out again.
+    pub table: Option<bool>,
+    /// The person's own choice for its long lines, by its header's switch:
+    /// they wrap, or go on past the edge.
+    pub wrap: Option<bool>,
+    /// How far its unwrapped output is moved sideways, in cells.
+    pub side: f32,
+}
+
+/// A block again in another list of the same pane: ids and durations are
+/// the phone's own, so its command and how many blocks from the newest ran
+/// it (1 = the newest that did) know it.
+#[derive(Debug, Clone, PartialEq)]
+struct Pick {
+    command: String,
+    nth: usize,
+    selected: bool,
+    wrap: Option<bool>,
+    side: f32,
+}
+
+/// What the person did to a pane's blocks ([`Marks::picks`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Picks {
+    blocks: Vec<Pick>,
+    asked: u32,
+}
+
+impl Picks {
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
+    /// The newest `n` of them.
+    pub fn truncate(&mut self, n: usize) {
+        self.blocks.truncate(n);
+    }
 }
 
 impl Block {
+    /// None of its rows is at `oldest` or below: it left the kept history.
+    /// One whose prompt left it, but not all its output, stays (its header
+    /// names the command), as on the desktop.
+    fn gone(&self, oldest: u64) -> bool {
+        self.prompt < oldest
+            && match self.state {
+                State::Prompt => true,
+                State::Running => false,
+                State::Done => self.end.or(self.output).is_none_or(|end| end <= oldest),
+            }
+    }
+
     /// Failed: drawn with the error mark and its exit code (an interrupted
     /// command is not a failure).
     pub fn failed(&self) -> bool {
@@ -476,6 +526,8 @@ pub fn parse_full(body: &[u8]) -> Option<Vec<i64>> {
 pub struct Marks {
     pub list: VecDeque<Block>,
     next_id: u64,
+    /// The app's last choice for all long lines ([`Marks::ask`]).
+    asked: u32,
 }
 
 impl Marks {
@@ -505,6 +557,9 @@ impl Marks {
             duration: Duration::ZERO,
             selected: false,
             full: false,
+            table: None,
+            wrap: None,
+            side: 0.0,
         }
     }
 
@@ -524,7 +579,8 @@ impl Marks {
         let rows: std::collections::HashSet<i64> = rows.iter().copied().collect();
         for b in &mut self.list {
             let rel = b.prompt as i64 - base as i64;
-            if rows.contains(&rel) {
+            // a prompt above row 0 is on it here ([`Marks::on_list`])
+            if rows.contains(&rel) || b.prompt == 0 && rows.contains(&(rel - 1)) {
                 b.full = true;
             }
         }
@@ -622,19 +678,17 @@ impl Marks {
     /// the absolute row of the screen's first row.
     pub fn on_list(&mut self, list: Vec<Listed>, base: u64, oldest: u64, now: Instant) {
         self.list.clear();
-        let abs = |r: i64| -> Option<u64> { u64::try_from(base as i64 + r).ok() };
+        // (a row above the first one there ever was here is that one)
+        let abs = |r: i64| (base as i64).saturating_add(r).max(0) as u64;
         let mut floor = 0u64;
         for l in list {
-            let Some(prompt) = abs(l.prompt) else {
-                continue;
-            };
-            // in order, and still in the kept history
-            if prompt < floor || prompt < oldest {
+            let prompt = abs(l.prompt);
+            if prompt < floor {
                 continue;
             }
             let mut b = self.new_block(prompt);
-            b.output = l.output.and_then(abs);
-            b.end = l.end.and_then(abs);
+            b.output = l.output.map(abs);
+            b.end = l.end.map(abs);
             b.exit = l.exit;
             b.command = l.command;
             b.state = l.state;
@@ -643,7 +697,12 @@ impl Marks {
                 State::Running => b.started = Some(now.checked_sub(ms).unwrap_or(now)),
                 _ => b.duration = ms,
             }
-            if b.state != State::Prompt && b.output.is_none() {
+            // still in the kept history: a row above row 0 never was
+            let above = (base as i64).saturating_add(l.prompt) < 0;
+            if b.state != State::Prompt && b.output.is_none()
+                || b.gone(oldest)
+                || above && (b.state == State::Prompt || b.end == Some(0))
+            {
                 continue;
             }
             floor = b.end.or(b.output).unwrap_or(prompt);
@@ -654,7 +713,7 @@ impl Marks {
     /// Blocks that left the kept history (`oldest`: the absolute row of the
     /// oldest one kept) go.
     pub fn prune(&mut self, oldest: u64) {
-        while self.list.front().is_some_and(|b| b.prompt < oldest) {
+        while self.list.front().is_some_and(|b| b.gone(oldest)) {
             self.list.pop_front();
         }
     }
@@ -684,7 +743,7 @@ impl Marks {
         }
     }
 
-    /// The blocks with a prompt in rows `from..to`, in the desktop's list
+    /// The blocks with rows in `from..to`, in the desktop's list
     /// format ([`parse_list`]) with rows relative to `from` and none past
     /// `to`: a stored snapshot's (snapshot.rs). The newest that fit in
     /// `max_bytes`; None when none does.
@@ -702,7 +761,7 @@ impl Marks {
             if b.prompt >= to {
                 continue;
             }
-            if b.prompt < from || entries.len() >= MAX_LIST {
+            if b.gone(from) || entries.len() >= MAX_LIST {
                 break;
             }
             // in order, as `parse_list` takes them (prompt ≤ output ≤ end)
@@ -736,45 +795,113 @@ impl Marks {
         Some(format!("{MARKS_VERSION};{}", entries.join(";")))
     }
 
-    /// Select again what `old` had selected: a fresh stream's repaint
-    /// builds the pane anew, with the desktop's list. A block is known by
-    /// its command and how many newer blocks ran the same one (ids and
-    /// durations are the phone's own, not the desktop's).
-    pub fn carry_selection(&mut self, old: &Marks) {
-        self.select(&old.selection());
+    fn block_mut(&mut self, id: u64) -> Option<&mut Block> {
+        // ids grow along the list
+        let i = self.list.partition_point(|b| b.id < id);
+        self.list.get_mut(i).filter(|b| b.id == id)
     }
 
-    /// The selected blocks, each as its command and how many blocks from
-    /// the newest ran it (1 = the newest that did): what knows a block again
-    /// in another list of the same pane. Empty when none is selected.
-    pub fn selection(&self) -> Vec<(String, usize)> {
-        if !self.list.iter().any(|b| b.selected) {
-            return Vec::new();
+    /// Block `id`'s long lines wrap (or not) from now on, from their start.
+    pub fn set_wrap(&mut self, id: u64, wrap: bool) {
+        if let Some(b) = self.block_mut(id) {
+            (b.wrap, b.side) = (Some(wrap), 0.0);
         }
-        let mut seen: std::collections::HashMap<&str, usize> = Default::default();
-        let mut out = Vec::new();
-        for b in self.list.iter().rev() {
-            let n = seen.entry(b.command.as_str()).or_default();
-            *n += 1;
-            if b.selected && b.state != State::Prompt {
-                out.push((b.command.clone(), *n));
+    }
+
+    /// Block `id`'s output is `cells` moved sideways.
+    pub fn set_side(&mut self, id: u64, cells: f32) {
+        if let Some(b) = self.block_mut(id) {
+            b.side = if cells.is_finite() {
+                cells.max(0.0)
+            } else {
+                0.0
+            };
+        }
+    }
+
+    pub fn side(&self, id: u64) -> f32 {
+        let i = self.list.partition_point(|b| b.id < id);
+        self.list
+            .get(i)
+            .filter(|b| b.id == id)
+            .map_or(0.0, |b| b.side)
+    }
+
+    /// The app chose for all long lines the `n`th time: the blocks' own
+    /// switches go. Told again with the same `n` (a new view), they stay.
+    /// Whether one went.
+    pub fn ask(&mut self, n: u32) -> bool {
+        if self.asked == n {
+            return false;
+        }
+        self.asked = n;
+        let mut went = false;
+        for b in &mut self.list {
+            went |= b.wrap.take().is_some();
+            b.side = 0.0;
+        }
+        went
+    }
+
+    /// The app's last choice these switches came after ([`Marks::ask`]).
+    pub fn asked(&self) -> u32 {
+        self.asked
+    }
+
+    /// Do again what was done to `old`'s blocks (selected, their long lines
+    /// switched): a fresh stream's repaint builds the pane anew, with the
+    /// desktop's list.
+    pub fn carry_selection(&mut self, old: &Marks) {
+        self.asked = old.asked;
+        self.pick(&old.picks());
+    }
+
+    /// The blocks the person did something to, from the newest.
+    pub fn picks(&self) -> Picks {
+        let picked = |b: &Block| b.selected || b.wrap.is_some() || b.side > 0.0;
+        let mut blocks = Vec::new();
+        if self.list.iter().any(picked) {
+            let mut seen: std::collections::HashMap<&str, usize> = Default::default();
+            for b in self.list.iter().rev() {
+                let n = seen.entry(b.command.as_str()).or_default();
+                *n += 1;
+                if picked(b) && b.state != State::Prompt {
+                    blocks.push(Pick {
+                        command: b.command.clone(),
+                        nth: *n,
+                        selected: b.selected,
+                        wrap: b.wrap,
+                        side: b.side,
+                    });
+                }
             }
         }
-        out
+        Picks {
+            blocks,
+            asked: self.asked,
+        }
     }
 
-    /// Selects the blocks [`Marks::selection`] named (others stay as they
-    /// are).
-    pub fn select(&mut self, keys: &[(String, usize)]) {
-        if keys.is_empty() {
+    /// Does [`Marks::picks`] again (other blocks stay as they are): not the
+    /// switches from before the app's last choice for all.
+    pub fn pick(&mut self, picks: &Picks) {
+        if picks.is_empty() {
             return;
         }
         let mut seen: std::collections::HashMap<String, usize> = Default::default();
         for b in self.list.iter_mut().rev() {
             let n = seen.entry(b.command.clone()).or_default();
             *n += 1;
-            if b.state != State::Prompt && keys.iter().any(|(c, k)| *k == *n && *c == b.command) {
-                b.selected = true;
+            let same = |p: &&Pick| p.nth == *n && p.command == b.command;
+            let Some(p) = picks.blocks.iter().find(same) else {
+                continue;
+            };
+            if b.state == State::Prompt {
+                continue;
+            }
+            b.selected |= p.selected;
+            if picks.asked == self.asked {
+                (b.wrap, b.side) = (p.wrap, p.side);
             }
         }
     }
@@ -969,8 +1096,14 @@ mod tests {
             m.list[1].elapsed(t0 + Duration::from_millis(500)),
             Duration::from_millis(1500)
         );
+        // its prompt is gone, not all its output: it stays
         m.prune(91);
+        assert_eq!(m.list.len(), 2);
+        m.prune(93);
         assert_eq!(m.list.len(), 1);
+        // a running one stays however long its output is
+        m.prune(5000);
+        assert_eq!(m.list[0].command, "run");
     }
 
     /// A small deterministic generator (no dependency): xorshift64.

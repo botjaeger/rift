@@ -121,6 +121,7 @@ impl App {
     pub(super) fn exit_app(&self, event_loop: &ActiveEventLoop) {
         self.flush_command_history();
         self.keep_install_on_exit();
+        crate::agent_views::shut_down();
         crate::quit::exit(event_loop);
     }
 

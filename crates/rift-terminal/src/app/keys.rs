@@ -57,7 +57,6 @@ impl App {
         window: &Window,
     ) {
         if !event.released {
-            self.note_window_used();
             self.hide_tooltip(window);
             // any key but ⇧⌘I itself puts the inspector's card away
             let inspect = input::app_action(event, self.win.modifiers, &self.keymap)
@@ -455,6 +454,13 @@ impl App {
             self.win.editor_active
         );
         if self.win.editor_active {
+            // (over a program: rich input)
+            if !event.released
+                && let Some(id) = self.active_pane_id()
+                && self.mac_key_used(id, event)
+            {
+                return;
+            }
             if self.vim_intercept(event) {
                 window.request_redraw();
                 return;
@@ -492,6 +498,19 @@ impl App {
                     continue;
                 };
                 bytes
+            };
+            // a program a phone has: this key takes it back, no more
+            if target == id && self.mac_key_used(id, event) {
+                return;
+            }
+            if target != id && self.mac_used(target) {
+                continue;
+            }
+            let Some(p) = self
+                .find_tab_of_pane(target)
+                .and_then(|(_, t)| t.pane_mut(target))
+            else {
+                continue;
             };
             // typing into a program scrolls back to it and drops the selection
             p.view_offset = 0;
@@ -576,6 +595,7 @@ impl App {
         let copied = pane.program_copy.clone();
         let enc = key_encoding(pane, false);
         if enc.kitty_flags != 0
+            && !pane.on_phone()
             && let Some(bytes) = crate::keyboard::encode(event, mods, enc)
         {
             pane.session.write(&bytes);

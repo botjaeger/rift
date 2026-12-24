@@ -4,6 +4,7 @@
 
 mod a11y;
 mod agent_status;
+mod agent_views;
 mod app;
 mod background;
 mod block_export;
@@ -26,6 +27,7 @@ mod menubar;
 mod mouse;
 mod notify;
 mod pane;
+mod pane_owner;
 mod permissions;
 mod progress;
 mod quit;
@@ -39,6 +41,7 @@ mod smart_select;
 #[cfg(test)]
 mod source_scan;
 mod stall;
+mod starting;
 mod state;
 #[cfg(target_os = "macos")]
 mod status_item;

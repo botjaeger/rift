@@ -6,9 +6,11 @@
 //! The format is a tag line, `RIFTSCR1 <cols> <rows>[ <marks>]`, then
 //! `<marks>` bytes of the pane's blocks (the desktop's list format,
 //! blocks.rs [`parse_list`], rows from the snapshot's first row; then,
-//! after a `\n`, the selected ones, counted from the newest, split by `,`),
-//! then the
-//! rows: SGR
+//! after a `\n`, the ones the person picked, counted from the newest, split
+//! by `,`: selected (`3`), its long lines set to wrap (`3w`) or not (`3s`);
+//! last `a` and the count of the app's choices for all long lines, when it is
+//! not 0),
+//! then the rows: SGR
 //! (`ESC [ … m`) and cursor moves (`ESC [ … H`), the cursor hidden
 //! (`ESC [ ? 25 l`), printable text and `\r\n` between rows. A stored
 //! snapshot is untrusted on the way back in: anything else in it (another
@@ -29,7 +31,7 @@ pub const TAG: &str = "RIFTSCR1";
 /// budget, at most this).
 pub const MAX_BYTES: usize = 256 * 1024;
 
-/// Selected blocks a snapshot keeps at most.
+/// Picks of blocks a snapshot keeps at most.
 const MAX_SELECTED: usize = 64;
 
 /// The longest tag line.
@@ -196,10 +198,10 @@ impl Pane {
             .marks
             .format_list(first, to, now, max_bytes / 4)
             .map(|mut m| {
-                // the blocks the person selected, as the list counts them
+                // the blocks the person picked, as the list counts them
                 // (the newest that fit its budget; `;` only splits them)
                 let listed = m.split(';').count() - 1;
-                let picked: Vec<String> = self
+                let mut picked: Vec<String> = self
                     .marks
                     .list
                     .iter()
@@ -208,11 +210,17 @@ impl Pane {
                     .take_while(|b| b.prompt >= first)
                     .take(listed)
                     .enumerate()
-                    .filter(|(_, b)| b.selected)
+                    .flat_map(|(i, b)| {
+                        let wrap = b.wrap.map(|w| if w { "w" } else { "s" });
+                        let kinds = [b.selected.then_some(""), wrap];
+                        kinds.into_iter().flatten().map(move |k| format!("{i}{k}"))
+                    })
                     .take(MAX_SELECTED)
-                    .map(|(i, _)| i.to_string())
                     .collect();
                 if !picked.is_empty() {
+                    if self.marks.asked() != 0 {
+                        picked.push(format!("a{}", self.marks.asked()));
+                    }
                     m.push('\n');
                     m.push_str(&picked.join(","));
                 }
@@ -267,13 +275,25 @@ impl Pane {
             0 => Vec::new(),
             _ => parse_list(list)?,
         };
-        let picked: Vec<usize> = match picked.len() {
+        let picked = std::str::from_utf8(picked).ok()?;
+        let (picked, asked) = match picked.rsplit_once(",a") {
+            Some((picked, n)) => (picked, n.parse().ok()?),
+            None => (picked, 0),
+        };
+        let pick = |p: &str| {
+            let n = p.trim_end_matches(['w', 's']);
+            let wrap = match &p[n.len()..] {
+                "" => None,
+                "w" => Some(true),
+                "s" => Some(false),
+                _ => return None,
+            };
+            let n = n.parse().ok().filter(|&n: &usize| n < list.len())?;
+            Some((n, wrap))
+        };
+        let picked: Vec<(usize, Option<bool>)> = match picked.len() {
             0 => Vec::new(),
-            _ => std::str::from_utf8(picked)
-                .ok()?
-                .split(',')
-                .map(|n| n.parse().ok().filter(|&n| n < list.len()))
-                .collect::<Option<_>>()?,
+            _ => picked.split(',').map(pick).collect::<Option<_>>()?,
         };
         if picked.len() > MAX_SELECTED {
             return None;
@@ -288,9 +308,15 @@ impl Pane {
         let oldest = pane.oldest_abs();
         pane.marks
             .on_list(list, 0, oldest, std::time::Instant::now());
+        pane.marks.ask(asked);
         for (i, b) in pane.marks.list.iter_mut().rev().enumerate() {
-            b.selected = picked.contains(&i);
+            b.selected = picked.contains(&(i, None));
+            b.wrap = picked
+                .iter()
+                .find(|p| p.0 == i && p.1.is_some())
+                .and_then(|p| p.1);
         }
+        pane.judge();
         pane.restored = true;
         Some(pane)
     }
@@ -523,6 +549,20 @@ mod tests {
         // the selection with them: a pane opened again keeps it
         let picked = |p: &Pane| p.marks.list.iter().map(|b| b.selected).collect::<Vec<_>>();
         assert_eq!(picked(&back), [false, true, false]);
+        // and how the person switched their long lines, with the choice for
+        // all it came after
+        let mut q = Pane::from_snapshot(snap.as_bytes()).unwrap();
+        q.marks.ask(7);
+        let ids: Vec<u64> = q.marks.list.iter().map(|b| b.id).collect();
+        q.marks.set_wrap(ids[1], true);
+        q.marks.set_wrap(ids[2], false);
+        q.restored = false;
+        let mut again = Pane::from_snapshot(q.snapshot(64 * 1024).unwrap().as_bytes()).unwrap();
+        let wrap = |p: &Pane| p.marks.list.iter().map(|b| b.wrap).collect::<Vec<_>>();
+        assert_eq!(wrap(&again), [None, Some(true), Some(false)]);
+        assert_eq!(picked(&again), [false, true, false]);
+        assert!(!again.marks.ask(7) && again.marks.ask(8));
+        assert_eq!(wrap(&again), [None; 3]);
         // a small budget keeps the newest rows and only their blocks
         let snap = p.snapshot(160).unwrap();
         assert!(snap.len() <= 160, "{}", snap.len());

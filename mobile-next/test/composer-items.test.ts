@@ -59,7 +59,7 @@ function harness(opts: { failAt?: string; auth?: boolean; authFail?: boolean; ca
   const holdSend = (on: boolean) => void (sending.current = on);
   const run = () => {
     runInNewContext(compiled, {
-      exports: out.exports, program: "claude", isImageItem: () => false, holds, ATTACH_GAP_MS: 1, UPLOAD_GAP_MS: 2, waitForImage: async () => {}, boxImages: () => 0, setTimeout: (f: () => void, ms: number) => { gaps.push(ms); f(); }, Promise, scope: { capture: () => () => live }, programSend, partSend, draft, canType: true, canPaste: opts.canPaste ?? true,
+      exports: out.exports, own: [], program: "claude", isImageItem: () => false, holds, ATTACH_GAP_MS: 1, UPLOAD_GAP_MS: 2, waitForImage: async () => {}, boxImages: () => 0, setTimeout: (f: () => void, ms: number) => { gaps.push(ms); f(); }, Promise, scope: { capture: () => () => live }, programSend, partSend, draft, canType: true, canPaste: opts.canPaste ?? true,
       sending, holdSend, setError, liveDraft: () => draft, keysNeedAuth: () => opts.auth ?? false, keysReason, s: { settings: {} }, authenticate,
       sendParts, outParts, outHead, plainDraft, queued: pending.view(pk), pk, hostKey: "host", paneId: 12, fleet, pending, sendWhole, Map,
       AccessibilityInfo: { announceForAccessibility: (t: string) => log.push(`announce ${t}`) },

@@ -20,7 +20,13 @@ the desktop, and nothing in the desktop's
 - **Lists** run from edge to edge: rows at least 52 pt. Settings and sheet rows
   have no line between them; 28 pt of space and a caption set a group apart,
   and the page header's hairline shows only while scrolled (user decision
-  2026-12-17). Rows of content (Tabs, Claude's options) keep a hairline.
+  2026-12-17). Rows of content (Tabs, Claude's options) keep a hairline. A
+  dropped row stays in its new place while the computer answers; it goes back
+  only when the move fails.
+- **Refresh:** a pull on a list of tabs shows the system's own control, in the
+  accent, also on an empty list and on an offline computer. It ends when the
+  computer answered or failed, 5 s at the latest. No button and no words; a
+  screen reader has *Refresh tabs* on the title.
 - **What's new:** by kind, each under its icon: New (a spark, accent),
   Improved (an arrow up, success), Fixed (a bug, muted).
 - **Switch:** a 44 × 28 track with a square 22 pt thumb that slides 16 pt;
@@ -34,7 +40,30 @@ the desktop, and nothing in the desktop's
 - **Sheets:** title and ✕ over a hairline. The backdrop fades in place; only
   the sheet slides. A confirmation has no ✕: its Cancel closes it.
 - **Terminal:** dark in both themes, on its own ground. Output shorter than
-  the view sits at its bottom.
+  the view sits at its bottom. Shell output wraps to the view at 11 pt times
+  the zoom, after a space where it can; a rule is cut, not wrapped. A table
+  does not wrap: it moves sideways in its block, with 28 pt fades at the edges
+  that have more. A block with a line wider than the view has a wrap switch at
+  its header's end, 10 pt after the time: 28 × 19, corner 4, the icon in the
+  dim colour, or the box filled with it while the lines wrap. The header of a
+  block taller than the view stays at the top while its rows scroll. A block
+  whose command left the history keeps its header until its last row is gone.
+- **Shell line:** under a shell's output, on the terminal's ground, in its face,
+  size and colours: a ring and *Starting zsh…*, then the prompt (the folder in
+  the terminal's blue, the branch and `❯` in its green, a cursor block). Empty
+  while a command runs, at the same height. The prompt follows the terminal's
+  zoom only, not the system's text size; the words follow both.
+- **Key panel:** as tall as the keyboard it replaces. On a phone on its side it
+  is never taller than the room under the header, the message box and the key
+  row, less 40 pt for the terminal; its keys scroll, its foot row stays.
+- **Agent view:** a coding agent's pane shows the agent's text at the phone's
+  width, on the terminal's ground, in the terminal's face and colours. It is
+  terminal text: no chat bubbles, cards or avatars. The header, key row, message box
+  and question card are the same as on any pane, with no "In use" note.
+  The first row under the tiles of the "…" menu is *Screen* in the agent view and
+  *Agent view* on the agent's own screen, with the terminal icon. It is there only
+  for a coding agent on a computer that has views. The change shows no empty
+  screen and no spinner: the last picture stays until the new one has text.
 - **Contrast:** every text pair at least 4.5:1 in every theme
   (`test/contrast.test.ts`). Every control at least 44 pt to the touch.
 

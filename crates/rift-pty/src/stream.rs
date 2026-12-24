@@ -108,6 +108,22 @@ struct Inner {
     closed: bool,
     /// The parser after the last bytes fed (read under the term lock).
     parser: ParserState,
+    /// Who used the pane's full-screen program last, and the change's
+    /// number (followers compare it).
+    owner: Owner,
+    owner_n: u64,
+}
+
+/// Who used a pane's full-screen program last ([`StreamLog::set_owner`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Owner {
+    /// The pane shows no full-screen program.
+    #[default]
+    NoProgram,
+    /// The computer.
+    Computer,
+    /// The phone with this device id.
+    Phone(String),
 }
 
 /// What the reader's parser holds after the bytes fed so far.
@@ -181,7 +197,8 @@ impl Inner {
 }
 
 /// A pane's byte log ([module docs](self)). Every method that changes it is
-/// called with the pane's term lock held.
+/// called with the pane's term lock held ([`StreamLog::set_owner`] alone
+/// needs none: the owner has no place among the bytes).
 #[derive(Debug)]
 pub struct StreamLog {
     inner: Mutex<Inner>,
@@ -230,6 +247,8 @@ impl StreamLog {
                     ground: true,
                     ..ParserState::default()
                 },
+                owner: Owner::default(),
+                owner_n: 0,
             }),
             changed: Condvar::new(),
         }
@@ -304,10 +323,39 @@ impl StreamLog {
         self.changed.notify_all();
     }
 
+    /// Who used the pane's full-screen program last: every follower hears a
+    /// change at once.
+    pub fn set_owner(&self, owner: Owner) {
+        let mut g = self.inner.lock().unwrap();
+        if g.owner == owner {
+            return;
+        }
+        g.owner = owner;
+        g.owner_n += 1;
+        drop(g);
+        self.changed.notify_all();
+    }
+
     /// The pane is gone: followers end.
     pub fn close(&self) {
         self.inner.lock().unwrap().closed = true;
         self.changed.notify_all();
+    }
+
+    /// The pane is gone ([`StreamLog::close`]).
+    pub fn closed(&self) -> bool {
+        self.inner.lock().unwrap().closed
+    }
+
+    /// Since when nobody follows it: `None` while someone does, and before
+    /// the first one.
+    pub fn idle_since(&self) -> Option<Instant> {
+        self.inner.lock().unwrap().idle_since
+    }
+
+    /// Someone follows it now.
+    pub fn followed(&self) -> bool {
+        self.inner.lock().unwrap().followers > 0
     }
 
     /// Whether anything is recording (tests).
@@ -343,6 +391,8 @@ impl StreamLog {
             pos: 0,
             next_resize: 0,
             epoch: u64::MAX,
+            owner_n: None,
+            owner_told: false,
             marks: None,
         }
     }
@@ -381,8 +431,10 @@ pub type MarksFn = dyn Fn(usize) -> Vec<u8> + Send + Sync;
 
 /// `OSC 6974 ; 1 ; <block> ; <block> … ST`, each block
 /// `prompt,output,end,exit,ms,state,command` with the command
-/// percent-encoded. Only blocks whose prompt row the repaint holds (`history`
-/// rows above the screen); empty when there are none. Rows go out in order
+/// percent-encoded. Only blocks with rows the repaint holds (`history` rows
+/// above the screen); empty when there are none. A prompt above them goes out
+/// as the row just above them, an output as the first of them: a phone from
+/// before that skips such a block. Rows go out in order
 /// (prompt ≤ output ≤ end, an end only with an output), as the phone's
 /// parser takes them: a program that moved the cursor up before its shell's
 /// mark leaves a block whose rows are not, and one such entry would drop
@@ -395,11 +447,20 @@ pub type MarksFn = dyn Fn(usize) -> Vec<u8> + Send + Sync;
 pub fn block_marks(blocks: &[MarkedBlock], history: usize) -> Vec<u8> {
     let opt = |v: Option<i64>| v.map(|v| v.to_string()).unwrap_or_default();
     let top = -i64::try_from(history).unwrap_or(i64::MAX);
-    let kept: Vec<&MarkedBlock> = blocks.iter().filter(|b| b.prompt >= top).collect();
+    let left = |b: &MarkedBlock| match b.state {
+        'r' => b.output.is_some(),
+        'd' => b.output.is_some() && b.end.is_some_and(|e| e > top),
+        _ => false,
+    };
+    let kept: Vec<&MarkedBlock> = blocks
+        .iter()
+        .filter(|b| b.prompt >= top || left(b))
+        .collect();
+    let prompt = |b: &MarkedBlock| b.prompt.max(top - 1);
     let mut entries: Vec<String> = kept
         .iter()
         .map(|b| {
-            let output = b.output.map(|o| o.max(b.prompt));
+            let output = b.output.map(|o| o.max(b.prompt).max(top));
             let end = output.and_then(|o| b.end.map(|e| e.max(o)));
             let mut cmd = b.command.as_str();
             if cmd.len() > MAX_MARK_COMMAND {
@@ -411,7 +472,7 @@ pub fn block_marks(blocks: &[MarkedBlock], history: usize) -> Vec<u8> {
             }
             format!(
                 "{},{},{},{},{},{},{}",
-                b.prompt,
+                prompt(b),
                 opt(output),
                 opt(end),
                 b.exit.map(|e| e.to_string()).unwrap_or_default(),
@@ -442,7 +503,7 @@ pub fn block_marks(blocks: &[MarkedBlock], history: usize) -> Vec<u8> {
     let full: Vec<String> = kept[first..]
         .iter()
         .filter(|b| b.full)
-        .map(|b| b.prompt.to_string())
+        .map(|b| prompt(b).to_string())
         .collect();
     if !full.is_empty() {
         let _ = write!(out, "\x1b]{MARKS_OSC};f;{}\x1b\\", full.join(";"));
@@ -494,6 +555,9 @@ pub enum Event {
     Bytes { seq: u64, data: Vec<u8> },
     /// Resize to `cols` × `rows` here (after the bytes before `seq`).
     Resize { seq: u64, cols: u16, rows: u16 },
+    /// Who used the pane's full-screen program last: the first event after
+    /// every start, and on every change.
+    Owner(Owner),
 }
 
 /// [`Follower::next`].
@@ -516,6 +580,10 @@ pub struct Follower<L> {
     pos: u64,
     next_resize: u64,
     epoch: u64,
+    /// The owner's change last handed out (`None`: none since the start).
+    owner_n: Option<u64>,
+    /// An owner was handed out, by any start of this follower.
+    owner_told: bool,
     /// The pane's block list after a repaint ([`block_marks`]).
     marks: Option<Arc<MarksFn>>,
 }
@@ -587,6 +655,13 @@ impl<L: EventListener> Follower<L> {
     /// everything since, else a repaint taken with its offset. `None` when
     /// the pane is gone.
     pub fn start(&mut self, after: Option<u64>) -> Option<Start> {
+        // the owner first, unless there is no program and the other end can
+        // think nothing else: it begins here and was told nothing
+        let begins = after.is_none() && !self.owner_told;
+        self.owner_n = {
+            let g = self.log.inner.lock().unwrap();
+            (begins && g.owner == Owner::NoProgram).then_some(g.owner_n)
+        };
         let deadline = Instant::now() + CUT_WAIT;
         loop {
             let term = self.term.lock();
@@ -683,7 +758,7 @@ impl<L: EventListener> Follower<L> {
                 return Next::Lost;
             }
             let fresh_resize = g.resizes.iter().any(|r| r.n >= self.next_resize);
-            if g.head > self.pos || fresh_resize {
+            if g.head > self.pos || fresh_resize || self.owner_n != Some(g.owner_n) {
                 break;
             }
             if g.closed {
@@ -696,6 +771,11 @@ impl<L: EventListener> Follower<L> {
             g = self.log.changed.wait_timeout(g, until - now).unwrap().0;
         }
         let mut out = Vec::new();
+        if self.owner_n != Some(g.owner_n) {
+            self.owner_n = Some(g.owner_n);
+            self.owner_told = true;
+            out.push(Event::Owner(g.owner.clone()));
+        }
         let mut budget = max.max(1);
         let ring_at = |g: &Inner, from: u64, to: u64| -> Vec<u8> {
             let a = (from - g.start) as usize;
@@ -1750,6 +1830,99 @@ impl Replica {
     pub fn parser(&self) -> ParserState {
         ParserState::of(&self.parser)
     }
+}
+
+// ----------------------------------------------------------------- canvas --
+
+/// A terminal nobody types into, which Rift itself writes (an agent's view)
+/// and phones follow as they follow a pane.
+pub struct Canvas {
+    term: Arc<FairMutex<Term<VoidListener>>>,
+    log: Arc<StreamLog>,
+    /// Its parser and the rows it scrolled.
+    state: Mutex<(vte::ansi::Processor, u64)>,
+    history: usize,
+}
+
+impl Canvas {
+    pub fn new(cols: usize, rows: usize, history: usize) -> Canvas {
+        Canvas {
+            term: Arc::new(FairMutex::new(fresh_term(cols, rows, history))),
+            log: Arc::new(StreamLog::new()),
+            state: Mutex::new((vte::ansi::Processor::new(), 0)),
+            history,
+        }
+    }
+
+    /// `bytes` go after what was written before.
+    pub fn write(&self, bytes: &[u8]) {
+        let mut state = self.state.lock().unwrap();
+        let mut term = self.term.lock();
+        self.feed(&mut state, &mut term, bytes);
+        self.log.record(bytes);
+        self.log.parser(ParserState::of(&state.0));
+    }
+
+    /// The terminal starts over at `cols` × `rows` with `bytes`, its history
+    /// too: whoever follows it gets a fresh start.
+    pub fn replace(&self, cols: usize, rows: usize, bytes: &[u8]) {
+        let mut state = self.state.lock().unwrap();
+        let mut term = self.term.lock();
+        *state = (vte::ansi::Processor::new(), 0);
+        *term = fresh_term(cols, rows, self.history);
+        self.feed(&mut state, &mut term, bytes);
+        self.log.parser(ParserState::of(&state.0));
+        self.log.invalidate();
+    }
+
+    fn feed(
+        &self,
+        state: &mut (vte::ansi::Processor, u64),
+        term: &mut Term<VoidListener>,
+        bytes: &[u8],
+    ) {
+        let (parser, scrolled) = state;
+        let mut abs = AbsTerm {
+            term,
+            scrolled,
+            scrollback_cap: self.history,
+            saw_clear_saved: false,
+            on_resize: None,
+        };
+        parser.advance(&mut abs, bytes);
+    }
+
+    pub fn follow(&self) -> Follower<VoidListener> {
+        self.log.follow(self.term.clone())
+    }
+
+    /// The history rows it keeps at most.
+    pub fn scrollback(&self) -> usize {
+        self.history
+    }
+
+    pub fn log(&self) -> &StreamLog {
+        &self.log
+    }
+
+    /// The text it shows (`dump`, tests), as [`text_lines`].
+    pub fn text(&self) -> Vec<String> {
+        text_lines(&self.term.lock(), self.history)
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        self.log.close();
+    }
+}
+
+fn fresh_term(cols: usize, rows: usize, history: usize) -> Term<VoidListener> {
+    Term::new(
+        replica_config(history),
+        &crate::GridSize { cols, rows },
+        VoidListener,
+    )
 }
 
 // ------------------------------------------------------------- comparison --

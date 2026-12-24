@@ -5,11 +5,13 @@
 //! ([`Client::tick`] at [`Client::next_deadline`]).
 //!
 //! What it owns: the path order (LAN addresses, then the relay), the 1.5 s
-//! LAN handshake tries beside a relay, relay fallback, moving back to a LAN
-//! address that answers beside the relay, the reconnect backoff and its
-//! retry limit, an update's steady reconnects, pings and the idle timeout,
-//! key pinning (`key_mismatch`), the handshake, `auth` / `version`
-//! failures, and the byte stream of one followed pane. Every other gateway
+//! LAN handshake tries beside a relay, the relay beside LAN addresses that
+//! do not answer within 250 ms, moving back to a LAN address that answers
+//! beside the relay, the reconnect backoff and its retry limit, an update's
+//! steady reconnects, pings and the idle timeout, the check of an open
+//! connection when the app comes back, key pinning (`key_mismatch`), the
+//! handshake, `auth` / `version` failures, and the byte stream of one
+//! followed pane. Every other gateway
 //! message goes up as [`Event::Msg`]; the app's own messages come down
 //! through [`Client::send`].
 
@@ -38,9 +40,18 @@ pub const HANDSHAKE_TIMEOUT_MS: u64 = 8_000;
 /// network the addresses never answer, and the relay should not wait
 /// behind them.
 pub const LAN_HANDSHAKE_TIMEOUT_MS: u64 = 1_500;
+/// How long the LAN addresses have before the relay is tried beside them.
+/// The first LAN socket that opens still takes over.
+pub const LAN_HEAD_START_MS: u64 = 250;
+/// Between the first dials of the LAN addresses. Not all at once: they are
+/// often addresses of one computer, and an older gateway counts each socket
+/// closed before its handshake as a failed one (`rift_remote::MAX_FAILURES`).
+pub const LAN_STAGGER_MS: u64 = 50;
 /// Through the relay: it gives the gateway 10 s to accept, then the
 /// gateway's own handshake.
 pub const RELAY_HANDSHAKE_TIMEOUT_MS: u64 = 12_000;
+/// How long an open connection has to answer [`Client::check`].
+pub const CHECK_TIMEOUT_MS: u64 = 2_000;
 pub const BACKOFF_BASE_MS: u64 = 500;
 pub const BACKOFF_CAP_MS: u64 = 10_000;
 /// Reconnect rounds after a failed one, before the client stops and waits
@@ -77,6 +88,12 @@ pub const QUIET_MS: u64 = 1_000;
 /// How often the phone renews its `tall` hold (the desktop's lease is
 /// `TALL_LEASE`, 8 s).
 pub const TALL_RENEW_MS: u64 = 3_000;
+/// A full-screen program taken back from the computer shows this long after
+/// at the latest, its last picture until then...
+pub const TAKEN_MS: u64 = 300;
+/// ...or this long after it got the phone's size: what it draws again comes
+/// first, so the size it had there never shows.
+pub const REDRAW_MS: u64 = 80;
 /// The traffic counts go to the app at most this often.
 pub const TRAFFIC_EVERY_MS: u64 = 1_000;
 /// Pongs waited for at once (several while probing on a slow link).
@@ -387,9 +404,13 @@ enum RetryKind {
     Backoff,
 }
 
+/// A LAN socket opening beside the current one: beside an open relay
+/// connection, or one of a round's tries beside each other.
 struct Probe {
     sock: SockId,
     address: String,
+    /// When it was dialed.
+    at: u64,
     deadline: u64,
 }
 
@@ -415,6 +436,39 @@ struct Follow {
     /// settle time pass): the offset its next frame continues at. Those
     /// frames go to the shown terminal until a live frame ends the repaint.
     repaint_next: Option<u64>,
+    /// Who has its full-screen program (feature `owner`); none until the
+    /// desktop said.
+    owner: Option<Owner>,
+    /// The terminal the stream feeds while the attached one keeps the last
+    /// picture of a program in use elsewhere ([`Client::keep_picture`]).
+    aside: Option<Pane>,
+    /// When the picture gives way to it, once this phone has the program.
+    shows_at: Option<u64>,
+}
+
+impl Follow {
+    fn new(pane: u64) -> Follow {
+        Follow {
+            pane,
+            pos: None,
+            staged: None,
+            repaint_next: None,
+            owner: None,
+            aside: None,
+            shows_at: None,
+        }
+    }
+}
+
+/// Who has a pane's full-screen program (feature `owner`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    /// The pane shows none.
+    NoProgram,
+    /// This phone.
+    Mine,
+    /// The computer or another phone.
+    Theirs,
 }
 
 /// The connection logic (client.ts's `RiftClient`).
@@ -441,6 +495,8 @@ pub struct Client {
     ping_timer: Option<u64>,
     speed_probe: bool,
     idle_timer: Option<u64>,
+    /// A [`Client::check`] waits for the gateway's next message.
+    checking: bool,
     retry_timer: Option<(u64, RetryKind)>,
     handshake_timer: Option<u64>,
     ping_n: u64,
@@ -450,7 +506,13 @@ pub struct Client {
     /// The LAN address that last reached `welcome` (or the first one).
     last_lan: usize,
     current: usize,
-    tried_this_round: usize,
+    /// When the round's next LAN address is dialed beside the ones out, and
+    /// when the relay is.
+    lan_timer: Option<u64>,
+    relay_timer: Option<u64>,
+    /// The relay had its turn this round and made way for a LAN socket that
+    /// opened: if that one fails, it gets no second head start.
+    relay_put_off: bool,
     lan_tried_this_round: bool,
     mismatched_this_round: usize,
     answered_by: Option<[u8; KEY_LEN]>,
@@ -494,7 +556,7 @@ pub struct Client {
     sinks: HashMap<u64, SharedPane>,
     /// The blocks selected in a pane's terminal when its view went (the
     /// app shows another pane): selected again in the next one's repaint.
-    selected: HashMap<u64, Vec<(String, usize)>>,
+    selected: HashMap<u64, crate::blocks::Picks>,
     events: Vec<Event>,
 }
 
@@ -546,13 +608,16 @@ impl Client {
             ping_timer: None,
             speed_probe: false,
             idle_timer: None,
+            checking: false,
             retry_timer: None,
             handshake_timer: None,
             ping_n: 0,
             preferred,
             last_lan: 0,
             current: 0,
-            tried_this_round: 0,
+            lan_timer: None,
+            relay_timer: None,
+            relay_put_off: false,
             lan_tried_this_round: false,
             mismatched_this_round: 0,
             answered_by: None,
@@ -660,7 +725,10 @@ impl Client {
             self.idle_timer,
             self.retry_timer.map(|(t, _)| t),
             self.handshake_timer,
+            self.lan_timer,
+            self.relay_timer,
             stream,
+            self.follow.as_ref().and_then(|f| f.shows_at),
             self.stream_due,
             self.tall.map(|t| t.1),
             self.traffic_dirty.then_some(self.traffic_next),
@@ -729,6 +797,22 @@ impl Client {
         self.retry_timer = None;
         self.set(None, |s| s.attempt = 0);
         self.start_round(self.preferred, net);
+    }
+
+    /// The app came back: an open connection has [`CHECK_TIMEOUT_MS`] to
+    /// say anything, or it is replaced at once (a socket that died while the
+    /// app was away can stay silent until [`IDLE_TIMEOUT_MS`]). An image
+    /// going out keeps its own time. While waiting to retry: as
+    /// [`Client::reconnect_now`].
+    pub fn check(&mut self, now: u64, net: &mut dyn Net) {
+        self.reconnect_now(now, net);
+        if !self.authed {
+            return;
+        }
+        let by = now + CHECK_TIMEOUT_MS;
+        self.idle_timer = Some(self.idle_timer.map_or(by, |t| t.min(by)));
+        self.checking = true;
+        self.ping(net);
     }
 
     /// Drops the current socket, open or not, and connects again at once
@@ -874,12 +958,7 @@ impl Client {
         match pane {
             Some(p) => {
                 if self.follow.as_ref().is_none_or(|f| f.pane != p) {
-                    self.follow = Some(Follow {
-                        pane: p,
-                        pos: None,
-                        staged: None,
-                        repaint_next: None,
-                    });
+                    self.follow = Some(Follow::new(p));
                 }
                 self.request_stream(net);
             }
@@ -900,30 +979,100 @@ impl Client {
         self.now = now;
         let changed = self.sinks.get(&pane).is_none_or(|s| !Arc::ptr_eq(s, &sink));
         self.sinks.insert(pane, sink);
-        if changed && self.follow.as_ref().is_some_and(|f| f.pane == pane) {
+        if changed && let Some(f) = self.follow.as_mut().filter(|f| f.pane == pane) {
+            // a new view has no picture to keep
+            (f.aside, f.shows_at) = (None, None);
             self.request_fresh(net);
         }
     }
 
     pub fn detach(&mut self, pane: u64) {
         if let Some(sink) = self.sinks.remove(&pane) {
-            let keys = sink
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .marks
-                .selection();
-            if keys.is_empty() {
+            let mut picks = sink.lock().unwrap_or_else(|e| e.into_inner()).marks.picks();
+            if picks.is_empty() {
                 self.selected.remove(&pane);
             } else if self.selected.len() < MAX_KEPT_SELECTIONS || self.selected.contains_key(&pane)
             {
-                self.selected
-                    .insert(pane, keys.into_iter().take(MAX_KEPT_SELECTED).collect());
+                picks.truncate(MAX_KEPT_SELECTED);
+                self.selected.insert(pane, picks);
             }
         }
         if let Some(f) = self.follow.as_mut().filter(|f| f.pane == pane) {
-            f.pos = None;
-            f.staged = None;
-            f.repaint_next = None;
+            *f = Follow {
+                owner: f.owner,
+                ..Follow::new(pane)
+            };
+        }
+    }
+
+    /// The terminal the followed pane's stream feeds: the attached one, or
+    /// the one beside its picture. None with no terminal attached.
+    fn fed<T>(&mut self, with: impl FnOnce(&mut Pane) -> T) -> Option<T> {
+        let f = self.follow.as_mut()?;
+        let sink = self.sinks.get(&f.pane)?;
+        Some(match &mut f.aside {
+            Some(pane) => with(pane),
+            None => with(&mut sink.lock().unwrap_or_else(|e| e.into_inner())),
+        })
+    }
+
+    /// `owner`: who has the pane's full-screen program now. In use
+    /// elsewhere it takes a size that is not this phone's: the view keeps
+    /// the last picture from when it was, and the stream goes on beside it.
+    fn on_owner(&mut self, net: &mut dyn Net, pane: u64, owner: Owner) {
+        let now = self.now;
+        let Some(f) = self.follow.as_mut().filter(|f| f.pane == pane) else {
+            return;
+        };
+        let was = f.owner.replace(owner);
+        match owner {
+            Owner::Theirs => {
+                f.shows_at = None;
+                if was == Some(Owner::Mine) && f.aside.is_none() {
+                    self.keep_picture();
+                }
+            }
+            Owner::Mine if was == Some(Owner::Theirs) => {
+                f.shows_at = f.aside.is_some().then_some(now + TAKEN_MS);
+            }
+            Owner::Mine | Owner::NoProgram => self.show_fed(),
+        }
+        self.sync_tall(net);
+    }
+
+    /// The attached terminal keeps its full-screen program's picture; the
+    /// stream goes on into the terminal itself, set aside.
+    fn keep_picture(&mut self) {
+        let Some(f) = self.follow.as_mut() else {
+            return;
+        };
+        let Some(sink) = self.sinks.get(&f.pane) else {
+            return;
+        };
+        let mut held = sink.lock().unwrap_or_else(|e| e.into_inner());
+        if !held.alt_screen() {
+            return;
+        }
+        let picture = held.picture();
+        let mut live = std::mem::replace(&mut *held, picture);
+        // what is selected is on the picture; output held for it goes on
+        live.clear_selection();
+        f.aside = Some(live);
+    }
+
+    /// The picture gives way to the terminal the stream feeds.
+    fn show_fed(&mut self) {
+        let Some(f) = self.follow.as_mut() else {
+            return;
+        };
+        f.shows_at = None;
+        let Some(mut pane) = f.aside.take() else {
+            return;
+        };
+        if let Some(sink) = self.sinks.get(&f.pane) {
+            let mut held = sink.lock().unwrap_or_else(|e| e.into_inner());
+            pane.generation = held.generation + pane.generation + 1;
+            *held = pane;
         }
     }
 
@@ -946,16 +1095,20 @@ impl Client {
     /// its document to scroll locally; a lease renewed every
     /// [`TALL_RENEW_MS`]. Given back once the program leaves the alternate
     /// screen, is no longer allowed, or another pane is followed. The
-    /// desktop refuses while its window is in use (the renewal asks again).
+    /// desktop refuses while its window is in use (the renewal asks again);
+    /// one that says who has the program (feature `owner`) is asked only
+    /// while this phone has it.
     fn sync_tall(&mut self, net: &mut dyn Net) {
+        let has = |name: &str| self.features.iter().any(|f| f == name);
+        let owners = has("owner");
         let want = self
             .follow
             .as_ref()
             .filter(|f| self.tall_ok == Some(f.pane))
-            .filter(|_| self.authed && self.operate && self.features.iter().any(|f| f == "tall"))
-            .and_then(|f| self.sinks.get(&f.pane).map(|s| (f.pane, s)))
-            .filter(|(_, s)| s.lock().unwrap_or_else(|e| e.into_inner()).alt_screen())
-            .map(|(p, _)| p);
+            .filter(|_| self.authed && self.operate && has("tall"))
+            .filter(|f| !owners || f.owner == Some(Owner::Mine))
+            .map(|f| f.pane);
+        let want = want.filter(|_| self.fed(|p| p.alt_screen()) == Some(true));
         let now = self.now;
         match (want, self.tall) {
             (Some(p), Some((q, next))) if p == q && now < next => {}
@@ -1044,18 +1197,28 @@ impl Client {
             return;
         };
         let mut pane = staged.pane;
+        f.pos = Some(staged.seq);
+        f.repaint_next = Some(staged.next);
+        if let Some(old) = &mut f.aside {
+            // the view keeps its picture; until the desktop says that the
+            // program is in use elsewhere, only for a moment
+            pane.marks.carry_selection(&old.marks);
+            *old = pane;
+            if f.owner == Some(Owner::Mine) {
+                f.shows_at = Some(self.now + TAKEN_MS);
+            }
+            return;
+        }
         let mut held = sink.lock().unwrap_or_else(|e| e.into_inner());
         // the view redraws on a changed generation: never the old one again
         pane.generation = held.generation + pane.generation + 1;
-        // the blocks the person selected stay selected (in this view, or
-        // the one before it)
+        // the blocks the person selected stay selected, and their long lines
+        // as switched (in this view, or the one before it)
         pane.marks.carry_selection(&held.marks);
-        if let Some(keys) = self.selected.remove(&f.pane) {
-            pane.marks.select(&keys);
+        if let Some(picks) = self.selected.remove(&f.pane) {
+            pane.marks.pick(&picks);
         }
         *held = pane;
-        f.pos = Some(staged.seq);
-        f.repaint_next = Some(staged.next);
     }
 
     fn on_stream_frame(&mut self, net: &mut dyn Net, body: &[u8]) {
@@ -1090,13 +1253,11 @@ impl Client {
                         self.request_fresh(net);
                         return;
                     };
-                    let Some(sink) = self.sinks.get(&pane) else {
-                        return;
-                    };
-                    sink.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .feed_repaint(bytes);
-                    f.repaint_next = Some(end);
+                    if self.fed(|p| p.feed_repaint(bytes)).is_some()
+                        && let Some(f) = self.follow.as_mut()
+                    {
+                        f.repaint_next = Some(end);
+                    }
                     return;
                 };
                 let Some(end) = st
@@ -1118,11 +1279,11 @@ impl Client {
                 };
                 // live bytes end the repaint
                 f.repaint_next = None;
-                let Some(sink) = self.sinks.get(&pane) else {
+                if !self.sinks.contains_key(&pane) {
                     // no terminal: nothing is held, a later attach starts over
                     f.pos = None;
                     return;
-                };
+                }
                 let Some(pos) = f.pos else {
                     return;
                 };
@@ -1140,8 +1301,8 @@ impl Client {
                     return;
                 }
                 let fresh = &bytes[(pos - seq) as usize..];
-                sink.lock().unwrap_or_else(|e| e.into_inner()).feed(fresh);
                 f.pos = Some(end);
+                self.fed(|p| p.feed(fresh));
                 self.answered();
             }
         }
@@ -1171,11 +1332,8 @@ impl Client {
         if resume {
             if f.pos != Some(seq) {
                 self.request_fresh(net);
-            } else if let Some(sink) = self.sinks.get(&pane) {
-                sink.lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .term
-                    .set_ambiguous_wide(ambiguous_wide);
+            } else {
+                self.fed(|p| p.term.set_ambiguous_wide(ambiguous_wide));
             }
             return;
         }
@@ -1190,6 +1348,11 @@ impl Client {
             next: 0,
             deadline: now + REPAINT_SETTLE_MS,
         });
+        // the `owner` after the repaint can say that the program is in use
+        // elsewhere by now: its picture is kept until then
+        if f.owner == Some(Owner::Mine) && f.aside.is_none() {
+            self.keep_picture();
+        }
     }
 
     fn on_stream_resize(&mut self, net: &mut dyn Net, pane: u64, seq: u64, size: (u16, u16)) {
@@ -1203,10 +1366,11 @@ impl Client {
             self.request_fresh(net);
             return;
         }
-        if let Some(sink) = self.sinks.get(&pane) {
-            sink.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .resize(size.0 as usize, size.1 as usize);
+        self.fed(|p| p.resize(size.0 as usize, size.1 as usize));
+        // taken back, the program has this phone's size: what it draws next
+        let now = self.now;
+        if let Some(f) = self.follow.as_mut().filter(|f| f.shows_at.is_some()) {
+            f.shows_at = Some(now + REDRAW_MS);
         }
     }
 
@@ -1221,8 +1385,17 @@ impl Client {
         // one at a time: a timer's work can set or clear the others
         for _ in 0..64 {
             if let Some(i) = self.lan_probes.iter().position(|p| p.deadline <= now) {
-                let p = self.lan_probes.remove(i);
-                net.close(p.sock);
+                self.drop_probe(net, i, NO_ANSWER.into());
+                continue;
+            }
+            if self.lan_timer.is_some_and(|t| t <= now) {
+                self.lan_timer = None;
+                self.race_next_lan(net);
+                self.lan_timer = self.next_lan().map(|_| now + LAN_STAGGER_MS);
+                continue;
+            }
+            if self.relay_timer.is_some_and(|t| t <= now) {
+                self.race_relay(net);
                 continue;
             }
             if self.handshake_timer.is_some_and(|t| t <= now) {
@@ -1273,6 +1446,11 @@ impl Client {
                 self.commit_repaint();
                 continue;
             }
+            let shows_at = self.follow.as_ref().and_then(|f| f.shows_at);
+            if shows_at.is_some_and(|t| t <= now) {
+                self.show_fed();
+                continue;
+            }
             if self.stream_due.is_some_and(|t| t <= now) {
                 self.stream_due = None;
                 if self.streams() {
@@ -1308,6 +1486,7 @@ impl Client {
             SockEvent::Open => self.on_open(net),
             SockEvent::Binary(bytes) => {
                 if self.noise.is_some() {
+                    self.checking = false;
                     self.touch(IDLE_TIMEOUT_MS);
                     if self.authed {
                         self.traffic.0 += bytes.len() as u64;
@@ -1350,38 +1529,134 @@ impl Client {
 
     fn on_probe(&mut self, net: &mut dyn Net, i: usize, ev: SockEvent) {
         if ev != SockEvent::Open {
-            let p = self.lan_probes.remove(i);
-            net.close(p.sock);
+            let error = match ev {
+                SockEvent::Error(m) => m.or_else(|| Some("connection error".into())),
+                SockEvent::Close(reason) => reason,
+                _ => None,
+            };
+            let error = error.filter(|e| !e.is_empty());
+            self.drop_probe(net, i, error.unwrap_or_else(|| "connection closed".into()));
             return;
         }
-        let at = self.endpoints.iter().position(
-            |e| matches!(e, Endpoint::Lan { address } if *address == self.lan_probes[i].address),
-        );
-        // still open over the relay: the first address to answer takes over
-        let over_relay = self.authed && self.endpoints[self.current].is_relay();
         let p = self.lan_probes.remove(i);
-        match at.filter(|_| over_relay) {
-            Some(at) => {
-                self.teardown(net);
-                self.tried_this_round = 0;
-                self.mismatched_this_round = 0;
-                self.current = at;
-                self.state.paths = self.endpoints.iter().map(PathStatus::fresh).collect();
-                self.open(net, Some(p.sock));
-            }
-            None => net.close(p.sock),
+        let Some(at) = self.lan_index(&p.address) else {
+            net.close(p.sock);
+            return;
+        };
+        if self.authed {
+            // still open over the relay: the first address to answer takes over
+            self.relay_put_off = false;
+            self.mismatched_this_round = 0;
+            self.state.paths = self.endpoints.iter().map(PathStatus::fresh).collect();
+        } else if self.noise.is_some() && self.hello.pair.is_some() {
+            // the pairing secret is out over the relay and works once: that
+            // connection goes on, and its welcome tries the addresses again
+            net.close(p.sock);
+            self.state.paths[at].state = PathState::Idle;
+            self.lan_tried_this_round = false;
+            return;
+        } else {
+            // the first LAN socket to open wins the round's race
+            self.relay_put_off |= self.endpoints[self.current].is_relay();
+            self.put_off_others();
         }
+        self.teardown(net);
+        self.current = at;
+        self.open(net, Some(p.sock));
+    }
+
+    /// The probe `i` did not open: in a round, its path failed.
+    fn drop_probe(&mut self, net: &mut dyn Net, i: usize, error: String) {
+        let p = self.lan_probes.remove(i);
+        net.close(p.sock);
+        if !self.authed
+            && let Some(at) = self.lan_index(&p.address)
+        {
+            self.path_failed(at, error, p.at);
+        }
+    }
+
+    fn lan_index(&self, address: &str) -> Option<usize> {
+        self.endpoints
+            .iter()
+            .position(|e| matches!(e, Endpoint::Lan { address: a } if a == address))
     }
 
     // --- connection lifecycle ------------------------------------------------
 
     fn start_round(&mut self, from: usize, net: &mut dyn Net) {
-        self.tried_this_round = 0;
+        self.relay_put_off = false;
         self.lan_tried_this_round = false;
         self.mismatched_this_round = 0;
         self.current = from;
         self.state.paths = self.endpoints.iter().map(PathStatus::fresh).collect();
         self.open(net, None);
+    }
+
+    /// The next LAN address this round did not try, after the current path.
+    fn next_lan(&self) -> Option<usize> {
+        let n = self.endpoints.len();
+        (1..n)
+            .map(|k| (self.current + k) % n)
+            .find(|&i| !self.endpoints[i].is_relay() && self.untried(i))
+    }
+
+    /// The relay, when this round did not try it.
+    fn next_relay(&self) -> Option<usize> {
+        let i = self.endpoints.len() - 1;
+        (self.has_relay && self.untried(i)).then_some(i)
+    }
+
+    fn untried(&self, i: usize) -> bool {
+        self.state.paths[i].state == PathState::Idle
+    }
+
+    /// Dials the next LAN address beside the current path.
+    fn race_next_lan(&mut self, net: &mut dyn Net) {
+        let Some(i) = self.next_lan() else {
+            return;
+        };
+        let Endpoint::Lan { address } = self.endpoints[i].clone() else {
+            return;
+        };
+        self.set(None, |s| s.paths[i].state = PathState::Trying);
+        self.probe_lan(net, vec![address]);
+    }
+
+    /// The head start is over: the relay becomes the current path, and the
+    /// LAN dials go on beside it.
+    fn race_relay(&mut self, net: &mut dyn Net) {
+        self.relay_timer = None;
+        while self.next_lan().is_some() {
+            self.race_next_lan(net);
+        }
+        let Some(relay) = self.next_relay() else {
+            return;
+        };
+        if let Endpoint::Lan { address } = self.endpoints[self.current].clone()
+            && let Some(sock) = self.ws.take()
+        {
+            self.lan_probes.push(Probe {
+                sock,
+                address,
+                at: self.attempt_at,
+                deadline: self.handshake_timer.unwrap_or(self.now),
+            });
+        }
+        self.current = relay;
+        self.open(net, None);
+    }
+
+    /// A LAN socket opened: the round's other tries are closed (by the
+    /// caller) and count as not made, for when it fails its handshake.
+    fn put_off_others(&mut self) {
+        let current = self.current;
+        let opened = self.state.paths[current].reached && !self.endpoints[current].is_relay();
+        for (i, p) in self.state.paths.iter_mut().enumerate() {
+            if p.state == PathState::Trying && !(opened && i == current) {
+                p.state = PathState::Idle;
+            }
+        }
     }
 
     /// Connects over the current path; `opened`: a LAN socket that already
@@ -1392,7 +1667,6 @@ impl Client {
             Endpoint::Lan { address } => address.clone(),
             Endpoint::Relay { url } => url.clone(),
         };
-        self.tried_this_round += 1;
         if !path.is_relay() {
             self.lan_tried_this_round = true;
         }
@@ -1427,8 +1701,19 @@ impl Client {
             })
         });
         self.ws = Some(id);
-        self.rx = Reassembler::new(rift_remote::MAX_GATEWAY_MESSAGE);
         self.handshake_timer = Some(self.now + deadline);
+        if path.is_relay() {
+            self.lan_timer = None;
+            self.relay_timer = None;
+        } else if self.next_relay().is_some() {
+            let head_start = if self.relay_put_off {
+                0
+            } else {
+                LAN_HEAD_START_MS
+            };
+            self.lan_timer = self.next_lan().map(|_| at + LAN_STAGGER_MS);
+            self.relay_timer.get_or_insert(at + head_start);
+        }
         // a probe's socket answered already: its open does not come again
         if opened.is_some() {
             self.on_open(net);
@@ -1437,7 +1722,14 @@ impl Client {
 
     fn on_open(&mut self, net: &mut dyn Net) {
         let current = self.current;
-        self.set(None, |s| s.paths[current].reached = true);
+        self.state.paths[current].reached = true;
+        if !self.endpoints[current].is_relay() {
+            self.lan_timer = None;
+            self.relay_timer = None;
+            self.close_lan_probes(net);
+            self.put_off_others();
+        }
+        self.set(None, |_| {});
         let mut hs = match transport::builder()
             .local_private_key(&self.identity)
             .and_then(|b| b.build_initiator())
@@ -1677,6 +1969,17 @@ impl Client {
                     self.events.push(Event::Msg(text));
                 }
             }
+            "owner" => {
+                if let Some(ServerMsg::Owner { pane, yours, none }) = typed() {
+                    let owner = match (none, yours) {
+                        (true, _) => Owner::NoProgram,
+                        (_, true) => Owner::Mine,
+                        _ => Owner::Theirs,
+                    };
+                    self.on_owner(net, pane, owner);
+                    self.events.push(Event::Msg(text));
+                }
+            }
             "stream_end" => {
                 if let Some(ServerMsg::StreamEnd { pane, reason }) = typed() {
                     if self.follow.as_ref().is_some_and(|f| f.pane == pane) {
@@ -1815,10 +2118,15 @@ impl Client {
 
     fn probe_lan(&mut self, net: &mut dyn Net, addresses: Vec<String>) {
         for address in addresses {
+            // still opening from the round's race
+            if self.lan_probes.iter().any(|p| p.address == address) {
+                continue;
+            }
             let sock = net.open(&ws_url(&address));
             self.lan_probes.push(Probe {
                 sock,
                 address,
+                at: self.now,
                 deadline: self.now + LAN_HANDSHAKE_TIMEOUT_MS,
             });
         }
@@ -1875,9 +2183,14 @@ impl Client {
         let error = error
             .or_else(|| self.attempt_error.clone())
             .unwrap_or_else(|| "connection closed".into());
-        let waited = self.now.saturating_sub(self.attempt_at);
+        self.path_failed(current, error, self.attempt_at);
+    }
+
+    /// The try of path `i` that began at `at` failed.
+    fn path_failed(&mut self, i: usize, error: String, at: u64) {
+        let waited = self.now.saturating_sub(at);
         self.set(None, |s| {
-            let p = &mut s.paths[current];
+            let p = &mut s.paths[i];
             p.state = PathState::Failed;
             p.error = Some(error);
             p.waited_ms = Some(waited);
@@ -1904,7 +2217,13 @@ impl Client {
     /// next address or back off.
     fn drop_attempt(&mut self, net: &mut dyn Net, error: Option<String>) {
         let was_open = self.authed;
-        self.teardown(net);
+        let checking = self.checking;
+        if was_open || self.stopped {
+            self.teardown(net);
+        } else {
+            // the round's other tries go on
+            self.drop_socket(net);
+        }
         if let Some(e) = &error {
             let e = e.clone();
             self.set(None, |s| s.error = Some(e));
@@ -1953,6 +2272,10 @@ impl Client {
         if was_open {
             // A working connection broke: a fresh round, from the path that worked.
             self.schedule_reconnect(net);
+            if checking {
+                // the person just came back to the app: no wait
+                self.reconnect_now(self.now, net);
+            }
             return;
         }
         self.attempt_failed(net);
@@ -1961,13 +2284,13 @@ impl Client {
     /// Another key answered (message 3, with the hello, was never sent). A
     /// LAN address can belong to some other machine: go on to the next
     /// path. The relay routes by the pinned key, so a mismatch there, or on
-    /// every path of the round, fails for good.
+    /// every path of the round, fails for good (once no LAN try is left).
     fn key_mismatch(&mut self, net: &mut dyn Net, error: String, proven: Option<[u8; KEY_LEN]>) {
         self.mismatched_this_round += 1;
         if proven.is_some() {
             self.answered_by = proven;
         }
-        if self.endpoints[self.current].is_relay()
+        if (self.endpoints[self.current].is_relay() && self.lan_probes.is_empty())
             || self.mismatched_this_round >= self.endpoints.len()
         {
             self.fail(net, Failure::KeyMismatch, error);
@@ -1980,9 +2303,36 @@ impl Client {
         if self.stopped {
             return;
         }
-        if self.tried_this_round < self.endpoints.len() {
-            self.current = (self.current + 1) % self.endpoints.len();
+        if let Some(i) = self.next_lan() {
+            self.current = i;
             self.open(net, None);
+            return;
+        }
+        if !self.lan_probes.is_empty() {
+            // a LAN address still opening: the round waits for it
+            let p = self.lan_probes.remove(0);
+            self.current = self.lan_index(&p.address).unwrap_or(0);
+            self.ws = Some(p.sock);
+            self.attempt_at = p.at;
+            self.attempt_error = None;
+            self.handshake_timer = Some(p.deadline);
+            let path = self.endpoints[self.current].clone();
+            self.set(None, |s| {
+                s.address = Some(p.address);
+                s.path = Some(path);
+            });
+            return;
+        }
+        if let Some(i) = self.next_relay() {
+            self.current = i;
+            self.open(net, None);
+            return;
+        }
+        // the relay answered with another key while LAN tries were still out
+        let mismatched =
+            |p: &PathStatus| p.path.is_relay() && p.error.as_deref() == Some(KEY_MISMATCH);
+        if self.state.paths.iter().any(mismatched) {
+            self.fail(net, Failure::KeyMismatch, KEY_MISMATCH.into());
             return;
         }
         if !self.retry {
@@ -2013,6 +2363,7 @@ impl Client {
         self.stopped = true;
         self.teardown(net);
         self.fail_path(Some(error.clone()));
+        self.idle_trying();
         self.set(Some(ConnStatus::Failed), |s| {
             s.failure = Some(failure);
             s.error = Some(error);
@@ -2061,16 +2412,25 @@ impl Client {
         self.retry_timer = Some((now + delay, RetryKind::Backoff));
     }
 
-    /// Drops the current socket and its timers; events of the old socket
-    /// are ignored from here.
+    /// Drops every socket and timer; events of the old sockets are ignored
+    /// from here.
     fn teardown(&mut self, net: &mut dyn Net) {
         self.close_lan_probes(net);
+        self.lan_timer = None;
+        self.relay_timer = None;
+        self.drop_socket(net);
+    }
+
+    /// Drops the current socket and its timers.
+    fn drop_socket(&mut self, net: &mut dyn Net) {
         if let Some(ws) = self.ws.take() {
             net.close(ws);
         }
         self.hs = None;
         self.noise = None;
+        self.rx = Reassembler::new(rift_remote::MAX_GATEWAY_MESSAGE);
         self.authed = false;
+        self.checking = false;
         self.ping_timer = None;
         self.idle_timer = None;
         self.retry_timer = None;
@@ -2114,11 +2474,29 @@ pub fn check_outgoing(json: &str) -> Option<ClientMsg> {
     (json.len() <= outgoing_limit(&msg)).then_some(msg)
 }
 
-/// The largest message of its kind: an `upload` chunk or a `paste` may
-/// pass the usual limit.
+/// The largest message of its kind: an `upload` chunk, a `paste` or a `say`
+/// may pass the usual limit.
 pub fn outgoing_limit(msg: &ClientMsg) -> usize {
     match msg {
-        ClientMsg::Upload { .. } | ClientMsg::Paste { .. } => rift_remote::MAX_UPLOAD_MESSAGE,
+        ClientMsg::Upload { .. } | ClientMsg::Paste { .. } | ClientMsg::Say { .. } => {
+            rift_remote::MAX_UPLOAD_MESSAGE
+        }
         _ => rift_remote::MAX_CLIENT_MESSAGE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_to_an_agent_may_be_as_large_as_a_paste() {
+        let text = "a".repeat(rift_remote::MAX_PASTE);
+        for t in ["say", "paste"] {
+            let json = format!(r#"{{"t":"{t}","id":"m1","pane":1,"text":"{text}"}}"#);
+            assert!(check_outgoing(&json).is_some(), "{t}");
+        }
+        let keys = format!(r#"{{"t":"text","id":"m1","pane":1,"text":"{text}"}}"#);
+        assert!(check_outgoing(&keys).is_none(), "typed text stays small");
     }
 }

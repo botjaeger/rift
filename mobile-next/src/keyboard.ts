@@ -195,6 +195,15 @@ export function stickyKey(ch: string, mods: { ctrl: boolean; alt: boolean; shift
   return null;
 }
 
+/**
+ * A character of the key panel's Letters tab as what goes to the program: with ctrl or alt held the
+ * key (`stickyKey`), else the character, a capital with shift.
+ */
+export function letterAction(ch: string, mods: { ctrl: boolean; alt: boolean; shift: boolean }): InputAction {
+  const key = stickyKey(ch, mods);
+  return key ? { keys: [key] } : { text: mods.shift ? ch.toUpperCase() : ch };
+}
+
 /** Splits `text` into pieces of at most `MAX_TEXT_BYTES` UTF-8 bytes, between characters. */
 export function splitText(text: string, max = MAX_TEXT_BYTES): string[] {
   const out: string[] = [];
@@ -312,7 +321,7 @@ export class InputBatcher {
   }
 }
 
-type SendResult = { ok: true } | { ok: false; code: string; message: string };
+type SendResult = { ok: true } | { ok: false; code: string; message: string; unanswered?: true };
 
 export interface TerminalInputDeps {
   sendKeys(keys: string[]): Promise<SendResult>;
@@ -342,7 +351,7 @@ export function terminalInput(deps: TerminalInputDeps): InputBatcher {
       }
       const sent = "keys" in a ? deps.sendKeys(a.keys) : deps.sendText(a.text);
       void sent.then((r) =>
-        deps.report(r.ok ? "ok" : "text" in a && r.code === "busy" ? "busy" : { error: r.message }),
+        deps.report(r.ok ? "ok" : "text" in a && r.code === "busy" && !r.unanswered ? "busy" : { error: r.message }),
       );
     },
     (fn, delayMs) => deps.schedule(fn, delayMs),

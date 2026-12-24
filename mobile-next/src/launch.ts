@@ -89,7 +89,10 @@ export const launchVisit = (host: string, kind: OpenKind, pane: number | null): 
 export const READY_TRIES = 10;
 export const READY_WAIT_MS = 400;
 
-/** `run` until the new shell is ready for it (the computer says `busy` until its prompt shows). */
+/**
+ * `run` until the new shell is ready for it (the computer says `busy` until its prompt shows). Not
+ * again when the computer did not answer: the command would run late, when nobody expects it.
+ */
 export async function runWhenReady(
   run: () => Promise<ActionResult>,
   wait: (ms: number) => Promise<void>,
@@ -97,7 +100,7 @@ export async function runWhenReady(
   tries = READY_TRIES,
 ): Promise<ActionResult> {
   let r = await run();
-  for (let i = 1; i < tries && !r.ok && r.code === "busy" && current(); i++) {
+  for (let i = 1; i < tries && !r.ok && r.code === "busy" && !r.unanswered && current(); i++) {
     await wait(READY_WAIT_MS);
     if (!current()) break;
     r = await run();

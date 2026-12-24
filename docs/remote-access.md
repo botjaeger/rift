@@ -61,18 +61,65 @@ on the desktop (also for shells a phone started while no window is open).
   naming the device. The phone follows and drives it like any pane. The next
   Rift window shows these shells as tabs (with a toast) and the gateway lets
   go of them. At most 8 at a time.
-- **Copy to phones** (`remote_clipboard`, *Copy to phones too*, off by default): what a program copies with OSC 52 also reaches the phones that may operate. A phone's tap is a click for a program that tracks the mouse, its several lines reach the program as one paste, and a window in use keeps its size, focused and touched within the last minute (`fit`): a full-screen program is captured at the phone's size for the phone alone, about every 2 s at most once it pauses, and the live frame shows otherwise. A window left alone fits the phone live until it is touched again, in whichever pane the phone views: the active tab's, a tab behind it (one never shown included) and one in a window that draws no frame (another Space, minimized, display asleep).
+- **Copy to phones** (`remote_clipboard`, *Copy to phones too*, off by default): what a program copies with OSC 52 also reaches the phones that may operate. A phone's tap is a click for a program that tracks the mouse, its several lines reach the program as one paste, and none of it changes the size of a shell.
+- **One side at a time** (feature `owner`): a full-screen program (vim, htop,
+  less, a coding agent on its own screen) has one size, so the side that used
+  the pane last has it. On the computer, use is a key, a click or a scroll in
+  that pane; on a phone it is anything sent to the pane, or a tap that takes
+  it. Focus, watching, another tab and time change nothing. While a phone has
+  the program, it has the phone's size in every pane, drawn or not. The
+  window keeps its own last picture of it with "In use on your phone" at the
+  bottom, and the first key, click or scroll there takes the program back and
+  is not passed on to it. The computer also gets it back when the phone leaves
+  the pane, locks or puts the app in the background, when nothing was heard
+  of the phone for 30 seconds, and when the program ends. Of several phones
+  the last one used has it.
+- **Views of a coding agent** (feature `views`): a phone gets a coding agent at its own width while the agent keeps the
+  window's size, so both sides can use it at the same time. For Claude Code and
+  Codex, Rift writes the view from what the agent's
+  [plugin](features.md#agent-plugins) and session file say: without the plugin
+  there is no view. For OpenCode it is the program itself a second time, on the
+  same session. A message from the phone leaves the draft in the agent's box on
+  the computer. A phone that uses the agent's own screen instead gets it at its
+  size, as a full-screen program. Protocol: [Views of a coding
+  agent](remote-protocol.md#views-of-a-coding-agent-feature-views).
+- **The agent view in the phone app.** A pane that runs a coding agent opens in
+  its view. The "…" menu has *Screen* there, and *Agent view* on the agent's own
+  screen; the choice holds until the agent quits or the app closes. The app shows
+  the agent's own screen when there is no view: the agent shows its start page,
+  Rift has no data for it, or the computer does not answer within 2 seconds. When
+  *Agent view* finds none, a line says so. The last picture stays until the new one has
+  text. *Send* gives a message for a coding agent to the computer, which types
+  it, in the agent view and on the agent's own screen alike. If the computer
+  refuses it, the reason shows and the text stays in the message box; the app
+  does not send it again by itself. One exception: on the agent's own screen,
+  or when the agent only says that it needs input, and the computer typed nothing (it cannot read the agent's box, or the agent
+  takes no message yet), the app types the text and Return. While a menu or a
+  password waits, *Send* types the text as the answer. The number or the exact
+  words of one option of the menu answer it as a tap on that option does. A message that
+  waited for the computer goes in the same way, but it never answers a menu or a
+  password: it goes back into the message box, and a line says that a question
+  came first. Keys, *Stop* and answers go to
+  the agent as before. In a view of OpenCode, typed text, keys, taps and scrolls
+  go to the view. A message with an image or a file
+  goes to the agent's own box on the computer, with the words around it.
 - **Byte stream** (feature `stream`, for a phone app that runs its own
   terminal; the released phone app does not use it): the gateway sends a
   followed pane's output as the bytes the window's terminal parsed, after a
   repaint of the pane, so the phone's screen and history are the window's
   (docs/remote-protocol.md, Byte stream). A view-only phone may follow one.
-  While the window is not in use, a phone that may run commands can hold the
+  It goes on while the window hangs, and a phone that connects then still
+  gets the tabs last known and the pane's present screen. What the phone
+  types meanwhile waits in order for the window; after 5 s behind another
+  request it is refused ("Your Mac is not answering") and never runs late.
+  What was typed after it into the same pane is refused too, until the typing
+  pauses for 2 s, so the end of a line whose start was lost never runs.
+  While it has the program, a phone that may run commands can hold the
   pane's full-screen coding agent or pager (never an editor or a program
   with a bottom bar, such as vim or htop) 1000 rows tall, its columns kept (`tall`, a
   lease that lapses 8 s after the phone's last renewal), so the phone scrolls
-  the program's document itself; the window in use gives the program its own
-  size back.
+  the program's document itself; the computer that takes the program back gives
+  it the window's size.
 - **Cloudflare tunnel** (`remote_tunnel`, *Use a Cloudflare tunnel instead*; no server needed; macOS and Linux): the gateway
   runs a relay on a loopback port of this computer and gives it a public
   address with a Cloudflare quick tunnel (`cloudflared tunnel --url`,
@@ -139,10 +186,12 @@ on the desktop (also for shells a phone started while no window is open).
   a line that has text: commands still go through *Send*. A shell without Rift's integration, and a prompt drawn on
   the alternate screen (tmux), look like programs and take typed text. Their TUI shows the pane
   the way Rift draws it (a header row per command, not the shell's prompt
-  echo), and the phone can size the pane to its width while it follows it:
-  the shell is the smaller of the two sizes, so programs reflow, until the
-  phone leaves the pane or disconnects, or 30 seconds pass without a
-  refresh. With a hardware
+  echo), and the phone wraps a shell's
+  lines at its own width as it draws them, or lets a table go on past the edge
+  (*Long lines*, below): the pane on the computer keeps its size. A full-screen program that the computer has
+  shows at the computer's size with a note, "In use on your Mac" ("In use on
+  your computer" on Linux and Windows); a tap on it takes the program, which
+  then draws at the phone's size (*One side at a time*, above). With a hardware
   keyboard, ctrl/alt combinations, Esc, Tab and F-keys pressed in the
   command field go to the pane too.
 - **Scrolling and pasted images from the phone.** A drag on the pane's
@@ -238,8 +287,10 @@ on the desktop (also for shells a phone started while no window is open).
   quit*), with *Try again* (a screen reader hears "Your programs keep running
   there."), or *Connection* when it refused this phone, and the message box is
   off and reads "Waiting for MacBook Pro" (a long name cut in the middle where
-  it does not fit, never "Waiting…" alone). While the desktop is in use, so
-  that the pane shows its width, row 2 ends with "Desktop is active" in amber.
+  it does not fit, never "Waiting…" alone). While the
+  computer has the pane's full-screen program, the program shows at the
+  computer's size with "In use on your Mac" ("In use on your computer" on
+  Linux and Windows), and a tap takes it.
   *Find* opens the Find bar (below) and lights its glyph; a second tap closes
   it. With the phone on its side under a full-screen program the top bar is one
   short line (the tab, *Find* and ⋯); the program's screen takes the rest, and
@@ -252,11 +303,27 @@ on the desktop (also for shells a phone started while no window is open).
   rows *Find* (opens the Find bar), *Select all output* (selects the pane's
   whole output, with the selection's bar), *Text size* with its value (a tap
   puts A−, the size and A+ in its row: 60 to 200 %, the zoom a pinch changes),
+  *Long lines* (*Auto*, *Wrap* or *Scroll*, see *Long lines*; not over a
+  full-screen program or in an agent view),
   *This pane* and *Settings*. *New tab* and *Split pane* open the *New tab*
   sheet; *Close pane* and *Close tab* ask once when a command still runs there.
   *Close pane* is off for a tab of one pane, and an item that cannot work (a
   view-only phone, Rift closed on the computer) is dimmed. A tap outside it or
   a screen reader's escape closes it; on a short screen it scrolls.
+- **Long lines.** A command's output that is wider than the screen either wraps
+  or goes on past the edge. *Auto* (the default) looks at the first 20 lines:
+  output with columns that line up (`docker ps`, `ls -l`, `kubectl get`, `df`,
+  `git diff --stat`, a database's grid) stays whole, and all other text wraps
+  (logs, prose, source code, one long key). *Wrap* and *Scroll* do the same to
+  every command. Whole output moves sideways under one finger, that block
+  alone: its command stays, a fade shows an edge with more behind it, and the
+  drag does not change the tab or go Back (iOS keeps its own swipe from the
+  screen's edge). The block's header then has a switch after its time, filled
+  while the lines wrap; it changes that block only, and holds until the pane
+  closes or *Long lines* is chosen again in the ⋯ menu. The row at the top of
+  the screen stays there. Rows outside a command's block (a shell without
+  Rift's integration) always wrap. A copied row is one line either way, and
+  *Find* moves a block sideways to a match.
 - **The bottom of a pane.** Top to bottom: an agent's question (see *Needs
   you*) and *Next waiting*; the message box; the key row when it shows.
 - **Find.** *Find* (the top bar's glyph, the ⋯ menu, *This pane*, or *Find*
@@ -310,7 +377,12 @@ on the desktop (also for shells a phone started while no window is open).
   ⌃D end input, ⌃Z suspend, ⌃R history, ⌃L redraw, ⌃A line start, ⌃E line
   end, ⌃U clear line, ⌃W delete word, ⌃K delete to end, esc, tab: the word
   under a key is its one name, the one the key row, the Keys page and a screen
-  reader use), *Move*, *Fn* (F1–F12) and *Symbols*; the last tab is kept. Its
+  reader use), *Letters*, *Move*, *Fn* (F1–F12) and *Symbols*; the last tab is
+  kept. *Letters* has the digits, a to z, shift and `/ . -`: a tap sends that
+  key to the program at once, without Return, and the message box keeps its
+  text. With *ctrl* held the letters show what they send (*^X*), so ctrl, x, y
+  is three taps for a program that asks for ⌃X and then y. Shift holds for one
+  letter. Its
   bottom row is *ABC* (the keyboard comes back), space, delete (the character
   before the cursor, or Backspace to the program with nothing typed), return
   and *Edit row* (the *Keys* page). A tap on the screen closes it. Under a program with its own keys (vim,
@@ -450,7 +522,7 @@ on the desktop (also for shells a phone started while no window is open).
   them a tile each for *Shell*, *Claude*, *Codex* and *OpenCode*: a tap starts
   it in the chosen folder, with no other step. A folder other than the pane's
   own is entered with `cd <folder> &&` before the program (a `cd` that fails
-  stops there). The program runs once its shell shows a prompt (the computer
+  stops there). The program runs once its shell shows a prompt (an older computer
   answers `busy` until then; the phone tries again for a few seconds). A
   command typed on Home runs at once in a new shell, in the current folder.
   With *Ask before running* on, the sheet shows *Run … on …?* with the command
@@ -458,6 +530,18 @@ on the desktop (also for shells a phone started while no window is open).
   sheet is the *Open a tab* step (a shell only); a computer that is offline and
   a view-only phone get a note instead. When it started, the phone goes to the
   new pane, with a toast naming the phone on the desktop.
+- **A new tab says when its shell is ready.** A line under the output reads
+  *Starting zsh…* until the first prompt, then it is the prompt: the folder,
+  the Git branch, `❯` and a cursor. It is empty while a command runs and keeps
+  its place, so the output does not move; an agent and a full-screen program
+  have no such line. After 5 s it counts the seconds and says that the shell's
+  startup files take long. A command sent before the prompt shows as waiting
+  and runs one time when the shell is ready. When the shell ends first, the
+  pane says *zsh did not start.* with its exit code and last lines, *Try again*
+  (a new tab in the same folder, the waiting command in its message box) and
+  *Close tab*. For a shell without Rift's integration (sh, a remote shell) the
+  line goes away after a moment, because the computer cannot see its prompt.
+  An older computer shows no line.
 - **This pane** (⋯ › *This pane*, or the *+N* after the top bar's chips). One
   sheet for the pane: every prompt chip as a row with its value (the folder,
   the branch and the changes first, each opening its sheet), the computer (its
@@ -477,7 +561,8 @@ on the desktop (also for shells a phone started while no window is open).
   it, the command on a band after its gutter mark (green `❯` after exit 0,
   red ✕ after a failure or ⌃C, an accent ring while it runs) with its result
   and time at the right (`exit 1 · 4.80s`, the elapsed time in the accent
-  while it runs), then its output; a failed or interrupted block has the
+  while it runs), then its output. The header stays at the top of the screen
+  while the output of a block taller than the screen scrolls under it. A failed or interrupted block has the
   error wash. A full-screen program's block that left no rows (`claude`,
   `vim`) says *full screen · no output kept*. The shell's open prompt at the
   end is not drawn: the message box is the input. A pane opens at its newest output and stays there
@@ -617,9 +702,13 @@ on the desktop (also for shells a phone started while no window is open).
   runs a gateway in the foreground, and `rift-terminal relay [--listen
   ADDR]` (or the standalone `rift-relay` binary) runs a relay
   (`0.0.0.0:8790`; `--trust-forwarded` behind a proxy).
-- **The app** (`mobile-next/`): tries the computer's own addresses first and the
-  relay second, reconnects at once when the phone changes networks (moving
-  home upgrades to the direct path), retries an unreachable computer 5 times
+- **The app** (`mobile-next/`): tries the computer's own addresses first and,
+  when none of them answers within 250 ms, the relay beside them (the first
+  of the computer's own addresses that opens takes over, also from an open
+  relay connection), reconnects at once when the phone changes networks
+  (moving home upgrades to the direct path), checks an open connection when
+  you come back to the app (no answer within 2 seconds: it reconnects at
+  once; an image going out keeps its own time), retries an unreachable computer 5 times
   (0.5 s doubling to 10 s; *Computers* counts *retry 2 of 5*) and then stops
   (*Can't reach it · stopped after 5 retries*, with *Try again*, also on Home; and the Connection page puts a refused connection
   in words: "Nothing answered: is Rift open, with Remote access on?"): it tries

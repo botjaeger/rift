@@ -103,6 +103,14 @@ public class RiftTermModule: Module {
         view.fitFont = Float(size)
       }
 
+      Prop("longLines") { (view: RiftTermView, mode: String?) in
+        view.longLines = mode ?? "auto"
+      }
+
+      Prop("longLinesAsked") { (view: RiftTermView, count: Int?) in
+        view.longLinesAsked = count ?? 0
+      }
+
       Prop("debugStallMs") { (view: RiftTermView, ms: Int) in
         view.debugStallMs = ms
       }
@@ -115,6 +123,7 @@ public class RiftTermModule: Module {
       AsyncFunction("widen") { (view: RiftTermView, kind: String) in view.widen(kind) }
       AsyncFunction("snapshot") { (view: RiftTermView, maxBytes: Int) -> String? in view.snapshot(maxBytes) }
       AsyncFunction("restore") { (view: RiftTermView, text: String) -> Bool in view.restore(text) }
+      AsyncFunction("drawn") { (view: RiftTermView, promise: Promise) in view.drawn(promise) }
     }
   }
 }

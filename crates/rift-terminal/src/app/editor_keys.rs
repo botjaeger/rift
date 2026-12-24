@@ -4,13 +4,7 @@ use super::*;
 
 /// How `pane`'s program wants keys encoded.
 pub(super) fn key_encoding(pane: &PaneState, option_as_meta: bool) -> input::KeyEncoding {
-    use rift_pty::alacritty_terminal::term::TermMode;
-    let mode = *pane.session.term.lock().mode();
-    input::KeyEncoding {
-        app_cursor: mode.contains(TermMode::APP_CURSOR),
-        option_as_meta,
-        kitty_flags: crate::keyboard::flags_from_mode(mode),
-    }
+    input::session_encoding(&pane.session, option_as_meta)
 }
 
 /// Whether `pane`'s program enabled bracketed paste (DECSET 2004).
@@ -719,6 +713,12 @@ impl App {
     /// Run `cmd` in pane `id` at its prompt: history, prompt-time context,
     /// then the bytes (used by submit, re-run, palette and synced inputs).
     pub(super) fn submit_to(&mut self, id: PaneId, cmd: &str) {
+        self.mac_used(id);
+        self.submit_line(id, cmd);
+    }
+
+    /// [`Self::submit_to`], whoever used the pane (a phone's command too).
+    pub(super) fn submit_line(&mut self, id: PaneId, cmd: &str) {
         let Some((_, tab)) = self.find_tab_of_pane(id) else {
             return;
         };

@@ -22,6 +22,8 @@ pub struct Style {
 pub struct Span {
     pub text: String,
     pub style: Style,
+    /// Where a link goes, as written (`[text](url)`, `<https://…>`).
+    pub url: Option<String>,
 }
 
 /// Column alignment of a table.
@@ -796,14 +798,19 @@ impl HtmlState {
 }
 
 fn push(spans: &mut Vec<Span>, text: &str, style: Style) {
+    push_link(spans, text, style, None);
+}
+
+fn push_link(spans: &mut Vec<Span>, text: &str, style: Style, url: Option<&str>) {
     if text.is_empty() {
         return;
     }
     match spans.last_mut() {
-        Some(last) if last.style == style => last.text.push_str(text),
+        Some(last) if last.style == style && last.url.as_deref() == url => last.text.push_str(text),
         _ => spans.push(Span {
             text: text.to_string(),
             style,
+            url: url.map(str::to_string),
         }),
     }
 }
@@ -817,20 +824,32 @@ pub fn inline(s: &str) -> Vec<Span> {
     let mut style = Style::default();
     let mut text = String::new();
     let mut i = 0;
-    // a closing `delim` (not preceded by whitespace) somewhere after `from`
-    let closes = |delim: &str, from: usize| {
-        let rest = &s[byte(from)..];
+    // a closing `delim` (not preceded by whitespace) somewhere after `from`.
+    // The place found (none: the end of all) also answers for the text before
+    // it, else each delimiter of a long text reads all of the rest again
+    let mut ends: Vec<(String, usize)> = Vec::new();
+    let mut closes = |delim: &str, from: usize| {
+        let start = byte(from);
+        if let Some((_, end)) = ends.iter().find(|e| e.0 == delim && e.1 > start) {
+            return *end != usize::MAX;
+        }
+        ends.retain(|e| e.0 != delim);
+        let rest = &s[start..];
         let mut search = 0;
         while let Some(p) = rest[search..].find(delim) {
             let p = search + p;
             let before = rest[..p].chars().last();
             if p > 0 && before.is_some_and(|c| !c.is_whitespace()) {
+                ends.push((delim.to_string(), start + p));
                 return true;
             }
             search = p + delim.len();
         }
+        ends.push((delim.to_string(), usize::MAX));
         false
     };
+    // no `](` comes any more
+    let mut no_link = false;
     while i < chars.len() {
         let c = chars[i].1;
         // escapes
@@ -867,27 +886,29 @@ pub fn inline(s: &str) -> Vec<Span> {
         }
         // links and images: [text](url), ![alt](url)
         let img = c == '!' && at(i + 1) == Some('[');
-        if c == '[' || img {
+        if (c == '[' || img) && !no_link {
             let open = if img { i + 1 } else { i };
             let from = byte(open + 1);
             if let Some(close) = s[from..].find("](") {
                 let label_end = from + close;
                 if let Some(paren) = s[label_end + 2..].find(')') {
                     push(&mut spans, &std::mem::take(&mut text), style);
+                    // a title may follow the address: [text](url "title")
+                    let url = &s[label_end + 2..label_end + 2 + paren];
+                    let url = url.split_whitespace().next().filter(|_| !img);
                     for sp in inline(&s[from..label_end]) {
-                        push(
-                            &mut spans,
-                            &sp.text,
-                            Style {
-                                link: true,
-                                ..sp.style
-                            },
-                        );
+                        let link = Style {
+                            link: true,
+                            ..sp.style
+                        };
+                        push_link(&mut spans, &sp.text, link, url);
                     }
                     let end_byte = label_end + 2 + paren + 1;
                     i = chars.partition_point(|c| c.0 < end_byte);
                     continue;
                 }
+            } else {
+                no_link = true;
             }
         }
         // autolinks: <https://…>
@@ -897,14 +918,11 @@ pub fn inline(s: &str) -> Vec<Span> {
             let inner = &s[byte(i + 1)..byte(i + 1) + close];
             if inner.starts_with("http://") || inner.starts_with("https://") {
                 push(&mut spans, &std::mem::take(&mut text), style);
-                push(
-                    &mut spans,
-                    inner,
-                    Style {
-                        link: true,
-                        ..style
-                    },
-                );
+                let link = Style {
+                    link: true,
+                    ..style
+                };
+                push_link(&mut spans, inner, link, Some(inner));
                 let end_byte = byte(i + 1) + close + 1;
                 i = chars.partition_point(|c| c.0 < end_byte);
                 continue;

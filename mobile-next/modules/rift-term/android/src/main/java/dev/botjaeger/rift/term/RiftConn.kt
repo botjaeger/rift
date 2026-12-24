@@ -16,6 +16,7 @@ object RiftConn {
   @JvmStatic external fun nativeSuspend(handle: Long, offline: Boolean)
   @JvmStatic external fun nativeRestart(handle: Long, lanFirst: Boolean)
   @JvmStatic external fun nativeReconnectNow(handle: Long)
+  @JvmStatic external fun nativeCheck(handle: Long)
   @JvmStatic external fun nativeGiveUp(handle: Long)
   @JvmStatic external fun nativeProbe(handle: Long)
   @JvmStatic external fun nativeSetProbing(handle: Long, on: Boolean)

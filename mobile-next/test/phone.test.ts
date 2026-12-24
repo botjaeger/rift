@@ -54,6 +54,8 @@ describe("Now", () => {
   it("names the program: its job, else (a version, or none) the command", () => {
     expect(programName({ job: "sudo", last_command: "sudo apt upgrade" })).toBe("sudo");
     expect(programName({ job: "2.1.296", last_command: "cd x && git pull; claude --resume" })).toBe("claude");
+    expect(programName({ job: "node", last_command: "cd x && codex" })).toBe("codex");
+    expect(programName({ job: "node", last_command: "npx codex-like" })).toBe("node");
     expect(programName({ job: null, last_command: "read -s pw; echo done" })).toBe("read");
     expect(programName({ job: null, last_command: "/usr/bin/vim a" })).toBe("vim");
     expect(programName({ job: null, last_command: null })).toBeNull();
@@ -101,6 +103,9 @@ describe("answering", () => {
 
   it("finds the reply answer", () => {
     expect([replyChoice(menu), replyChoice(trust), replyChoice(password)]).toEqual([2, null, null]);
+    // a way out takes no words: a tap on it answers at once
+    const last = (no: string) => replyChoice({ ...menu, choices: ["Yes", no] });
+    expect(["No, go back", "No, exit", "No", "No, keep planning"].map(last)).toEqual([null, null, 1, 1]);
   });
 
   it("reads the context's diff lines and titles the question", () => {

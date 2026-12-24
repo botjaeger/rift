@@ -54,6 +54,8 @@ export type RiftTermViewRef = {
   /** Paints a stored snapshot until the live repaint replaces it, only into a terminal nothing
    *  fed yet; the core checks it as untrusted. iOS only. */
   restore?(text: string): Promise<boolean>;
+  /** Resolves once what the view holds now is on the screen (iOS; absent on Android). */
+  drawn?(): Promise<void>;
 };
 
 /** A stored last screen's file, as listed: its name, size and when it was written (epoch ms). */
@@ -77,15 +79,22 @@ export const screenFiles: ScreenFiles | null =
 export type RiftTermViewProps = ViewProps & {
   ref?: Ref<RiftTermViewRef>;
   /** The desktop theme: "fg bg accent text_dim selection ansi0 … ansi15 cursor",
-   *  22 hex colours (21 without the cursor: the accent). The font size fits the pane's columns; pinch zooms. */
+   *  22 hex colours (21 without the cursor: the accent). */
   palette?: string;
-  /** The zoom over the fitted size (0.6–2), applied around the view's centre. */
+  /** The zoom (0.6–2), applied around the view's centre: over 11 pt for shell output, which wraps
+   *  to the view, and over the fitted size for a full-screen program. */
   zoom?: number;
-  /** The columns the computer was asked to size the program to (feature `fit`; 0: none), counted
+  /** The columns the computer was asked to size a full-screen program to (feature `fit`; 0: none), counted
    *  at `fitFont` pt for zoom 1. While the pane is within them its cells are drawn at that size
    *  times the zoom: fitted to the width and zoomed again, the zoom would count twice. */
   fitCols?: number;
   fitFont?: number;
+  /** What a block's lines wider than the view do: a table's go on past the edge and the block's
+   *  output moves sideways alone, all others wrap ("auto", the default), every one wraps, or none
+   *  does. A block's own switch goes before this. */
+  longLines?: "auto" | "wrap" | "scroll";
+  /** How many times `longLines` was chosen: a new count ends the blocks' own switches. */
+  longLinesAsked?: number;
   /** Settings › Haptics: false, a hold that selects a word gives no tick (default true). */
   haptics?: boolean;
   /** Spike and benches: feed a busy document of this many rows. */

@@ -16,6 +16,7 @@ import {
 import { phoneClipboard } from "@/phoneClipboard";
 import { clipboardFiles, dismissKeyboard, KeyCaptureView, type KeyCaptureHandle, type KeyEvent } from "../../modules/rift-keys";
 import { RiftTermView, type RiftTermViewRef, type ScreenInfo, type SelectionInfo, type TapCell } from "../../modules/rift-term";
+import { COVER_DRAWN_MS, COVER_MAX_MS, drawn, keepsPicture, OLD_TEXT_MS } from "@/agentView";
 import { showsDeskWidth } from "@/deskWide";
 import { draftKey } from "@/fleet";
 import { findQueryOf, type FindCount } from "@/find";
@@ -81,10 +82,15 @@ const ATTACH_TRIES = 50;
  * wheel for a program at its own size, and (feature `fit`) asks the computer to size the program
  * to the view. The key row and the command line are under it (the PaneProgram board). A key
  * that submits a line asks for authentication like Run (lock.ts).
+ *
+ * `stream` is the pane id whose bytes it draws: the pane's, or its agent view's (agentView.ts). When
+ * that changes, the last picture stays over the terminal until the new stream shows something.
  */
 export function StreamTerminal({
   hostKey,
   paneId,
+  stream = paneId,
+  sizesView = false,
   shown,
   operate,
   canType,
@@ -92,6 +98,8 @@ export function StreamTerminal({
   running,
   ownKeys,
   canFit,
+  owners,
+  inUse,
   canScroll,
   canUpload,
   canUploadFiles,
@@ -125,6 +133,10 @@ export function StreamTerminal({
   stored?: StoredScreen | null;
   hostKey: string;
   paneId: number;
+  /** The pane id whose bytes show: the pane's own (default) or its agent view's; null: none yet. */
+  stream?: number | null;
+  /** The computer is told the view's size for the pane's agent view (feature `views`), on any device. */
+  sizesView?: boolean;
   /** On screen (else under the blocks: no keys, no fit, no touches). */
   shown: boolean;
   operate: boolean;
@@ -137,6 +149,10 @@ export function StreamTerminal({
   ownKeys: boolean;
   /** The gateway sizes programs to the view (feature `fit`). */
   canFit?: boolean;
+  /** The gateway says who has a full-screen program (feature `owner`): it keeps the fit until this phone has it. */
+  owners?: boolean;
+  /** The computer or another phone has the full-screen program: the screen shows its last picture here, and a tap takes it. */
+  inUse?: boolean;
   /** A program at its own size takes the drags as its wheel (feature `scroll`). */
   canScroll?: boolean;
   canUpload?: boolean;
@@ -212,10 +228,62 @@ export function StreamTerminal({
     live.current = { settings: s.settings, online, running, hostKey, paneId };
   });
 
+  // The last picture, over the terminal while the bytes change to another pane id's: a new agent view
+  // can start empty, and a program draws nothing at first (agentView.ts). `ready`: it is drawn.
+  const [cover, setCover] = useState<{ data: string; ready: boolean } | null>(null);
+  const coverView = useRef<RiftTermViewRef>(null);
+  // the change to a new stream: `old`, what the terminal tells is not the new one's yet; `blank`, it
+  // is and shows no text; null, none on its way
+  const settling = useRef<"old" | "blank" | null>(null);
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // what a new stream without text told last: the screen's state once it shows as it is
+  const blankScreen = useRef<(() => void) | null>(null);
+  const settled = useCallback(() => {
+    clearTimeout(settleTimer.current);
+    settling.current = null;
+    setCover(null);
+    const tell = blankScreen.current;
+    blankScreen.current = null;
+    tell?.();
+  }, []);
+  const coverData = cover?.data ?? null;
+  useEffect(() => {
+    if (coverData === null) return;
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const show = () => {
+      timer = setTimeout(() => {
+        if (!gone) setCover((c) => (c ? { ...c, ready: true } : c));
+      }, COVER_DRAWN_MS);
+    };
+    const view = coverView.current;
+    // a new view has no renderer yet: it shows black until its first frame
+    view
+      ?.restore?.(coverData)
+      .then(() => view.drawn?.())
+      .then(show, () => undefined);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [coverData]);
+  // the pane id this terminal last drew (undefined: just mounted)
+  const drew = useRef<number | null | undefined>(undefined);
+  const storedNow = useRef(stored?.data ?? null);
+  useEffect(() => {
+    storedNow.current = stored?.data ?? null;
+  });
+  useEffect(
+    () => () => {
+      clearTimeout(settleTimer.current);
+    },
+    [],
+  );
+
   // The pane's bytes go into this view: again once connected (a no-op for the same view), and
   // the view leaves with the page.
   useEffect(() => {
-    if (!online) return;
+    if (!online || stream === null) return;
     // the native view's own tag: the connection looks the RiftTermView up by it. Right after the
     // first render the native side may not have mounted the view yet (no view with that tag):
     // try again a little later, until it is there.
@@ -227,17 +295,46 @@ export function StreamTerminal({
         if (!gone && tries < ATTACH_TRIES) timer = setTimeout(() => attach(tries + 1), ATTACH_RETRY_MS);
       };
       if (tag == null) return retry();
-      void fleet.attachTerminal(hostKey, paneId, tag).then((ok) => {
+      void fleet.attachTerminal(hostKey, stream, tag).then((ok) => {
         if (!ok) retry();
       });
     };
-    attach(0);
+    const from = drew.current;
+    drew.current = stream;
+    // a change the connection cut short goes on as one
+    if (settling.current === null && !keepsPicture(from, stream, paneId)) attach(0);
+    else {
+      settling.current = "old";
+      blankScreen.current = null;
+      clearTimeout(settleTimer.current);
+      void term.current?.clearSelection();
+      const start = () => {
+        if (gone) return;
+        settling.current = "blank";
+        attach(0);
+        settleTimer.current = setTimeout(settled, COVER_MAX_MS);
+      };
+      // a painted stored screen gives no snapshot: it is the picture then
+      void Promise.resolve(term.current?.snapshot?.(SCREEN_MAX_BYTES))
+        .catch(() => null)
+        .then((data) => {
+          if (gone) return;
+          const picture = data || storedNow.current;
+          // a picture that covers already stays
+          if (picture) setCover((c) => c ?? { data: picture, ready: false });
+          // what the old stream still tells, and the picture's first frames, come first
+          timer = setTimeout(start, typeof from === "number" ? OLD_TEXT_MS : picture ? COVER_DRAWN_MS * 2 : 0);
+        });
+    }
     return () => {
       gone = true;
       if (timer) clearTimeout(timer);
     };
-  }, [online, hostKey, paneId]);
-  useEffect(() => () => void fleet.detachTerminal(hostKey, paneId), [hostKey, paneId]);
+  }, [online, hostKey, paneId, stream, settled]);
+  useEffect(() => {
+    if (stream === null) return;
+    return () => void fleet.detachTerminal(hostKey, stream);
+  }, [hostKey, stream]);
 
   // The last screen kept on the phone: painted before the computer answers (the core paints it
   // only into a terminal nothing fed yet, so a live screen that came first stays), and kept again
@@ -261,6 +358,8 @@ export function StreamTerminal({
     };
   }, [storedData]);
   const keepScreen = useCallback(() => {
+    // the new stream shows nothing yet: the picture kept before is the last one
+    if (settling.current) return;
     const { hostKey: h, paneId: p } = live.current;
     void term.current
       ?.snapshot?.(SCREEN_MAX_BYTES)
@@ -308,15 +407,23 @@ export function StreamTerminal({
   const onScreen = useCallback(
     (e: { nativeEvent: ScreenInfo }) => {
       const info = { alt: e.nativeEvent.alt, wheel: e.nativeEvent.wheel, text: e.nativeEvent.text };
-      setPaneCols(e.nativeEvent.cols ?? 0);
-      setScreen((cur) => (cur && cur.alt === info.alt && cur.wheel === info.wheel ? cur : info));
-      // a program that left the screen takes its refusal with it: the shell under it never sent it
-      if (!info.alt && !info.wheel) setError(dropNotTracking);
-      fleet.setScreen(hostKey, paneId, info);
-      // the computer's screen changed (a stored one sends no event): kept on the phone soon
-      if (live.current.online) keepSoon();
+      const cols = e.nativeEvent.cols ?? 0;
+      const tell = () => {
+        setPaneCols(cols);
+        setScreen((cur) => (cur && cur.alt === info.alt && cur.wheel === info.wheel ? cur : info));
+        // a program that left the screen takes its refusal with it: the shell under it never sent it
+        if (!info.alt && !info.wheel) setError(dropNotTracking);
+        fleet.setScreen(hostKey, paneId, info);
+        // the computer's screen changed (a stored one sends no event): kept on the phone soon
+        if (live.current.online) keepSoon();
+      };
+      if (!settling.current) return tell();
+      // the old stream's, or nothing drawn yet: the kept picture stays
+      if (settling.current === "old") return;
+      blankScreen.current = tell;
+      if (drawn(info.text)) settled();
     },
-    [hostKey, paneId, keepSoon],
+    [hostKey, paneId, keepSoon, settled],
   );
 
   // Input waits for the next frame, the gateway's rate and any authentication before a submit
@@ -434,10 +541,16 @@ export function StreamTerminal({
   // A tap: a click for a program that tracks the mouse (at its own size), else the keyboard for a
   // program with its own keys; on output that takes no typing (a shell's, an agent's) it puts the
   // keyboard away (a tap that ends a selection never comes here).
+  const take = () => {
+    tapDismisses.current = false;
+    fleet.takePane(hostKey, paneId);
+  };
   const onTapCell = (e: { nativeEvent: TapCell }) => {
     const t = e.nativeEvent;
     // the last tap's refusal goes with the next tap (it comes back if this one is refused too)
     setError(dropNotTracking);
+    // in use elsewhere: the tap takes the program, and is not the program's
+    if (inUse) return take();
     // the keyboard or the key panel was up when the finger came down: the tap only puts them
     // away (never a click, nor the keyboard back for a program with its own keys)
     if (tapDismisses.current) {
@@ -446,6 +559,8 @@ export function StreamTerminal({
       dismissKeyboard();
       return;
     }
+    // the picture under the finger is not the new stream's
+    if (settling.current) return dismissKeyboard();
     const own = tapAction(t);
     // with no key row to open it, or under a program typed into from the screen, a click the
     // program refuses opens the keyboard
@@ -467,12 +582,12 @@ export function StreamTerminal({
   };
   // A program at its own size scrolls itself: the view's drags arrive as wheel steps.
   const onWheel = (e: { nativeEvent: { lines: number } }) => {
-    if (!canScroll) return;
+    if (!canScroll || settling.current) return;
     void fleet.sendScroll(hostKey, paneId, e.nativeEvent.lines).then((r) => {
       if (!r.ok && r.code !== "rate") setError(r.message);
     });
   };
-  const onLink = (e: { nativeEvent: { url: string } }) => openTappedLink(e.nativeEvent.url);
+  const onLink = (e: { nativeEvent: { url: string } }) => (inUse ? take() : openTappedLink(e.nativeEvent.url));
 
   // Pinch to zoom, double tap to reset (the core does both); kept for the app's run and set by
   // This pane's Text size. The − / + controls float over the screen after a pinch.
@@ -597,7 +712,9 @@ export function StreamTerminal({
 
   // Fit (feature `fit`, operate): the program sized to the view at the zoomed font, sent once the
   // size settles and again while held, released when the screen closes. Under the keyboard, a
-  // docked card or the selection bar the program keeps its size.
+  // docked card or the selection bar the program keeps its size. Shell output wraps to the view by
+  // itself, so a computer that sizes the pane at once (no feature `owner`) is asked only while a
+  // full-screen program shows; the others keep the size until this phone has one.
   // the view's size as last laid out, and the size the fit counts (`fitArea`): a smaller one
   // measured while something holds the height is taken once that lets go, with no new layout
   const [measured, setMeasured] = useState({ width: 0, height: 0 });
@@ -622,12 +739,14 @@ export function StreamTerminal({
   // counted on every render, so a hold that ends (the keyboard told gone) takes the measured size
   const counted = fitArea(area, measured, holdsHeight);
   if (counted !== area) setArea(counted);
-  const fitting = !!canFit && operate && online && shown;
-  const size = fitting ? fitSize(area.width - PADDING_X * 2, area.height - PADDING * 2, fitFontSize(zoom)) : null;
-  const cols = size?.cols;
+  const fitting = !!canFit && operate && online && shown && (!!owners || !!screen?.alt);
+  const sizing = sizesView && online && shown;
+  const size = fitting || sizing ? fitSize(area.width - PADDING_X * 2, area.height - PADDING * 2, fitFontSize(zoom)) : null;
+  // drawn at that size: a screen the phone sizes, never the computer's own (a view-only device)
+  const cols = fitting || stream !== paneId ? size?.cols : undefined;
   const rows = size?.rows;
   useEffect(() => {
-    if (cols === undefined || rows === undefined) return;
+    if (!fitting || cols === undefined || rows === undefined) return;
     const send = () => void fleet.sendFit(hostKey, paneId, { cols, rows });
     let refresh: ReturnType<typeof setInterval> | undefined;
     const settle = setTimeout(() => {
@@ -638,11 +757,18 @@ export function StreamTerminal({
       clearTimeout(settle);
       clearInterval(refresh);
     };
-  }, [cols, rows, hostKey, paneId]);
-  const held = cols !== undefined;
+  }, [fitting, cols, rows, hostKey, paneId]);
+  // the agent view has the same size, settled alike
+  const viewCols = size?.cols;
+  useEffect(() => {
+    if (!sizing || viewCols === undefined || rows === undefined) return;
+    const settle = setTimeout(() => fleet.setViewSize(hostKey, paneId, { cols: viewCols, rows }), FIT_DEBOUNCE_MS);
+    return () => clearTimeout(settle);
+  }, [sizing, viewCols, rows, hostKey, paneId]);
+  const held = fitting && cols !== undefined;
   // Wider than the fit asked: the computer's window is in use and keeps its own width, so the
   // screen shows zoomed out. Said once it lasts WIDE_AFTER_MS (a fit takes a moment to apply).
-  const wide = showsDeskWidth(cols, paneCols);
+  const wide = fitting && showsDeskWidth(cols, paneCols);
   useEffect(() => {
     if (!onWide) return;
     if (!wide) {
@@ -697,6 +823,8 @@ export function StreamTerminal({
       fitCols={cols ?? 0}
       fitFont={cols === undefined ? 0 : FIT_BASE_FONT}
       haptics={s.settings.haptics}
+      longLines={s.settings.longLines}
+      longLinesAsked={s.settings.longLinesAsked}
       accessibilityLabel={screen?.alt ? "Terminal screen, full-screen program" : "Terminal screen"}
       onScreen={onScreen}
       onTapCell={onTapCell}
@@ -711,6 +839,15 @@ export function StreamTerminal({
       onFindResult={onFindResult ? (e) => onFindResult({ count: e.nativeEvent.count, current: e.nativeEvent.current }) : undefined}
     />
   );
+
+  // drawn as the terminal is
+  const look = { palette: colors.term, zoom, fitCols: cols ?? 0, fitFont: cols === undefined ? 0 : FIT_BASE_FONT, longLines: s.settings.longLines, longLinesAsked: s.settings.longLinesAsked };
+  // the kept picture over it: drawn unseen first, as a terminal starts dark
+  const kept = cover ? (
+    <View collapsable={false} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.cover, { opacity: cover.ready ? 1 : 0 }]}>
+      <RiftTermView ref={coverView} style={styles.fill} {...look} />
+    </View>
+  ) : null;
 
   return (
     // never flattened (nor the one under it): a change of these props at the switch would
@@ -741,6 +878,7 @@ export function StreamTerminal({
         >
           {view}
         </KeyCaptureView>
+        {kept}
         {shown && (zoomShown || readerOn) && !selecting ? zoomRow : null}
         {shown && away && !selecting ? (
           <Pressable
@@ -772,6 +910,7 @@ export function StreamTerminal({
 
 const useStyles = makeStyles((colors) => ({
   fill: { flex: 1 },
+  cover: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 },
   // − the size +, on the menus' ground at the top right
   zoomRow: { position: "absolute", top: 8, right: 12, flexDirection: "row", alignItems: "center", gap: 4, padding: 4, borderRadius: radius.control, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.sheet, elevation: 8 },
   zoomButton: { width: 36, height: 36, borderRadius: radius.small, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },

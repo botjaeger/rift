@@ -36,6 +36,7 @@ use winit::window::{Window, WindowAttributes, WindowId};
 
 mod a11y_tree;
 mod actions;
+mod agent_ui;
 mod attention;
 mod block_nav;
 mod block_tools;
@@ -69,6 +70,7 @@ mod md_run;
 mod menus;
 mod mouse;
 mod open_target;
+mod owner_ui;
 mod palette_ui;
 mod pane_drag;
 mod pane_life;
@@ -82,6 +84,7 @@ mod rail;
 mod remote_ui;
 mod results;
 mod review_git;
+mod say;
 mod scene;
 mod script_steps;
 mod scroll_bar;
@@ -128,7 +131,8 @@ use open_target::reveal_external;
 use pipes::utc_stamp;
 use remote_ui::{MAX_RELAY_URL, REMOTE_POLL, RemoteUi};
 use scene::{scene_timing, welcome_entries};
-use sessions::{ClosedTab, screen_has_text, stamp_submit};
+pub(crate) use sessions::screen_has_text;
+use sessions::{ClosedTab, stamp_submit};
 use update::{UpdatePlan, UpdateUi};
 
 pub use subshell::SubshellOffer;
@@ -139,6 +143,8 @@ pub enum UserEvent {
     PtyWakeup(PaneId),
     PtyTitle(PaneId, String),
     PtyExit(PaneId),
+    /// The pane entered or left the alternate screen.
+    PtyAltScreen(PaneId),
     PtyBell(PaneId),
     /// OSC 52 copy from the program in the pane.
     PtyClipboard(PaneId, String),
@@ -148,6 +154,10 @@ pub enum UserEvent {
     /// OSC 4/10/11/12 color query to answer from the theme.
     PtyColorRequest(PaneId, usize, rift_pty::ColorReply),
     PtyWindowOp(PaneId, Vec<Option<u16>>),
+    /// The phones' views of agents changed (`agent_views`).
+    AgentViews,
+    /// [`Self::PtyColorRequest`] of a view's program.
+    ViewColorRequest(u64, usize, rift_pty::ColorReply),
     /// The system-wide `global_hotkey` was pressed.
     GlobalHotkey,
     /// A native menu item was chosen (its id).
@@ -536,6 +546,8 @@ pub struct App {
     launch_skipped: Vec<rift_core::launch::Skipped>,
     /// Commands a launch configuration queued for a pane; sent at its first prompt.
     pending_commands: std::collections::HashMap<PaneId, Vec<String>>,
+    /// Shells that ended before their first prompt, for paired phones.
+    failed_starts: crate::starting::Failures,
     /// Keys whose press went to a program reporting key events (kitty
     /// flag 2), so their release follows them there.
     keys_down: std::collections::HashSet<(PaneId, String)>,
@@ -614,6 +626,10 @@ pub struct App {
     update: UpdateUi,
     /// Remote access: the gateway's status, its start, pairing.
     remote: RemoteUi,
+    /// The next look at what the views need of the panes (`agent_ui`).
+    views_next: Option<Instant>,
+    /// The phones' messages to agents that are being sent, oldest first.
+    says: Vec<say::Say>,
     /// A `prepare-restart` request was answered: quit, keeping durable
     /// shells.
     restart_requested: bool,
@@ -920,8 +936,9 @@ struct WindowState {
     /// Since when the modifiers of `tab_select_1` (⌘) are held alone with no
     /// key pressed: after `HINT_DELAY` the tabs show their numbers.
     hint_hold: Option<Instant>,
-    /// When someone last typed, clicked or scrolled here.
-    used_at: Instant,
+    /// What a key or a wheel that took a program back from a phone still
+    /// sends: its repeats, the rest of the gesture.
+    spent: owner_ui::Spent,
     /// A key was pressed while they are held: no numbers until released.
     hint_spoiled: bool,
     /// The last frame drew the numbers.
@@ -1178,7 +1195,7 @@ impl WindowState {
             rail_dump: Vec::new(),
             strip_dump: Vec::new(),
             hint_hold: None,
-            used_at: Instant::now(),
+            spent: Default::default(),
             hint_spoiled: false,
             hints_drawn: false,
             filter_editing: false,
@@ -1230,6 +1247,7 @@ impl App {
         let main_launch = persist_session;
         let persist_session = persist_session && !admin_apart;
         let durable_allowed = persist_session;
+        agent_ui::install(proxy.clone());
         App {
             win: Box::new(WindowState::new(true)),
             parked: Vec::new(),
@@ -1282,6 +1300,7 @@ impl App {
             launch_configs: Vec::new(),
             launch_skipped: Vec::new(),
             pending_commands: std::collections::HashMap::new(),
+            failed_starts: Default::default(),
             keys_down: Default::default(),
             ssh_profiles: Vec::new(),
             next_replay: None,
@@ -1316,6 +1335,8 @@ impl App {
             helper_grant_check: false,
             update: UpdateUi::default(),
             remote: RemoteUi::default(),
+            views_next: None,
+            says: Default::default(),
             restart_requested: false,
             next_toast_id: 0,
             config_error: None,

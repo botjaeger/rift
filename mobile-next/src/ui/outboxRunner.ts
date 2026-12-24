@@ -23,6 +23,9 @@ export const outboxDeps: OutboxDeps = {
   },
   sendText: (h, p, text) => fleet.sendText(h, p, text),
   sendKeys: (h, p, keys) => fleet.sendKeys(h, p, keys),
+  asks: (h, p) => fleet.messageWay(h, p, { attachment: false, enter: true }) === "answer",
+  // as the message box's Send (Composer): an attachment never waits here
+  say: (h, p, text) => fleet.message(h, p, text, fleet.messageWay(h, p, { attachment: false, enter: true })),
   giveBack: (h, p, text, why) => {
     const key = draftKey(h, p);
     if (text !== "") {

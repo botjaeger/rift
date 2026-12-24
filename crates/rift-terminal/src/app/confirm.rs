@@ -454,8 +454,9 @@ impl App {
             }
             ConfirmAction::Close(scope) => self.perform_close(scope, event_loop),
             ConfirmAction::Paste { pane, text, synced } => {
+                self.mac_used(pane);
                 if synced {
-                    self.paste_raw(pane, &text);
+                    self.paste_here(pane, &text);
                 } else if let Some((_, tab)) = self.find_tab_of_pane(pane)
                     && let Some(p) = tab.pane_mut(pane)
                 {

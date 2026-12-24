@@ -29,6 +29,10 @@ pub enum Marker {
     /// A desktop-notification request: OSC 9 (iTerm2/ConEmu), OSC 777
     /// `notify` (urxvt/VTE) or OSC 99 (kitty).
     Notify { title: String, body: String },
+    /// A part of a hook message for the agent view: the body of an OSC 777
+    /// titled [`AGENT_VIEW_TITLE`], as it came (`<id>;<n>/<m>;<part>`, see
+    /// [`crate::agent_view::Assembler`]). Never a notification.
+    AgentView(String),
     /// OSC 1337;SetUserVar=`name`=`base64 value` (iTerm2): shell state the
     /// prompt chips show (Python environment, php/python3 paths) and the
     /// shell's `$PATH` for command completion. Bounded, control characters
@@ -136,6 +140,9 @@ const MAX_OSC: usize = 4096;
 
 /// The OSC 777 title of a Rift coding-agent plugin's message.
 pub const CLI_AGENT_TITLE: &str = "rift://cli-agent";
+
+/// Title of the OSC 777 messages the plugins send for the agent view.
+pub const AGENT_VIEW_TITLE: &str = "rift://agent-view";
 /// `133;C` may carry the command line (a long pipeline, a pasted script).
 const MAX_CMDLINE: usize = 64 << 10;
 const OUTPUT_START: &[u8] = b"133;C";
@@ -370,6 +377,9 @@ fn parse_osc(buf: &[u8]) -> Option<Marker> {
     }
     if let Some(rest) = s.strip_prefix("777;notify;") {
         let (title, body) = rest.split_once(';').unwrap_or((rest, ""));
+        if title == AGENT_VIEW_TITLE {
+            return Some(Marker::AgentView(body.to_string()));
+        }
         // a Rift plugin's JSON message (rift-terminal `cli_agent`) is read
         // whole: still text only, and bounded by `MAX_OSC`
         let body = if title == CLI_AGENT_TITLE {
@@ -774,6 +784,18 @@ mod tests {
         let osc = format!("\x1b]777;notify;Other;{json}\x07");
         let got = markers(&mut s, osc.as_bytes());
         assert!(matches!(&got[..], [Marker::Notify { body, .. }] if body.chars().count() == 256));
+        // the agent view's parts are no notification, not even an empty one
+        let part = "7.1;1/2;{\"a\":\"x;y ü";
+        let osc = format!(
+            "\x1b]777;notify;rift://agent-view;{part}\x07\x1b]777;notify;rift://agent-view\x1b\\"
+        );
+        assert_eq!(
+            markers(&mut s, osc.as_bytes()),
+            vec![
+                Marker::AgentView(part.into()),
+                Marker::AgentView(String::new())
+            ]
+        );
         // ConEmu progress is no notification; empty payloads are nothing
         assert_eq!(
             markers(&mut s, b"\x1b]9;4;1;50\x07\x1b]99;i=1;\x07"),

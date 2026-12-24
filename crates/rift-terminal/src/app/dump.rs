@@ -989,6 +989,18 @@ impl App {
                     p.exited,
                     p.session.read_only()
                 );
+                // who has the full-screen program, the shell's size, and the
+                // picture shown while that is a phone
+                let grid = p.session.size();
+                let still = p.still.as_ref().map(|s| (s.size.cols, s.size.rows));
+                let _ = writeln!(
+                    out,
+                    "    owner={} grid={}x{} still={still:?} notice={:?}",
+                    p.owner.describe(),
+                    grid.cols,
+                    grid.rows,
+                    p.on_phone().then_some(crate::views::on_phone::TEXT),
+                );
                 let _ = writeln!(
                     out,
                     "    selected_blocks={:?}\n    composer={} draft_len={} composer_label={:?}",
@@ -1182,28 +1194,6 @@ impl App {
             .collect();
         let _ = writeln!(out, "tab_switcher={switcher:?} tab_used={used:?}");
         let _ = writeln!(out, "action_runs={}", self.win.action_runs.len());
-        for tab in &self.win.tabs {
-            for p in &tab.panes {
-                if p.fit.is_some() || p.session.shadow_stats().started > 0 {
-                    let st = p.session.shadow_stats();
-                    let grid = p.session.size();
-                    let _ = writeln!(
-                        out,
-                        "capture pane={} grid={}x{} fit={:?} paused={} started={} framed={} aborted={} no_answer={} signals={}",
-                        p.session.id,
-                        grid.cols,
-                        grid.rows,
-                        p.fit.map(|(c, r, _)| (c, r)),
-                        p.fit_paused,
-                        st.started,
-                        st.framed,
-                        st.aborted,
-                        st.no_answer,
-                        st.signals,
-                    );
-                }
-            }
-        }
         if self.headless {
             let _ = writeln!(out, "clipboard_html={:?}", self.headless_clipboard_html);
         }

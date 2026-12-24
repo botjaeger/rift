@@ -29,6 +29,7 @@ import {
   type MoveKind,
   type OpenKind,
   type OutputMsg,
+  type OwnerMsg,
   type ChipAnswerMsg,
   type ChipDetailKind,
   type ChipMsg,
@@ -44,6 +45,7 @@ import {
   type Theme,
   type TopologyMsg,
   type UpdateMsg,
+  type ViewMsg,
   type WelcomeMsg,
 } from "./types";
 
@@ -147,6 +149,8 @@ export interface CoreConn {
   suspend(offline: boolean): void;
   restart(lanFirst: boolean): void;
   reconnectNow(): void;
+  /** The app came back: an open connection that does not answer within 2 s is replaced at once. */
+  check(): void;
   giveUp(): void;
   probe(): void;
   setProbing(on: boolean): void;
@@ -179,6 +183,12 @@ export interface ClientEvents {
   onError?(msg: ErrorMsg): void;
   /** The followed pane's byte stream ended (`gone`, `stopped`, `denied`). */
   onStreamEnd?(msg: StreamEndMsg): void;
+  /** Who has the followed pane's full-screen program (feature `owner`). */
+  onOwner?(msg: OwnerMsg): void;
+  /** How the agent view of a pane stands (feature `views`): the answer to `view`, or a change by itself. */
+  onView?(msg: ViewMsg): void;
+  /** The computer answered a ping: the connection is alive. */
+  onPong?(): void;
   /** The gateway has no byte stream (an older Rift): its screens cannot be shown. */
   onStreamUnsupported?(): void;
 }
@@ -230,8 +240,8 @@ export function wsUrl(address: string): string {
 
 const defaultSocket: SocketFactory = (url) => new WebSocket(url) as unknown as SocketLike;
 
-/** The largest input message of its kind: a `paste` may pass the usual limit, as an `upload` chunk does. */
-const inputLimit = (msg: ClientMsg) => (msg.t === "paste" ? MAX_UPLOAD_MESSAGE_BYTES : MAX_CLIENT_MESSAGE_BYTES);
+/** The largest input message of its kind: a `paste` and a `say` may pass the usual limit, as an `upload` chunk does. */
+const inputLimit = (msg: ClientMsg) => (msg.t === "paste" || msg.t === "say" ? MAX_UPLOAD_MESSAGE_BYTES : MAX_CLIENT_MESSAGE_BYTES);
 
 const initialState: ConnState = {
   status: "idle",
@@ -421,6 +431,11 @@ export class RiftClient {
     this.core.reconnectNow();
   }
 
+  /** The app came to the foreground: an open connection that does not answer soon is replaced. */
+  check(): void {
+    this.core.check();
+  }
+
   /**
    * Drops the current socket, open or not, and connects again at once with the backoff reset (the
    * network changed). `lanFirst` starts at the first LAN address instead of the last path that
@@ -530,6 +545,29 @@ export class RiftClient {
   }
 
   /**
+   * Opens the agent view of `pane` at this phone's size, or gives an open one a new size (feature
+   * `views`); false when not connected. No id: a `view` answers it (`onView`), or an `error` `rate`.
+   */
+  view(pane: number, size: { cols: number; rows: number }): boolean {
+    return this.authed && this.core.send({ t: "view", pane, cols: size.cols, rows: size.rows });
+  }
+
+  /** Closes the agent view of `pane`; false when not connected. */
+  unview(pane: number): boolean {
+    return this.authed && this.core.send({ t: "unview", pane });
+  }
+
+  /**
+   * One message for the coding agent in `pane` (feature `views`): the computer types and sends it, and
+   * keeps the draft it has. Returns the `ack` id, or null when not sent. Paced with `keys`.
+   */
+  say(pane: number, text: string): string | null {
+    if (!this.authed) return null;
+    const id = `x${++this.idN}`;
+    return this.sendInput({ t: "say", id, pane, text }) ? id : null;
+  }
+
+  /**
    * Sizes the pane's program to `cols` x `rows` (null: release); returns the `ack` id, or null
    * when not connected. Not paced: it is a state, re-sent while held (feature `fit`).
    */
@@ -537,6 +575,14 @@ export class RiftClient {
     if (!this.authed) return null;
     const id = `f${++this.idN}`;
     return this.core.send({ t: "fit", id, pane, cols: size?.cols ?? null, rows: size?.rows ?? null }) ? id : null;
+  }
+
+  /**
+   * Takes the pane's full-screen program for this phone (feature `owner`); false when not
+   * connected. No `ack`: the `owner` that follows says it.
+   */
+  take(pane: number): boolean {
+    return this.authed && this.core.send({ t: "take", pane });
   }
 
   /**
@@ -632,8 +678,16 @@ export class RiftClient {
         return;
       }
       this.inputTimes.push(Date.now());
-      this.core.send(this.inputQueue.shift()!);
+      const msg = this.inputQueue.shift()!;
+      if (!this.core.send(msg) && msg.t === "say") this.refuseSay(msg.id);
     }
+  }
+
+  /** The core did not take a `say` (its size limit): answered as refused, after the caller has its id. No answer would come. */
+  private refuseSay(id: string): void {
+    setTimeout(() => {
+      if (this.authed) this.events.onAck?.({ t: "ack", id, ok: false, error: "too_large" });
+    }, 0);
   }
 
   // --- requests with an answer -----------------------------------------------------------------
@@ -871,6 +925,7 @@ export class RiftClient {
         return;
       case "pong":
         this.meter.pong(e.ms);
+        this.events.onPong?.();
         return;
       case "traffic":
         this.meter.traffic(e.in, e.out, e.frames);
@@ -937,6 +992,12 @@ export class RiftClient {
       case "stream_end":
         if (msg.pane === this.streamed && msg.reason !== "stopped") this.streamed = null;
         this.events.onStreamEnd?.(msg);
+        return;
+      case "owner":
+        this.events.onOwner?.(msg);
+        return;
+      case "view":
+        this.events.onView?.(msg);
         return;
       case "done":
         this.events.onDone?.(msg);

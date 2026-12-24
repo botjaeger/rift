@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Pressable, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, Text, View, useWindowDimensions, type StyleProp, type TextProps, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "./Icon";
 import { CONTROL_FONT_SCALE, font, mono, radius, space, TOUCH, makeStyles, useColors } from "./theme";
@@ -35,15 +35,18 @@ export function SectionTitle({ children, style }: { children: string; style?: St
   );
 }
 
+/** What a screen reader can do on a page's or a sheet's title. */
+export type TitleActions = Pick<TextProps, "accessibilityActions" | "onAccessibilityAction">;
+
 /**
  * A sheet's title: Geist 600 16 in the bright text, one line, read as a header. `head`: the title is
  * a command or a path, set in JetBrains Mono and cut at its start.
  */
-export function ChevronTitle({ title, head }: { title: string; head?: boolean }) {
+export function ChevronTitle({ title, head, actions }: { title: string; head?: boolean; actions?: TitleActions }) {
   const styles = useStyles();
   return (
     <View style={styles.chevronTitle}>
-      <Text style={[styles.title, head && styles.titleMono]} numberOfLines={1} ellipsizeMode={head ? "head" : "tail"} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header">
+      <Text style={[styles.title, head && styles.titleMono]} numberOfLines={1} ellipsizeMode={head ? "head" : "tail"} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header" {...actions}>
         {title}
       </Text>
     </View>

@@ -102,12 +102,13 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 
 ## Devices and permissions
 
-- `operate`: everything below. `view`: no `run`, `keys`, `text`, `paste`, `mouse`, `fit`, `tall`, `open`, `close`, `move`, `start`,
+- `operate`: everything below. `view`: no `run`, `keys`, `text`, `paste`, `say`, `mouse`, `fit`, `take`, `tall`, `open`, `close`, `move`, `start`,
   `upload`, `attach`, `drop` or
   `complete` (its history can hold secrets typed on a command line, and
   path completion lists any folder), and no `diff` of an untracked file
   (its whole content: a `.env`, a key); they get `ack` with `error`
-  `forbidden`. `changes` still lists untracked files to `view` devices
+  `forbidden`. A `view` device may open a `feed` view of a coding agent,
+  never a `program` one (§ Views of a coding agent). `changes` still lists untracked files to `view` devices
   (path, status and line counts, no content). A `view` device may `scroll`
   a pane's own view (the primary screen), not send its program the wheel
   (wheel reports, or arrow keys under alternate scroll): that `scroll` is
@@ -126,7 +127,8 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 | Gateway message | 1 MiB of JSON (in ≤ 65 000-byte chunks); an answer to a request with an `id` that would be larger (JSON escapes can grow a bounded page several times) is an `ack` `too_large` instead |
 | Concurrent connections | 8; the ninth is refused with `error` `busy` after the handshake, unless its key has connections silent for half the idle timeout, or sessions from an older connection object (`started`): those end instead (what a dropped network or a reloaded app left behind) |
 | Handshake deadline | 5 s after the socket opens |
-| Failed handshakes | 10 per minute per remote address; then refused for a minute |
+| Failed handshakes | 10 per minute per remote address; then refused for a minute. A socket the peer closes before it sent a byte of the first Noise message (a phone dials several addresses at once and drops those that lose) is not one, nor is one through the relay that closes before the whole message (no address is limited there); one held open until the handshake deadline is |
+| Open sockets | 16, those still in their handshake included; one more is closed without an answer |
 | Idle | the gateway pings every 15 s and drops a client silent for 45 s |
 | Blocks per `snapshot` / `older` | 30, newest last |
 | A block's `command` | at most 16 KiB (cut on a character boundary) |
@@ -137,9 +139,12 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 | `keys` | 20 keys per message, 20 messages per second per connection |
 | `text` | 1 KiB per message, one line without control characters; counts against the `keys` rate |
 | `paste` | 48 KiB of text per message, line breaks and tabs the only control characters; counts against the `keys` rate; only an `operate` device's message may pass 4 KiB |
+| `say` | as `paste` |
 | `mouse` | a click per message; counts against the `keys` rate |
 | `open`, `close`, `start` | 2 per second per connection, together |
 | `fit` | 4 per second per connection; `cols` 20 to 300, `rows` 5 to 120 (clamped) |
+| `take` | 4 per second per connection |
+| `view` | 4 per second per connection; `cols` and `rows` as in `fit`; 4 open views for one phone and 16 in all, and one more closes the one unused for the longest time |
 | `tall` | 4 per second per connection (apart from `fit`); a hold lasts 8 s after the last `on` |
 | `scroll` | at most 50 lines either way (clamped), 40 per second per connection (apart from `keys`); every line of a `scroll` reaches the program as a wheel report or an arrow key |
 | `history` | at most 200 lines and 1 MiB per answer (a longer range keeps its end; lines leave from its start until it fits), 10 requests per second per connection |
@@ -148,7 +153,46 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 | `screen` | at most 300 columns and 120 rows (the top-left part of a larger screen), one per 100 ms (per 16 ms for 600 ms after a `scroll`, `keys` or `text`) |
 | `complete` | the line at most 1 KiB; at most 50 `items` and 50 `history` entries of 1 KiB each; shares `output`'s rate |
 | A pane's `waiting` / `running` | prompt 300 characters, 9 choices of 200, 12 context lines of 200; `running.line` 200 characters |
+| `failed` | 8 shells, 8 lines of 200 characters each, without control characters |
 | `topology` text | a tab's `title`, a pane's `job` and `last_command` at most 1024 characters each (cut) |
+| Requests at work | 64 per connection; past that the gateway stops reading the socket until one is done (and does not count the client as silent) |
+| A request's wait | 5 s behind others of its connection; then it is refused, not carried out (see Order) |
+| Inputs after a lost one | refused for the same pane until 2 s after the last such refusal (see Order) |
+
+### Order
+
+A window can take seconds to answer. What needs it holds up nothing else:
+
+- Requests that need a window are carried out one after another, in the order
+  they were sent, and answered in that order. `ping`, `visible`, `push`,
+  `notify` and `forget` do not wait for them: a `pong` can come before the
+  answer to an earlier request. Live output, screens and `stream` frames go
+  on meanwhile. The `update` and `done` a request causes can come before
+  its `ack`; the `topology` it causes always does (`open`, `close`, `move`).
+- A request with an `id` that waited over 5 s behind others is answered
+  `ack` `busy` ("Your Mac is not answering", "Your computer is not
+  answering" elsewhere) with `"not_answering": true`, and is not carried
+  out. Chunks of an `upload` are exempt (it has its own deadline), and so is
+  a `fit` that gives the size back.
+- `not_answering` is also set when the window itself did not answer an input
+  within 5 s. It is absent in every other `ack`, and from older gateways. A
+  client shows the `message`, does not read the `busy` as "at its prompt" or
+  "running a command", and does not send the request again by itself.
+- A client may send inputs without waiting for their answers, so one lost
+  input would leave the end of a line, with its `enter`, to run alone. After
+  an input (`run`, `keys`, `text`, `paste`, `mouse`, `attach`) to a pane was
+  answered with `not_answering`, every other input of the connection to that
+  pane is refused the same way: those that wait, and those that arrive less
+  than 2 s after the last such refusal was sent. Each refusal starts the 2 s
+  again. Other panes, and other requests, are not affected. After `keys`,
+  `text` or `paste` refused with `rate`, the same holds for the next `keys`,
+  `text` and `paste` to that pane; a `run` still goes.
+- The rate of an input counts when the gateway read it, not when the window
+  got to it.
+- When the gateway ends a connection (`revoked`, `permission`, `displaced`,
+  `too_slow`, `stopped`), or the device sends `forget`, requests that still
+  wait are dropped. When the client closes it, the ones the gateway had read
+  are still carried out, unless the device is revoked before their turn.
 
 ## Client → gateway
 
@@ -198,6 +242,11 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   goes into history, and the desktop shows a toast naming the device. A pane
   that is running something answers `ack` with `error` `busy`; use `keys`
   there. The command may not contain a newline or a control character.
+  While the pane's shell is `starting` (its `start`, below) the command waits
+  for the first prompt and runs then, one time; a second one is `busy`. When
+  the shell ends, or the computer cannot see its prompt, the command never runs.
+  It also never runs when the device was removed or may only view by then, or
+  when remote access went off.
 - `keys` sends keys to the pane as if pressed on the desktop (raw to the
   program when one is running, to the editor at a prompt). At a prompt no
   key puts text on the command line: `shift+enter`, `alt+enter`,
@@ -240,18 +289,23 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 - `output` asks for lines `from` … `from + limit - 1` of a block's output
   (§ Phase 3).
 - `fit` (`{"t":"fit","id":"f1","pane":12,"cols":64,"rows":40}`, feature `fit`)
-  sets the phone's size for the subscribed pane, so programs reflow to its
-  width (§ Phone-sized panes); `{"t":"fit","id":"f2","pane":12,"cols":null,"rows":null}`
+  says the phone's size for the subscribed pane: a full-screen program there
+  has it while the phone owns the program (§ Who has a full-screen program); `{"t":"fit","id":"f2","pane":12,"cols":null,"rows":null}`
   releases it. `cols` and `rows` are both numbers or both `null`, else `ack`
   with `error` `bad_request`; so is a `fit` for a pane the client does not
   follow. Answered with `ack` like `keys`; `view` devices get `forbidden`.
+- `take` (`{"t":"take","pane":12}`, feature `owner`) makes this phone the
+  owner of the pane's full-screen program without input to it (§ Who has a
+  full-screen program). It carries no `id` and gets no `ack`: the `owner`
+  message on the stream answers it. A refusal is an `error` (`forbidden` for
+  `view` devices, `rate`, `no_pane`).
 - `tall` (`{"t":"tall","id":"h1","pane":12,"on":true}`, feature `tall`, with
   `stream`) holds the pane's full-screen program 1000 rows tall, its columns
   kept, so a phone following its byte stream scrolls the program's document
   on its own (§ Byte stream); `"on":false` gives its size back. A lease: the
   desktop gives the size back 8 s after the last `on`, so the phone sends it
-  again every 3 s while it wants the hold. Refused with `busy` while the
-  desktop's window is in use or the pane shows no full-screen program;
+  again every 3 s while it wants the hold. Refused with `busy` unless
+  the pane shows a full-screen program that this phone owns;
   `view` devices get `forbidden`. The new size reaches the phone as a
   `stream_resize` in byte order.
 - `open` (feature `open`) opens a shell next to `pane`: `kind` `tab` is a
@@ -422,6 +476,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 {"t":"older","pane":12,"blocks":[Block],"has_older":false}
 {"t":"ack","id":"r1","ok":true}
 {"t":"ack","id":"r2","ok":false,"error":"busy","message":"pane 12 is running a command"}
+{"t":"ack","id":"x3","ok":false,"error":"busy","message":"Your Mac is not answering","not_answering":true}
 {"t":"ack","id":"n1","ok":true,"pane":14}
 {"t":"done","pane":12,"block":87,"command":"cargo test","exit":0,"duration_ms":260500}
 {"t":"pong","n":3}
@@ -441,7 +496,9 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   current interface addresses; absent from older gateways and when there is
   no network). See Relay for how the app uses them.
 - `welcome` follows the handshake, then `topology`, which is sent again
-  whenever it changes. A pane's `id` is the gateway's: the window's pid
+  whenever it changes. When a window does not answer within 300 ms, a gateway
+  that knows an earlier `topology` sends that one, and the present one after
+  it if it differs. A pane's `id` is the gateway's: the window's pid
   times 2^24 plus the window's own pane id (every window numbers its panes
   from 1), so it names one pane among all windows. Tabs come in the
   window's tab-strip order, a tab's panes in its layout order (left to
@@ -454,7 +511,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   `off`, § Push), `chips` (`dirs`, `branches`, `changes`, `diff`, §
   Phase 3), `dirs_path` (`dirs` with a `path`, § Prompt chip menus), `open_cwd` (`open` with a `cwd`, below), `waiting` (a pane's `waiting` in `topology`, below),
   `complete` (§ Phase 3), `running` (a pane's `running` in
-  `topology`, below), `fit` (§ Phase 3), `prompt_chips` (a pane's `chips`
+  `topology`, below), `fit` and `owner` (§ Phase 3), `views` (§ Views of a coding agent), `prompt_chips` (a pane's `chips`
   in `topology`, below, and the `chip` and `reset_elapsed` requests, §
   Prompt chip menus), `open` and `close`, `move` (tab and pane reorder), `closing` (below), `scroll` and
   `upload`, `upload_files`, `upload_hold`, `paste` and `mouse` (above), `clipboard`, `theme` and `history` (below), and `start` (listed only while
@@ -536,6 +593,26 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
   on the primary screen, the fullscreen one on the alternate screen), so
   the app gives every `agent` pane its message input. The topology is sent again when `line`
   changes, at most once per topology poll.
+- A pane's `start` (optional) says how far its shell is:
+  `{"shell":"zsh","state":"starting","seconds":8,"queued":"npm run dev"}`
+  before the first prompt, `{"shell":"zsh","state":"ready"}` after it.
+  `seconds` counts from the start of the shell; `queued` is the command of a
+  phone that waits. `ready` stays while commands run: the pane is at its prompt
+  when it is `ready` and has no `running`. A pane is `ready` from the first
+  prompt mark (OSC 133;A) of its shell; the blocks of a restored transcript do
+  not count. Before it, zsh, bash and fish (on Windows also PowerShell and cmd)
+  are `starting` while they show no readable text, and for 10 s after their
+  first text. Any other program, which never sends the mark, is `starting` for
+  1.5 s after its first text and at most 10 s. After that, and for a
+  full-screen program or a reattached shell whose marks are lost, `start` is
+  absent: the computer cannot tell. An older computer never sends it.
+- The topology's `failed` (optional) lists the shells that ended before their
+  first prompt in the last 10 minutes, the newest last:
+  `[{"pane":14,"shell":"zsh","exit":3,"lines":["…"],"queued":"npm run dev"}]`.
+  `exit` is null when it is not known; `lines` are the last lines it printed.
+  The pane itself is closed as `close_on_exit` says, so it is often in no
+  window. A pane whose shell starts again leaves the list.
+  When the failed pane was the last one of the app, Rift quits and cannot tell.
 - `seq` is per pane and per gateway run: `update` N+1 follows `update` (or
   `snapshot`) N. A client that sees a gap re-subscribes with its last `seq`.
   A run's first `seq` is the gateway's start time in milliseconds, not 0, so
@@ -682,12 +759,16 @@ address; the bound keeps a flood from spending the gateway's threads).
   the proxy wrote; when it is not an address, the peer's) and does not
   count sockets per address.
 - **Pairing link**: `r=<relay URL>` is added when the gateway has a relay;
-  when pairing, the phone tries the `a` addresses first (1.5 s each), then
-  the relay. A paired host's rounds start at the path that last reached
-  `welcome` and go on through the rest in order (addresses, then the relay,
-  wrapping around); a network change starts at the first address. A LAN
+  a round that starts at an address dials the addresses 50 ms apart (1.5 s
+  each) and, when none has opened after 250 ms, the relay beside them; when
+  all of them failed sooner, the relay at once. The first address that opens
+  takes over; when its handshake fails, the round goes on with the other
+  addresses and the relay. A paired host's rounds start at the path that last
+  reached `welcome`; one that starts at the relay tries the addresses after
+  it, one at a time. A network change starts at the first address. A LAN
   address that answers with another key than the pinned one is skipped; a
-  mismatch on the relay, or on every path of a round, stops the client
+  mismatch on the relay (once no address is still being tried), or on every
+  path of a round, stops the client
   (`key_mismatch`) until the user retries or the network changes.
 - **Addresses that change**: the computer moves between networks, so the
   link's addresses go stale. The app puts a `welcome`'s `addresses` first
@@ -808,9 +889,9 @@ subscribed pane's visible screen as text runs:
 ```
 
 - `cols`, `rows`: the screen's size as sent (at most 300 × 120: a larger
-  screen is cut to its top-left part). The phone sizes the pane only with
-  `fit` (§ Phone-sized panes); without one it fits or scrolls the desktop's
-  screen.
+  screen is cut to its top-left part). They are the
+  phone's `fit` while it owns the pane's full-screen program (§ Who has a
+  full-screen program), else the desktop's.
 - On the alternate screen the rows are the program's grid. On the primary
   screen (`on`) they are Rift's own view of the pane, as the desktop draws
   it, bottom-anchored with the last `rows` lines, or as far up as the pane
@@ -827,9 +908,9 @@ subscribed pane's visible screen as text runs:
   program's own default colours, reverse video already applied). Present on
   every frame, alternate screen included; absent from a gateway that does
   not send them (draw your own).
-- `age_ms`: only on a phone-sized capture the program's output has moved on
-  from (§ Phone-sized panes): how far behind it is, in whole seconds, from
-  3000 on; absent otherwise.
+- `age_ms`: only from a desktop before the `owner` feature, on a capture the
+  program's output has moved on from: how far behind it is, in whole
+  seconds, from 3000 on; absent otherwise.
 - `scrollback`: on the primary screen, where its rows sit among the pane's
   numbered lines (§ Scrollback the phone scrolls); absent otherwise.
 - `rules`: `[[row, "rrggbb"], …]`, every screen row that carries a block
@@ -878,50 +959,128 @@ subscribed pane's visible screen as text runs:
   `subscribe` or `unsubscribe` stops them silently (and resets the mode
   to `off`).
 
-### Phone-sized panes (feature `fit`)
+### Who has a full-screen program (features `fit` and `owner`)
 
-A `fit` gives the phone a screen of its own size. While any client holds one
-for a pane, the size wanted is the smaller of the desktop's own columns and
-the phone's, and of its rows and the phone's. How the phone gets it depends on
-the window:
+A program on the alternate screen has one size at a time, so one side owns it:
+the side that used the pane last. The shell (the primary screen) is nobody's.
+It always has the desktop's size, and the phone wraps its lines itself.
 
-- **In use** (it has focus and was typed in, clicked or scrolled within the
-  last minute): the pane is never resized. A program on the alternate screen
-  is told the phone's size for a moment (TIOCSWINSZ only, about 110 ms of a
-  redraw) and what it draws goes to the phone alone; it is told its own size
-  back and repaints the desktop's screen. Such a *capture* starts after 250 ms
-  without output, at most every 2 s per pane, and only when the screen moved.
-  A shell marker, leaving the alternate screen or typing ends one early. A
-  program that does not redraw when told a size is not asked again for 60 s
-  (and whatever it printed meanwhile reaches the desktop's screen). No capture
-  yet, or none possible (the primary screen is never signalled, since what a
-  program prints there is history): the phone gets the live frame at the
-  desktop's size. A tap on a capture is refused, like one on a program that does not
-  track the mouse: its cell is not the program's.
-- **Left alone or not focused**: the pane's PTY takes that size, live, so
-  programs such as Claude Code reflow to the phone's width; the desktop draws
-  the smaller grid. Touching the window gives the pane its own size back.
-  Any pane of any window: the active tab's, one in another tab (a tab never
-  shown since it opened takes the size it opened at as its own) and one in a
-  window that draws no frame (on another Space, minimized, under Settings, the
-  display asleep) is sized when the fit arrives, not at the next frame.
+A coding agent on the primary screen (Claude Code and Codex can run there)
+counts as a full-screen program once a phone that sent a `fit` uses its pane
+without an open view of it (§ Views of a coding agent). A phone with an open
+view of a pane never owns its program: its input still reaches the program.
 
-A capture the program's output has moved on from carries `age_ms` (whole
-seconds, from 3 s on: the phone says how old it is), and past 10 s gives way
-to the live frame. A streaming program never pauses for 250 ms, so meanwhile the
-phone has the last capture, then the live frame.
+- **Use on the desktop** is a key, a click or a scroll in that pane. **Use on a
+  phone** is a `keys`, `text`, `paste`, `run`, `mouse`, `upload`, `attach` or
+  a `scroll` that reaches the program, or `take`. Window focus, another pane
+  or tab, watching a pane, a `fit` and time are no use.
+- A program that starts belongs to the side whose input started it, and to the
+  desktop when nobody used the pane.
+- With several phones the last one used owns the program, at its own `fit`.
+- The desktop gets the program back when it uses the pane, when the owning
+  phone releases its `fit`, follows another pane, unsubscribes or says
+  `visible` false, and when the phone was not heard for 30 seconds (a lost
+  connection waits for that, so a reconnect keeps the program). It also gets
+  the pane back when the program leaves the alternate screen, or when the
+  agent on the primary screen quits (its command's block ends, or, without
+  shell integration, its process is not in the foreground any more).
 
-With
-several phones the smallest columns and the smallest rows win. It counts
-only while the client follows that pane: an `unsubscribe`, a `subscribe` to
-another pane or a closed connection releases it, as does an explicit
-release (`cols` and `rows` `null`). The
-phone's height ignores its keyboard, which only covers the program's last rows
-(they scroll into sight). The phone sends its `fit` again every 10
-seconds while it holds one: the window drops a fit it did not hear again for
-30 seconds, so a gateway that died never leaves the desktop shrunk. The
-pane's size changes like any resize of the window's pane (the screen's
-`cols` and `rows` follow, a `full` screen is sent).
+While a phone owns the program, the pane's PTY has that phone's `fit`, also in
+a pane that is not drawn (another tab, a minimized window). `cols` and `rows`
+may be larger than the window's. A phone that sent no `fit` leaves the size as
+it is. The window shows its last picture of the program and "In use on your
+phone"; the key, click or scroll that takes it back is not passed on. A
+`mouse` that takes the program and changes its size only takes it: the cell
+under the finger is somewhere else now.
+
+The gateway tells a phone who owns the program of the pane it streams:
+
+```json
+{"t":"owner","pane":12,"yours":true}
+{"t":"owner","pane":12,"yours":true,"none":true}
+```
+
+`yours` false: the desktop or another phone has it. `none`: the pane shows no
+full-screen program. The message comes in order with the stream: after the
+whole repaint of a `stream_start`, at once on each change, and before the
+`stream_resize` that the change brings. A stream that begins fresh (`after`
+`null`) on a pane without a full-screen program sends none until there is one;
+a resumed one always starts with it.
+
+The phone sends its `fit` for a full-screen program, again every 10 seconds
+while it holds one, and releases it when the app goes to the background. Its
+height ignores the keyboard, which only covers the program's last rows (they
+scroll into sight). A phone from before `owner` sends no `take`, and its input
+takes the program all the same.
+
+### Views of a coding agent (feature `views`)
+
+A view shows a coding agent on one phone at the width of that phone, while the
+agent keeps the desktop's size. It is a hidden pane with its own id that only
+its phone knows and may use: it is in no `topology`, and another phone's
+request for it is `no_pane`.
+
+```json
+{"t":"view","pane":12,"cols":50,"rows":38}
+{"t":"view","pane":12,"view":16777215,"kind":"feed"}
+{"t":"stream","pane":16777215,"after":null}
+{"t":"say","id":"s1","pane":12,"text":"Fix the greeting.\nThen run the tests."}
+{"t":"ack","id":"s1","ok":true}
+{"t":"view","pane":12,"kind":"none"}
+{"t":"unview","pane":12}
+```
+
+- `view` from the phone opens the view of `pane`, or gives an open one a new
+  size (it keeps its id; the stream sends a new `stream_start`). It carries no
+  `id`. The answer is always a `view`, or an `error` `rate`. The phone sends it
+  again on each connection and for each new size.
+- `view` from the gateway comes as the answer, and by itself at each change,
+  until `unview` or the end of the connection. The gateway looks for changes
+  every 500 ms.
+
+  | `kind` | Program | What the view is |
+  |---|---|---|
+  | `feed` | Claude Code, Codex | Text that Rift writes from the events of the agent's plugin and its session file |
+  | `program` | OpenCode | `opencode -s <id>`, a second program on the same session. `operate` devices only |
+  | `none` | all others, or no data | No view: the phone shows the pane itself |
+
+  `none` has no `view`. An agent that has said nothing yet (its start page) is
+  `none`; its first message brings `feed`. OpenCode is `none` for about a
+  second at first, while its session is looked for. `none` comes again when the
+  agent quits, when a hidden program ends, and when the window is gone.
+  A view that closed because nobody streamed it, or because it gave its place
+  to another one, sends no `view`: its stream ends, and a new `view` from the
+  phone opens it again under a new id.
+- The phone streams the id in `view` as it streams a pane. A changed `view`
+  id is a new view: stream that one. When a view closes, its stream ends
+  (`stream_end` `gone`). The `view` that says so can come before or after it.
+- **Input.** In a `feed` view, messages go with `say` to `pane`, and keys and
+  answers with `keys` and `text` to `pane`: the feed's id takes no input
+  (`no_pane`). In a `program` view, `keys`, `text`, `paste`, `mouse` and
+  `scroll` go to the view's id.
+- `say` types `text` into the agent as one message and sends it. It has the
+  limits and the permission of `paste`. The draft in the agent's box on the
+  computer stays: Claude Code puts it away first (ctrl+s) and gives it back
+  after the turn. Two messages at once go one after the other; one that would
+  wait too long for its `ack` is refused with "try again". The `ack` comes
+  when the message was sent. Refusals are `busy` with a `message` for the user,
+  and nothing was sent then:
+
+  | `message` | Reason |
+  |---|---|
+  | `no coding agent runs in pane N` | |
+  | `the agent asks a question; answer it first` | A question is answered with its own keys |
+  | `the agent's box on the computer holds a draft; send or clear it first` | Codex and other agents cannot put a draft away |
+  | `the agent's box cannot be read now; type in the terminal instead` | A menu is open, or the screen is not known |
+  | `the agent takes no message now; try again in a moment` | It does not take a paste yet, or too many messages wait |
+  | `the draft on the computer could not be put away; nothing was sent` | Claude Code did not answer ctrl+s within 1 s |
+- A view closes on `unview`, when its pane closes, when Remote access goes
+  off, and 30 s after the phone stopped its stream or was last heard. The end
+  of a connection closes nothing at once, so a phone that reconnects within 30 s
+  gets the same id and can resume with `after`.
+- A phone with an open view sends no `fit` and no `take` for the pane. To use
+  the agent's own screen (a menu such as `/model`), it sends `unview`, streams
+  the pane and sends its `fit`; then the rule above holds.
 
 ### What programs copy (feature `clipboard`)
 
@@ -1012,8 +1171,8 @@ Rift's view of the pane itself, with its own scrolling, instead of sending
   the width reflowed) starts a new numbering; its epoch was never given
   out before, also by an earlier run of Rift. A change of `scrollback`
   alone is a frame with `lines: []`.
-- The alternate screen, a phone-sized capture and a shell kept while Rift
-  is closed have no `scrollback`.
+- The alternate screen and a shell kept while Rift is closed have no
+  `scrollback`.
 
 Lines above the screen come on request:
 
@@ -1090,7 +1249,7 @@ scrolls natively.
 - The first page comes at the pane's own size (it shows within about 1.5 s).
   For every `page_ahead` after it the gateway holds the pane tall
   (`Source::tall`, 1000 rows, `TALL_ROWS`; the columns stay; only while the
-  pane's window is not in use, else it goes on at the pane's own size): the
+  phone owns the program, else it goes on at the pane's own size): the
   program then draws up to 1000 rows of its document at once, a wheel step
   brings hundreds of rows, and a screen that jumped still has rows in common
   with the page. A step there turns at most 333 wheel lines (`TALL_STEP_LINES`,
@@ -1334,12 +1493,14 @@ read-only.
   old one (which ends `stopped`); `pane` `null` stops. At most 4 a second
   (`error` `rate`, and the request is dropped): the phone core sends at most
   4 in any 1.25 s and holds one more back until then, sending what it
-  follows by that time.
+  follows by that time. The stream opens after the requests sent before it
+  (a `fit` applies first), but waits for them 300 ms at most.
 - **Gateway → client, JSON**, in order with the binary frames:
 
   ```json
   {"t":"stream_start","pane":12,"seq":4096,"cols":80,"rows":24,"resume":false,"ambiguous_wide":false,"scrollback":10000}
   {"t":"stream_resize","pane":12,"seq":6000,"cols":100,"rows":30}
+  {"t":"owner","pane":12,"yours":true}
   {"t":"stream_end","pane":12,"reason":"gone"}
   ```
 
@@ -1435,8 +1596,11 @@ read-only.
   ±10 000 000); a malformed one is dropped.
 
   `1` is the format's version (another is ignored). Rows are relative to the
-  screen's first row (negative: in the history), only rows the repaint
-  holds; `output`, `end` and `exit` are empty when unknown; `ms` is the
+  screen's first row (negative: in the history). The list names each block
+  with a row that the repaint holds. When the prompt is above those rows (a
+  long output), `prompt` is the row just above them and `output` is the first
+  of them: the phone keeps the header, with the command, over the rows that
+  are left, and a phone from before that skips the block. `output`, `end` and `exit` are empty when unknown; `ms` is the
   elapsed time of a running block, the duration of a finished one; `state`
   is `p` (the shell's prompt), `r` (running) or `d` (done); `command` is the
   command line, at most 512 bytes, with every byte but letters, digits and
@@ -1468,13 +1632,19 @@ read-only.
   connection with more than 1 MiB of live bytes unsent drops them and gets a
   fresh `stream_start` (no resume); the repaint is not counted.
 - **Desktop side.** The gateway asks the pane's window with
-  `{"cmd":"remote-stream","pane":12,"after":null}` on its control socket.
+  `{"cmd":"remote-stream","pane":12,"after":null,"owner":true}` on its
+  control socket (`owner`: the gateway knows the owner frame; none is sent
+  without it; `phone`, the device id, is needed for a view's id).
   The answer `{"ok":true}` is followed, on the same connection, by frames
   until either side closes it: `kind` u8 (0 start, 1 bytes, 2 resize,
-  3 end), `seq` u64 LE, `len` u32 LE, then `len` bytes (start: `cols` u16,
+  3 end, 4 owner), `seq` u64 LE, `len` u32 LE, then `len` bytes (start: `cols` u16,
   `rows` u16, `resume` u8, `ambiguous_wide` u8, the repaint; resize: `cols` u16, `rows` u16;
-  end: `reason` u8, 0 gone, 1 stopped, 2 denied). A gateway that stops
-  reading for 5 s ends it. Fixtures: `stream*.json` in `fixtures/client`
+  end: `reason` u8, 0 gone, 1 stopped, 2 denied; owner: u8, 0 no program,
+  1 the computer, 2 a phone, then that phone's device id, at most 64 bytes). A gateway that stops
+  reading for 5 s ends it. The control connection's own thread answers it,
+  not the window's UI thread, so a phone gets the pane's present screen and
+  what follows while the window hangs. Errors: `remote access is off`,
+  `no such pane`. Fixtures: `stream*.json` in `fixtures/client`
   and `fixtures/server`.
 - **Held tall** (feature `tall`). While the followed pane shows a
   full-screen program that draws a document to scroll (a coding agent, or a
@@ -1486,7 +1656,8 @@ read-only.
   phone classes the program from the topology (`job`, `last_command`,
   `running.agent`). A program at its
   own size gets the phone's drags as `scroll` and its taps as `mouse`. The
-  window in use gives the pane its own size back (`stream_resize`).
+  computer that takes the program back gives it the window's size (`owner`,
+  then `stream_resize`).
 
 ## Connection history and permissions (Phase 2)
 
@@ -1495,7 +1666,8 @@ read-only.
   (times RFC 3339, whole seconds), 500 kept. Failed handshakes are
   recorded with `device` and `name` null; when the file is full they are
   dropped first (oldest first), so a flood of refused attempts never pushes
-  out a paired device's connections. `reason` is one of `closed`,
+  out a paired device's connections. A socket that closes before it sent a
+  byte of the first Noise message is not recorded. `reason` is one of `closed`,
   `error`, `idle`, `too_slow`, `too_large`, `bad_request`, `revoked`,
   `permission`, `forgotten`, `stopped`, or for a failed handshake
   `handshake`, `version`, `auth`, `busy`.
@@ -1560,7 +1732,7 @@ read-only.
   (`{"cmd":"complete","pane":12,"line":"cargo t","cursor":7}`; these three
   read the file system and Git, so a thread of the window's answers them,
   never its UI thread; the pane's `waiting` and `running` come with
-  `status`), and
+  `status`, as does its `start`; `failed` stands beside the windows), and
   `remote-input`
   (`{"cmd":"remote-input","pane":12,"device":"Sam's iPhone","command":"…"}`,
   `{…,"keys":["ctrl+c"]}` or `{…,"text":":wq"}`), which a window accepts only while
@@ -1568,21 +1740,40 @@ read-only.
   `remote access is off`, `no such pane`, `busy` (the pane is running
   something, or a command was submitted and has not started yet; for
   `text`: the pane is at its prompt, or a command was submitted and has
-  not started yet), `the command line has text; send the command with run`
+  not started yet; a `command` for a shell that starts waits for its first
+  prompt, and only a second one is `busy`), `the command line has text; send the command with run`
   (`keys` with `enter` at a prompt with a draft; the gateway's `busy`),
   `bad request: …`. `remote-fit`
-  (`{"cmd":"remote-fit","pane":12,"cols":64,"rows":40}`, or both `null` to
-  release; the smallest of the clients' fits, sent again on every refresh
-  of one) has the same gate and the errors `remote access is off`, `no such
-  pane` and `bad request: …`; the window sizes the pane to the smaller of its
-  own grid and the fit until the release or 30 s without a refresh.
-  `remote-tall` (`{"cmd":"remote-tall","pane":12,"rows":1000}`, or `null`
-  to release) holds the pane's program at that many rows, its columns as they
+  (`{"cmd":"remote-fit","pane":12,"phone":"<device id>","cols":64,"rows":40}`,
+  or both `null` to release, or both `null` with `"keep":true` to say only
+  that the phone is still there; sent again every 10 s while the phone is
+  heard) has the same gate and the errors `remote access is off`, `no such
+  pane` and `bad request: …`; the window forgets the phone at the release or
+  after 30 s without a refresh. `remote-take`
+  (`{"cmd":"remote-take","pane":12,"phone":"<device id>"}`) is the phone's
+  `take`, with the same gate. `remote-input`, `remote-paste`,
+  `remote-mouse`, `remote-upload` and `remote-scroll` name the phone in
+  `phone` too, which makes it the owner; a gateway from before `owner` leaves
+  it out and all its phones count as one. The gateway's own scroll steps
+  (stitching) name none and are no use of the pane.
+  `remote-tall` (`{"cmd":"remote-tall","pane":12,"phone":"<device id>","rows":1000}`, or
+  `null` to release) holds the pane's program at that many rows, its columns as they
   are, while the gateway reads its document (stitching), for 8 s at most
-  (`TALL_LEASE`); same gate, and `busy: the window is in use` while someone
-  is at the window: it keeps its size. `screen` then answers a full-screen
+  (`TALL_LEASE`); same gate, and `busy: …` unless that phone owns
+  a full-screen program there. `screen` then answers a full-screen
   program's rows up to 1000 (what goes to a phone is cut to 120 by the
   gateway).
+  `remote-view`
+  (`{"cmd":"remote-view","pane":12,"phone":"<device id>","cols":50,"rows":38,"operate":true,"open":true}`,
+  answered with `"view":{"kind":"feed","view":16777215}`) says how the
+  phone's view of the pane stands; `open` false (the gateway's look every
+  500 ms) opens nothing that was closed. `remote-unview`
+  (`{"cmd":"remote-unview","pane":12,"phone":"<device id>"}`) closes it. The
+  control connection's own thread answers both, never the UI thread.
+  `remote-say`
+  (`{"cmd":"remote-say","pane":12,"phone":"<device id>","device":"Sam's iPhone","text":"…"}`)
+  has the same gate as `remote-paste`; its answer comes when the message was
+  sent or refused.
   `remote-open`
   (`{"cmd":"remote-open","pane":12,"device":"Sam's iPhone","kind":"tab"}`,
   answering the new pane as `pane`) has the same gate and the errors

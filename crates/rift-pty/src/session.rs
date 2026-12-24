@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
 use alacritty_terminal::grid::Dimensions;
@@ -43,6 +43,15 @@ pub enum SessionEvent {
         title: String,
         body: String,
     },
+    /// One part of an agent's own view (`osc::Marker::AgentView`): untrusted
+    /// text of at most 4 KiB, only ever shown. Sent for replayed output too,
+    /// which is how the view comes back after a restart: the receiver
+    /// applies each event one time only. `block`: the command that ran in
+    /// the pane then (`None`: the shell does not mark its commands).
+    AgentView {
+        part: String,
+        block: Option<rift_core::BlockId>,
+    },
     Bell,
     /// Something the user should know about the pane's connection (a
     /// durable session reconnected with output or input lost).
@@ -51,6 +60,9 @@ pub enum SessionEvent {
     /// service (asked off the window's thread, see [`Session::spawn`]): the
     /// window replaces this session, e.g. with a local shell.
     ServiceFailed(ServiceFailure),
+    /// The pane entered or left the alternate screen
+    /// ([`Session::full_screen`] says which): its size may change.
+    AltScreen,
     /// The session service answered: [`Session::service_id`] is known now
     /// (the window saves it, so a crash still reattaches this shell).
     ServiceReady,
@@ -444,23 +456,17 @@ pub struct Session {
     backend: Backend,
     size: GridSize,
     window_size: Arc<Mutex<WindowSize>>,
-    /// Captures at another size than this pane's ([`Session::shadow_capture`]).
-    shadow: Arc<Shadow>,
-    /// What a capture's driver needs to give held output back to the Term.
+    /// What the reader thread writes to.
     feed_ctx: Arc<FeedCtx>,
-    observer: Observer,
-    /// The Term's setting, for a capture's own.
-    ambiguous_wide: AtomicBool,
     /// The shell clears its screen with ^L (all but cmd).
     #[cfg(windows)]
     clears_with_ctrl_l: bool,
 }
 
 impl Drop for Session {
-    /// A closed pane's own colors go with it, and any capture of it ends.
+    /// A closed pane's own colors go with it.
     fn drop(&mut self) {
         set_pane_colors(self.id, None);
-        self.shadow.close();
         self.feed_ctx.stream.close();
     }
 }
@@ -991,15 +997,25 @@ struct Reader {
     /// How the shell ended, set before `SessionEvent::Exit` is sent.
     exit: ExitCell,
     ctx: Arc<FeedCtx>,
-    /// A capture in progress takes the program's output ([`Shadow`]).
-    shadow: Arc<Shadow>,
+    /// [`FeedCtx::alt_screens`] as the app last heard it.
+    told_alt: std::cell::Cell<u64>,
     dirty: Arc<AtomicBool>,
     saw_output: Arc<AtomicBool>,
     observer: Observer,
 }
 
 impl Reader {
+    /// The pane entered or left the alternate screen: never coalesced, as a
+    /// pane that is not drawn must have its size at once too.
+    fn tell_alt(&self) {
+        let now = self.ctx.alt_screens.load(Ordering::Acquire);
+        if self.told_alt.replace(now) != now {
+            (self.observer)(self.id, SessionEvent::AltScreen);
+        }
+    }
+
     fn wake(&self) {
+        self.tell_alt();
         if !self.dirty.swap(true, Ordering::AcqRel) {
             (self.observer)(self.id, SessionEvent::Wakeup);
         }
@@ -1011,6 +1027,7 @@ impl Reader {
     /// it would otherwise ride on may already have been handled (the flag
     /// stays set until the next frame).
     fn wake_after(&self, marked: bool) {
+        self.tell_alt();
         if self.dirty.swap(true, Ordering::AcqRel) && !marked {
             return;
         }
@@ -1048,6 +1065,7 @@ impl Reader {
         self.ctx
             .stream
             .parser(crate::stream::ParserState::of(parser));
+        self.ctx.note_alt(&term, &[]);
         self.ctx.scrolled.store(scrolled_cur, Ordering::Release);
         self.ctx.generation.fetch_add(1, Ordering::AcqRel);
         drop(term);
@@ -1103,33 +1121,26 @@ impl Reader {
     fn feed_kept(&self, bytes: &[u8]) {
         let mut parser: vte::ansi::Processor = vte::ansi::Processor::new();
         let mut scanner = OscScanner::new();
-        feed(&mut parser, &mut scanner, bytes, &self.ctx);
-        let row = self.ctx.term.lock().grid().cursor.point.line.0.max(0);
+        // one hold of the lock: a resize between the cursor's row and the
+        // scroll left the last lines on the screen, and the replay drew
+        // over them
+        let mut term = self.ctx.term.lock();
+        feed_locked(&mut parser, &mut scanner, bytes, &self.ctx, &mut term);
+        let row = term.grid().cursor.point.line.0.max(0);
         let home = if row > 0 {
             format!("\x1b[{row}S\x1b[H")
         } else {
             "\x1b[H".into()
         };
-        feed(&mut parser, &mut scanner, home.as_bytes(), &self.ctx);
+        feed_locked(
+            &mut parser,
+            &mut scanner,
+            home.as_bytes(),
+            &self.ctx,
+            &mut term,
+        );
         // parsed apart from the reader's parser
-        let _term = self.ctx.term.lock();
         self.ctx.stream.invalidate();
-    }
-
-    /// One read's worth of output: to the shadow while a capture takes it,
-    /// else parsed. A capture given up here hands over all it held, in order.
-    /// `None`: the Term did not change. Else true when it held a marker.
-    fn take_output(
-        &self,
-        parser: &mut vte::ansi::Processor,
-        scanner: &mut OscScanner,
-        bytes: &[u8],
-    ) -> Option<bool> {
-        match self.shadow.on_output(bytes) {
-            Output::Diverted => None,
-            Output::Real => Some(feed(parser, scanner, bytes, &self.ctx)),
-            Output::Flush(held) => Some(feed(parser, scanner, &held, &self.ctx)),
-        }
     }
 
     fn run(self, source: Source) {
@@ -1149,11 +1160,8 @@ impl Reader {
                         Ok(n) => {
                             self.saw_output.store(true, Ordering::Release);
                             pty_trace(&format!("chunk {n}"), Some(&buf[..n]));
-                            if let Some(marked) =
-                                self.take_output(&mut parser, &mut scanner, &buf[..n])
-                            {
-                                self.wake_after(marked);
-                            }
+                            let marked = feed(&mut parser, &mut scanner, &buf[..n], &self.ctx);
+                            self.wake_after(marked);
                         }
                         Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
@@ -1268,24 +1276,22 @@ impl Reader {
                 {
                     let mut parser: vte::ansi::Processor = vte::ansi::Processor::new();
                     let mut scanner = OscScanner::new();
+                    // (one hold of the lock: the picture is for this size)
+                    let mut term = self.ctx.term.lock();
                     // the shell's screen first: the program covers it
-                    feed(&mut parser, &mut scanner, &k.screen_before(from), &self.ctx);
-                    feed(&mut parser, &mut scanner, modes, &self.ctx);
-                    {
-                        let _term = self.ctx.term.lock();
-                        self.ctx.stream.invalidate();
-                    }
+                    let screen = k.screen_before(from);
+                    feed_locked(&mut parser, &mut scanner, &screen, &self.ctx, &mut term);
+                    feed_locked(&mut parser, &mut scanner, modes, &self.ctx, &mut term);
+                    self.ctx.stream.invalidate();
                     // A program that repaints only what changes may coalesce
                     // the size signals below and draw nothing: without its
                     // picture the replay's changes would land on an empty screen.
-                    let (cols, rows) = {
-                        let t = self.ctx.term.lock();
-                        (t.columns(), t.screen_lines())
-                    };
+                    let (cols, rows) = (term.columns(), term.screen_lines());
                     if let Some((seq, screen)) = k.alt_screen_from(from, cols, rows) {
-                        feed(&mut parser, &mut scanner, screen, &self.ctx);
+                        feed_locked(&mut parser, &mut scanner, screen, &self.ctx, &mut term);
                         skip_to = seq;
                     }
+                    drop(term);
                     redraw = true;
                 }
                 // first byte not yet fed to the parser, and resumes since
@@ -1401,11 +1407,9 @@ impl Reader {
                             let fresh = skip_to
                                 .checked_sub(seq)
                                 .map_or(0, |n| (n as usize).min(bytes.len()));
-                            let marked = if fresh < bytes.len() {
-                                self.take_output(&mut parser, &mut scanner, &bytes[fresh..])
-                            } else {
-                                None
-                            };
+                            let marked = (fresh < bytes.len()).then(|| {
+                                feed(&mut parser, &mut scanner, &bytes[fresh..], &self.ctx)
+                            });
                             self.note_mark(next_seq);
                             if let (false, Some(marked)) = (replaying, marked) {
                                 self.wake_after(marked);
@@ -1488,10 +1492,6 @@ impl Reader {
                     }
                 }
             }
-        }
-        // the program's last words may be in a capture's hands
-        if let Some(held) = self.shadow.close() {
-            feed(&mut parser, &mut scanner, &held, &self.ctx);
         }
         // ended without a code (an older service): exited all the same; a
         // lost service is told apart, as its shell may still be running
@@ -1819,6 +1819,7 @@ impl Session {
             notify: Some((id, observer.clone())),
             marks: Mutex::default(),
             stream: Arc::default(),
+            alt_screens: AtomicU64::new(0),
         };
 
         // replay a saved transcript before the reader thread starts, so the
@@ -1844,15 +1845,11 @@ impl Session {
             let observer = observer.clone();
             move |m| observer(id, SessionEvent::Notice(m))
         });
-        let shadow = Arc::new(Shadow::new(
-            shadow_signal(&backend, &writer),
-            window_size_shared.clone(),
-        ));
         let reader = Reader {
             id,
             exit: exit.clone(),
             ctx: ctx.clone(),
-            shadow: shadow.clone(),
+            told_alt: Default::default(),
             dirty: dirty.clone(),
             saw_output: saw_output.clone(),
             observer: observer.clone(),
@@ -1884,10 +1881,7 @@ impl Session {
             backend,
             size,
             window_size: window_size_shared,
-            shadow,
             feed_ctx: ctx,
-            observer,
-            ambiguous_wide: AtomicBool::new(ambiguous_wide),
             #[cfg(windows)]
             clears_with_ctrl_l,
         })
@@ -2008,8 +2002,6 @@ impl Session {
     /// Input that only scrolls (the wheel as arrow keys on the alternate
     /// screen): goes even to a read-only pane.
     pub fn write_scroll(&self, bytes: &[u8]) {
-        // what the program answers belongs on the Term, at once
-        self.shadow.on_input();
         self.inputs.fetch_add(1, Ordering::AcqRel);
         self.writer.write(bytes);
     }
@@ -2050,6 +2042,15 @@ impl Session {
     /// How many times user input was written (see `inputs`).
     pub fn inputs(&self) -> u64 {
         self.inputs.load(Ordering::Acquire)
+    }
+
+    /// Where this pane's shell runs, for a thread that looks for its
+    /// foreground program ([`ShellRef::pid`]).
+    pub fn shell_ref(&self) -> ShellRef {
+        match &self.backend {
+            Backend::Local(pty) => ShellRef::Local(pty_pid(pty)),
+            Backend::Service { session, .. } => ShellRef::Service(session.load(Ordering::SeqCst)),
+        }
     }
 
     /// Foreground job other than the shell (name may be empty when the OS
@@ -2280,16 +2281,13 @@ impl Session {
     /// `stream`): a repaint, then every byte its `Term` is fed and every
     /// resize, in order.
     pub fn stream_follow(&self) -> crate::stream::Follower<EventProxy> {
-        let (blocks, scrolled) = (self.feed_ctx.blocks.clone(), self.feed_ctx.scrolled.clone());
-        self.feed_ctx
-            .stream
-            .follow(self.term.clone())
-            .with_marks(Arc::new(move |history| {
-                // the store is read under the term lock (the follower
-                // holds it), so `scrolled` is the repaint's
-                let list = marked_blocks(&blocks.lock().unwrap(), scrolled.load(Ordering::Acquire));
-                crate::stream::block_marks(&list, history)
-            }))
+        self.feed_ctx.follow()
+    }
+
+    /// Follow it from any thread, also one that must not wait for this
+    /// session's owner.
+    pub fn stream_source(&self) -> StreamSource {
+        StreamSource(Arc::downgrade(&self.feed_ctx))
     }
 
     /// The history rows this pane keeps at most (its `scrollback`).
@@ -2305,7 +2303,6 @@ impl Session {
     /// Measure East Asian Ambiguous characters two cells wide (or one) from
     /// the shell's next output on.
     pub fn set_ambiguous_wide(&self, wide: bool) {
-        self.ambiguous_wide.store(wide, Ordering::Relaxed);
         let mut term = self.term.lock();
         term.set_ambiguous_wide(wide);
         // a phone's terminal measures as the next stream_start says,
@@ -2325,15 +2322,6 @@ impl Session {
             cell_width: cell_size.0,
             cell_height: cell_size.1,
         };
-        // a capture under way ends here: this signal is its way back. Held to
-        // the end, so its driver cannot signal a size this one replaced
-        let mut shadow = self.shadow.state.lock().unwrap();
-        if let Some(c) = shadow.capture.as_mut()
-            && matches!(c.phase, Phase::Diverting)
-        {
-            c.usable = false;
-            c.return_now();
-        }
         *self.window_size.lock().unwrap() = ws;
         // Resize the Term first and signal the PTY while still holding the
         // term lock: the program's redraw after SIGWINCH is then parsed by the
@@ -2363,195 +2351,77 @@ impl Session {
             }
         }
         self.generation.fetch_add(1, Ordering::AcqRel);
-        drop(term);
-        drop(shadow);
     }
 
-    /// Whether a capture at `size` is wanted, and when. Only a program on the
-    /// alternate screen is ever signalled: it repaints everything when told
-    /// its own size back, so what it drew meanwhile is not lost. On the
-    /// primary screen output is history, and a line that went to the shadow
-    /// is gone (measured: docs/audit/two-screens-spike).
-    pub fn shadow_due(&self, size: GridSize, now: std::time::Instant) -> ShadowDue {
-        use alacritty_terminal::term::TermMode;
-        if size == self.size || size.cols < 2 || size.rows < 2 || !self.settled() {
-            return ShadowDue::No;
-        }
-        if self.feed_ctx.reply.as_ref().is_some_and(Replier::muted) {
-            return ShadowDue::No;
-        }
-        if !self.term.lock().mode().contains(TermMode::ALT_SCREEN) {
-            // the program left: its picture and its refusal go with it
-            let mut s = self.shadow.state.lock().unwrap();
-            s.frame = None;
-            s.blocked_until = None;
-            return ShadowDue::No;
-        }
-        let generation = self.generation.load(Ordering::Acquire);
-        let s = self.shadow.state.lock().unwrap();
-        if s.capture.is_some() {
-            return ShadowDue::No;
-        }
-        if s.frame
-            .as_ref()
-            .is_some_and(|f| f.size == size && f.generation == generation)
-        {
-            return ShadowDue::No;
-        }
-        let mut due = s.last_output + SHADOW_QUIET;
-        if let Some(at) = s.last_start {
-            due = due.max(at + SHADOW_EVERY);
-        }
-        if let Some(until) = s.blocked_until {
-            due = due.max(until);
-        }
-        if now >= due {
-            ShadowDue::Now
-        } else {
-            ShadowDue::At(due)
-        }
+    /// The full-screen program the pane shows: a number that each one has for
+    /// itself, `None` while the alternate screen is not shown.
+    pub fn full_screen(&self) -> Option<u64> {
+        self.feed_ctx.full_screen()
     }
 
-    /// Ask the program to draw at `size` and keep what it draws: one PTY has
-    /// one size, so this signals `size` with TIOCSWINSZ only, sends the
-    /// redraw to an empty [`Term`] of that size, and signals the pane's own
-    /// size back, whose redraw lands on the real Term as any output does. The
-    /// real Term and its scrollback are never touched. Returns at once; false
-    /// when [`Self::shadow_due`] would not say `Now`.
-    pub fn shadow_capture(&self, size: GridSize) -> bool {
-        let now = std::time::Instant::now();
-        if !matches!(self.shadow_due(size, now), ShadowDue::Now) {
-            return false;
-        }
-        let ambiguous_wide = self.ambiguous_wide.load(Ordering::Relaxed);
-        let (wrap, cursor, colors) = {
-            use alacritty_terminal::term::TermMode;
-            let term = self.term.lock();
-            let mode = term.mode();
-            (
-                mode.contains(TermMode::LINE_WRAP),
-                mode.contains(TermMode::SHOW_CURSOR),
-                *term.colors(),
-            )
+    /// Who used the pane's full-screen program last, for the phones that
+    /// follow the pane.
+    pub fn set_stream_owner(&self, owner: crate::stream::Owner) {
+        self.feed_ctx.stream.set_owner(owner);
+    }
+
+    /// The screen as it is now, apart from the pane: later output and
+    /// resizes do not change it.
+    pub fn still(&self) -> Option<Still> {
+        let writer = self.feed_ctx.reply.as_ref()?.writer.clone();
+        let term = self.term.lock();
+        let size = GridSize {
+            cols: term.columns(),
+            rows: term.screen_lines(),
         };
-        let Some(reply) = self.feed_ctx.reply.clone() else {
-            return false;
-        };
-        let ws = {
-            let mut ws = *self.window_size.lock().unwrap();
-            ws.num_cols = size.cols as u16;
-            ws.num_lines = size.rows as u16;
-            ws
-        };
-        let mut term = Term::new(
+        let bytes = crate::stream::repaint(&term, 0, None);
+        let mut still = Term::new(
             TermConfig {
                 scrolling_history: 0,
-                kitty_keyboard: true,
-                xtversion: format!("Rift({})", env!("CARGO_PKG_VERSION")),
-                ambiguous_wide,
+                ambiguous_wide: term.ambiguous_wide(),
                 ..TermConfig::default()
             },
             &size,
-            ShadowListener {
+            EventProxy {
                 pane: self.id,
-                writer: reply,
-                window_size: ws,
+                // nobody hears a picture, and its replies go nowhere
+                observer: Arc::new(|_, _| {}),
+                writer: Replier {
+                    writer,
+                    queue: std::sync::mpsc::sync_channel(0).0,
+                },
+                window_size: Arc::new(Mutex::new(*self.window_size.lock().unwrap())),
             },
         );
-        let mut parser: vte::ansi::Processor = vte::ansi::Processor::new();
-        // the modes a redraw takes for granted: an empty alternate screen,
-        // a cursor the program hid long ago stays hidden, its palette
-        parser.advance(&mut term, b"\x1b[?1049h");
-        if !cursor {
-            parser.advance(&mut term, b"\x1b[?25l");
-        }
-        if !wrap {
-            parser.advance(&mut term, b"\x1b[?7l");
-        }
-        for i in 0..alacritty_terminal::term::color::COUNT {
-            if let Some(rgb) = colors[i] {
-                vte::ansi::Handler::set_color(&mut term, i, rgb);
-            }
-        }
-        {
-            let mut s = self.shadow.state.lock().unwrap();
-            if s.capture.is_some() || s.closed {
-                return false;
-            }
-            s.last_start = Some(now);
-            s.stats.started += 1;
-            s.capture = Some(Capture {
-                size,
-                term,
-                parser,
-                scanner: OscScanner::new(),
-                held: Vec::new(),
-                started: now,
-                last_byte: None,
-                phase: Phase::Diverting,
-                usable: true,
-                back_generation: 0,
-            });
-            self.shadow.signal(&mut s, ws);
-        }
-        let shadow = self.shadow.clone();
-        let ctx = self.feed_ctx.clone();
-        let observer = self.observer.clone();
-        let dirty = self.dirty.clone();
-        let id = self.id;
-        let spawned = std::thread::Builder::new()
-            .name(format!("pty-shadow-{id}"))
-            .spawn(move || shadow.drive(id, &ctx, &observer, &dirty));
-        if spawned.is_err() {
-            // nothing will end it: back to the pane's own size now
-            let mut s = self.shadow.state.lock().unwrap();
-            s.capture = None;
-            let own = *self.window_size.lock().unwrap();
-            self.shadow.signal(&mut s, own);
-            return false;
-        }
-        true
-    }
-
-    /// Read the capture at `size`, if one is held, with how long the pane's
-    /// output has moved on from it (`None`: it is the program's latest).
-    pub fn shadow_frame<R>(
-        &self,
-        size: GridSize,
-        read: impl FnOnce(&Term<ShadowListener>, u64, Option<std::time::Duration>) -> R,
-    ) -> Option<R> {
-        let generation = self.generation.load(Ordering::Acquire);
-        let mut s = self.shadow.state.lock().unwrap();
-        let f = s.frame.as_mut().filter(|f| f.size == size)?;
-        let behind = if f.generation == generation {
-            f.behind_since = None;
-            None
-        } else {
-            let since = *f.behind_since.get_or_insert_with(std::time::Instant::now);
-            Some(since.elapsed())
-        };
-        Some(read(&f.term, f.seq, behind))
-    }
-
-    /// No phone wants a capture any more: let go of the one held.
-    pub fn shadow_clear(&self) {
-        self.shadow.state.lock().unwrap().frame = None;
-    }
-
-    /// How this pane's captures went.
-    pub fn shadow_stats(&self) -> ShadowStats {
-        self.shadow.state.lock().unwrap().stats
+        let scrolled = self.scrolled.load(Ordering::Acquire);
+        let alt = term
+            .mode()
+            .contains(alacritty_terminal::term::TermMode::ALT_SCREEN);
+        let blocks = (!alt).then(|| {
+            let blocks = self.blocks.lock().unwrap();
+            (blocks.snapshot(), blocks.clear_pad())
+        });
+        drop(term);
+        vte::ansi::Processor::<vte::ansi::StdSyncHandler>::new().advance(&mut still, &bytes);
+        Some(Still {
+            term: FairMutex::new(still),
+            scrolled,
+            size,
+            blocks,
+        })
     }
 }
 
-/// Output quiet this long before a capture: a program in mid-redraw is left alone.
-pub const SHADOW_QUIET: std::time::Duration = std::time::Duration::from_millis(250);
-/// At most one capture per pane this often.
-pub const SHADOW_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
-/// A program that does not redraw when told its size is not asked again for this long.
-pub const SHADOW_BLOCKED: std::time::Duration = std::time::Duration::from_secs(60);
-/// A redraw is over once no byte came for this long.
-const SHADOW_SETTLED: std::time::Duration = std::time::Duration::from_millis(100);
+/// A pane's screen at one moment ([`Session::still`]).
+pub struct Still {
+    pub term: FairMutex<Term<EventProxy>>,
+    /// [`Session::scrolled`] then.
+    pub scrolled: u64,
+    pub size: GridSize,
+    /// The pane's blocks and clear pad then, when it was the primary screen:
+    /// what comes after moves the live ones.
+    pub blocks: Option<(Vec<rift_core::Block>, Option<rift_core::block::AbsLine>)>,
+}
 
 /// How much longer a synchronized update that timed out waits when its held
 /// bytes end inside an escape sequence ([`Reader::sync_timeout`]).
@@ -2567,357 +2437,6 @@ fn sync_flush_deadline(parser: &vte::ansi::Processor) -> Option<std::time::Insta
         deadline
     })
 }
-/// No redraw in this long: the program ignores SIGWINCH. Also the longest a
-/// capture holds the program at the other size.
-const SHADOW_NO_ANSWER: std::time::Duration = std::time::Duration::from_secs(1);
-/// More than this is no redraw: the capture ends and all of it goes on the Term.
-const SHADOW_MAX_BYTES: usize = 4 << 20;
-const SHADOW_TICK: std::time::Duration = std::time::Duration::from_millis(5);
-
-/// Whether and when a capture is wanted ([`Session::shadow_due`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShadowDue {
-    No,
-    At(std::time::Instant),
-    Now,
-}
-
-/// What a pane's captures came to.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ShadowStats {
-    /// Started: each one signals the program twice.
-    pub started: u64,
-    /// Ended with a frame.
-    pub framed: u64,
-    /// Given up because of a shell marker, leaving the alternate screen or too
-    /// much output.
-    pub aborted: u64,
-    /// The program did not answer: it is blocked for [`SHADOW_BLOCKED`].
-    pub no_answer: u64,
-    /// TIOCSWINSZ signals sent by captures.
-    pub signals: u64,
-}
-
-/// The shadow Term's events: only what the program waits for is answered.
-pub struct ShadowListener {
-    pane: PaneId,
-    writer: Replier,
-    window_size: WindowSize,
-}
-
-impl EventListener for ShadowListener {
-    fn send_event(&self, event: Event) {
-        match event {
-            Event::PtyWrite(s) => self.writer.reply(s.as_bytes()),
-            Event::ColorRequest(index, format) => {
-                if let Some(rgb) = default_color(self.pane, index) {
-                    self.writer.reply(format(rgb).as_bytes());
-                }
-            }
-            Event::TextAreaSizeRequest(format) => {
-                self.writer.reply(format(self.window_size).as_bytes());
-            }
-            _ => {}
-        }
-    }
-}
-
-enum Phase {
-    /// The program was told the other size: its output comes here.
-    Diverting,
-    /// It was told its own size back: its output is the Term's again.
-    Returning {
-        since: std::time::Instant,
-        answered: bool,
-    },
-}
-
-struct Capture {
-    size: GridSize,
-    term: Term<ShadowListener>,
-    parser: vte::ansi::Processor,
-    scanner: OscScanner,
-    /// Everything diverted, for the Term if this turns out to be no redraw.
-    held: Vec<u8>,
-    started: std::time::Instant,
-    last_byte: Option<std::time::Instant>,
-    phase: Phase,
-    /// A frame may come of it.
-    usable: bool,
-    /// The pane's generation when the program was told its size back.
-    back_generation: u64,
-}
-
-impl Capture {
-    fn return_now(&mut self) {
-        self.phase = Phase::Returning {
-            since: std::time::Instant::now(),
-            answered: false,
-        };
-    }
-
-    /// The program ended the screen this capture is about.
-    fn left_alt_screen(&self, new: usize) -> bool {
-        let from = self.held.len().saturating_sub(new + 16);
-        let tail = &self.held[from..];
-        [&b"\x1b[?1049l"[..], b"\x1b[?1047l", b"\x1b[?47l", b"\x1bc"]
-            .iter()
-            .any(|seq| tail.windows(seq.len()).any(|w| w == *seq))
-    }
-}
-
-struct ShadowFrame {
-    size: GridSize,
-    term: Term<ShadowListener>,
-    /// Numbers the captures of this pane.
-    seq: u64,
-    /// The pane's generation when it was taken.
-    generation: u64,
-    /// When a reader first found the pane's output past it.
-    behind_since: Option<std::time::Instant>,
-}
-
-struct ShadowState {
-    capture: Option<Capture>,
-    frame: Option<ShadowFrame>,
-    last_output: std::time::Instant,
-    last_start: Option<std::time::Instant>,
-    blocked_until: Option<std::time::Instant>,
-    closed: bool,
-    stats: ShadowStats,
-}
-
-/// How a capture reaches the program.
-enum ShadowSignal {
-    /// Unix only: ConPTY has no way to tell a size without resizing.
-    #[cfg(unix)]
-    Local(Arc<std::fs::File>),
-    Service {
-        session: Arc<AtomicU64>,
-        queue: std::sync::mpsc::Sender<Queued>,
-    },
-}
-
-fn shadow_signal(backend: &Backend, writer: &InputQueue) -> Option<ShadowSignal> {
-    Some(match backend {
-        #[cfg(unix)]
-        Backend::Local(pty) => ShadowSignal::Local(Arc::new(pty.file().try_clone().ok()?)),
-        #[cfg(windows)]
-        Backend::Local(_) => return None,
-        Backend::Service { session, .. } => ShadowSignal::Service {
-            session: session.clone(),
-            queue: writer.tx.clone(),
-        },
-    })
-}
-
-/// A pane's captures: the state the reader, the app and the capture's own
-/// thread share. Lock order: this, then the term lock; never the other way.
-struct Shadow {
-    state: Mutex<ShadowState>,
-    signal: Option<ShadowSignal>,
-    window_size: Arc<Mutex<WindowSize>>,
-}
-
-/// What became of a chunk of output ([`Shadow::on_output`]).
-enum Output {
-    Real,
-    Diverted,
-    Flush(Vec<u8>),
-}
-
-impl Shadow {
-    fn new(signal: Option<ShadowSignal>, window_size: Arc<Mutex<WindowSize>>) -> Self {
-        Self {
-            state: Mutex::new(ShadowState {
-                capture: None,
-                frame: None,
-                last_output: std::time::Instant::now(),
-                last_start: None,
-                blocked_until: None,
-                closed: false,
-                stats: ShadowStats::default(),
-            }),
-            signal,
-            window_size,
-        }
-    }
-
-    /// Tell the program a size; nothing else changes. The caller holds the
-    /// state, so two signals never cross.
-    fn signal(&self, state: &mut ShadowState, ws: WindowSize) {
-        state.stats.signals += 1;
-        match &self.signal {
-            #[cfg(unix)]
-            Some(ShadowSignal::Local(file)) => {
-                use alacritty_terminal::tty::ToWinsize;
-                use std::os::fd::AsRawFd;
-                let win = ws.to_winsize();
-                // never `Pty::on_resize`: it ends the process when this fails,
-                // and a pane may be closing
-                unsafe { libc::ioctl(file.as_raw_fd(), libc::TIOCSWINSZ, &win as *const _) };
-            }
-            Some(ShadowSignal::Service { session, queue }) => {
-                let _ = queue.send(Queued::Request(crate::ipc::Request::Resize {
-                    session: session.load(Ordering::SeqCst),
-                    cols: ws.num_cols,
-                    rows: ws.num_lines,
-                    cell_w: ws.cell_width,
-                    cell_h: ws.cell_height,
-                }));
-            }
-            None => {}
-        }
-    }
-
-    fn signal_back(&self, state: &mut ShadowState) {
-        let own = *self.window_size.lock().unwrap();
-        self.signal(state, own);
-    }
-
-    /// A chunk of the program's output, on the reader thread.
-    fn on_output(&self, bytes: &[u8]) -> Output {
-        let mut guard = self.state.lock().unwrap();
-        let s = &mut *guard;
-        let now = std::time::Instant::now();
-        let Some(c) = s.capture.as_mut() else {
-            s.last_output = now;
-            return Output::Real;
-        };
-        if let Phase::Returning { answered, .. } = &mut c.phase {
-            *answered = true;
-            s.last_output = now;
-            return Output::Real;
-        }
-        c.last_byte = Some(now);
-        c.held.extend_from_slice(bytes);
-        let marked = c.scanner.scan(bytes).iter().any(|seg| seg.marker.is_some());
-        if marked || c.left_alt_screen(bytes.len()) || c.held.len() > SHADOW_MAX_BYTES {
-            let held = std::mem::take(&mut c.held);
-            s.capture = None;
-            s.stats.aborted += 1;
-            s.last_output = now;
-            self.signal_back(s);
-            return Output::Flush(held);
-        }
-        let Capture { parser, term, .. } = c;
-        parser.advance(term, bytes);
-        Output::Diverted
-    }
-
-    /// Someone typed: the capture ends and the answer goes on the Term.
-    fn on_input(&self) {
-        let mut guard = self.state.lock().unwrap();
-        let s = &mut *guard;
-        if let Some(c) = s.capture.as_mut()
-            && matches!(c.phase, Phase::Diverting)
-        {
-            c.usable = false;
-            c.back_generation = 0;
-            c.return_now();
-            self.signal_back(s);
-        }
-    }
-
-    /// The pane is gone (or its program ended): what a capture held.
-    fn close(&self) -> Option<Vec<u8>> {
-        let mut s = self.state.lock().unwrap();
-        s.closed = true;
-        s.frame = None;
-        s.capture.take().map(|c| c.held)
-    }
-
-    /// A capture's thread: ends the redraw, signals the size back, watches
-    /// that redraw land, publishes the frame.
-    fn drive(&self, id: PaneId, ctx: &FeedCtx, observer: &Observer, dirty: &AtomicBool) {
-        loop {
-            std::thread::sleep(SHADOW_TICK);
-            let now = std::time::Instant::now();
-            let mut guard = self.state.lock().unwrap();
-            let s = &mut *guard;
-            if s.closed {
-                return;
-            }
-            // given up on the reader thread
-            let Some(c) = s.capture.as_mut() else { return };
-            match c.phase {
-                Phase::Diverting => {
-                    let settled = c
-                        .last_byte
-                        .is_some_and(|at| now.duration_since(at) >= SHADOW_SETTLED);
-                    let out_of_time = now.duration_since(c.started) >= SHADOW_NO_ANSWER;
-                    if !settled && !out_of_time {
-                        continue;
-                    }
-                    c.usable = settled;
-                    c.back_generation = ctx.generation.load(Ordering::Acquire);
-                    c.return_now();
-                    let silent = c.last_byte.is_none();
-                    self.signal_back(s);
-                    if silent {
-                        // no redraw, so none to wait for
-                        s.capture = None;
-                        s.blocked_until = Some(now + SHADOW_BLOCKED);
-                        s.stats.no_answer += 1;
-                        return;
-                    }
-                }
-                Phase::Returning { since, answered } => {
-                    let waited = now.duration_since(since);
-                    if !answered {
-                        if waited < SHADOW_NO_ANSWER {
-                            continue;
-                        }
-                        // no redraw for the Term: what the program printed
-                        // meanwhile was never one either, and the Term needs it
-                        let held = std::mem::take(&mut c.held);
-                        s.capture = None;
-                        s.blocked_until = Some(now + SHADOW_BLOCKED);
-                        s.stats.no_answer += 1;
-                        drop(guard);
-                        let mut parser = vte::ansi::Processor::new();
-                        let mut scanner = OscScanner::new();
-                        feed_aside(&mut parser, &mut scanner, &held, ctx);
-                        {
-                            // parsed apart from the reader's parser
-                            let _term = ctx.term.lock();
-                            ctx.stream.invalidate();
-                        }
-                        dirty.store(true, Ordering::Release);
-                        observer(id, SessionEvent::Wakeup);
-                        return;
-                    }
-                    let quiet = now.duration_since(s.last_output) >= SHADOW_SETTLED;
-                    if !quiet && waited < SHADOW_NO_ANSWER {
-                        continue;
-                    }
-                    let mut c = s.capture.take().expect("matched above");
-                    if !c.usable {
-                        return;
-                    }
-                    if c.parser.sync_bytes_count() > 0 {
-                        c.parser.stop_sync(&mut c.term);
-                    }
-                    s.stats.framed += 1;
-                    s.frame = Some(ShadowFrame {
-                        size: c.size,
-                        term: c.term,
-                        seq: s.stats.framed,
-                        // still talking: the frame is behind already
-                        generation: if quiet {
-                            ctx.generation.load(Ordering::Acquire)
-                        } else {
-                            c.back_generation
-                        },
-                        behind_since: None,
-                    });
-                    return;
-                }
-            }
-        }
-    }
-}
-
 /// Resize the grid and keep every abs anchor on its line. Row-count changes
 /// move lines between history and screen; keep `abs = scrolled + screen_row`
 /// coherent by folding the history delta into the counter (same term lock
@@ -3184,6 +2703,89 @@ fn set_progress(slot: &ProgressSlot, report: Option<Progress>, alt: bool) {
     });
 }
 
+/// A pane's shell ([`Session::shell_ref`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellRef {
+    /// Its process id.
+    Local(u32),
+    /// Its number in the session service.
+    Service(u64),
+}
+
+impl ShellRef {
+    /// The shell's process id. Asks the session service, so never on a
+    /// thread that must not wait.
+    pub fn pid(self) -> Option<u32> {
+        match self {
+            ShellRef::Local(pid) => Some(pid),
+            ShellRef::Service(id) => crate::service::list()
+                .into_iter()
+                .find(|s| s.id == id)
+                .map(|s| s.pid),
+        }
+    }
+}
+
+/// A pane's byte stream, apart from its [`Session`]. It keeps nothing of the
+/// pane alive.
+#[derive(Clone)]
+pub struct StreamSource(Weak<FeedCtx>);
+
+impl StreamSource {
+    /// [`Session::stream_follow`] and [`Session::scrollback`]; `None` once
+    /// the pane is closed.
+    pub fn follow(&self) -> Option<(crate::stream::Follower<EventProxy>, usize)> {
+        // the reader thread can hold the context a moment longer than the
+        // session: its log says that the pane is closed
+        let ctx = self.0.upgrade().filter(|c| !c.stream.closed())?;
+        Some((ctx.follow(), ctx.scrollback))
+    }
+
+    /// Whether someone follows it now, and since when nobody does
+    /// ([`crate::stream::StreamLog::idle_since`]).
+    pub fn followed(&self) -> (bool, Option<std::time::Instant>) {
+        self.0.upgrade().map_or((false, None), |c| {
+            (c.stream.followed(), c.stream.idle_since())
+        })
+    }
+
+    /// The pane is closed.
+    pub fn closed(&self) -> bool {
+        self.0.upgrade().is_none_or(|c| c.stream.closed())
+    }
+}
+
+impl FeedCtx {
+    fn full_screen(&self) -> Option<u64> {
+        Some(self.alt_screens.load(Ordering::Acquire)).filter(|n| n % 2 == 1)
+    }
+
+    /// Count the alternate screens after `bytes` were parsed (called with
+    /// the term lock held). A program that left and another that came
+    /// within one read show in the bytes only.
+    fn note_alt(&self, term: &Term<EventProxy>, bytes: &[u8]) {
+        use alacritty_terminal::term::TermMode;
+        let on = term.mode().contains(TermMode::ALT_SCREEN);
+        let n = match (self.full_screen().is_some(), on) {
+            (true, true) if leaves_alt_screen(bytes) => 2,
+            (was, on) => u64::from(was != on),
+        };
+        self.alt_screens.fetch_add(n, Ordering::AcqRel);
+    }
+
+    fn follow(&self) -> crate::stream::Follower<EventProxy> {
+        let (blocks, scrolled) = (self.blocks.clone(), self.scrolled.clone());
+        self.stream
+            .follow(self.term.clone())
+            .with_marks(Arc::new(move |history| {
+                // the store is read under the term lock (the follower
+                // holds it), so `scrolled` is the repaint's
+                let list = marked_blocks(&blocks.lock().unwrap(), scrolled.load(Ordering::Acquire));
+                crate::stream::block_marks(&list, history)
+            }))
+    }
+}
+
 /// Everything the output parser writes to (shared with the app).
 struct FeedCtx {
     term: Arc<FairMutex<Term<EventProxy>>>,
@@ -3211,6 +2813,9 @@ struct FeedCtx {
     marks: Mutex<crate::kept::Marks>,
     /// What the Term was fed, for phones that follow it ([`crate::stream`]).
     stream: Arc<crate::stream::StreamLog>,
+    /// How often the pane entered or left the alternate screen: odd while it
+    /// shows it ([`Session::full_screen`]).
+    alt_screens: AtomicU64,
 }
 
 /// `RIFT_PTY_TRACE=<file>` (debugging): every chunk a pane's shell sent, as
@@ -3239,6 +2844,27 @@ fn pty_trace(head: &str, bytes: Option<&[u8]>) {
     }
 }
 
+/// Whether `bytes` hold a request for the alternate screen (DECSET 1049,
+/// 1047 or 47). A request split over two reads is not seen here; the mode
+/// change after the read catches that one.
+fn enters_alt_screen(bytes: &[u8]) -> bool {
+    const ENTER: [&[u8]; 3] = [b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h"];
+    has_any(bytes, &ENTER)
+}
+
+/// The same for a request to leave it, or a reset.
+fn leaves_alt_screen(bytes: &[u8]) -> bool {
+    const LEAVE: [&[u8]; 4] = [b"\x1b[?1049l", b"\x1b[?1047l", b"\x1b[?47l", b"\x1bc"];
+    has_any(bytes, &LEAVE)
+}
+
+fn has_any(bytes: &[u8], sequences: &[&[u8]]) -> bool {
+    bytes
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == 0x1b && sequences.iter().any(|seq| bytes[i..].starts_with(seq)))
+}
+
 /// Parse one chunk of terminal output: split it at shell markers, feed each
 /// piece to the VT parser, apply the markers to the block and image models,
 /// then prune what left the scrollback. True when the chunk held a marker.
@@ -3248,43 +2874,19 @@ fn feed(
     bytes: &[u8],
     ctx: &FeedCtx,
 ) -> bool {
-    feed_with(parser, scanner, bytes, ctx, true)
+    feed_locked(parser, scanner, bytes, ctx, &mut ctx.term.lock())
 }
 
-/// [`feed`] by a parser that will not parse the pane's next bytes (a shadow
-/// capture's, handing back what it held): the stream log keeps the state of
-/// the reader's parser, which will. Its bytes are recorded; the caller
-/// invalidates the log, so no follower gets them past its repaint.
-fn feed_aside(
+/// [`feed`] for a caller that holds the terminal's lock (`term`).
+fn feed_locked(
     parser: &mut vte::ansi::Processor,
     scanner: &mut OscScanner,
     bytes: &[u8],
     ctx: &FeedCtx,
-) -> bool {
-    feed_with(parser, scanner, bytes, ctx, false)
-}
-
-/// Whether `bytes` hold a request for the alternate screen (DECSET 1049,
-/// 1047 or 47). A request split over two reads is not seen here; the mode
-/// change after the read catches that one.
-fn enters_alt_screen(bytes: &[u8]) -> bool {
-    const ENTER: [&[u8]; 3] = [b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h"];
-    bytes
-        .iter()
-        .enumerate()
-        .any(|(i, &b)| b == 0x1b && ENTER.iter().any(|seq| bytes[i..].starts_with(seq)))
-}
-
-fn feed_with(
-    parser: &mut vte::ansi::Processor,
-    scanner: &mut OscScanner,
-    bytes: &[u8],
-    ctx: &FeedCtx,
-    tells_stream: bool,
+    term: &mut Term<EventProxy>,
 ) -> bool {
     use alacritty_terminal::term::TermMode;
     let segments = scanner.scan(bytes);
-    let mut term = ctx.term.lock();
     // the atomic is canonical: resizes adjust it (under the same term lock)
     // between chunks
     let mut scrolled_cur = ctx.scrolled.load(Ordering::Acquire);
@@ -3313,7 +2915,7 @@ fn feed_with(
         let was_alt = term.mode().contains(TermMode::ALT_SCREEN);
         let cleared = {
             let mut abs = AbsTerm {
-                term: &mut term,
+                term,
                 scrolled: &mut scrolled_cur,
                 scrollback_cap: ctx.scrollback,
                 saw_clear_saved: false,
@@ -3360,7 +2962,7 @@ fn feed_with(
                     w.reply(reply.as_bytes());
                 }
                 if let Some(req) = out.place {
-                    place_image(parser, &mut term, &mut scrolled_cur, ctx, &req);
+                    place_image(parser, term, &mut scrolled_cur, ctx, &req);
                 }
             }
             Some(Marker::InlineImage(body)) => {
@@ -3369,7 +2971,7 @@ fn feed_with(
                 let rows = term.grid().screen_lines();
                 let out = ctx.graphics.lock().unwrap().iterm(&body, cell, cols, rows);
                 if let Some(req) = out.place {
-                    place_image(parser, &mut term, &mut scrolled_cur, ctx, &req);
+                    place_image(parser, term, &mut scrolled_cur, ctx, &req);
                 }
             }
             Some(Marker::UserVar { name, value }) => {
@@ -3391,6 +2993,12 @@ fn feed_with(
                     observer(*id, SessionEvent::Notify { title, body });
                 }
             }
+            Some(Marker::AgentView(part)) => {
+                if let Some((id, observer)) = &ctx.notify {
+                    let block = ctx.blocks.lock().unwrap().running();
+                    observer(*id, SessionEvent::AgentView { part, block });
+                }
+            }
             Some(marker) => {
                 // a finished command's progress ends with it, and so do the
                 // kitty keyboard flags it set on the main screen: one killed
@@ -3402,13 +3010,13 @@ fn feed_with(
                         .mode()
                         .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
                     {
-                        vte::ansi::Handler::pop_keyboard_modes(&mut *term, u16::MAX);
+                        vte::ansi::Handler::pop_keyboard_modes(term, u16::MAX);
                         ctx.stream.record(POP_KEYBOARD_MODES);
                     }
                 }
                 if matches!(marker, Marker::Done { .. })
                     && ctx.blocks.lock().unwrap().any_running()
-                    && end_partial_line(parser, &mut term, &mut scrolled_cur, ctx.scrollback)
+                    && end_partial_line(parser, term, &mut scrolled_cur, ctx.scrollback)
                 {
                     ctx.stream.record(b"\r\n");
                     ctx.blocks.lock().unwrap().mark_unterminated();
@@ -3427,9 +3035,9 @@ fn feed_with(
                         .last()
                         .is_some_and(|b| matches!(b.state, rift_core::BlockState::Done { .. }))
                 {
-                    leave_stranded_alt(parser, &mut term, &mut scrolled_cur, ctx);
+                    leave_stranded_alt(parser, term, &mut scrolled_cur, ctx);
                 }
-                apply_marker(marker, &term, scrolled_cur, ctx)
+                apply_marker(marker, term, scrolled_cur, ctx)
             }
             None => {}
         }
@@ -3466,7 +3074,7 @@ fn feed_with(
         if cfg!(windows)
             && let Some((l, col)) = prompt.filter(|&(l, c)| c > 0 && l < line)
             && col == cursor.column.0
-            && prompt_moved(&term, l as i64 - scrolled_cur as i64, cursor.line.0, col)
+            && prompt_moved(term, l as i64 - scrolled_cur as i64, cursor.line.0, col)
         {
             blocks.move_input(line);
         } else if !repainting {
@@ -3481,9 +3089,8 @@ fn feed_with(
         ctx.graphics.lock().unwrap().prune(oldest);
     }
     ctx.scrolled.store(scrolled_cur, Ordering::Release);
-    if tells_stream {
-        ctx.stream.parser(crate::stream::ParserState::of(parser));
-    }
+    ctx.note_alt(term, bytes);
+    ctx.stream.parser(crate::stream::ParserState::of(parser));
     // under the term lock: a reader of the screen sees the new value with it
     ctx.generation.fetch_add(1, Ordering::AcqRel);
     marked
@@ -3754,6 +3361,7 @@ fn apply_marker(marker: Marker, term: &Term<EventProxy>, scrolled: u64, ctx: &Fe
         Marker::Graphics(_)
         | Marker::InlineImage(_)
         | Marker::Notify { .. }
+        | Marker::AgentView(_)
         | Marker::UserVar { .. }
         | Marker::Progress(_)
         | Marker::ShellWidget(_) => {}
@@ -3916,18 +3524,6 @@ mod tests {
         assert_eq!(old.map(&new, 10, 10, 3, 0), (3, 0));
     }
 
-    fn test_shadow() -> Arc<Shadow> {
-        Arc::new(Shadow::new(
-            None,
-            Arc::new(Mutex::new(WindowSize {
-                num_lines: 5,
-                num_cols: 20,
-                cell_width: 8,
-                cell_height: 16,
-            })),
-        ))
-    }
-
     fn ctx(cols: usize, rows: usize) -> FeedCtx {
         FeedCtx {
             term: Arc::new(FairMutex::new(term(cols, rows))),
@@ -3953,6 +3549,7 @@ mod tests {
             notify: None,
             marks: Mutex::default(),
             stream: Arc::default(),
+            alt_screens: AtomicU64::new(0),
         }
     }
 
@@ -4057,6 +3654,7 @@ mod tests {
                                 Event::Resize { cols, rows, .. } => {
                                     b.resize(cols as usize, rows as usize)
                                 }
+                                Event::Owner(_) => {}
                             }
                         }
                     }
@@ -4523,7 +4121,7 @@ mod tests {
             id: 1,
             exit: Default::default(),
             ctx: Arc::new(c),
-            shadow: test_shadow(),
+            told_alt: Default::default(),
             dirty: Arc::new(AtomicBool::new(false)),
             saw_output: Arc::new(AtomicBool::new(false)),
             observer: Arc::new(|_, _| {}),
@@ -4812,7 +4410,7 @@ mod tests {
             id: 1,
             exit: exit.clone(),
             ctx: c,
-            shadow: test_shadow(),
+            told_alt: Default::default(),
             dirty: Arc::new(AtomicBool::new(false)),
             saw_output: Arc::new(AtomicBool::new(false)),
             observer: Arc::new(move |_, ev| {
@@ -5098,6 +4696,53 @@ mod tests {
         assert_eq!(text(&after), want);
     }
 
+    /// The window resizes the pane while the kept lines are put back (its
+    /// command line takes rows): no line is lost.
+    #[test]
+    fn kept_lines_survive_a_resize_while_they_come_back() {
+        let lines: Vec<String> = (0..30).map(|i| format!("line {i}")).collect();
+        let bytes: Vec<u8> = lines
+            .iter()
+            .flat_map(|l| format!("{l}\r\n").into_bytes())
+            .collect();
+        let before = reattach(ctx(20, 5), &[(0, bytes.clone())], 0, None);
+        let kept = kept_of(&before);
+        let from = bytes.len() as u64;
+        for _ in 0..50 {
+            let c = ctx(20, 5);
+            let (term, scrolled) = (c.term.clone(), c.scrolled.clone());
+            let (blocks, graphics) = (c.blocks.clone(), c.graphics.clone());
+            let done = Arc::new(AtomicBool::new(false));
+            let stop = done.clone();
+            let window = std::thread::spawn(move || {
+                let marks = Mutex::default();
+                for rows in [8, 5].into_iter().cycle() {
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let size = GridSize { cols: 20, rows };
+                    resize_term(
+                        &mut term.lock(),
+                        size,
+                        &scrolled,
+                        &blocks,
+                        &graphics,
+                        &marks,
+                    );
+                }
+            });
+            let after = reattach(c, &[(from, b"end\r\n".to_vec())], from, Some(kept.clone()));
+            done.store(true, Ordering::Release);
+            window.join().unwrap();
+            let got: Vec<String> = all_rows(&after.term.lock())
+                .into_iter()
+                .filter(|r| !r.is_empty())
+                .collect();
+            assert_eq!(got[..30], lines[..], "{got:?}");
+            assert_eq!(got[30..], ["end"]);
+        }
+    }
+
     /// Kept lines come back as they were drawn: colors, attributes, wide
     /// characters and a line wrapped over several rows (rewrapped at
     /// another width).
@@ -5171,7 +4816,7 @@ mod tests {
             id: 1,
             exit: Default::default(),
             ctx: Arc::new(ctx(20, 5)),
-            shadow: test_shadow(),
+            told_alt: Default::default(),
             dirty: Arc::new(AtomicBool::new(false)),
             saw_output: Arc::new(AtomicBool::new(false)),
             observer: Arc::new(move |_, ev| seen.lock().unwrap().push(ev)),
@@ -5350,7 +4995,7 @@ mod tests {
             id: 1,
             exit: Default::default(),
             ctx: Arc::new(c),
-            shadow: test_shadow(),
+            told_alt: Default::default(),
             dirty: Arc::new(AtomicBool::new(false)),
             saw_output: Arc::new(AtomicBool::new(false)),
             observer: Arc::new(move |_, ev| match ev {
@@ -5425,6 +5070,51 @@ mod tests {
             "{:?}",
             String::from_utf8_lossy(&repaint)
         );
+    }
+
+    /// A stream source opens the pane's stream without its session, and holds
+    /// nothing of a pane that closed.
+    #[test]
+    fn a_stream_source_follows_the_pane_and_keeps_nothing_of_a_closed_one() {
+        let session = Session::spawn(SpawnOptions {
+            id: 930_000 + u64::from(std::process::id()) % 1000,
+            size: GridSize { cols: 40, rows: 10 },
+            cell_size: (8, 16),
+            shell: Some("/bin/sh".into()),
+            args: vec!["-c".into(), "exec sleep 30".into()],
+            working_directory: None,
+            env: Default::default(),
+            scrollback: 1234,
+            observer: Arc::new(|_, _| {}),
+            replay: Some((b"on the screen".to_vec(), Vec::new())),
+            service: None,
+            kept: None,
+            clipboard: ClipboardAccess::Off,
+            ambiguous_wide: false,
+        })
+        .unwrap();
+        let source = session.stream_source();
+        assert!(!source.closed());
+        let (mut f, scrollback) = source.follow().expect("the pane is open");
+        assert_eq!(scrollback, 1234);
+        let Some(crate::stream::Start::Fresh { repaint, .. }) = f.start(None) else {
+            panic!("a fresh start")
+        };
+        assert!(String::from_utf8_lossy(&repaint).contains("on the screen"));
+        drop(f);
+        let term = Arc::downgrade(&session.term);
+        drop(session);
+        assert!(source.closed());
+        assert!(source.follow().is_none());
+        // the reader thread lets go as the shell ends
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while term.strong_count() > 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the closed pane's terminal is still held"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     /// A phone's fresh stream ends its repaint with the pane's blocks at the
@@ -5573,7 +5263,7 @@ mod tests {
             id: 1,
             exit: Default::default(),
             ctx: Arc::new(c),
-            shadow: test_shadow(),
+            told_alt: Default::default(),
             dirty: Arc::new(AtomicBool::new(false)),
             saw_output: Arc::new(AtomicBool::new(false)),
             observer: Arc::new(move |_, ev| {
@@ -5606,6 +5296,38 @@ mod tests {
         let state = log.parser_state();
         assert!(state.ground, "{state:?}");
         assert_eq!(state.sync_pending, 0, "{state:?}");
+    }
+
+    /// A part of an agent's view reaches the app live and in the replay of a
+    /// reattach (reply writer muted), where a notification does not.
+    #[test]
+    fn an_agent_view_arrives_live_and_in_a_replay() {
+        let (conn, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let muted = Arc::new(AtomicBool::new(false));
+        let mut c = ctx(20, 5);
+        c.reply = Some(Replier::new(PtyWriter::Service {
+            conn: Arc::new(Mutex::new(ServiceConn::new(conn))),
+            session: Arc::new(AtomicU64::new(9)),
+            muted: muted.clone(),
+        }));
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let seen = got.clone();
+        c.notify = Some((
+            1,
+            Arc::new(move |_, ev| match ev {
+                SessionEvent::AgentView { part, .. } => seen.lock().unwrap().push(part),
+                SessionEvent::Notify { title, .. } => seen.lock().unwrap().push(title),
+                _ => {}
+            }),
+        ));
+        let mut p: vte::ansi::Processor = vte::ansi::Processor::new();
+        let mut s = OscScanner::default();
+        for replaying in [false, true] {
+            muted.store(replaying, Ordering::Release);
+            let part = b"\x1b]777;notify;rift://agent-view;7.1;1/2;{x\x07\x1b]9;done\x07";
+            feed(&mut p, &mut s, part, &c);
+        }
+        assert_eq!(*got.lock().unwrap(), ["7.1;1/2;{x", "done", "7.1;1/2;{x"]);
     }
 
     /// Output replayed after a resume was never parsed by this pane: a query
@@ -5670,7 +5392,7 @@ mod tests {
             id: 1,
             exit: Default::default(),
             ctx: Arc::new(c),
-            shadow: test_shadow(),
+            told_alt: Default::default(),
             dirty: Arc::new(AtomicBool::new(false)),
             saw_output: Arc::new(AtomicBool::new(false)),
             observer: Arc::new(move |_, ev| {
@@ -6244,10 +5966,7 @@ mod tests {
             backend: Backend::Local(pty),
             size: GridSize { cols: 80, rows: 24 },
             window_size: c.window_size.clone(),
-            shadow: test_shadow(),
             feed_ctx: Arc::new(ctx(80, 24)),
-            observer: Arc::new(|_, _| {}),
-            ambiguous_wide: AtomicBool::new(false),
             #[cfg(windows)]
             clears_with_ctrl_l: true,
         };
@@ -6371,14 +6090,13 @@ mod tests {
         assert_eq!(text, "text continues");
     }
 
-    // Captures against a real program on a real pty; with RIFT_PERSIST_SESSION
-    // the shell runs under the session service at XDG_DATA_HOME (started by
+    // Against a real program on a real pty; with RIFT_PERSIST_SESSION the
+    // shell runs under the session service at XDG_DATA_HOME (started by
     // whoever runs the test: this binary is not the service).
-    mod shadow {
+    mod real_program {
         use super::*;
         use std::time::{Duration, Instant};
 
-        const PHONE: GridSize = GridSize { cols: 44, rows: 30 };
         const OWN: GridSize = GridSize {
             cols: 136,
             rows: 43,
@@ -6398,15 +6116,13 @@ mod tests {
         }
 
         fn test_dir(name: &str) -> std::path::PathBuf {
-            let dir =
-                std::env::temp_dir().join(format!("rift-shadow-{}-{name}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("rift-pty-{}-{name}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             dir
         }
 
-        fn spawn(name: &str, script: &str) -> (Session, std::path::PathBuf) {
-            let dir = test_dir(name);
-            let session = Session::spawn(SpawnOptions {
+        fn spawn(script: &str, observer: Observer) -> Session {
+            Session::spawn(SpawnOptions {
                 id: 900_000 + u64::from(std::process::id()) % 1000,
                 size: OWN,
                 cell_size: (8, 16),
@@ -6415,15 +6131,14 @@ mod tests {
                 working_directory: None,
                 env: Default::default(),
                 scrollback: 1000,
-                observer: Arc::new(|_, _| {}),
+                observer,
                 replay: None,
                 service: std::env::var_os("RIFT_PERSIST_SESSION").map(|_| ServiceTarget::Spawn),
                 kept: None,
                 clipboard: ClipboardAccess::Off,
                 ambiguous_wide: false,
             })
-            .unwrap();
-            (session, dir)
+            .unwrap()
         }
 
         fn until(what: &str, secs: u64, mut ok: impl FnMut() -> bool) {
@@ -6438,52 +6153,15 @@ mod tests {
             s.screen_rows().join("\n")
         }
 
-        /// Up on the alternate screen, drawn, quiet long enough to capture.
-        fn ready(s: &Session) {
-            until("program up", 10, || {
-                real_text(s).contains("SIZE 43 136")
-                    && matches!(s.shadow_due(PHONE, Instant::now()), ShadowDue::Now)
-            });
-        }
-
-        fn frame_text(s: &Session) -> Option<String> {
-            s.shadow_frame(PHONE, |t, _, _| {
-                let g = t.grid();
-                (0..g.screen_lines())
-                    .map(|l| {
-                        (0..g.columns())
-                            .map(|c| g[Line(l as i32)][Column(c)].c)
-                            .collect::<String>()
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-        }
-
-        fn sizes(dir: &std::path::Path) -> Vec<String> {
-            std::fs::read_to_string(dir.join("sizes"))
-                .unwrap_or_default()
-                .lines()
-                .map(String::from)
-                .collect()
-        }
-
-        fn stats_after(s: &Session, what: &str, ok: impl Fn(&ShadowStats) -> bool) -> ShadowStats {
-            until(what, 5, || ok(&s.shadow_stats()));
-            s.shadow_stats()
-        }
-
-        const ALT: &str = "printf '\\033[?1049h';";
-
         /// A row the terminal wrapped at a space keeps the space as its last
         /// cell (the menu parser reads the pane's width off it); any other
         /// row loses its trailing blanks.
         #[test]
         fn screen_rows_keep_a_wrapped_rows_trailing_blanks() {
             // 135 zeros, the space in the 136th (last) column, "next" wrapped
-            let (s, _dir) = spawn(
-                "wrapped",
+            let s = spawn(
                 "printf '%0135d next\\nshort   \\n' 0; while :; do sleep 1; done",
+                Arc::new(|_, _| {}),
             );
             until("drawn", 10, || real_text(&s).contains("short"));
             let rows = s.screen_rows();
@@ -6494,287 +6172,72 @@ mod tests {
             assert_eq!(rows[at + 2], "short");
         }
 
-        /// The frame is the phone's size and its redraw; the Term never left
-        /// its own, was repainted, and the program ends at its own size.
+        /// A picture of the pane keeps its size, text and cursor place while
+        /// the program draws at another size.
         #[test]
-        fn shadow_frame_is_phone_size_and_the_term_stays() {
-            let dir = test_dir("frame");
-            let (s, dir) = spawn("frame", &program(&dir, ALT, ""));
-            ready(&s);
-            let generation = s.generation.load(Ordering::Acquire);
-            assert!(s.shadow_capture(PHONE));
-            let st = stats_after(&s, "framed", |st| st.framed == 1);
-            assert_eq!(
-                (st.started, st.signals, st.aborted, st.no_answer),
-                (1, 2, 0, 0)
-            );
-            let text = frame_text(&s).unwrap();
-            assert!(text.contains("SIZE 30 44"), "{text}");
-            {
-                let term = s.term.lock();
-                assert_eq!(term.grid().columns(), 136);
-                assert_eq!(term.grid().screen_lines(), 43);
-            }
-            assert!(real_text(&s).contains("SIZE 43 136"));
+        fn a_still_stays_as_it_was_while_the_program_is_resized() {
+            let dir = test_dir("still");
+            let script = program(&dir, "printf '\\033[?1049h';", "");
+            let mut s = spawn(&script, Arc::new(|_, _| {}));
+            until("drawn", 10, || real_text(&s).contains("SIZE 43 136"));
+            let still = s.still().unwrap();
+            let phone = GridSize { cols: 44, rows: 30 };
+            s.resize(phone, (8, 16));
+            until("redrawn", 10, || real_text(&s).contains("SIZE 30 44"));
+            assert_eq!(still.size, OWN);
+            let term = still.term.lock();
+            assert_eq!((term.columns(), term.screen_lines()), (136, 43));
             assert!(
-                s.generation.load(Ordering::Acquire) > generation,
-                "repainted"
+                term.mode()
+                    .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
             );
-            assert_eq!(
-                sizes(&dir),
-                ["43 136", "30 44", "43 136"],
-                "told the phone's size once and its own back"
-            );
-            assert_eq!(s.size(), OWN);
-            // nothing moved since: no second capture
-            assert_eq!(s.shadow_due(PHONE, Instant::now()), ShadowDue::No);
-            assert!(!s.shadow_capture(PHONE));
-            s.terminate();
+            let row: String = (0..11).map(|c| term.grid()[Line(0)][Column(c)].c).collect();
+            assert_eq!(row, "SIZE 43 136");
+            assert_eq!(term.grid().cursor.point.column.0, 11);
+            let _ = std::fs::remove_dir_all(dir);
         }
 
-        /// A program that ignores SIGWINCH: no hang, no frame, blocked a minute.
+        /// The app hears each change of the alternate screen, also while it
+        /// has not drawn the output before it (the dirty flag stays set).
         #[test]
-        fn shadow_program_ignoring_winch_is_blocked() {
-            let (s, _dir) = spawn(
-                "ignore",
-                "trap '' WINCH; printf '\\033[?1049hSIZE 43 136'; sleep 60",
+        fn the_app_hears_every_change_of_the_alternate_screen() {
+            let heard = Arc::new(AtomicU64::new(0));
+            let s = spawn(
+                "printf 'one\\033[?1049h'; sleep 0.3; printf '\\033[?1049l'; sleep 0.3; \
+                 printf '\\033[?1049hthree'; while :; do sleep 1; done",
+                Arc::new({
+                    let heard = heard.clone();
+                    move |_, e| {
+                        if matches!(e, SessionEvent::AltScreen) {
+                            heard.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }
+                }),
             );
-            ready(&s);
-            let at = Instant::now();
-            assert!(s.shadow_capture(PHONE));
-            let st = stats_after(&s, "gave up", |st| st.no_answer == 1);
-            assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
-            assert_eq!((st.framed, st.signals), (0, 2));
-            assert!(frame_text(&s).is_none());
-            match s.shadow_due(PHONE, Instant::now()) {
-                ShadowDue::At(when) => {
-                    assert!(when > Instant::now() + Duration::from_secs(55));
-                }
-                other => panic!("{other:?}"),
-            }
-            assert!(!s.shadow_capture(PHONE));
-            s.terminate();
+            until("the second program", 10, || s.full_screen() == Some(3));
+            until("three changes", 5, || heard.load(Ordering::SeqCst) == 3);
         }
+    }
 
-        /// Ignoring SIGWINCH but printing: what it printed in the window is
-        /// no redraw and reaches the Term, in order, none lost.
-        #[test]
-        fn shadow_held_output_reaches_the_term_without_an_answer() {
-            // One write, released by the test once the capture is open: on a
-            // busy machine a timed program printed across the signal back,
-            // which reads as an answer.
-            let go = test_dir("print").join("go");
-            let (s, _dir) = spawn(
-                "print",
-                &format!(
-                    "trap '' WINCH; printf '\\033[?1049hSIZE 43 136'; \
-                     while [ ! -e {go} ]; do sleep 0.01; done; \
-                     printf '\\r\\nLINE1\\r\\nLINE2\\r\\nLINE3'; sleep 60",
-                    go = go.display()
-                ),
-            );
-            until("up", 10, || real_text(&s).contains("SIZE 43 136"));
-            std::thread::sleep(Duration::from_millis(300));
-            assert!(s.shadow_capture(PHONE));
-            std::fs::write(&go, "").unwrap();
-            let st = stats_after(&s, "gave up", |st| st.no_answer == 1);
-            assert_eq!(st.framed, 0);
-            until("held lines on the term", 3, || {
-                let t = real_text(&s);
-                t.contains("LINE1") && t.contains("LINE2") && t.contains("LINE3")
-            });
-            s.terminate();
-        }
-
-        /// Held output handed back without an answer is parsed apart from the
-        /// reader's parser: the stream log keeps the reader's state (the
-        /// parser of the pane's next bytes), never the hand-back's, which
-        /// here ends inside a sequence.
-        #[test]
-        fn shadow_hand_back_leaves_the_stream_the_readers_parser() {
-            let go = test_dir("aside").join("go");
-            let (s, _dir) = spawn(
-                "aside",
-                &format!(
-                    "trap '' WINCH; printf '\\033[?1049hSIZE 43 136'; \
-                     while [ ! -e {go} ]; do sleep 0.01; done; \
-                     printf '\\r\\nLINE1\\033[3'; sleep 60",
-                    go = go.display()
-                ),
-            );
-            until("up", 10, || real_text(&s).contains("SIZE 43 136"));
-            std::thread::sleep(Duration::from_millis(300));
-            let before = s.feed_ctx.stream.parser_state();
-            assert!(before.ground, "{before:?}");
-            assert!(s.shadow_capture(PHONE));
-            std::fs::write(&go, "").unwrap();
-            stats_after(&s, "gave up", |st| st.no_answer == 1);
-            until("held line on the term", 3, || {
-                real_text(&s).contains("LINE1")
-            });
-            assert_eq!(s.feed_ctx.stream.parser_state(), before);
-            s.terminate();
-        }
-
-        /// The primary screen is never signalled.
-        #[test]
-        fn shadow_primary_screen_is_never_signalled() {
-            let (s, dir) = spawn(
-                "primary",
-                &format!(
-                    "trap 'echo x >> {}/winch' WINCH; printf 'PLAIN\\n'; \
-                     while :; do sleep 0.02 & wait $!; done",
-                    test_dir("primary").display()
-                ),
-            );
-            until("up", 10, || real_text(&s).contains("PLAIN"));
-            std::thread::sleep(Duration::from_millis(400));
-            assert_eq!(s.shadow_due(PHONE, Instant::now()), ShadowDue::No);
-            assert!(!s.shadow_capture(PHONE));
-            std::thread::sleep(Duration::from_millis(200));
-            assert_eq!(s.shadow_stats(), ShadowStats::default());
-            assert!(!dir.join("winch").exists());
-            s.terminate();
-        }
-
-        /// A shell marker in the window: the capture ends and everything
-        /// goes on the Term, the marker's block too.
-        #[test]
-        fn shadow_marker_aborts_and_feeds_the_term() {
-            let dir = test_dir("marker");
-            let (s, _dir) = spawn(
-                "marker",
-                &program(
-                    &dir,
-                    ALT,
-                    "case $s in 30*) printf 'BEFORE\\033]133;A\\007AFTER';; esac;",
-                ),
-            );
-            ready(&s);
-            assert!(s.shadow_capture(PHONE));
-            let st = stats_after(&s, "aborted", |st| st.aborted == 1);
-            assert_eq!((st.framed, st.signals), (0, 2));
-            assert!(frame_text(&s).is_none());
-            // told its own size back: it repaints; the marker reached the store
-            until("repainted", 3, || real_text(&s).contains("SIZE 43 136"));
-            // the reader thread applies the marker after feeding the bytes before it
-            until("the marker's block", 3, || {
-                s.blocks.lock().unwrap().last().is_some()
-            });
-            s.terminate();
-        }
-
-        /// The program leaves the alternate screen in the window: the Term
-        /// leaves it too, with no shell marker at all.
-        #[test]
-        fn shadow_leaving_the_alt_screen_reaches_the_term() {
-            use alacritty_terminal::term::TermMode;
-            let dir = test_dir("leave");
-            let (s, _dir) = spawn(
-                "leave",
-                &program(
-                    &dir,
-                    ALT,
-                    "case $s in 30*) printf '\\033[?1049lBYE';; esac;",
-                ),
-            );
-            ready(&s);
-            assert!(s.shadow_capture(PHONE));
-            stats_after(&s, "aborted", |st| st.aborted == 1);
-            until("left", 3, || {
-                !s.term.lock().mode().contains(TermMode::ALT_SCREEN)
-            });
-            s.terminate();
-        }
-
-        /// The Mac window resizes in the window: the program ends at the new
-        /// size, not at one a late signal brought back.
-        #[test]
-        fn shadow_resize_during_a_capture_wins() {
-            let dir = test_dir("resize");
-            let (mut s, dir) = spawn("resize", &program(&dir, ALT, ""));
-            ready(&s);
-            assert!(s.shadow_capture(PHONE));
-            s.resize(
-                GridSize {
-                    cols: 100,
-                    rows: 40,
-                },
-                (8, 16),
-            );
-            until("redrew at the new size", 3, || {
-                real_text(&s).contains("SIZE 40 100")
-            });
-            until("capture over", 3, || {
-                s.shadow.state.lock().unwrap().capture.is_none()
-            });
-            std::thread::sleep(Duration::from_millis(100));
-            assert_eq!(sizes(&dir).last().unwrap(), "40 100", "{:?}", sizes(&dir));
-            assert_eq!(s.shadow_stats().framed, 0);
-            // the resize's own redraw went to the Term: nothing to give back
-            assert_eq!(s.shadow_stats().no_answer, 0);
-            s.terminate();
-        }
-
-        /// The pane closes in the window: no panic, no thread left holding it.
-        #[test]
-        fn shadow_pane_closed_during_a_capture() {
-            let dir = test_dir("close");
-            let (s, _dir) = spawn("close", &program(&dir, ALT, ""));
-            ready(&s);
-            assert!(s.shadow_capture(PHONE));
-            let shadow = s.shadow.clone();
-            s.terminate();
-            drop(s);
-            until("driver gone", 3, || Arc::strong_count(&shadow) == 1);
-            // given up, not finished: no frame for a pane that is gone
-            let state = shadow.state.lock().unwrap();
-            assert!(state.closed && state.frame.is_none() && state.capture.is_none());
-        }
-
-        /// Input in the window: no frame, the answer lands on the Term.
-        #[test]
-        fn shadow_input_ends_a_capture() {
-            let dir = test_dir("input");
-            let (s, dir) = spawn("input", &program(&dir, ALT, ""));
-            ready(&s);
-            assert!(s.shadow_capture(PHONE));
-            s.write(b"x");
-            until("capture over", 3, || {
-                s.shadow.state.lock().unwrap().capture.is_none()
-            });
-            assert_eq!(s.shadow_stats().framed, 0);
-            until("repainted", 3, || real_text(&s).contains("SIZE 43 136"));
-            assert_eq!(sizes(&dir).last().unwrap(), "43 136");
-            s.terminate();
-        }
-
-        /// Output moved on: the frame says how far behind, and a new one is due.
-        #[test]
-        fn shadow_frame_falls_behind_output() {
-            let (s, _d) = spawn(
-                "behind",
-                &format!(
-                    "exec 2>/dev/null; {ALT}\n\
-                     draw() {{ s=$(stty size </dev/tty); printf '\\033[2J\\033[HSIZE %s' \"$s\"; }}\n\
-                     trap draw WINCH; draw\n\
-                     while :; do read -r l && printf '\\r\\nGOT%s' \"$l\"; done\n"
-                ),
-            );
-            ready(&s);
-            assert!(s.shadow_capture(PHONE));
-            stats_after(&s, "framed", |st| st.framed == 1);
-            assert_eq!(s.shadow_frame(PHONE, |_, _, b| b), Some(None));
-            s.write(b"1\n");
-            until("output", 3, || real_text(&s).contains("GOT1"));
-            let behind = s.shadow_frame(PHONE, |_, _, b| b).unwrap();
-            assert!(behind.is_some());
-            match s.shadow_due(PHONE, Instant::now()) {
-                ShadowDue::At(_) | ShadowDue::Now => {}
-                ShadowDue::No => panic!("no new capture due"),
-            }
-            s.terminate();
-        }
+    /// Each full-screen program has its own number, also when one leaves
+    /// and the next comes within one read.
+    #[test]
+    fn every_full_screen_program_has_its_own_number() {
+        let c = ctx(20, 5);
+        let mut p = vte::ansi::Processor::new();
+        let mut s = OscScanner::new();
+        assert_eq!(c.full_screen(), None);
+        feed(&mut p, &mut s, b"\x1b[?1049hone", &c);
+        assert_eq!(c.full_screen(), Some(1));
+        feed(&mut p, &mut s, b"more", &c);
+        assert_eq!(c.full_screen(), Some(1));
+        feed(&mut p, &mut s, b"\x1b[?1049l$ two\x1b[?1049h", &c);
+        assert_eq!(c.full_screen(), Some(3));
+        feed(&mut p, &mut s, b"\x1b[?1049l", &c);
+        assert_eq!(c.full_screen(), None);
+        // shown and left in one read
+        feed(&mut p, &mut s, b"\x1b[?1049hx\x1b[?1049l", &c);
+        assert_eq!(c.full_screen(), None);
     }
 }
 

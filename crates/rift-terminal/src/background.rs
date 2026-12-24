@@ -14,11 +14,14 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use rift_pty::{GridSize, Session, SessionEvent, SpawnOptions};
 use rift_remote::protocol::{OpenKind, Pane, Tab, Window};
-use rift_remote::{InputError, Key};
+use rift_remote::{Hold, InputError, Key};
 use serde::{Deserialize, Serialize};
+
+use crate::pane_owner::PaneOwner;
 
 /// The most shells a phone may keep while Rift is closed.
 pub const MAX_SHELLS: usize = 8;
@@ -29,6 +32,8 @@ const SIZE: GridSize = GridSize {
     rows: 32,
 };
 
+const CELL: (u16, u16) = (8, 16);
+
 /// One background shell.
 struct Shell {
     /// Its pane id for phones (pid 0, so the id itself).
@@ -36,13 +41,42 @@ struct Shell {
     session: Session,
     /// The shell exited (the reader thread said so).
     exited: Arc<AtomicBool>,
+    /// Which phone has its full-screen program. There is no window: until
+    /// one uses it, the program has [`SIZE`].
+    owner: PaneOwner,
+    /// How far the shell is, and the program it runs.
+    boot: crate::starting::Boot,
+    program: String,
+}
+
+impl Shell {
+    /// Apply `owner` ([`crate::state::PaneState::settle_owner`] without a
+    /// window's picture).
+    fn settle(&mut self) {
+        use rift_pty::stream::Owner;
+        self.owner.expire(Instant::now());
+        let session = &self.session;
+        let program = (session.full_screen())
+            .or_else(|| self.owner.agent(|| crate::state::agent_block(session)));
+        self.owner.set_program(program);
+        let (cols, rows) = self.owner.size((SIZE.cols, SIZE.rows));
+        // the phones hear who owns it before the size it brings
+        self.session
+            .set_stream_owner(match (self.owner.phone(), program) {
+                (Some(id), _) => Owner::Phone(id.to_string()),
+                (None, Some(_)) => Owner::Computer,
+                (None, None) => Owner::NoProgram,
+            });
+        self.session.resize(GridSize { cols, rows }, CELL);
+    }
 }
 
 /// The gateway's background shells.
 #[derive(Default)]
 pub struct Background {
-    shells: Mutex<Vec<Shell>>,
+    shells: Arc<Mutex<Vec<Shell>>>,
     next: Mutex<u64>,
+    failed: Mutex<crate::starting::Failures>,
 }
 
 /// `background-shells.json`: the shells for the next window to adopt.
@@ -118,7 +152,16 @@ impl Background {
         let failed = Arc::new(AtomicBool::new(false));
         let observer: rift_pty::Observer = Arc::new({
             let (exited, failed) = (exited.clone(), failed.clone());
+            // (weak: the shells hold their sessions, and those this)
+            let shells = Arc::downgrade(&self.shells);
             move |_, event| match event {
+                SessionEvent::AltScreen => {
+                    if let Some(shells) = shells.upgrade()
+                        && let Some(s) = shells.lock().unwrap().iter_mut().find(|s| s.id == id)
+                    {
+                        s.settle();
+                    }
+                }
                 SessionEvent::Exit => exited.store(true, Ordering::Release),
                 SessionEvent::ServiceFailed(_) => failed.store(true, Ordering::Release),
                 _ => {}
@@ -127,7 +170,7 @@ impl Background {
         let session = Session::spawn(SpawnOptions {
             id,
             size: SIZE,
-            cell_size: (8, 16),
+            cell_size: CELL,
             shell: config.shell.clone(),
             args: Vec::new(),
             working_directory: dir.or_else(|| rift_core::sys::home_os().map(PathBuf::from)),
@@ -161,6 +204,9 @@ impl Background {
             id,
             session,
             exited,
+            owner: PaneOwner::default(),
+            boot: Default::default(),
+            program: rift_core::shell_integration::resolve_shell(config.shell.as_deref()),
         });
         self.save();
         Ok(id)
@@ -168,6 +214,18 @@ impl Background {
 
     /// Forget shells that exited.
     fn prune(&self) {
+        for s in self.shells.lock().unwrap().iter_mut() {
+            if let Some(code) = s
+                .session
+                .exit_status()
+                .filter(|_| !s.session.service_lost())
+            {
+                if let Some(f) = s.boot.failed(&s.session, &s.program, code) {
+                    self.failed.lock().unwrap().add(f);
+                }
+                s.exited.store(true, Ordering::Release);
+            }
+        }
         let before = self.shells.lock().unwrap().len();
         self.shells
             .lock()
@@ -176,6 +234,49 @@ impl Background {
         if self.shells.lock().unwrap().len() != before {
             self.save();
         }
+        // asked for once a second: the leases of phones that are gone end
+        for s in self.shells.lock().unwrap().iter_mut() {
+            s.settle();
+            if s.boot.settled() {
+                continue;
+            }
+            s.boot.look(&s.session, &s.program);
+            if let Some(q) = s.boot.take_due(&s.session, crate::remote::may_operate) {
+                type_command(&s.session, q.command);
+            }
+        }
+    }
+
+    /// The shells that did not start.
+    pub fn failed(&self) -> Vec<rift_remote::protocol::PaneFailed> {
+        self.failed.lock().unwrap().list()
+    }
+
+    /// What `device` holds of pane `id` ([`rift_remote::Source::fit`]).
+    pub fn hold(&self, id: u64, device: &str, hold: Hold) -> Result<(), InputError> {
+        self.own(id, |s| s.owner.hold(device, hold, Instant::now()))
+    }
+
+    /// `device` uses pane `id`, or takes it.
+    pub fn take(&self, id: u64, device: &str) -> Result<(), InputError> {
+        self.own(id, |s| {
+            if s.session.full_screen().is_none()
+                && let Some(block) = crate::state::agent_block(&s.session)
+            {
+                s.owner.set_agent(device, block);
+            }
+            s.owner.phone_used(device, Instant::now());
+        })
+    }
+
+    fn own(&self, id: u64, change: impl FnOnce(&mut Shell)) -> Result<(), InputError> {
+        let mut shells = self.shells.lock().unwrap();
+        let s = (shells.iter_mut())
+            .find(|s| s.id == id)
+            .ok_or(InputError::NoPane)?;
+        change(s);
+        s.settle();
+        Ok(())
     }
 
     fn save(&self) {
@@ -222,7 +323,7 @@ impl Background {
                     .rev()
                     .find(|b| !b.command.is_empty())
                     .map(|b| (b.command.clone(), b.exit_code()));
-                let job = s.session.foreground_job_name();
+                let job = (s.session.foreground_job_name()).filter(|_| !s.boot.starting());
                 Tab {
                     index: i,
                     title: job.clone().unwrap_or_else(|| "zsh".into()),
@@ -239,7 +340,10 @@ impl Background {
                         git: None,
                         chips: None,
                         waiting: None,
-                        running: crate::views::terminal::remote_running(&s.session),
+                        running: (!s.boot.starting())
+                            .then(|| crate::views::terminal::remote_running(&s.session))
+                            .flatten(),
+                        start: s.boot.wire(&s.program),
                     }],
                 }
             })
@@ -260,8 +364,27 @@ impl Background {
     /// A phone's input for a background shell: there is no command line
     /// editor here, so a command is typed into the shell's own and Enter
     /// pressed; keys and text go to the shell as typed.
-    pub fn input(&self, id: u64, input: rift_remote::Input) -> Result<(), InputError> {
+    pub fn input(
+        &self,
+        id: u64,
+        device: &str,
+        input: rift_remote::Input,
+    ) -> Result<(), InputError> {
         use crate::remote::Route;
+        self.take(id, device)?;
+        if let rift_remote::Input::Command(command) = &input
+            && let Some(s) = (self.shells.lock().unwrap().iter_mut()).find(|s| s.id == id)
+            && !crate::starting::at_prompt(&s.session)
+        {
+            let queued = crate::starting::Queued {
+                phone: device.into(),
+                device: device.into(),
+                command: command.clone(),
+            };
+            if s.boot.queue(&s.session, &s.program, queued) {
+                return Ok(());
+            }
+        }
         self.with(id, |s| {
             let route = {
                 use rift_pty::alacritty_terminal::term::TermMode;
@@ -280,9 +403,7 @@ impl Background {
                     if route != Route::Editor {
                         return Err(InputError::Busy);
                     }
-                    let mut bytes = cmd.into_bytes();
-                    bytes.push(b'\r');
-                    s.write(&bytes);
+                    type_command(s, cmd);
                 }
                 rift_remote::Input::Keys(keys) => s.write(&key_bytes(s, &keys)),
                 rift_remote::Input::Text(text) => {
@@ -345,16 +466,17 @@ impl Background {
     }
 }
 
+/// Type `command` into the shell's own command line and press Enter.
+fn type_command(session: &Session, command: String) {
+    let mut bytes = command.into_bytes();
+    bytes.push(b'\r');
+    session.write(&bytes);
+}
+
 /// The bytes `keys` produce in `session`'s program, as the desktop's keys
 /// would.
 fn key_bytes(session: &Session, keys: &[Key]) -> Vec<u8> {
-    use rift_pty::alacritty_terminal::term::TermMode;
-    let mode = *session.term.lock().mode();
-    let enc = crate::input::KeyEncoding {
-        app_cursor: mode.contains(TermMode::APP_CURSOR),
-        option_as_meta: true,
-        kitty_flags: crate::keyboard::flags_from_mode(mode),
-    };
+    let enc = crate::input::session_encoding(session, true);
     let presses: Vec<_> = keys
         .iter()
         .map(|k| crate::input::remote_key_press(*k))

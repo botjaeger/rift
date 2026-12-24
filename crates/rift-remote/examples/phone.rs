@@ -8,8 +8,8 @@
 //! ```
 //!
 //! KEYFILE holds the device's private key (created on first use). The
-//! phone tries the link's `a` addresses (1.5 s each), then its relay `r`
-//! (as the app does); `--relay-only` skips the addresses. After the `run`
+//! phone tries the link's `a` addresses in turn (1.5 s each), then its relay
+//! `r` (the app dials them side by side); `--relay-only` skips the addresses. After the `run`
 //! ack, TOUCH_FILE (if given) is created — a scripted Rift window can
 //! `wait_file` on it to type a command itself — and the phone reads for
 //! SECONDS (default 10). Exits 3 when the `run` was refused (`forbidden`,
@@ -20,10 +20,17 @@
 //! before TOUCH_FILE; `LAST` in a line stands for the last pane of the
 //! first window's topology (`{"t":"close","id":"c1","pane":LAST,"kind":"pane"}`)
 //! and `FIRST` for its first pane (the one the phone follows and runs in).
-//! `HELD` stands for the file the last `upload` with `hold` was saved as.
+//! `HELD` stands for the file the last `upload` with `hold` was saved as,
+//! and `OPENED` for the pane the last `open` made. The line `WAIT N` reads for
+//! N ms before the next message.
 //! A refused one exits 3 as well.
+//!
+//! The environment variable `PHONE_VIEW=COLSxROWS` asks for a view of the
+//! first pane (feature `views`) before the messages of `PHONE_SEND`, and
+//! follows its stream, also that of the next one when it is told of
+//! another. Each stream frame is a line `▒ [PANE, KIND, TEXT]`.
 
-use rift_remote::protocol::ClientHello;
+use rift_remote::protocol::{ClientHello, parse_stream_frame};
 use rift_remote::registry;
 use rift_remote::relay::{self, RelayUrl};
 use rift_remote::transport::{self, Recv, Socket};
@@ -102,6 +109,7 @@ fn main() {
     log("hs→", &serde_json::to_value(&hello).unwrap());
     let (mut ch, gateway) =
         transport::connect(ws, &key, &pinned, &hello, 4 << 20).expect("handshake");
+    ch.accept_streams();
     log("hs←", &serde_json::to_value(&gateway).unwrap());
 
     let recv = |ch: &mut transport::Channel<Stream>, until: Instant| -> Option<Value> {
@@ -110,7 +118,19 @@ fn main() {
                 Recv::Msg(m) => {
                     let v: Value = serde_json::from_slice(&m).unwrap();
                     log("←", &v);
+                    if v["t"] == "view"
+                        && let Some(id) = v["view"].as_u64()
+                    {
+                        let v = json!({"t":"stream","pane":id,"after":null});
+                        log("→", &v);
+                        assert!(ch.send(&v.to_string()));
+                    }
                     return Some(v);
+                }
+                Recv::Stream(f) => {
+                    let (kind, pane, _, bytes) = parse_stream_frame(&f).expect("a stream frame");
+                    let text = String::from_utf8_lossy(bytes);
+                    log("▒", &json!([pane, format!("{kind:?}"), text]));
                 }
                 Recv::Idle | Recv::Alive | Recv::Partial => {}
                 other => {
@@ -149,6 +169,13 @@ fn main() {
             break;
         }
     }
+    if let Ok(size) = std::env::var("PHONE_VIEW") {
+        let (c, r) = size.split_once('x').expect("PHONE_VIEW=COLSxROWS");
+        let (c, r): (u16, u16) = (c.parse().unwrap(), r.parse().unwrap());
+        send(&mut ch, json!({"t":"view","pane":pane,"cols":c,"rows":r}));
+        let until = soon();
+        while recv(&mut ch, until).is_some_and(|v| v["t"] != "view") {}
+    }
     if let Ok(extra) = std::env::var("PHONE_SEND") {
         let last = topo["windows"][0]["tabs"]
             .as_array()
@@ -156,11 +183,18 @@ fn main() {
             .and_then(|t| t["panes"].as_array()?.last()?["id"].as_u64())
             .expect("a last pane in the topology");
         let mut held = String::new();
+        let mut opened = pane;
         for line in extra.lines().filter(|l| !l.trim().is_empty()) {
             let line = line
                 .replace("LAST", &last.to_string())
                 .replace("FIRST", &pane.to_string())
-                .replace("HELD", &held);
+                .replace("HELD", &held)
+                .replace("OPENED", &opened.to_string());
+            if let Some(ms) = line.strip_prefix("WAIT ") {
+                let until = Instant::now() + Duration::from_millis(ms.trim().parse().unwrap());
+                while recv(&mut ch, until).is_some() {}
+                continue;
+            }
             let msg: Value = serde_json::from_str(&line).expect("JSON");
             send(&mut ch, msg);
             let until = soon();
@@ -169,6 +203,9 @@ fn main() {
                     refused |= v["ok"] != true;
                     if let Some(f) = v["file"].as_str() {
                         held = f.to_string();
+                    }
+                    if let Some(p) = v["pane"].as_u64() {
+                        opened = p;
                     }
                     break;
                 }
@@ -231,7 +268,7 @@ fn main() {
 }
 
 /// The first of the link's addresses that answers within 1.5 s, else its
-/// relay (the app's order).
+/// relay (the app dials the next one beside those that have not answered).
 fn dial(
     addresses: &str,
     relay: &str,

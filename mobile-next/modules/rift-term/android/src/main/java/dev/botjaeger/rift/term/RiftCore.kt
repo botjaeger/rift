@@ -54,6 +54,16 @@ object RiftCore {
   /** A tap on a command block's header selects or unselects it; whether it was a header. */
   @JvmStatic external fun nativeSelectBlockAt(handle: Long, x: Float, y: Float): Boolean
   @JvmStatic external fun nativeHasSelection(handle: Long): Boolean
+
+  /** Lines wider than the view: [mode] 0 auto, 1 wrap, 2 scroll; a new [asked] ends the blocks' own switches. The offset that keeps the first row. */
+  @JvmStatic external fun nativeSetLongLines(handle: Long, mode: Int, asked: Int): Float
+  /** A tap on a block's wrap switch: the offset that keeps the first row, -1 off the switches. */
+  @JvmStatic external fun nativeSwitchWrapAt(handle: Long, x: Float, y: Float): Float
+  /** The [index]th switch in view: `left top right bottom wraps command` (`wraps` 0 or 1); null past the last one. */
+  @JvmStatic external fun nativeSwitch(handle: Long, index: Int): String?
+  /** The block whose output moves sideways under a finger at [y]: `[id, how far, the most]`, or null. */
+  @JvmStatic external fun nativeSideUnder(handle: Long, y: Float): DoubleArray?
+  @JvmStatic external fun nativeSetSide(handle: Long, id: Long, x: Float)
   /** A full-screen program at its own size: drags and flings are wheel steps for it. */
   @JvmStatic external fun nativeWheelMode(handle: Long): Boolean
   @JvmStatic external fun nativeAltScreen(handle: Long): Boolean
@@ -78,7 +88,12 @@ object RiftCore {
   @JvmStatic external fun nativeScreenText(handle: Long, maxRows: Int): String?
   /** A row's top in view dp. */
   @JvmStatic external fun nativeRowTop(handle: Long, row: Int): Float
+  /** The bottom of the last drawn row a document row takes (its text wraps). */
+  @JvmStatic external fun nativeRowBottom(handle: Long, row: Int): Float
   @JvmStatic external fun nativeRowHeight(handle: Long): Float
+  /** Keep the place at view point `y` over a new text size or width; where it is then (-1: none). */
+  @JvmStatic external fun nativeHoldPlace(handle: Long, y: Float)
+  @JvmStatic external fun nativePlace(handle: Long): Float
   /** `[frames, slow, last_ms, max_ms]`. */
   @JvmStatic external fun nativeStats(handle: Long): FloatArray
 }

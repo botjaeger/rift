@@ -8,7 +8,6 @@
 use std::hash::{Hash, Hasher};
 
 use alacritty_terminal::index::Column;
-use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{self, NamedColor};
 use rift_color::Color;
@@ -22,6 +21,7 @@ use crate::find::Found;
 use crate::select::{Cell, End};
 
 use crate::term::Pane;
+use crate::wrap::Piece;
 
 /// The terminal's colours: the desktop's theme (its `theme` message), with
 /// the program's own OSC 4/10/11/12 changes applied per cell.
@@ -118,8 +118,9 @@ pub struct Cells {
     pub pad: f32,
     /// Blank rows not drawn, and space above the rows ([`fold`]).
     pub fold: Fold,
-    /// The command blocks' layout ([`crate::chrome::layout`]): rows placed
-    /// in their blocks.
+    /// The primary screen's layout ([`crate::chrome::place_as`]): its rows
+    /// wrapped to the view, in their blocks. None on the alternate screen,
+    /// whose rows are drawn as they are.
     pub chrome: Option<std::sync::Arc<crate::chrome::Chrome>>,
 }
 
@@ -136,33 +137,24 @@ pub const MAX_GAPS: usize = 8;
 /// with over a thousand rows, not part of what it says.
 const SPREAD: usize = 40;
 
-/// The rows not drawn (`gaps`, top to bottom, the unused ones empty), and
-/// `lead` points of space above row `at`.
+/// The rows of a full-screen program not drawn (`gaps`, top to bottom, the
+/// unused ones empty), and `lead` points of space above the first row.
 ///
 /// A full-screen program held tall lays itself out over its thousand rows: a
 /// short chat at the top and the input box at the bottom (Claude Code), or a
 /// start page centred with hundreds of blank rows above it (OpenCode). Those
 /// runs are skipped so its parts sit together, and a document then shorter
 /// than the view sits at the view's bottom.
-///
-/// A shell's output shorter than the view sits at its bottom too, next to the
-/// composer, and grows upward; the screen's blank rows under it are no part of
-/// the document.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Fold {
     pub gaps: [Gap; MAX_GAPS],
     pub lead: f32,
-    pub at: usize,
-    /// The document's rows, to the last one in use; 0: all of the pane's.
-    pub rows: usize,
 }
 
 impl Fold {
     pub const NONE: Fold = Fold {
         gaps: [Gap { start: 0, len: 0 }; MAX_GAPS],
         lead: 0.0,
-        at: 0,
-        rows: 0,
     };
 
     /// The gaps in use, top to bottom.
@@ -203,9 +195,20 @@ impl Cells {
     pub fn rows(&self, pane: &Pane) -> usize {
         match &self.chrome {
             Some(c) => c.rows(),
-            None if self.fold.rows == 0 => pane.total_rows(),
-            None => self.fold.rows,
+            None => pane.total_rows(),
         }
+    }
+
+    /// The columns a row is drawn in: the view's on the primary screen, the
+    /// pane's on the alternate one.
+    pub fn cols(&self, pane: &Pane) -> usize {
+        self.chrome.as_ref().map_or(pane.cols(), |c| c.cols())
+    }
+
+    /// How far the rows are moved sideways: rows wrapped to the view never
+    /// are.
+    pub fn sideways(&self, scroll_x: f32) -> f32 {
+        if self.chrome.is_some() { 0.0 } else { scroll_x }
     }
 
     /// Row `row`'s top, in points from the document's top. A folded row
@@ -219,25 +222,18 @@ impl Cells {
             .gaps()
             .map(|g| row.saturating_sub(g.start).min(g.len))
             .sum();
-        let shown = row - hidden;
-        let lead = if row < f.at { 0.0 } else { f.lead };
-        lead + self.pad + shown as f32 * self.height
+        f.lead + self.pad + (row - hidden) as f32 * self.height
     }
 
     /// The row at `y` points from the document's top (clamped to row 0
-    /// above it; past the end it counts on; the space above row `fold.at`
-    /// is that row's).
+    /// above it; past the end it counts on).
     pub fn row_at(&self, y: f32) -> usize {
         if let Some(c) = &self.chrome {
             return c.row_at(y);
         }
         let f = self.fold;
-        let up = |y: f32| ((y - self.pad) / self.height).floor().max(0.0) as usize;
-        let above = up(y);
-        if above < f.at {
-            return above;
-        }
-        let mut row = up(y - f.lead).max(f.at);
+        let y = y - f.lead - self.pad;
+        let mut row = (y / self.height).floor().max(0.0) as usize;
         for g in f.gaps() {
             if row >= g.start {
                 row += g.len;
@@ -260,13 +256,7 @@ impl Cells {
         if let Some(c) = &self.chrome {
             return c.blank_at(y);
         }
-        let f = self.fold;
-        let top = if f.at == 0 {
-            0.0
-        } else {
-            self.row_y(f.at) - f.lead
-        };
-        y >= top && y < top + f.lead
+        y >= 0.0 && y < self.fold.lead
     }
 
     /// The cell drawn at a point ([`Cells::cell_at`] takes the nearest one):
@@ -295,12 +285,14 @@ impl Cells {
             return at;
         }
         let col = if cell.row > last {
-            pane.cols()
+            self.cols(pane)
+        } else if let Some(c) = &self.chrome {
+            return c.wrapped_spot(pane, self, cell, after);
         } else {
             cell.col + usize::from(after)
         };
         [
-            self.col_x(col as f32) - scroll_x,
+            self.col_x(col as f32) - self.sideways(scroll_x),
             self.row_y(cell.row.min(last)),
         ]
     }
@@ -309,7 +301,9 @@ impl Cells {
     /// document's top, within the document.
     pub fn cell_at(&self, pane: &Pane, x: f32, y: f32, scroll_x: f32) -> Cell {
         if let Some(c) = &self.chrome
-            && let Some(cell) = c.cell_at(pane, self, x, y)
+            && let Some(cell) = c
+                .cell_at(pane, self, x, y)
+                .or_else(|| c.wrapped_at(pane, self, x, y))
         {
             return cell;
         }
@@ -343,24 +337,9 @@ pub fn used_rows(pane: &Pane) -> usize {
 /// The fold a view `view_h` points tall gives `pane` ([`Fold`]): of a
 /// full-screen program only when held tall, the last run of two or more
 /// blank rows above its last row with text (an agent's input box and footer)
-/// and every run of `SPREAD` or more, each kept as one blank row; of a
-/// shell's plain output the space above it.
+/// and every run of `SPREAD` or more, each kept as one blank row.
 pub fn fold(pane: &Pane, cells: &Cells, view_h: f32) -> Fold {
-    if !pane.alt_screen() {
-        let rows = used_rows(pane);
-        // a screen cleared with its rows gone to history starts at the view's
-        // bottom, that history out of sight above it
-        let at = Some(pane.fresh_row()).filter(|&r| r < rows).unwrap_or(0);
-        let above = if at == 0 { cells.pad } else { 0.0 };
-        let used = above + (rows - at) as f32 * cells.height + cells.pad;
-        return Fold {
-            lead: (view_h - used).max(0.0),
-            at,
-            rows,
-            ..Fold::NONE
-        };
-    }
-    if pane.wheel_goes_to_program() {
+    if !pane.alt_screen() || pane.wheel_goes_to_program() {
         return Fold::NONE;
     }
     let total = pane.total_rows();
@@ -568,30 +547,30 @@ fn link_ink(pal: &Palette, bg: Color) -> Color {
     pal.accent.with_min_contrast(bg, SELECTION_CONTRAST)
 }
 
-/// `ink`: columns whose text takes this colour (the current find match, on
-/// its solid ground).
+/// The cells `piece` of a row. `ink`: columns whose text takes this colour
+/// (the current find match, on its solid ground).
+#[allow(clippy::too_many_arguments)]
 fn build_row(
     pane: &Pane,
     pal: &Palette,
     engine: &mut TextEngine,
-    doc_row: usize,
+    piece: &Piece,
+    links: &[(std::ops::Range<usize>, String)],
     platform_emoji: bool,
     ink: Option<(std::ops::Range<usize>, Color)>,
     selected: Option<std::ops::Range<usize>>,
 ) -> RowDraw {
     let grid = pane.term.grid();
-    let row = &grid[pane.line(doc_row)];
-    let cols = pane.cols();
+    let row = &grid[pane.line(piece.row)];
     let mut out = RowDraw {
-        segments: vec![(0, Vec::new())],
+        segments: vec![(piece.cols.start, Vec::new())],
         backs: Vec::new(),
         lines: Vec::new(),
         art: Vec::new(),
         emoji: Vec::new(),
     };
-    let links = pane.links_on(doc_row);
     let mut alone_next = false;
-    for col in 0..cols {
+    for col in piece.cols.clone() {
         let cell = &row[Column(col)];
         let flags = cell.flags;
         if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
@@ -733,7 +712,7 @@ pub fn content_height(pane: &Pane, cells: &Cells) -> f32 {
         return c.doc_height();
     }
     let f = cells.fold;
-    f.lead + cells.pad * 2.0 + (cells.rows(pane) - f.folded_rows()) as f32 * cells.height
+    f.lead + cells.pad * 2.0 + (pane.total_rows() - f.folded_rows()) as f32 * cells.height
 }
 
 /// The part of the document a view shows, in points.
@@ -910,7 +889,7 @@ pub fn draw(
     let first = cells.row_at(scroll_y).min(total);
     let last = (cells.row_at(scroll_y + view_h) + 2).min(total);
     let cursor = pane.term.grid().cursor.point;
-    let show_cursor = pane.term.mode().contains(TermMode::SHOW_CURSOR);
+    let show_cursor = pane.cursor_shown() && !pane.untouched();
     let cursor_row = pane.history_rows() as i64 + cursor.line.0 as i64;
     let layer = scene.layer(0);
     layer.rect([0.0, 0.0], [view_w, view_h], pal.bg, 0.0);
@@ -927,15 +906,49 @@ pub fn draw(
         tint,
         current_ink,
     };
-    for r in (first..last).filter(|&r| !cells.folded(r)) {
-        // a block's header stands for its prompt row (or above it)
-        if let Some(b) = cells.chrome.as_ref().and_then(|c| c.header_at(r)) {
-            crate::chrome::draw_header(
-                b, pane, pal, engine, cells, &marks, scroll_y, view_w, turn, scene,
-            );
-            if !b.inserted {
-                continue;
+    // what is drawn: a view's rows as wrapped, each block's header in place
+    // of its prompt row (or above it); a full-screen program's as they are
+    let bottom = scroll_y + view_h;
+    let stuck = cells.chrome.as_ref().and_then(|c| c.stuck(scroll_y));
+    let mut header = |b: &crate::chrome::Placed, scroll_y: f32, on: usize, scene: &mut Scene| {
+        crate::chrome::draw_header(
+            b, pane, pal, engine, cells, &marks, scroll_y, view_w, turn, on, scene,
+        );
+    };
+    let drawn = match &cells.chrome {
+        Some(c) => {
+            for b in c.blocks.iter().filter(|b| b.header) {
+                let kept = stuck.is_some_and(|s| s.id == b.id);
+                if !kept && b.header_y < bottom && b.header_y + b.header_h > scroll_y {
+                    header(b, scroll_y, 0, scene);
+                }
             }
+            // over the rows that scroll under it, as the fades are
+            crate::chrome::draw_fades(c, pane, pal, scroll_y, view_h, scene.layer(1));
+            if let Some(b) = stuck {
+                let top = scroll_y - b.down(scroll_y);
+                crate::chrome::draw_band(b, pal, b.band_y - top, view_w, scene.layer(1));
+                header(b, top, 1, scene);
+            }
+            c.drawn(pane, scroll_y, bottom)
+        }
+        None => (first..last)
+            .filter(|&r| !cells.folded(r))
+            .map(|row| {
+                let cols = 0..cols;
+                (cells.row_y(row), vec![Piece { row, cols, at: 0 }])
+            })
+            .collect(),
+    };
+    // a row over several drawn ones has its links looked up once
+    let mut links = (usize::MAX, Vec::new());
+    for (y, piece) in drawn
+        .into_iter()
+        .flat_map(|(y, pieces)| pieces.into_iter().map(move |p| (y, p)))
+    {
+        let r = piece.row;
+        if links.0 != r {
+            links = (r, pane.links_on(r));
         }
         // the current match's text, on its solid ground, takes the page's colour
         let ink = find
@@ -943,14 +956,33 @@ pub fn draw(
             .and_then(|(m, _)| m.cols_on(r, cols))
             .map(|c| (c, current_ink));
         let selected = selection.and_then(|sel| pane.selected_cols(r, sel));
-        rows.push((
-            r,
-            build_row(pane, pal, engine, r, emoji.enabled, ink, selected),
-        ));
+        let row = build_row(
+            pane,
+            pal,
+            engine,
+            &piece,
+            &links.1,
+            emoji.enabled,
+            ink,
+            selected,
+        );
+        rows.push((y, piece, row));
     }
-    for (r, row) in rows {
-        let y = cells.row_y(r) - scroll_y;
-        let x = |col: usize| cells.col_x(col as f32) - scroll_x;
+    for (y, piece, row) in rows {
+        let (r, y) = (piece.row, y - scroll_y);
+        let side = match &cells.chrome {
+            Some(c) => c.side_at(pane, r),
+            None => scroll_x,
+        };
+        let x = |col: usize| {
+            let at = piece.at + col - piece.cols.start;
+            cells.col_x(at as f32) - side
+        };
+        // the part of a row's columns on this drawn row
+        let here = |cols: std::ops::Range<usize>| {
+            let part = cols.start.max(piece.cols.start)..cols.end.min(piece.cols.end);
+            Some(part).filter(|p| !p.is_empty())
+        };
         let layer = scene.layer(0);
         for (c0, n, color) in &row.backs {
             layer.rect(
@@ -961,7 +993,7 @@ pub fn draw(
             );
         }
         for (m, current) in find.into_iter().flat_map(|f| f.on_row(r)) {
-            if let Some(span) = m.cols_on(r, cols) {
+            if let Some(span) = m.cols_on(r, cols).and_then(here) {
                 let ground = if current { find_ground(pal) } else { tint };
                 layer.rect(
                     [x(span.start), y],
@@ -971,7 +1003,8 @@ pub fn draw(
                 );
             }
         }
-        if let Some(cols) = selection.and_then(|sel| pane.selected_cols(r, sel)) {
+        let selected = selection.and_then(|sel| pane.selected_cols(r, sel));
+        if let Some(cols) = selected.and_then(here) {
             layer.rect(
                 [x(cols.start), y],
                 [cols.len() as f32 * cells.width, cells.height],
@@ -979,7 +1012,7 @@ pub fn draw(
                 0.0,
             );
         }
-        if show_cursor && r as i64 == cursor_row {
+        if show_cursor && r as i64 == cursor_row && piece.cols.contains(&cursor.column.0) {
             layer.rect(
                 [x(cursor.column.0), y],
                 [cells.width, cells.height],
@@ -1059,7 +1092,12 @@ pub fn draw(
         let [sx, sy] = knob_at(pane, cells, scroll_x, scroll_y, a, End::Start);
         let [ex, ey] = knob_at(pane, cells, scroll_x, scroll_y, b, End::End);
         let layer = scene.layer(1);
-        for (cx, cy) in [(sx, sy), (ex, ey)] {
+        // one whose row is under the header kept at the top shows no knob
+        let top = cells.chrome.as_ref().map_or(0.0, |c| c.stuck_h(scroll_y));
+        for (cx, cy) in [(sx, sy), (ex, ey)]
+            .into_iter()
+            .filter(|k| top == 0.0 || k.1 >= top)
+        {
             layer.circle([cx, cy], KNOB, Color::rgba(0.0, 0.0, 0.0, 0.85));
             layer.circle([cx, cy], KNOB - 4.0, pal.accent);
         }
@@ -1180,6 +1218,177 @@ mod tests {
         for ground in [pal.accent, pal.fg, pal.ansi[4]] {
             assert!(link_ink(&pal, ground).contrast(ground) >= SELECTION_CONTRAST);
         }
+    }
+
+    /// A text engine on this machine's GPU, without a window; None on a
+    /// machine with none (the Linux containers).
+    fn engine() -> Option<TextEngine> {
+        fn now<T>(f: impl Future<Output = T>) -> T {
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            match std::pin::pin!(f).poll(&mut cx) {
+                std::task::Poll::Ready(v) => v,
+                std::task::Poll::Pending => panic!("wgpu answers at once off the web"),
+            }
+        }
+        let desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        let instance = wgpu::Instance::new(desc);
+        let adapter = now(instance.request_adapter(&Default::default())).ok()?;
+        let (device, queue) = now(adapter.request_device(&Default::default())).ok()?;
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        Some(TextEngine::new(&device, &queue, format))
+    }
+
+    /// What a frame of `pane`, 144 points wide (20 cells of 6 points), draws.
+    fn frame(pane: &Pane, engine: &mut TextEngine) -> Scene {
+        frame_at(pane, engine, None)
+    }
+
+    /// `frame`, with the document's `scroll_y` at the view's top.
+    fn frame_at(pane: &Pane, engine: &mut TextEngine, scroll_y: Option<f32>) -> Scene {
+        let mut cells = Cells {
+            font_size: 10.0,
+            width: 6.0,
+            height: 10.0,
+            pad: PAD_Y,
+            fold: Fold::NONE,
+            chrome: None,
+        };
+        let size = [144.0, 100.0];
+        cells.chrome = crate::chrome::place(pane, &cells, size).map(std::sync::Arc::new);
+        let mut scene = Scene::default();
+        let view = Viewport {
+            scroll_y: scroll_y.unwrap_or_else(|| crate::view::follow_offset(pane, &cells, size[1])),
+            width: size[0],
+            height: size[1],
+            scale: 3.0,
+            // the primary screen never moves sideways
+            scroll_x: 50.0,
+            handles: false,
+            loupe: None,
+            find: None,
+            turn: 0.0,
+        };
+        let mut emoji = EmojiCache::default();
+        let pal = Palette::default();
+        draw(pane, &pal, engine, &cells, view, &mut emoji, &mut scene);
+        scene
+    }
+
+    #[test]
+    fn a_wrapped_rows_parts_are_drawn_where_they_wrap() {
+        let Some(mut engine) = engine() else {
+            eprintln!("no GPU adapter: nothing drawn");
+            return;
+        };
+        let mut p = Pane::new(80, 10);
+        // "alphabet beta gamma " | "red words on and 漢" with a ground and an
+        // underline that cross the break, and a box character on the second row
+        p.feed(b"\x1b[?25lalphabet beta \x1b[44;4mgamma red\x1b[0m \x1b[31mwords\x1b[0m ");
+        p.feed("漢 │".as_bytes());
+        p.select_word(Cell { row: 0, col: 14 }).unwrap();
+        p.move_end(End::End, Cell { row: 0, col: 22 }).unwrap();
+        let pal = Palette::default();
+        let mut scene = frame(&p, &mut engine);
+        let layer = scene.layer(0);
+        let texts: Vec<_> = layer
+            .texts
+            .iter()
+            .map(|t| {
+                let text: String = t.buffer.lines.iter().map(|l| l.text()).collect();
+                (text, t.left, t.top)
+            })
+            .collect();
+        // each part starts at the left inset, the wide character on its cell
+        assert_eq!(
+            texts,
+            [
+                ("alphabet beta gamma".to_string(), 12.0, 72.0),
+                ("red words".to_string(), 12.0, 82.0),
+                ("漢".to_string(), 12.0 + 60.0, 82.0),
+            ]
+        );
+        let rects = |color: Color| -> Vec<_> {
+            let color = rift_renderer::color::to_vec4(color);
+            let of = layer.quads.iter().filter(|q| q.color == color);
+            of.map(|q| (q.pos, q.size)).collect()
+        };
+        // the ground and the selection on both parts, to the hanging space
+        let parts = [([96.0, 72.0], [36.0, 10.0]), ([12.0, 82.0], [18.0, 10.0])];
+        assert_eq!(rects(pal.ansi[4]), parts);
+        assert_eq!(rects(pal.selection), parts);
+        // nothing is drawn past the text's right edge
+        let right = |q: &rift_renderer::Quad| q.pos[0] + q.size[0];
+        assert!(layer.quads[1..].iter().all(|q| right(q) <= 132.5));
+        // the box character's two halves, in its own cell on the second row
+        let line = |q: &&rift_renderer::Quad| q.pos[0] >= 90.0 && q.pos[1] >= 82.0;
+        assert_eq!(layer.quads.iter().filter(line).count(), 2);
+    }
+
+    #[test]
+    fn a_table_is_drawn_moved_with_fades_and_its_header_kept_over_it() {
+        let Some(mut engine) = engine() else {
+            eprintln!("no GPU adapter: nothing drawn");
+            return;
+        };
+        let mut p = Pane::new(400, 40);
+        p.feed(b"\x1b[?25l\x1b]133;A\x07$ \x1b]133;B\x07ps\r\n\x1b]133;C;cmdline_url=ps\x07");
+        // a second column off to the side, and a third far past it
+        for i in 0..40 {
+            let row = format!(
+                "{:<30}{:<200}end{i}\r\n",
+                format!("r{i}"),
+                format!("mid{i}")
+            );
+            p.feed(row.as_bytes());
+        }
+        p.feed(b"\x1b]133;D;0\x07");
+        let id = p.marks.list[0].id;
+        // the texts of layer `on`, and the edges its fades are at
+        let texts = |s: &mut Scene, on: usize| -> Vec<(String, f32)> {
+            let of = |t: &rift_renderer::TextItem| {
+                let text: String = t.buffer.lines.iter().map(|l| l.text()).collect();
+                (text, t.left)
+            };
+            s.layer(on).texts.iter().map(of).collect()
+        };
+        let fades = |s: &mut Scene| -> Vec<f32> {
+            let of = |q: &&rift_renderer::Quad| q.size[0] == 28.0 && q.size[1] > 20.0;
+            let quads = &s.layer(1).quads;
+            quads.iter().filter(of).map(|q| q.pos[0]).collect()
+        };
+        for (side, at) in [(0.0, &[116.0][..]), (25.0, &[0.0, 116.0]), (1000.0, &[0.0])] {
+            p.marks.set_side(id, side);
+            let mut scene = frame_at(&p, &mut engine, Some(150.0));
+            assert_eq!(fades(&mut scene), at, "{side}");
+            // over the rows, the header in its place: it does not move
+            let header = texts(&mut scene, 1);
+            assert!(
+                header
+                    .iter()
+                    .any(|(t, x)| t.contains("ps") && (0.0..60.0).contains(x))
+            );
+            let rows = texts(&mut scene, 0);
+            // where the cell `what` starts at is
+            let find = |what: &str| {
+                let at = |(t, x): &(String, f32)| Some(x + t.find(what)? as f32 * 6.0);
+                rows.iter().find_map(at)
+            };
+            match side as usize {
+                0 => assert_eq!(find("r1"), Some(12.0)),
+                25 => assert_eq!(find("mid1"), Some(12.0 + 5.0 * 6.0)),
+                // the last cell at the right inset
+                _ => assert_eq!(find("end1"), Some(132.0 - 5.0 * 6.0)),
+            }
+            // a row's cells far from the view are not shaped
+            assert_eq!(find("end1").is_some(), side == 1000.0);
+        }
+        // at its own place the header is with the rows
+        let mut scene = frame_at(&p, &mut engine, Some(0.0));
+        assert!(texts(&mut scene, 1).is_empty());
+        assert!(texts(&mut scene, 0).iter().any(|(t, _)| t.contains("ps")));
+        // wrapped, no edge fades
+        p.marks.set_wrap(id, true);
+        assert!(fades(&mut frame_at(&p, &mut engine, Some(150.0))).is_empty());
     }
 
     #[test]

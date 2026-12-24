@@ -185,3 +185,73 @@ fn the_hello_names_when_its_connection_object_was_made() {
     assert_eq!(seen[0], seen[1], "the same object on its reconnect");
     conn.stop();
 }
+
+fn conn_to(addresses: Vec<String>, relay: Option<String>, gateway_key: [u8; 32]) -> Conn {
+    Conn::new(Options {
+        addresses,
+        relay,
+        prefer_relay: false,
+        identity: transport::generate_private_key().unwrap(),
+        gateway_key,
+        hello: HelloInfo {
+            name: "test phone".into(),
+            platform: "test".into(),
+            pair: None,
+            started: None,
+        },
+        // the longest backoff: a reconnect that waited for it shows
+        random: Box::new(|| 1.0),
+        retry: true,
+    })
+    .unwrap()
+}
+
+/// Two addresses that take the TCP connection and never say a word: the
+/// relay is dialed after the head start, not after their deadlines.
+#[test]
+fn the_relay_is_dialed_beside_addresses_that_never_answer() {
+    let gw_private = transport::generate_private_key().unwrap();
+    let dead = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+    let relay = TcpListener::bind("127.0.0.1:0").unwrap();
+    let conn = conn_to(
+        dead.iter()
+            .map(|l| l.local_addr().unwrap().to_string())
+            .collect(),
+        Some(format!("ws://{}", relay.local_addr().unwrap())),
+        transport::public_key(&gw_private),
+    );
+    let sink = Arc::new(Mutex::new(Pane::new(80, 24)));
+    conn.attach(12, sink);
+    conn.follow(Some(12));
+    let at = Instant::now();
+    conn.start();
+    let (_ch, _) = accept(&relay, &gw_private);
+    let took = at.elapsed();
+    println!("welcomed over the relay after {took:?}");
+    assert!(took >= Duration::from_millis(250), "{took:?}");
+    assert!(took < Duration::from_millis(1_500), "{took:?}");
+}
+
+/// The gateway stops answering without closing the socket, as after the app
+/// was suspended: the check replaces the connection.
+#[test]
+fn a_check_replaces_a_connection_whose_gateway_went_silent() {
+    let gw_private = transport::generate_private_key().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let conn = conn_to(
+        vec![listener.local_addr().unwrap().to_string()],
+        None,
+        transport::public_key(&gw_private),
+    );
+    conn.attach(12, Arc::new(Mutex::new(Pane::new(80, 24))));
+    conn.follow(Some(12));
+    conn.start();
+    let (_silent, _) = accept(&listener, &gw_private);
+    let at = Instant::now();
+    conn.check();
+    let (_ch, _) = accept(&listener, &gw_private);
+    let took = at.elapsed();
+    println!("reconnected {took:?} after the check");
+    assert!(took >= Duration::from_millis(1_900), "{took:?}");
+    assert!(took < Duration::from_millis(3_500), "{took:?}");
+}

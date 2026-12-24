@@ -53,7 +53,8 @@ void rift_string_free(char *s);
 void rift_view_set_scroll_x(RiftView *view, float x);
 float rift_view_content_width(RiftView *view);
 float rift_view_fitted_font_size(RiftView *view, float zoom);
-/* The size to draw at: the fitted size, or, while the pane is within the
+/* The size to draw at: 11 points times zoom for shell output, which wraps to
+   the view. For a full-screen program: the fitted size, or, while within the
    fit_cols columns the computer was asked for (0: none), fit_font times
    zoom (the size they were counted at; fitting and zooming again would
    count the zoom twice). */
@@ -82,6 +83,27 @@ void rift_view_clear_selection(RiftView *view);
  * selects the block or unselects it. Whether it was a header (the tap is
  * taken). */
 bool rift_view_select_block_at(RiftView *view, float x, float y);
+
+/* Lines wider than the view: each block's output wraps, or moves sideways
+   alone under its header. mode: 0 auto (a table does not wrap, all else
+   does), 1 wrap, 2 scroll; asked counts the app's choices: a new count ends
+   the blocks' own switches. A tap on a block's switch changes that block.
+   Both return the scroll offset that keeps the view's first row
+   (switch_wrap_at: -1 off the switches). */
+float rift_view_set_long_lines(RiftView *view, uint32_t mode, uint32_t asked);
+float rift_view_switch_wrap_at(RiftView *view, float x, float y);
+bool rift_view_on_switch(RiftView *view, float x, float y);
+/* The index'th switch in view, for a screen reader: its block's command
+   (NULL past the last; free with rift_string_free), area[0..4] = left, top,
+   right, bottom of where a finger reaches it, and whether long lines wrap. */
+char *rift_view_switch(RiftView *view, uint32_t index, float *area, bool *wraps);
+/* The block whose output moves sideways under a finger at y: its id, how far
+   it is moved, the most it can be (points). False where none does. */
+bool rift_view_side_under(RiftView *view, float y, uint64_t *id, float *side, float *most);
+void rift_view_set_side(RiftView *view, uint64_t id, float x);
+/* How tall the header kept at the view's top is (0: none): a match under it
+   is not in sight. */
+float rift_view_stuck_height(RiftView *view);
 /* The selection grown to whole words (lines false) or whole rows; its
    text, NULL without one. Free with rift_string_free. */
 char *rift_view_widen_selection(RiftView *view, bool lines);
@@ -119,7 +141,14 @@ void rift_view_visible_rows(RiftView *view, uint32_t *first, uint32_t *last);
 char *rift_view_row_label(RiftView *view, uint32_t row);
 char *rift_view_row_text(RiftView *view, uint32_t row);
 float rift_view_row_top(RiftView *view, uint32_t row);
+/* The bottom of the last drawn row a document row takes (its text wraps). */
+float rift_view_row_bottom(RiftView *view, uint32_t row);
 float rift_view_row_height(RiftView *view);
+/* Keep the place in the document at view point `y` over a new text size or
+   width, which wrap the rows again; where it is then, in points from the
+   document's top (-1: none kept). */
+void rift_view_hold_place(RiftView *view, float y);
+float rift_view_place(RiftView *view);
 /* The screen's text (not its history): its last `max_rows` rows with text,
    one a line, trailing blanks cut. Free with rift_string_free. */
 char *rift_view_screen_text(RiftView *view, uint32_t max_rows);
@@ -186,6 +215,9 @@ void rift_conn_stop_all(void);
 void rift_conn_suspend(RiftConn *conn, bool offline);
 void rift_conn_restart(RiftConn *conn, bool lan_first);
 void rift_conn_reconnect_now(RiftConn *conn);
+/* The app came back: an open connection that does not answer within 2 s is
+   replaced at once; one that waits to retry tries now. */
+void rift_conn_check(RiftConn *conn);
 void rift_conn_give_up(RiftConn *conn);
 void rift_conn_probe(RiftConn *conn);
 void rift_conn_set_probing(RiftConn *conn, bool on);

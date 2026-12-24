@@ -36,8 +36,9 @@ import kotlin.math.abs
  * into a SurfaceView; touch drags and flings (OverScroller, the platform's own physics) move
  * the offset, and a Choreographer frame draws it. Nothing here waits on JS or the network.
  *
- * Touch: drag and fling scroll (sideways too when the pane is wider than the view), pinch
- * zooms (double tap resets), a 450 ms hold selects the word and copies it, the handles move
+ * Touch: drag and fling scroll (sideways too when the pane is wider than the view, or one block's
+ * output alone when its long lines do not wrap), a tap on a block's switch wraps its long lines or
+ * no longer does, pinch zooms (double tap resets), a 450 ms hold selects the word and copies it, the handles move
  * the selection's ends (copied on lift), a tap clears a selection, opens a link or reaches JS
  * as a cell (mouse or keyboard), and Back clears a selection.
  */
@@ -66,6 +67,13 @@ class RiftTermView(context: Context, appContext: AppContext) :
   private var screenWheel = false
   private val surface = SurfaceView(context)
   private val scroller = OverScroller(context)
+  /** Moves one block's unwrapped output sideways: its fling, the block, how far (dp) and the most. */
+  private val sider = OverScroller(context)
+  private var sideBlock = 0L
+  private var side = 0f
+  private var sideMost = 0f
+  /** The drag under way moves that output, not the document. */
+  private var sideways = false
   private val config = ViewConfiguration.get(context)
   private val main = Handler(Looper.getMainLooper())
   private var velocity: VelocityTracker? = null
@@ -90,7 +98,8 @@ class RiftTermView(context: Context, appContext: AppContext) :
   private var following = true
   /** The cursor's document row last shown (a program held tall); -1: none yet. */
   private var cursorRow = -1
-  /** The height (dp) the view was last laid out at (`keepBottomEdge`); 0: not yet. */
+  /** The size (dp) the view was last laid out at (`keepBottomEdge`); 0: not yet. */
+  private var laidWidth = 0f
   private var laidHeight = 0f
 
   /**
@@ -190,6 +199,47 @@ class RiftTermView(context: Context, appContext: AppContext) :
     invalidateFrame()
   }
 
+  /**
+   * What lines wider than the view do ("auto", "wrap", "scroll"), and how many times the app chose
+   * that: a new count ends the blocks' own switches.
+   */
+  var longLines = "auto"
+    set(v) {
+      if (v == field) return
+      field = v
+      applyLongLines()
+    }
+  var longLinesAsked = 0
+    set(v) {
+      if (v == field) return
+      field = v
+      applyLongLines()
+    }
+
+  private fun applyLongLines() {
+    if (core == 0L) return
+    sider.forceFinished(true)
+    RiftCore.nativeSetScroll(core, docScroll())
+    val mode = when (longLines) {
+      "wrap" -> 1
+      "scroll" -> 2
+      else -> 0
+    }
+    keepRow(RiftCore.nativeSetLongLines(core, mode, longLinesAsked))
+  }
+
+  /** The rows wrapped again: scrolled to [y], unless the view follows the newest output. */
+  private fun keepRow(y: Float) {
+    if (!wheelMode && !altScreen && !following) {
+      offset = y.coerceIn(0f, maxOffset())
+      following = offset >= maxOffset() - 2
+    }
+    clampOffsets()
+    // the rows moved under a screen reader
+    firstRow = -1
+    invalidateFrame()
+  }
+
   private var stallMs = 0
 
   fun setStall(ms: Int) {
@@ -210,23 +260,28 @@ class RiftTermView(context: Context, appContext: AppContext) :
 
   override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
     if (core == 0L) rebuild() else {
+      // the place at the bottom edge, before another width wraps the rows again
+      RiftCore.nativeSetScroll(core, docScroll())
+      RiftCore.nativeHoldPlace(core, laidHeight)
       RiftCore.nativeResize(core, w / density, h / density, density)
       fit()
-      keepBottomEdge(laidHeight)
+      keepBottomEdge()
     }
+    laidWidth = w / density
     laidHeight = h / density
     invalidateFrame()
   }
 
   /**
-   * The view's height changed (the key panel, the keyboard, the controls under them) while it
-   * was not following: the rows at its bottom edge stay there. Keeping the top edge instead put
+   * The view's size changed (the key panel, the keyboard, the controls under them, a turn of the
+   * phone) while it was not following: the rows at its bottom edge stay there. Keeping the top edge instead put
    * the newest rows (an agent's message box) under the panel, the view showing the middle.
    */
-  private fun keepBottomEdge(old: Float) {
+  private fun keepBottomEdge() {
     val now = heightDp()
-    if (wheelMode || following || old <= 0f || old == now || dragging || !scroller.isFinished) return
-    offset = (offset + old - now).coerceIn(0f, maxOffset())
+    val same = laidHeight == now && laidWidth == widthDp()
+    if (wheelMode || following || laidHeight <= 0f || same || dragging || !scroller.isFinished) return
+    offset = (RiftCore.nativePlace(core) - now).coerceIn(0f, maxOffset())
     // within two rows of the newest output (a drag that stopped just short of it): following
     // again, else the rows the program draws once it is resized came in under the bottom edge
     if (maxOffset() - offset <= 2 * RiftCore.nativeRowHeight(core)) {
@@ -259,6 +314,7 @@ class RiftTermView(context: Context, appContext: AppContext) :
     zoom = zoomProp.coerceIn(0.6f, 2f)
     if (demoRows > 0) RiftCore.nativeFeedDemo(core, demoRows)
     if (demoFullScreen) RiftCore.nativeFeedDemoFullScreen(core, true)
+    applyLongLines()
     fit()
     invalidateFrame()
   }
@@ -278,14 +334,17 @@ class RiftTermView(context: Context, appContext: AppContext) :
     fit()
   }
 
-  /** The size to draw at for zoom `z`: fitted to the pane's columns, or the size the computer counted. */
   fun fitColsNow() = fitCols
 
   fun fitFontNow() = fitFont
 
+  /**
+   * The size to draw at for zoom `z`: shell output's own (it wraps to the view); a full-screen
+   * program's fitted to its columns, or the size the computer counted them at.
+   */
   private fun fontSize(z: Float): Float = RiftCore.nativeFontSizeFor(core, z, fitFont, fitCols)
 
-  /** Draw at the size that fits the pane's columns, times the pinch zoom. */
+  /** Draw at that size for the pinch zoom. */
   private fun fit() {
     if (core == 0L) return
     // a pinch under way lays the cells out when it ends
@@ -458,6 +517,7 @@ class RiftTermView(context: Context, appContext: AppContext) :
 
   private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
     override fun onDoubleTap(e: MotionEvent): Boolean {
+      if (switched(e.x / density, e.y / density)) return true
       zoomTo(1f, e.x / density, e.y / density)
       onZoom(mapOf("zoom" to zoom.toDouble()))
       return true
@@ -470,13 +530,14 @@ class RiftTermView(context: Context, appContext: AppContext) :
   }).apply { setIsLongpressEnabled(false) }
 
   /**
-   * Zoom keeping the document point under (fx, fy) where it is. Live (the fingers still down),
+   * Zoom keeping the document's row under (fx, fy) where it is (the rows wrap again). Live (the fingers still down),
    * the laid-out cells are drawn larger; otherwise they are laid out at the new size.
    */
   private fun zoomTo(z: Float, fx: Float, fy: Float, live: Boolean = false) {
     if (core == 0L) return
     val next = z.coerceIn(0.6f, 2f)
-    val oldH = RiftCore.nativeContentHeight(core)
+    RiftCore.nativeSetScroll(core, docScroll())
+    RiftCore.nativeHoldPlace(core, fy)
     val oldW = RiftCore.nativeContentWidth(core)
     zoom = next
     val size = fontSize(zoom)
@@ -486,19 +547,26 @@ class RiftTermView(context: Context, appContext: AppContext) :
       RiftCore.nativeSetPreview(core, 1f)
       RiftCore.nativeSetFontSize(core, size)
     }
-    val h = RiftCore.nativeContentHeight(core)
     val w = RiftCore.nativeContentWidth(core)
-    if (oldH > 0 && oldW > 0) {
-      offset = (offset + fy) * h / oldH - fy
-      offsetX = (offsetX + fx) * w / oldW - fx
-    }
+    offset = RiftCore.nativePlace(core) - fy
+    if (oldW > 0) offsetX = (offsetX + fx) * w / oldW - fx
     // following new output, the bottom stays in view (clampOffsets)
     clampOffsets()
     invalidateFrame()
   }
 
+  /** A tap on a block's switch: its long lines wrap, or no longer do; the row at the top stays. */
+  private fun switched(x: Float, y: Float): Boolean {
+    if (core == 0L) return false
+    val at = RiftCore.nativeSwitchWrapAt(core, x, y)
+    if (at < 0) return false
+    following = false
+    keepRow(at)
+    return true
+  }
+
   private fun tap(x: Float, y: Float) {
-    if (core == 0L) return
+    if (core == 0L || switched(x, y)) return
     if (RiftCore.nativeHasSelection(core)) {
       clearSelection()
       return
@@ -531,8 +599,10 @@ class RiftTermView(context: Context, appContext: AppContext) :
     velocity?.addMovement(e)
     when (e.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
-        stoppedFling = !scroller.isFinished
+        stoppedFling = !scroller.isFinished || !sider.isFinished
         scroller.forceFinished(true)
+        sider.forceFinished(true)
+        sideways = false
         lastX = e.x
         lastY = e.y
         downX = e.x
@@ -541,7 +611,8 @@ class RiftTermView(context: Context, appContext: AppContext) :
         holding = false
         pinching = false
         heldEnd = RiftCore.nativeHandleAt(core, e.x / density, e.y / density)
-        if (heldEnd < 0) main.postDelayed(hold, 450)
+        // a hold on a block's switch selects nothing
+        if (heldEnd < 0 && switches().none { it.area.contains(e.x.toInt(), e.y.toInt()) }) main.postDelayed(hold, 450)
         parent?.requestDisallowInterceptTouchEvent(true)
       }
       MotionEvent.ACTION_POINTER_DOWN -> {
@@ -564,8 +635,21 @@ class RiftTermView(context: Context, appContext: AppContext) :
         if (!dragging && (abs(e.x - downX) > config.scaledTouchSlop || abs(e.y - downY) > config.scaledTouchSlop)) {
           dragging = true
           main.removeCallbacks(hold)
+          // sideways on a block's unwrapped output: the drag is that output's to its end
+          val b = RiftCore.nativeSideUnder(core, downY / density)
+          if (b != null && abs(e.x - downX) > 1.5f * abs(e.y - downY)) {
+            sideways = true
+            sideBlock = b[0].toLong()
+            side = b[1].toFloat()
+            sideMost = b[2].toFloat()
+          }
         }
-        if (dragging) {
+        if (dragging && sideways) {
+          moveSide(side + dx / density)
+          lastX = e.x
+          lastY = e.y
+          invalidateFrame()
+        } else if (dragging) {
           following = false
           if (wheelMode) {
             wheelY += dy / density
@@ -592,7 +676,11 @@ class RiftTermView(context: Context, appContext: AppContext) :
           velocity?.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
           val vy = -(velocity?.yVelocity ?: 0f)
           val vx = -(velocity?.xVelocity ?: 0f)
-          if (wheelMode && abs(vy) > config.scaledMinimumFlingVelocity) {
+          if (sideways) {
+            if (abs(vx) > config.scaledMinimumFlingVelocity) {
+              sider.fling((side * density).toInt(), 0, vx.toInt(), 0, 0, (sideMost * density).toInt(), 0, 0)
+            }
+          } else if (wheelMode && abs(vy) > config.scaledMinimumFlingVelocity) {
             // the runway has no ends: the fling runs its course as wheel steps
             scroller.fling(
               0, (wheelY * density).toInt(), 0, vy.toInt(),
@@ -621,15 +709,21 @@ class RiftTermView(context: Context, appContext: AppContext) :
     return true
   }
 
+  private fun moveSide(x: Float) {
+    side = x.coerceIn(0f, sideMost)
+    RiftCore.nativeSetSide(core, sideBlock, side)
+  }
+
   // -- screen readers: one virtual node per row on screen -------------------
 
   private val rows = object : ExploreByTouchHelper(this) {
     override fun getVirtualViewAt(x: Float, y: Float): Int {
       if (core == 0L) return INVALID_ID
+      switches().forEachIndexed { i, s -> if (s.area.contains(x.toInt(), y.toInt())) return SWITCHES + i }
       val (first, last) = shown()
       for (r in first until last) {
-        // a block's header is several rows tall, a hidden row none: to the next one's top
-        if (y / density >= RiftCore.nativeRowTop(core, r) && y / density < RiftCore.nativeRowTop(core, r + 1)) return r
+        // a wrapped row and a block's header are several drawn rows tall, a hidden row none
+        if (y / density >= RiftCore.nativeRowTop(core, r) && y / density < RiftCore.nativeRowBottom(core, r)) return r
       }
       return INVALID_ID
     }
@@ -638,13 +732,25 @@ class RiftTermView(context: Context, appContext: AppContext) :
       if (core == 0L) return
       val (first, last) = shown()
       for (r in first until last) if (RiftCore.nativeRowLabel(core, r) != null) ids.add(r)
+      for (i in switches().indices) ids.add(SWITCHES + i)
     }
 
     override fun onPopulateNodeForVirtualView(id: Int, node: AccessibilityNodeInfoCompat) {
+      if (id >= SWITCHES) {
+        val s = switches().getOrNull(id - SWITCHES)
+        node.className = "android.widget.Switch"
+        node.text = "Wrap lines, ${s?.command ?: ""}"
+        node.isCheckable = true
+        node.isChecked = s?.wraps == true
+        node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK)
+        @Suppress("DEPRECATION")
+        node.setBoundsInParent(s?.area ?: Rect(0, 0, 1, 1))
+        return
+      }
       val text = if (core == 0L) "" else RiftCore.nativeRowLabel(core, id)?.trimEnd() ?: ""
       node.text = text.ifEmpty { "blank" }
       val top = if (core == 0L) 0f else RiftCore.nativeRowTop(core, id)
-      val bottom = if (core == 0L) 1f else RiftCore.nativeRowTop(core, id + 1)
+      val bottom = if (core == 0L) 1f else RiftCore.nativeRowBottom(core, id)
       @Suppress("DEPRECATION")
       node.setBoundsInParent(
         Rect(0, (top * density).toInt().coerceAtLeast(0), width, (bottom * density).toInt().coerceIn(1, height)),
@@ -653,6 +759,12 @@ class RiftTermView(context: Context, appContext: AppContext) :
     }
 
     override fun onPerformActionForVirtualView(id: Int, action: Int, args: Bundle?): Boolean {
+      if (id >= SWITCHES && action == AccessibilityNodeInfoCompat.ACTION_CLICK) {
+        val area = switches().getOrNull(id - SWITCHES)?.area ?: return false
+        if (!switched(area.exactCenterX() / density, area.exactCenterY() / density)) return false
+        invalidateVirtualView(id)
+        return true
+      }
       if (action != R_COPY_SCREEN) return false
       copyScreen()
       return true
@@ -665,6 +777,18 @@ class RiftTermView(context: Context, appContext: AppContext) :
       copyScreen()
       true
     }
+  }
+
+  /** A block's wrap switch in view, where a finger reaches it (px). */
+  private class Switch(val area: Rect, val wraps: Boolean, val command: String)
+
+  private fun switches(): List<Switch> {
+    if (core == 0L) return emptyList()
+    return generateSequence(0) { it + 1 }.map { RiftCore.nativeSwitch(core, it) }.takeWhile { it != null }.map { s ->
+      val f = s!!.split(' ', limit = 6)
+      val px = f.take(4).map { (it.toFloat() * density).toInt() }
+      Switch(Rect(px[0], px[1], px[2], px[3]), f[4] == "1", f[5])
+    }.toList()
   }
 
   private fun shown(): Pair<Int, Int> {
@@ -737,7 +861,12 @@ class RiftTermView(context: Context, appContext: AppContext) :
         noteCursorShown()
       }
     }
-    val moving = flinging || dragging
+    val gliding = sider.computeScrollOffset()
+    if (gliding) {
+      moveSide(sider.currX / density)
+      dirty = true
+    }
+    val moving = flinging || gliding || dragging
     if (wheelMode || altScreen) {
       if (wheelMode) {
         // down the runway is toward the newest: wheel down (negative lines)
@@ -811,6 +940,9 @@ class RiftTermView(context: Context, appContext: AppContext) :
   private companion object {
     /** The "Copy the screen" action's id on each row node. */
     const val R_COPY_SCREEN = 0x52_49_46_54
+
+    /** The wrap switches' virtual ids, after every row's. */
+    const val SWITCHES = 0x4000_0000
 
     /** The wheel runway's reach either way, in pixels. */
     const val RUNWAY = 100_000_000
