@@ -73,6 +73,9 @@ pub fn push_args(state: &PushState) -> Result<Vec<String>, String> {
 
 /// The push state of the repository at `root`.
 pub fn push_state(root: &Path) -> Result<PushState, String> {
+    if let Some(git) = crate::wsl_git::at(root) {
+        return git.push_state();
+    }
     let repo = git2::Repository::open(root).map_err(|e| e.message().to_string())?;
     let branch = repo
         .head()
@@ -182,6 +185,9 @@ fn git(
     stdin: Option<&str>,
     limit: Duration,
 ) -> Result<String, String> {
+    if let Some(git) = crate::wsl_git::at(root) {
+        return git.user_git(args, stdin, limit);
+    }
     let mut cmd = Command::new("git");
     cmd.args(args)
         .current_dir(root)

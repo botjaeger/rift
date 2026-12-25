@@ -592,6 +592,7 @@ impl ApplicationHandler<UserEvent> for App {
                         self.win.review.base =
                             self.review_bases.get(&r.root).cloned().unwrap_or_default();
                         self.win.explorer.set_statuses(r.statuses(), r.dirty_dirs());
+                        self.win.explorer.set_known(&r);
                         Load::Ready(Arc::new(r))
                     }
                 };
@@ -696,8 +697,9 @@ impl ApplicationHandler<UserEvent> for App {
             }
             // the asking window (or, closed meanwhile, the one served now:
             // the worktree exists either way)
-            UserEvent::WorktreeAdded(_, result) => match result {
+            UserEvent::WorktreeAdded(_, launch, result) => match result {
                 Ok(dir) => {
+                    self.next_launch = launch;
                     log::info!("worktree added: {}", dir.display());
                     self.spawn_profile_tab(Some(dir), None);
                     if let Some(w) = &self.win.window {

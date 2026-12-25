@@ -85,9 +85,14 @@ What differs there:
   login shell with the usual hooks. The hooks report folders through
   `wslpath`, so Rift opens them as `//wsl.localhost/<name>/…`, the one share
   that output may name. Completion lists files and `$PATH` there. The branch
-  chip and menu ask the distribution's own git: to Windows those files have
-  another owner and no mode bits, so Changes and worktrees do not work in
-  them yet, nor do the shell's own completion functions.
+  chip and menu, Changes and new worktrees ask the distribution's own git
+  (`rift_core::wsl_git`): to Windows those files have another owner and no
+  mode bits, so git2 refuses or misreads them. git2 only parses the patches.
+  Files takes the branch and what is ignored from the review
+  (`Review::ignored`), so it never waits for WSL. The shell's own completion
+  functions do not work there yet. To test against a real
+  distribution: `RIFT_WSL_HOME='\\wsl.localhost\Ubuntu\home\me' cargo test
+  -p rift-core --lib in_a_distribution -- --ignored`.
 - A profile with `admin = true` starts another Rift through `ShellExecute`'s
   `runas` (`elevate.rs`) with `--admin-profile <name>`.
 - `shell/complete.ps1` answers completions in PowerShell; PSReadLine's

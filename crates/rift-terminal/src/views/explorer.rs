@@ -69,6 +69,16 @@ pub struct ExplorerState {
     /// The repository's current branch, beside the folder (none outside a
     /// repository or on a detached head).
     branch: Option<String>,
+    /// What the review says of a repository this panel cannot read itself
+    /// (inside WSL).
+    known: Option<Known>,
+}
+
+/// A repository's branch and ignored files, from its review.
+struct Known {
+    root: PathBuf,
+    branch: Option<String>,
+    ignored: HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -115,9 +125,8 @@ impl ExplorerState {
         if self.root.as_deref() == Some(root.as_path()) {
             return false;
         }
-        self.repo = git2::Repository::discover(&root).ok();
-        self.branch = branch_of(self.repo.as_ref());
         self.root = Some(root);
+        self.read_repo();
         self.expanded.clear();
         self.children.clear();
         self.pages.clear();
@@ -134,10 +143,34 @@ impl ExplorerState {
     /// Re-read every listing (after a command, a git write, ↻).
     pub fn refresh(&mut self) {
         self.children.clear();
+        self.read_repo();
+    }
+
+    fn read_repo(&mut self) {
         if let Some(root) = &self.root {
-            self.repo = git2::Repository::discover(root).ok();
-            self.branch = branch_of(self.repo.as_ref());
+            self.repo = fs_tree::repo_for(root);
+            self.branch = branch_of(self.repo.as_ref()).or_else(|| {
+                self.known
+                    .as_ref()
+                    .filter(|k| k.root == *root)?
+                    .branch
+                    .clone()
+            });
         }
+    }
+
+    /// Take from `review` what this panel cannot read of its repository.
+    pub fn set_known(&mut self, review: &rift_core::review::Review) {
+        self.known = review.ignored.clone().map(|ignored| Known {
+            root: review.root.clone(),
+            // a detached head is no branch
+            branch: review
+                .branches
+                .as_ref()
+                .is_some_and(|(_, all)| all.contains(&review.branch))
+                .then(|| review.branch.clone()),
+            ignored,
+        });
     }
 
     /// The root folder itself could not be read: why ("Permission denied").
@@ -170,7 +203,13 @@ impl ExplorerState {
     fn listing(&mut self, dir: &Path) -> &Listing {
         if !self.children.contains_key(dir) {
             let limit = self.pages.get(dir).copied().unwrap_or(1) * fs_tree::MAX_ENTRIES;
-            let list = fs_tree::listing_limit(dir, self.repo.as_ref(), self.show_hidden, limit);
+            let known = self.known.as_ref().filter(|k| dir.starts_with(&k.root));
+            let list = match known {
+                Some(k) => {
+                    fs_tree::listing_known(dir, &k.root, &k.ignored, self.show_hidden, limit)
+                }
+                None => fs_tree::listing_limit(dir, self.repo.as_ref(), self.show_hidden, limit),
+            };
             self.children.insert(dir.to_path_buf(), list);
         }
         &self.children[dir]
@@ -439,7 +478,7 @@ pub fn render(
         .root
         .as_deref()
         .or(state.last_cwd.as_deref())
-        .map(|p| super::editor::shorten_home(&p.to_string_lossy()))
+        .map(|p| super::editor::shorten_cwd(&p.to_string_lossy()))
         .unwrap_or_default();
     let room = (w - 2.0 * CHROME_X - branch_w - 8.0).max(0.0);
     let where_ = super::editor::elide_head(&where_, room, |t| {
