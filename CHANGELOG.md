@@ -8,6 +8,20 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.50.0 — 2026-12-25
+
+On Windows, Changes, Files and worktrees work in your WSL folders.
+
+### New
+
+- **Changes in WSL folders** — See, stage, discard, commit and push changes in repositories inside WSL, with the Linux side's own Git, hooks and credentials.
+- **Worktrees in WSL folders** — New worktree tab creates the worktree inside WSL and opens its tab there, and tabs show which worktree they are in.
+
+### Improved
+
+- **Files in WSL folders** — The Files panel shows the branch and leaves out what Git ignores, such as node_modules.
+- **Shorter WSL paths** — Files, Changes and New worktree tab show ~/project instead of the long network path.
+
 ## 0.49.0 — 2026-12-25
 
 Your computer and your phone each show a pane at their own size. For the phone side, install app 0.15.0.
@@ -44,7 +58,6 @@ Rift for Windows is out of beta: it updates itself, keeps your shells running wh
 - **Pane title in PowerShell on Windows** — A pane header shows the folder instead of PowerShell's own executable path.
 - **Notifications and sounds on Windows** — Desktop notifications appear as Windows toasts, the notification sounds and the bell play (Windows' own sounds are the defaults), instead of silently doing nothing.
 - **WSL shells** — bash, zsh and fish inside WSL have command blocks, exit codes, folders, the Git branch, and completion of commands and files. New tabs open in the same Linux folder, and dropped files paste the path Linux sees.
-- **Changes in WSL folders** — The Changes panel shows, stages, discards, commits and pushes in repositories inside WSL, with the Linux side's own Git, hooks and credentials. Files leaves out what Git ignores there, and New worktree tab works.
 - **Profiles that run as administrator on Windows** — Turn on Run as administrator for a profile, and it opens in a Rift window of its own after Windows asks.
 - **Launch at login on Windows** — The setting now works: Rift is added to or removed from your startup apps, and turning it off in Task Manager shows here too.
 - **Window blur setting on Windows** — Settings > Appearance has a Window blur toggle (Windows' acrylic has no radius, so no slider); off lets Window opacity show the desktop.
