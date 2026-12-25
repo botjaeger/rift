@@ -52,6 +52,7 @@ impl App {
                                 .map(|v| v.wire())
                                 .collect()
                         };
+                        let live = p.exited.is_none();
                         PaneInfo {
                             id: p.session.id,
                             active: p.session.id == t.active_pane,
@@ -77,11 +78,12 @@ impl App {
                             // what the desktop draws above the command line (none in
                             // shell-prompt mode), for a phone's chip row
                             chips: Some(chips),
-                            waiting: self.pane_waiting(p),
-                            running: Self::pane_running(p),
-                            start: (p.exited.is_none())
-                                .then(|| p.boot.wire(&self.pane_program(p)))
-                                .flatten(),
+                            // an ended pane runs nothing and asks nothing: a lost one's
+                            // last block still reads as running
+                            waiting: live.then(|| self.pane_waiting(p)).flatten(),
+                            running: live.then(|| Self::pane_running(p)).flatten(),
+                            start: live.then(|| p.boot.wire(&self.pane_program(p))).flatten(),
+                            ended: p.exited.map(crate::views::exited::wire),
                         }
                     })
                     .collect(),
@@ -636,6 +638,7 @@ impl App {
                 cwd,
             } => self.remote_open(pane, &device, kind, cwd.as_deref()),
             Request::RemoteMove { pane, kind, to, .. } => self.remote_move(pane, kind, to),
+            Request::RemoteRestart { pane, device } => self.remote_restart(pane, &device),
             // answered on the control connection's thread (`agent_views`), and
             // by its own queue (`app/say.rs`)
             Request::RemoteView { .. } | Request::RemoteUnview { .. } => {

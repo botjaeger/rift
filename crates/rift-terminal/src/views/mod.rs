@@ -17,7 +17,6 @@ pub mod history;
 pub mod icons;
 pub mod markdown_view;
 pub mod notifications;
-pub mod on_phone;
 pub mod palette;
 pub mod pane_header;
 pub mod prompt_chips;

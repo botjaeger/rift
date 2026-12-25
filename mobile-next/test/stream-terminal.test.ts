@@ -54,9 +54,29 @@ describe("the pane's terminal view stays one native view", () => {
     // counted as wheel steps and sent the program hundreds of lines up
     const swift = source("modules/rift-term/ios/RiftTermView.swift");
     const did = swift.slice(swift.indexOf("func scrollViewDidScroll"), swift.indexOf("} else if altScreen", swift.indexOf("func scrollViewDidScroll")));
-    expect(did).toMatch(/if scroller\.isDragging \|\| scroller\.isDecelerating \{\s*wheelPending -= d/);
+    expect(did).toMatch(/if held \{\s*wheelPending -= d/);
+    expect(swift).toMatch(/private var held: Bool \{\s*!dropped && \(scroller\.isDragging \|\| scroller\.isDecelerating\)/);
     const swap = swift.slice(swift.indexOf("if m != wheelMode {"), swift.indexOf("if left {", swift.indexOf("if m != wheelMode {")));
     expect(swap.indexOf("wheelPending = 0")).toBeGreaterThan(swap.indexOf("syncContent()"));
+  });
+
+  it("a program that changes its size under a finger ends that drag, at the newest rows", () => {
+    // the drag that took a program from the computer went on over the new document and left the
+    // view at the first of its thousand rows
+    const swift = source("modules/rift-term/ios/RiftTermView.swift");
+    const kotlin = source("modules/rift-term/android/src/main/java/dev/botjaeger/rift/term/RiftTermView.kt");
+    for (const [view, sized] of [[swift, "contentSize = .zero"], [kotlin, "following = true"]] as const) {
+      const swap = view.slice(view.indexOf(view === swift ? "if m != wheelMode {" : "if (m != wheelMode) {"));
+      expect(swap.indexOf("dropGesture()")).toBeGreaterThan(0);
+      expect(swap.indexOf("dropGesture()")).toBeLessThan(swap.indexOf(sized));
+      const left = swap.slice(swap.indexOf(view === swift ? "if left {" : "if (left) {"));
+      expect(left.indexOf("dropGesture()")).toBeGreaterThan(0);
+      expect(left.indexOf("dropGesture()")).toBeLessThan(left.indexOf("following = true"));
+    }
+    // its end is no "where the finger left the view"
+    for (const end of ["func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {\n    if dropped", "willDecelerate: Bool) {\n    if dropped"])
+      expect(swift).toContain(end);
+    expect(kotlin).toMatch(/if \(pinching \|\| holding \|\| dropped\) return true/);
   });
 
   it("a program held tall shows where its cursor is", () => {

@@ -61,7 +61,7 @@ describe("server fixtures", () => {
       "view",
       "welcome",
     ]);
-    expect(server).toHaveLength(54);
+    expect(server).toHaveLength(55);
   });
 
   it.each(server.map((f) => [f.name, f.json] as const))("decodes %s", (_name, json) => {
@@ -141,6 +141,7 @@ describe("client fixtures", () => {
       "ping",
       "push",
       "reset_elapsed",
+      "restart",
       "run",
       "say",
       "screen",
@@ -157,7 +158,7 @@ describe("client fixtures", () => {
       "view",
       "visible",
     ]);
-    expect(client).toHaveLength(57);
+    expect(client).toHaveLength(58);
   });
 
   it.each(client.map((f) => [f.name, f.json] as const))("%s is a ClientMsg", (_name, json) => {

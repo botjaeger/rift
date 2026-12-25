@@ -24,8 +24,9 @@
 //! timeout (a gateway that stops reading ends the stream), and the
 //! gateway's reader hands frames on through a bounded queue
 //! ([`QUEUE_FRAMES`]). Either side closing the socket ends it. A start
-//! after the first is fresh: the follower fell out of the pane's ring, or
-//! the pane changed in a way its bytes do not carry.
+//! after the first is fresh: the follower fell out of the pane's ring, the
+//! pane changed in a way its bytes do not carry, or another shell took the
+//! place of the pane's ([`PaneFeed`]).
 //!
 //! The control connection's own thread opens the stream ([`answer_pending`]):
 //! a phone that connects while the UI thread hangs still gets the pane's
@@ -91,8 +92,49 @@ fn answer(pane: u64, after: Option<u64>, owner: bool) -> Option<Response> {
     if !REMOTE_ACCESS.load(Ordering::Acquire) {
         return Some(Response::error("remote access is off"));
     }
-    let source = PANES.lock().unwrap().as_ref()?.get(&pane)?.clone();
-    Some(respond(&source, after, owner))
+    let source = source_of(pane)?;
+    let Some((follower, scrollback)) = source.follow() else {
+        return Some(Response::error("no such pane"));
+    };
+    let feed = PaneFeed {
+        pane,
+        feed: LocalFeed {
+            owner,
+            ..LocalFeed::new(follower, after)
+        },
+    };
+    Some(started(feed, scrollback))
+}
+
+/// The registered source of pane `id`'s present shell.
+fn source_of(id: u64) -> Option<StreamSource> {
+    PANES.lock().unwrap().as_ref()?.get(&id).cloned()
+}
+
+/// A pane's stream over the shells it runs: when its shell ends because
+/// another one took its place (Restart, Reconnect, a session service that no
+/// longer had it), the stream goes on with that one, from a fresh start. A
+/// phone heard `gone` before, about a pane that is still there.
+struct PaneFeed<L> {
+    pane: u64,
+    feed: LocalFeed<L>,
+}
+
+impl StreamFeed for PaneFeed<rift_pty::EventProxy> {
+    fn next(&mut self, wait: Duration) -> StreamEvent {
+        let e = self.feed.next(wait);
+        // the shell in its place is registered before the old one closes
+        if e == StreamEvent::End(StreamEndReason::Gone)
+            && let Some((follower, _)) = source_of(self.pane).and_then(|s| s.follow())
+        {
+            self.feed = LocalFeed {
+                owner: self.feed.owner,
+                ..LocalFeed::new(follower, None)
+            };
+            return self.feed.next(Duration::ZERO);
+        }
+        e
+    }
 }
 
 /// The answer that starts `source`'s stream: the control connection pushes
@@ -115,13 +157,18 @@ pub fn respond_with<L>(
 where
     L: rift_pty::alacritty_terminal::event::EventListener + Send + Sync + 'static,
 {
+    let feed = LocalFeed {
+        owner,
+        ..LocalFeed::new(follower, after)
+    };
+    started(feed, scrollback)
+}
+
+fn started(feed: impl StreamFeed + 'static, scrollback: usize) -> Response {
     Response {
         ok: true,
         scrollback: Some(u32::try_from(scrollback).unwrap_or(u32::MAX)),
-        stream: Some(StreamHandle::new(Box::new(WhileOn(LocalFeed {
-            owner,
-            ..LocalFeed::new(follower, after)
-        })))),
+        stream: Some(StreamHandle::new(Box::new(WhileOn(feed)))),
         ..Default::default()
     }
 }

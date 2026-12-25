@@ -41,19 +41,9 @@ impl App {
                 None => groups.push((at, vec![t])),
             }
         }
-        let on_phone = |id: PaneId| {
-            let mut panes = self.win.tabs.iter().flat_map(|t| &t.panes);
-            panes.any(|p| p.session.id == id && p.on_phone())
-        };
         for (at, list) in groups {
             let (right, bottom, max_w) =
                 match at.and_then(|p| shown_panes.iter().find(|(id, ..)| *id == p)) {
-                    // above the notice that a phone has the program
-                    Some((id, r, _)) if on_phone(*id) => (
-                        r[0] + r[2] - 14.0,
-                        r[1] + r[3] - crate::views::on_phone::TAKES - 6.0,
-                        r[2] - 28.0,
-                    ),
                     // in the command line's chip row (right of the
                     // folder chip), clear of the output above it; no
                     // room under the grid (a full-screen program, raw

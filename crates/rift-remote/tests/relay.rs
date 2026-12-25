@@ -722,6 +722,7 @@ impl Source for Fake {
                     waiting: None,
                     running: None,
                     start: None,
+                    ended: None,
                 }],
             }],
         }]

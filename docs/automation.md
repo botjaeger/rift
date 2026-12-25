@@ -196,11 +196,12 @@ use (light or dark as the system is), with the tokens phones get
   treated as `"off"` and logs a warning. While `remote_access` is on, the
   socket stays open for the remote gateway's requests only: `status`,
   `blocks`, `screen`, `output`, `menu`, `diff`, `complete`, `remote-input`,
-  `remote-open`, `remote-close` and `remote-status` (the gateway's notice
-  that a phone connected or left).
+  `remote-open`, `remote-close`, `remote-restart` and `remote-status` (the
+  gateway's notice that a phone connected or left).
 - `remote-input` (types a command at a pane's prompt, sends keys, or types
   text into a running program), `remote-open` (a new tab or split next to a
-  pane) and `remote-close` (closes a pane or its whole tab, without the
+  pane), `remote-restart` (starts the program of an ended pane again, or
+  reconnects a pane that lost the session service) and `remote-close` (closes a pane or its whole tab, without the
   running-command dialog: the phone asked its user first; the window toasts
   "<device> closed a pane") are accepted only while `remote_access` is on,
   whatever `control_api` says.

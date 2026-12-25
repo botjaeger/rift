@@ -39,6 +39,14 @@ pub fn restart_label(code: i32) -> &'static str {
     if code == LOST { "Reconnect" } else { "Restart" }
 }
 
+/// Exit `code` as a paired phone is told it (`topology`'s `ended`).
+pub fn wire(code: i32) -> rift_remote::protocol::PaneEnded {
+    rift_remote::protocol::PaneEnded {
+        exit: (code >= 0).then_some(code),
+        lost: code == LOST,
+    }
+}
+
 /// Draw the bar over the bottom of `pane` and return the buttons' rects.
 /// `close_keys` is the close shortcut (⌘W), shown on its button.
 pub fn render(
@@ -122,5 +130,14 @@ mod tests {
         assert!(super::message(super::LOST).starts_with("Lost the session service"));
         assert_eq!(super::restart_label(super::LOST), "Reconnect");
         assert_eq!(super::restart_label(1), "Restart");
+    }
+
+    #[test]
+    fn a_phone_is_told_the_code_or_that_the_service_was_lost() {
+        let said = |c| serde_json::to_string(&super::wire(c)).unwrap();
+        assert_eq!(said(3), r#"{"exit":3}"#);
+        assert_eq!(said(0), r#"{"exit":0}"#);
+        assert_eq!(said(-1), r#"{"exit":null}"#);
+        assert_eq!(said(super::LOST), r#"{"exit":null,"lost":true}"#);
     }
 }

@@ -2284,6 +2284,18 @@ impl Session {
         self.feed_ctx.follow()
     }
 
+    /// The shell ended with `code`, and the pane stays: those who follow its
+    /// bytes learn that the command in it ended too, as no marker says so
+    /// (`exit 3` never comes back to a prompt).
+    pub fn stream_exit(&self, code: Option<i32>) {
+        let _term = self.term.lock();
+        // a follower that starts later reads the end from the block's marks
+        if self.feed_ctx.stream.active() {
+            let code = code.map(|c| format!(";{c}")).unwrap_or_default();
+            (self.feed_ctx.stream).record(format!("\x1b]133;D{code}\x07").as_bytes());
+        }
+    }
+
     /// Follow it from any thread, also one that must not wait for this
     /// session's owner.
     pub fn stream_source(&self) -> StreamSource {

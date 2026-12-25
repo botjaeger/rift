@@ -1231,9 +1231,6 @@ impl<'a> Panes<'a> {
                 .collect();
             hits.splice(0..0, front);
         }
-        if pane.on_phone() {
-            crate::views::on_phone::render(scene.layer(2), engine, theme, pr.rect);
-        }
         if let Some(offer) = pane.subshell.as_ref().filter(|o| o.shown) {
             let _ = offer;
             let parts = crate::views::subshell::render(

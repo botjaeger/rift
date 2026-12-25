@@ -87,7 +87,12 @@ impl Git {
         let mut stdin = format!("unset IFS\nset +f\n{script}").into_bytes();
         // no quotes in the argument (see `wsl::START`): without splitting
         // and globbing the script stays one word
-        let read = format!("set -f;IFS=;eval $(head -c {})", stdin.len());
+        // `dd` a byte at a time leaves the input after the script unread; a
+        // `head -c` may read ahead (macOS's does)
+        let read = format!(
+            "set -f;IFS=;eval $(dd bs=1 count={} 2>/dev/null)",
+            stdin.len()
+        );
         cmd.args(["sh", "-c", &read]);
         stdin.extend_from_slice(input);
         let out =

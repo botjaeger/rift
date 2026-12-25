@@ -1203,6 +1203,19 @@ fn without_an_earlier_picture_the_computers_screen_shows() {
     assert_eq!(size(&sink), (100, 30));
 }
 
+/// Held tall, and the computer takes the program before it drew at that size:
+/// a thousand empty rows are no picture, the computer's screen shows.
+#[test]
+fn a_program_taken_before_it_drew_at_its_new_size_leaves_no_picture() {
+    let (mut t, sink) = owning();
+    resized(&mut t, 0, 15, 40, 1000);
+    t.recv(0, json!({"t":"owner","pane":12,"yours":false}));
+    resized(&mut t, 0, 15, 100, 30);
+    t.stream(0, Live, 12, 15, b"\x1b[2J\x1b[Htheirs");
+    assert_eq!(size(&sink), (100, 30));
+    assert!(has_row(&sink, "theirs"));
+}
+
 /// The connection drops while the picture shows, or before the computer took
 /// the program: the fresh repaint goes beside the picture.
 #[test]

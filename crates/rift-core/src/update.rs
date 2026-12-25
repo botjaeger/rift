@@ -2635,11 +2635,13 @@ mod tests {
     fn inherited_tool_pipes_time_out() {
         let start = std::time::Instant::now();
         let result = run_for(
-            std::process::Command::new("/bin/sh").args(["-c", "sleep 2 & exit 0"]),
+            std::process::Command::new("/bin/sh").args(["-c", "sleep 10 & exit 0"]),
             Duration::from_millis(100),
         );
         assert!(result.unwrap_err().contains("timed out"));
-        assert!(start.elapsed() < Duration::from_secs(1));
+        // it did not wait for the child that holds the pipes (a start of
+        // `sh` alone can take over a second on a loaded machine)
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

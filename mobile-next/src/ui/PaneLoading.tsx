@@ -1,8 +1,9 @@
 import { useEffect } from "react";
 import { AccessibilityInfo, Pressable, Text, View } from "react-native";
 import { Button } from "./Button";
+import { spokenLabel } from "./format";
 import { Icon } from "./Icon";
-import type { PaneBanner, PaneStep } from "./paneLoad";
+import type { EndedWords, PaneBanner, PaneStep } from "./paneLoad";
 import { WaitCursor } from "./StatusMark";
 import { DOCKED_FONT_SCALE, font, fromPalette, radius, space, makeStyles, useColors, useStacked } from "./theme";
 
@@ -48,6 +49,48 @@ export function ReconnectBanner({ banner, onPress, onTry }: { banner: PaneBanner
         </View>
       </Pressable>
       {banner.action ? <Button label={banner.action} size="small" onPress={onTry} style={stacked ? styles.tryStacked : null} /> : null}
+    </View>
+  );
+}
+
+/**
+ * The card in the command line's place while the pane's program has ended on the computer (the
+ * Reconnect boards): the warning mark, what happened, and the one action under the words, as wide
+ * as the card. `busy`: the computer has not answered the press yet.
+ */
+export function EndedCard({ words, busy, onPress }: { words: EndedWords; busy: boolean; onPress: () => void }) {
+  const colors = useColors();
+  const styles = useStyles();
+  useEffect(() => {
+    AccessibilityInfo.announceForAccessibility(words.title);
+  }, [words.title]);
+  return (
+    <View style={[styles.banner, styles.ended]}>
+      <View accessible accessibilityRole="text" accessibilityLabel={spokenLabel(words.title, words.detail)} style={styles.endedWords}>
+        <View style={styles.endedMark}>
+          <Icon name="warning" size={16} color={bannerFg(colors)[words.tone]} />
+        </View>
+        <View style={styles.text}>
+          <Text style={styles.title} maxFontSizeMultiplier={DOCKED_FONT_SCALE}>
+            {words.title}
+          </Text>
+          {words.detail ? (
+            <Text style={styles.detail} maxFontSizeMultiplier={DOCKED_FONT_SCALE}>
+              {words.detail}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+      {words.action ? (
+        <Button
+          label={busy ? words.action.busy : words.action.label}
+          variant="primary"
+          onPress={onPress}
+          busy={busy}
+          maxFontSizeMultiplier={DOCKED_FONT_SCALE}
+          style={busy ? styles.pressed : null}
+        />
+      ) : null}
     </View>
   );
 }
@@ -108,6 +151,10 @@ const useStyles = makeStyles((colors) => ({
     backgroundColor: colors.surface,
   },
   bannerStacked: { flexDirection: "column", alignItems: "stretch" },
+  ended: { flexDirection: "column", alignItems: "stretch", gap: 12 },
+  endedWords: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  // the mark on the title's line, whatever is under it
+  endedMark: { height: 20, justifyContent: "center" },
   words: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 },
   // a row's `flex: 1` part in the stacked column: its own height
   flat: { flex: 0 },

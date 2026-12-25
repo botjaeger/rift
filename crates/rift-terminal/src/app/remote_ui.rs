@@ -609,6 +609,27 @@ impl App {
         }
     }
 
+    /// A phone's `restart`: the Restart (or Reconnect) button of the bar over
+    /// `pane`, whose program ended. A pane that runs keeps running: the
+    /// computer's own button may have been pressed meanwhile.
+    pub(super) fn remote_restart(&mut self, pane: u64, device: &str) -> crate::control::Response {
+        use crate::control::Response;
+        if !self.config.remote_access {
+            return Response::error("remote access is off");
+        }
+        let Some(p) = self.win.tabs.iter().find_map(|t| t.pane(pane)) else {
+            return Response::error("no such pane");
+        };
+        if let Some(code) = p.exited {
+            self.toast_phone(None, crate::remote::restarted_toast(device, code));
+            self.restart_pane(pane);
+        }
+        Response {
+            ok: true,
+            ..Default::default()
+        }
+    }
+
     /// The panes whose shell may still be starting, looked at for a
     /// `status`; a phone's command whose prompt came with a wakeup that was
     /// left out runs now.

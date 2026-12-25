@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homeModel, tabList } from "../src/allTabs";
 import { questionKey } from "../src/answer";
 import { toBase64Url } from "../src/noise/bytes";
-import { ACK_TIMEOUT_MS, ANSWER_SETTLE_MS, ASKED_TTL_MS, DENIED_RETRY_MS, Fleet, describeCode, MAX_ACTIVITY, STREAM_RETRY_MS, QUIET_RECONNECT_MS, canClose, canMove, canOperate, hasFeature, ntfyUnsupported, type Notifier } from "../src/fleet";
+import { ACK_TIMEOUT_MS, ANSWER_SETTLE_MS, ASKED_TTL_MS, DENIED_RETRY_MS, Fleet, describeCode, MAX_ACTIVITY, STREAM_RETRY_MS, QUIET_RECONNECT_MS, canClose, canMove, canOperate, canRestart, hasFeature, ntfyUnsupported, type Notifier } from "../src/fleet";
 import { routingId } from "../src/protocol/relay";
 import { ASK_QUIET_MS, LONG_COMMAND_MS, askCategory } from "../src/notify";
 import { parsePairLink, type PairLink } from "../src/pairing";
@@ -449,6 +449,55 @@ describe("Fleet operate", () => {
     const v = await withHost("view");
     v.last().recv(welcome("view", ["close"]));
     expect(canClose(v.fleet.state.hosts[0])).toBe(false);
+  });
+
+  it("restart brings an ended pane back; offered and sent only by a gateway with `restart` that this device may operate", async () => {
+    const t = await withHost();
+    expect(canRestart(t.fleet.state.hosts[0])).toBe(false);
+    const before = t.last().sent.length;
+    expect(await t.fleet.restartShell(GW_KEY, 12)).toMatchObject({ ok: false, code: "unsupported" });
+    expect(t.last().sent.length).toBe(before);
+    t.last().recv(welcome("operate", ["restart"]));
+    expect(canRestart(t.fleet.state.hosts[0])).toBe(true);
+    expect(canRestart(undefined)).toBe(false);
+    const p = t.fleet.restartShell(GW_KEY, 12);
+    const sent = t.last().sent.at(-1) as { id: string };
+    expect(sent).toEqual({ t: "restart", id: sent.id, pane: 12 });
+    t.last().recv({ t: "ack", id: sent.id, ok: true });
+    expect(await p).toEqual({ ok: true });
+    // the desktop's refusal is worded for the user
+    const q = t.fleet.restartShell(GW_KEY, 12);
+    const id = (t.last().sent.at(-1) as { id: string }).id;
+    t.last().recv({ t: "ack", id, ok: false, error: "busy", message: "window did not answer" });
+    const r = await q;
+    expect(r.ok ? "" : r.message).toBe("studio-mac could not restart it. Try again.");
+    // a view-only device is not offered it even when the gateway serves it
+    const v = await withHost("view");
+    v.last().recv(welcome("view", ["restart"]));
+    expect(canRestart(v.fleet.state.hosts[0])).toBe(false);
+  });
+
+  it("asks the followed pane again when it runs again, whichever side restarted it", async () => {
+    const t = await withHost();
+    const subs = () => t.last().sent.filter((m) => m.t === "subscribe").length;
+    const told = (pane: number | null) => {
+      const next = topology();
+      for (const p of next.windows[0]!.tabs[0]!.panes) if (p.id === pane) Object.assign(p, { ended: { exit: null, lost: true } });
+      t.last().recv(next);
+      t.fleet.store.flush();
+    };
+    const before = subs();
+    told(12);
+    told(12);
+    expect(subs()).toBe(before);
+    told(null);
+    expect(subs()).toBe(before + 1);
+    told(null);
+    expect(subs()).toBe(before + 1);
+    // another pane's restart is not this one's
+    told(13);
+    told(null);
+    expect(subs()).toBe(before + 1);
   });
 
   it("move reorders a tab or a pane; offered and sent only by a gateway with `move` that this device may operate", async () => {

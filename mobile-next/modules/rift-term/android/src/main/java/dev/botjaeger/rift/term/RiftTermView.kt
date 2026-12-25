@@ -108,6 +108,8 @@ class RiftTermView(context: Context, appContext: AppContext) :
    */
   private var awayFromCursor = false
   private var dragging = false
+  /** `dropGesture` ended the finger's drag: its rest does nothing. */
+  private var dropped = false
 
   // the finger that went down on a fling in flight: it stops the fling and taps nothing (no
   // keyboard, no click for the program)
@@ -608,6 +610,7 @@ class RiftTermView(context: Context, appContext: AppContext) :
         downX = e.x
         downY = e.y
         dragging = false
+        dropped = false
         holding = false
         pinching = false
         heldEnd = RiftCore.nativeHandleAt(core, e.x / density, e.y / density)
@@ -629,7 +632,7 @@ class RiftTermView(context: Context, appContext: AppContext) :
           invalidateFrame()
           return true
         }
-        if (pinching || holding) return true
+        if (pinching || holding || dropped) return true
         val dx = lastX - e.x
         val dy = lastY - e.y
         if (!dragging && (abs(e.x - downX) > config.scaledTouchSlop || abs(e.y - downY) > config.scaledTouchSlop)) {
@@ -707,6 +710,16 @@ class RiftTermView(context: Context, appContext: AppContext) :
       }
     }
     return true
+  }
+
+  /**
+   * End the drag or the fling under way: the document it moved is gone (a program came, went or got
+   * another size). The finger's rest does nothing.
+   */
+  private fun dropGesture() {
+    if (dragging) dropped = true
+    dragging = false
+    scroller.forceFinished(true)
   }
 
   private fun moveSide(x: Float) {
@@ -832,13 +845,15 @@ class RiftTermView(context: Context, appContext: AppContext) :
       if (m != wheelMode) {
         wheelMode = m
         wheelPending = 0f
-        scroller.forceFinished(true)
-        // back from a full-screen program: at the end, following
+        dropGesture()
+        // back from a full-screen program, or one taken from the computer: at the end, following
+        cursorRow = -1
         following = true
         awayFromCursor = false
       }
       if (left) {
         // back from a program held tall: at the end, following
+        dropGesture()
         cursorRow = -1
         following = true
         awayFromCursor = false

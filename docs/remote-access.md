@@ -65,11 +65,11 @@ on the desktop (also for shells a phone started while no window is open).
 - **One side at a time** (feature `owner`): a full-screen program (vim, htop,
   less, a coding agent on its own screen) has one size, so the side that used
   the pane last has it. On the computer, use is a key, a click or a scroll in
-  that pane; on a phone it is anything sent to the pane, or a tap that takes
-  it. Focus, watching, another tab and time change nothing. While a phone has
+  that pane; on a phone it is anything sent to the pane, or a tap or a
+  scroll that takes it. Focus, watching, another tab and time change nothing. While a phone has
   the program, it has the phone's size in every pane, drawn or not. The
-  window keeps its own last picture of it with "In use on your phone" at the
-  bottom, and the first key, click or scroll there takes the program back and
+  window keeps its own last picture of it (the chip in the title bar names the
+  phone), and the first key, click or scroll there takes the program back and
   is not passed on to it. The computer also gets it back when the phone leaves
   the pane, locks or puts the app in the background, when nothing was heard
   of the phone for 30 seconds, and when the program ends. Of several phones
@@ -189,9 +189,10 @@ on the desktop (also for shells a phone started while no window is open).
   echo), and the phone wraps a shell's
   lines at its own width as it draws them, or lets a table go on past the edge
   (*Long lines*, below): the pane on the computer keeps its size. A full-screen program that the computer has
-  shows at the computer's size with a note, "In use on your Mac" ("In use on
-  your computer" on Linux and Windows); a tap on it takes the program, which
-  then draws at the phone's size (*One side at a time*, above). With a hardware
+  shows at the computer's size with a note that names it, "Remote · MacBook
+  Pro"; a tap or a scroll takes the program, which then draws at the phone's
+  size, at its newest rows, and neither is passed on to it (*One side at a
+  time*, above). With a hardware
   keyboard, ctrl/alt combinations, Esc, Tab and F-keys pressed in the
   command field go to the pane too.
 - **Scrolling and pasted images from the phone.** A drag on the pane's
@@ -289,8 +290,8 @@ on the desktop (also for shells a phone started while no window is open).
   off and reads "Waiting for MacBook Pro" (a long name cut in the middle where
   it does not fit, never "Waiting…" alone). While the
   computer has the pane's full-screen program, the program shows at the
-  computer's size with "In use on your Mac" ("In use on your computer" on
-  Linux and Windows), and a tap takes it.
+  computer's size with "Remote · MacBook Pro" (a long name gets the room
+  the chips leave, half the row at least), and a tap or a scroll takes it.
   *Find* opens the Find bar (below) and lights its glyph; a second tap closes
   it. With the phone on its side under a full-screen program the top bar is one
   short line (the tab, *Find* and ⋯); the program's screen takes the rest, and
@@ -298,6 +299,12 @@ on the desktop (also for shells a phone started while no window is open).
   takes mouse clicks gets the tap as a click instead). A pane closed on the
   computer keeps its top bar: "This pane has closed", where it closed, *Other
   pane* (the tab's other pane) and *Tabs*.
+  A pane whose program ended and stayed on the computer shows the computer's
+  bar as a card in the command line's place, its last output above it:
+  "Lost the session service" with *Reconnect*, which connects to the same
+  shell again, or "Process exited with code 3" with *Restart*. The pane
+  comes back when either side presses it. A view-only phone gets
+  the words without the button.
 - **The ⋯ menu.** A menu under ⋯: four tiles, *New tab*, *Split pane*, *Close
   pane* and *Close tab* (red words and icon on the same neutral tile), then the
   rows *Find* (opens the Find bar), *Select all output* (selects the pane's

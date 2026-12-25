@@ -102,7 +102,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 
 ## Devices and permissions
 
-- `operate`: everything below. `view`: no `run`, `keys`, `text`, `paste`, `say`, `mouse`, `fit`, `take`, `tall`, `open`, `close`, `move`, `start`,
+- `operate`: everything below. `view`: no `run`, `keys`, `text`, `paste`, `say`, `mouse`, `fit`, `take`, `tall`, `open`, `close`, `restart`, `move`, `start`,
   `upload`, `attach`, `drop` or
   `complete` (its history can hold secrets typed on a command line, and
   path completion lists any folder), and no `diff` of an untracked file
@@ -141,7 +141,7 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 | `paste` | 48 KiB of text per message, line breaks and tabs the only control characters; counts against the `keys` rate; only an `operate` device's message may pass 4 KiB |
 | `say` | as `paste` |
 | `mouse` | a click per message; counts against the `keys` rate |
-| `open`, `close`, `start` | 2 per second per connection, together |
+| `open`, `close`, `restart`, `start` | 2 per second per connection, together |
 | `fit` | 4 per second per connection; `cols` 20 to 300, `rows` 5 to 120 (clamped) |
 | `take` | 4 per second per connection |
 | `view` | 4 per second per connection; `cols` and `rows` as in `fit`; 4 open views for one phone and 16 in all, and one more closes the one unused for the longest time |
@@ -168,7 +168,7 @@ A window can take seconds to answer. What needs it holds up nothing else:
   `notify` and `forget` do not wait for them: a `pong` can come before the
   answer to an earlier request. Live output, screens and `stream` frames go
   on meanwhile. The `update` and `done` a request causes can come before
-  its `ack`; the `topology` it causes always does (`open`, `close`, `move`).
+  its `ack`; the `topology` it causes always does (`open`, `close`, `restart`, `move`).
 - A request with an `id` that waited over 5 s behind others is answered
   `ack` `busy` ("Your Mac is not answering", "Your computer is not
   answering" elsewhere) with `"not_answering": true`, and is not carried
@@ -220,6 +220,7 @@ A window can take seconds to answer. What needs it holds up nothing else:
 {"t":"open","id":"n3","pane":12,"kind":"tab","cwd":"/Users/me/code/project1"}
 {"t":"close","id":"c1","pane":12,"kind":"pane"}
 {"t":"close","id":"c2","pane":12,"kind":"tab"}
+{"t":"restart","id":"r1","pane":12}
 {"t":"move","id":"v1","pane":12,"kind":"tab","to":0}
 {"t":"move","id":"v2","pane":14,"kind":"pane","to":1}
 {"t":"chip","id":"m5","pane":12,"kind":"docker"}
@@ -330,6 +331,16 @@ A window can take seconds to answer. What needs it holds up nothing else:
   `error` `no_pane`; `view` devices and a desktop with `remote_access` off
   answer `forbidden`. A background shell (see `start`) is a tab of one
   pane: both kinds end it.
+- `restart` (feature `restart`) brings a pane with `ended` (§ topology,
+  below) back in its place, as the bar over it does on the desktop: a pane
+  that lost the session service connects to the same shell again
+  (Reconnect), any other one starts its program again (Restart). The desktop
+  shows a toast naming the device. Every connection gets the `topology`
+  where the pane has no `ended` before the plain `ack`; the app then
+  subscribes to the pane again, because its blocks can be another shell's. A
+  pane that runs is left as it is, with a plain `ack`: two devices can press
+  at the same time. `no_pane` for an unknown pane; `view` devices and a
+  desktop with `remote_access` off answer `forbidden`.
 - `chip` (feature `prompt_chips`) asks what a pull request, interpreter, Docker
   or Time on tab chip opens: `kind` is `pr`, `python`, `php`, `docker` or
   `elapsed` (§ Prompt chip menus); answered with `chip`.
@@ -513,11 +524,18 @@ A window can take seconds to answer. What needs it holds up nothing else:
   `complete` (§ Phase 3), `running` (a pane's `running` in
   `topology`, below), `fit` and `owner` (§ Phase 3), `views` (§ Views of a coding agent), `prompt_chips` (a pane's `chips`
   in `topology`, below, and the `chip` and `reset_elapsed` requests, §
-  Prompt chip menus), `open` and `close`, `move` (tab and pane reorder), `closing` (below), `scroll` and
+  Prompt chip menus), `open` and `close`, `restart` (and a pane's `ended` in `topology`, below), `move` (tab and pane reorder), `closing` (below), `scroll` and
   `upload`, `upload_files`, `upload_hold`, `paste` and `mouse` (above), `clipboard`, `theme` and `history` (below), and `start` (listed only while
   the computer allows it: macOS, `remote_access`, durable sessions). A
   gateway that leaves
   the field out serves none of them; the app then hides what needs them.
+- A pane's `ended` (gateways with the `restart` feature) says that its
+  program ended and the desktop kept the pane, with its Restart or
+  Reconnect bar: `{"exit":3}`, `exit` `null` when the code is not known, and
+  `"lost":true` when the desktop lost the session service, which can still
+  hold the shell. It is absent while the program runs. An ended pane has no
+  `waiting`, `running` or `start`: nothing there takes an answer. The app
+  shows the same words and the same action in the command line's place.
 - A pane's `git` (gateways with the `git` feature) is the git status the
   desktop shows in its own prompt chips for that pane: `branch` (a short
   commit id when detached), `ahead` and `behind` its upstream, `dirty`
@@ -988,8 +1006,7 @@ view of a pane never owns its program: its input still reaches the program.
 While a phone owns the program, the pane's PTY has that phone's `fit`, also in
 a pane that is not drawn (another tab, a minimized window). `cols` and `rows`
 may be larger than the window's. A phone that sent no `fit` leaves the size as
-it is. The window shows its last picture of the program and "In use on your
-phone"; the key, click or scroll that takes it back is not passed on. A
+it is. The window shows its last picture of the program; the key, click or scroll that takes it back is not passed on. A
 `mouse` that takes the program and changes its size only takes it: the cell
 under the finger is somewhere else now.
 
@@ -1529,6 +1546,10 @@ read-only.
     before the field sends none: keep 6000.
   - `stream_resize`: resize the terminal at that point of the stream (after
     the bytes up to `seq`).
+  - Another shell in the pane's place (`restart`, or Restart on the
+    computer) does not end the stream: a fresh `stream_start` follows, with
+    `seq` numbers of its own. A command that the end of its shell ended
+    (`exit 3`) gets its `133;D` marker in the bytes.
   - `stream_end` `reason`: `gone` (the pane closed, or never was), `stopped`
     (the phone stopped it or replaced it), `denied` (the computer does not
     stream, or Remote access is off).
@@ -1782,6 +1803,8 @@ read-only.
   (`{"cmd":"remote-close","pane":12,"device":"Sam's iPhone","kind":"pane"}`,
   `kind` `pane` or `tab`; no confirmation, answering `ok`) has the same gate
   and the errors `remote access is off` and `no such pane`.
+  `remote-restart` (`{"cmd":"remote-restart","pane":12,"device":"Sam's iPhone"}`,
+  answering `ok`, also for a pane that runs) has the same gate and errors.
   `remote-paste` (`{"cmd":"remote-paste","pane":12,"device":"Sam's iPhone","text":"…"}`),
   `remote-mouse` (`{"cmd":"remote-mouse","pane":12,"col":4,"row":7}`) and
   `remote-clipboard` (`{"cmd":"remote-clipboard","since":3}`, answered with

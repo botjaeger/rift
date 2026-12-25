@@ -282,16 +282,7 @@ impl App {
                     label.push_str(&format!(", running {job}"));
                 }
                 if p.on_phone() {
-                    let text = crate::views::on_phone::TEXT;
-                    label.push_str(&format!(", {}", text.to_lowercase()));
-                    chip_controls.push(Control {
-                        label: text.into(),
-                        role: Role::Label,
-                        toggled: None,
-                        selected: false,
-                        rect: None,
-                        disabled: false,
-                    });
+                    label.push_str(", in use on your phone");
                 }
                 // title bar buttons, and the welcome rows of a fresh pane
                 let welcome = welcome_entries(&self.keymap);

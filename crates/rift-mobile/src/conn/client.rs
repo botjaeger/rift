@@ -442,6 +442,8 @@ struct Follow {
     /// The terminal the stream feeds while the attached one keeps the last
     /// picture of a program in use elsewhere ([`Client::keep_picture`]).
     aside: Option<Pane>,
+    /// It got another size and printed nothing since: no picture to keep.
+    undrawn: bool,
     /// When the picture gives way to it, once this phone has the program.
     shows_at: Option<u64>,
 }
@@ -455,6 +457,7 @@ impl Follow {
             repaint_next: None,
             owner: None,
             aside: None,
+            undrawn: false,
             shows_at: None,
         }
     }
@@ -1041,9 +1044,11 @@ impl Client {
     }
 
     /// The attached terminal keeps its full-screen program's picture; the
-    /// stream goes on into the terminal itself, set aside.
+    /// stream goes on into the terminal itself, set aside. A program that
+    /// has not drawn at its last size has none: held tall just before the
+    /// computer took it, it would stay a thousand empty rows.
     fn keep_picture(&mut self) {
-        let Some(f) = self.follow.as_mut() else {
+        let Some(f) = self.follow.as_mut().filter(|f| !f.undrawn) else {
             return;
         };
         let Some(sink) = self.sinks.get(&f.pane) else {
@@ -1199,6 +1204,7 @@ impl Client {
         let mut pane = staged.pane;
         f.pos = Some(staged.seq);
         f.repaint_next = Some(staged.next);
+        f.undrawn = false;
         if let Some(old) = &mut f.aside {
             // the view keeps its picture; until the desktop says that the
             // program is in use elsewhere, only for a moment
@@ -1302,6 +1308,7 @@ impl Client {
                 }
                 let fresh = &bytes[(pos - seq) as usize..];
                 f.pos = Some(end);
+                f.undrawn = false;
                 self.fed(|p| p.feed(fresh));
                 self.answered();
             }
@@ -1369,8 +1376,11 @@ impl Client {
         self.fed(|p| p.resize(size.0 as usize, size.1 as usize));
         // taken back, the program has this phone's size: what it draws next
         let now = self.now;
-        if let Some(f) = self.follow.as_mut().filter(|f| f.shows_at.is_some()) {
-            f.shows_at = Some(now + REDRAW_MS);
+        if let Some(f) = self.follow.as_mut() {
+            f.undrawn = true;
+            if f.shows_at.is_some() {
+                f.shows_at = Some(now + REDRAW_MS);
+            }
         }
     }
 

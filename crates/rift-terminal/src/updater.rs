@@ -286,6 +286,7 @@ mod tests {
             waiting: None,
             running: None,
             start: None,
+            ended: None,
         }
     }
 

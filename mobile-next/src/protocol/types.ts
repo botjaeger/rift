@@ -44,6 +44,16 @@ export interface Pane {
   running?: PaneRunning;
   /** How far the pane's shell is; absent when the desktop cannot tell, and from an older one. */
   start?: PaneStart;
+  /** The pane's program ended and the pane stayed (feature `restart`); absent while it runs. */
+  ended?: PaneEnded;
+}
+
+/** A pane that stays without its program. */
+export interface PaneEnded {
+  /** Its exit code; null when it is not known. */
+  exit: number | null;
+  /** The computer's session service stopped answering: the shell may still run, and `restart` reconnects to it. */
+  lost?: boolean;
 }
 
 /** A pane's shell: `starting` until its first prompt, then `ready` (at its prompt while nothing is `running`). */
@@ -200,6 +210,8 @@ export type Feature =
   | "running"
   | "open"
   | "close"
+  // a pane whose program ended says so (`ended`), and `restart` starts it again or reconnects to it
+  | "restart"
   | "move"
   | "prompt_chips"
   | "start"
@@ -363,6 +375,12 @@ export interface CloseMsg {
   id: string;
   pane: number;
   kind: CloseKind;
+}
+/** Starts the program of a pane with `ended` again in its place, or reconnects to its shell (feature `restart`). */
+export interface RestartMsg {
+  t: "restart";
+  id: string;
+  pane: number;
 }
 /**
  * What `move` reorders (feature `move`): the pane's tab among its window's tabs (`to` counts tabs
@@ -638,6 +656,7 @@ export type ClientMsg =
   | KeysMsg
   | OpenMsg
   | CloseMsg
+  | RestartMsg
   | MoveMsg
   | StartMsg
   | ForgetMsg
@@ -1174,7 +1193,8 @@ function isPane(v: unknown): v is Pane {
         (v.running.title === undefined || lineWithin(MAX_RUNNING_LINE)(v.running.title)) &&
         (v.running.idle === undefined || isBool(v.running.idle)) &&
         (v.running.agent === undefined || isBool(v.running.agent)))) &&
-    (v.start === undefined || isPaneStart(v.start))
+    (v.start === undefined || isPaneStart(v.start)) &&
+    (v.ended === undefined || (isObj(v.ended) && isIntOrNull(v.ended.exit) && (v.ended.lost === undefined || isBool(v.ended.lost))))
   );
 }
 
@@ -1606,6 +1626,8 @@ export function isClientMsg(v: unknown): v is ClientMsg {
       );
     case "close":
       return isId(v.id) && isUint(v.pane) && (v.kind === "pane" || v.kind === "tab");
+    case "restart":
+      return isId(v.id) && isUint(v.pane);
     case "move":
       return isId(v.id) && isUint(v.pane) && isUint(v.to) && (v.kind === "tab" || v.kind === "pane");
     case "start":

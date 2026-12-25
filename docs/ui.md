@@ -746,13 +746,12 @@ One anatomy in both layouts (Cards and Classic):
   an accent **Enable ⌘⏎** button, **Don't ask again** and ✕ (each in the
   accessibility tree); it goes when the command ends or the subshell's
   prompt arrives.
-- **In use on your phone**: while a paired phone has the pane's full-screen
-  program (see *remote-access*, One side at a time), a 36 px bar at the
-  bottom centre, as wide as its text (`surface`, hairline, shadow, radius 6,
-  13 px sans in `text_bright`), over the last picture the window had of the
-  program, without a cursor. It has no button: a key, a click or a scroll in
-  the pane takes the program back. The accessibility tree has the text, and
-  the pane's label ends with "in use on your phone".
+- **A program your phone has**: while a paired phone has the pane's
+  full-screen program (see *remote-access*, One side at a time), the pane shows
+  the last picture the window had of it, without a cursor and with nothing drawn
+  over it: the *Remote* chip in the title bar names the phone. A key, a click or
+  a scroll in the pane takes the program back. For a screen reader the pane's
+  label ends with "in use on your phone".
 - **Rich input composer** (⌃⇧G / ⌘E over a running program, see
   *features*): the command editor's zone at the bottom of the pane (same
   divider, padding, chevron and input font, no fill of its own), its chip

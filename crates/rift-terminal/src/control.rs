@@ -10,14 +10,14 @@
 //!
 //! | level | commands |
 //! |---|---|
-//! | `"off"` | no socket, unless `remote_access` is on: then only the remote gateway's requests: `status`, `blocks`, `screen`, `output`, `menu`, `diff`, `complete`, `remote-status`, `remote-input`, `remote-paste`, `remote-mouse`, `remote-clipboard`, `remote-agent-alerts`, `remote-scroll`, `remote-upload`, `remote-open`, `remote-close` and `remote-stream` |
+//! | `"off"` | no socket, unless `remote_access` is on: then only the remote gateway's requests: `status`, `blocks`, `screen`, `output`, `menu`, `diff`, `complete`, `remote-status`, `remote-input`, `remote-paste`, `remote-mouse`, `remote-clipboard`, `remote-agent-alerts`, `remote-scroll`, `remote-upload`, `remote-open`, `remote-close`, `remote-restart` and `remote-stream` |
 //! | `"navigate"` (default) | the gateway's requests, `list`, `focus`, `prepare-restart` |
 //! | `"full"` | also `split`, `open`, `send-text` (types into a shell) |
 //!
 //! `remote-input`, `remote-paste`, `remote-mouse`, `remote-clipboard`,
-//! `remote-scroll`, `remote-upload`, `remote-open`, `remote-close` and
-//! `remote-stream` are accepted only while `remote_access` is on, whatever
-//! the level.
+//! `remote-scroll`, `remote-upload`, `remote-open`, `remote-close`,
+//! `remote-restart` and `remote-stream` are accepted only while
+//! `remote_access` is on, whatever the level.
 //!
 //! `remote-stream` is the one request that keeps its connection: after its
 //! response line the window pushes the pane's byte stream as binary frames
@@ -308,6 +308,14 @@ pub enum Request {
         device: String,
         kind: rift_remote::protocol::CloseKind,
     },
+    /// A paired phone's `restart`, sent by the remote gateway: the Restart
+    /// (or Reconnect) button of the bar over `pane`, whose program ended.
+    /// Nothing happens to a pane that runs. Accepted only while
+    /// `remote_access` is on, like `remote-input`.
+    RemoteRestart {
+        pane: u64,
+        device: String,
+    },
     /// A paired phone's `move`, sent by the remote gateway: the tab holding
     /// `pane` moves to position `to` among this window's tabs, or `pane` to
     /// position `to` among its tab's panes (as the desktop's tab drag and
@@ -460,6 +468,7 @@ impl Request {
             | Request::RemoteResetElapsed { .. }
             | Request::RemoteOpen { .. }
             | Request::RemoteMove { .. }
+            | Request::RemoteRestart { .. }
             | Request::RemoteClose { .. } => Level::Remote,
             // what a click on a link anywhere does
             Request::OpenLink { .. } => Level::Links,
@@ -512,6 +521,10 @@ pub struct PaneInfo {
     /// that is not known (and from older windows).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<rift_remote::protocol::PaneStart>,
+    /// How the pane's program ended, for a pane that stayed; absent while it
+    /// runs (and from older windows).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<rift_remote::protocol::PaneEnded>,
 }
 
 /// A window that is not an ordinary one.
@@ -1550,6 +1563,7 @@ mod tests {
             r#"{"cmd":"remote-open","pane":1,"device":"d","kind":"pane"}"#,
             r#"{"cmd":"remote-close","pane":1,"device":"d","kind":"pane"}"#,
             r#"{"cmd":"remote-close","pane":1,"device":"d","kind":"tab"}"#,
+            r#"{"cmd":"remote-restart","pane":1,"device":"d"}"#,
             r#"{"cmd":"remote-scroll","pane":1,"lines":-3,"operate":false}"#,
             r#"{"cmd":"remote-stream","pane":1,"after":null}"#,
             r#"{"cmd":"remote-upload","pane":1,"device":"d","name":"rift-paste-1-00.png"}"#,
@@ -1808,11 +1822,37 @@ mod tests {
         set_remote_access(true);
 
         // the pane's shell started anew: the new one, though the old one
-        // closes after it
+        // closes after it; an open stream goes on with it
+        let mut kept = open(1).map_err(|e| format!("{e:?}")).unwrap();
+        assert!(matches!(
+            kept.next(Duration::from_secs(2)),
+            StreamEvent::Start { .. }
+        ));
+        session.stream_exit(Some(3));
         let again = spawn(1, "the new shell");
         register(1, again.stream_source());
         let old = Arc::downgrade(&session.term);
         drop(session);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut last = Vec::new();
+        loop {
+            assert!(std::time::Instant::now() < deadline, "no second start");
+            match kept.next(Duration::from_millis(100)) {
+                StreamEvent::Bytes { data, .. } => last.extend(data),
+                StreamEvent::Start {
+                    resume, repaint, ..
+                } => {
+                    assert!(!resume);
+                    assert!(String::from_utf8_lossy(&repaint).contains("the new shell"));
+                    break;
+                }
+                StreamEvent::End(why) => panic!("the stream ended: {why:?}"),
+                _ => {}
+            }
+        }
+        // the end of the old shell's command came first
+        assert!(String::from_utf8_lossy(&last).ends_with("\x1b]133;D;3\x07"));
+        drop(kept);
         let mut feed = open(1).map_err(|e| format!("{e:?}")).unwrap();
         assert!(matches!(
             feed.next(Duration::from_secs(2)),

@@ -31,6 +31,36 @@ export interface PaneBanner {
   action: "Try again" | null;
 }
 
+/** The card in the command line's place while the pane's program has ended (the Reconnect boards). */
+export interface EndedWords {
+  title: string;
+  /** "" for none. */
+  detail: string;
+  tone: "quiet" | "bad";
+  /** The button, and what it says while the computer answers; null when this device may not. */
+  action: { label: string; busy: string } | null;
+}
+
+/**
+ * What the card says: the words and the button of the bar the computer shows over the pane
+ * (crates/rift-terminal/src/views/exited.rs). `canRestart`: this device may.
+ */
+export function endedWords(ended: { exit: number | null; lost?: boolean }, hostName: string, canRestart: boolean): EndedWords {
+  if (ended.lost)
+    return {
+      title: "Lost the session service",
+      detail: `The shell may still be running on ${hostName}.`,
+      tone: "bad",
+      action: canRestart ? { label: "Reconnect", busy: "Reconnecting" } : null,
+    };
+  return {
+    title: ended.exit === null ? "Process exited" : `Process exited with code ${ended.exit}`,
+    detail: "",
+    tone: ended.exit ? "bad" : "quiet",
+    action: canRestart ? { label: "Restart", busy: "Restarting" } : null,
+  };
+}
+
 export interface PaneLoad {
   /** The line under the screen; null while nothing needs saying (live, or the first moments of opening). */
   banner: PaneBanner | null;

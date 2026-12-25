@@ -35,7 +35,7 @@
 //! handshake is neither recorded nor a failure.
 
 use crate::protocol::{
-    Block, BlockState, ClientHello, ClientMsg, CloseKind, ClosingReason, ErrorCode, GatewayHello,
+    Block, BlockState, ClientHello, ClientMsg, ClosingReason, ErrorCode, GatewayHello,
     MAX_WELCOME_ADDRESSES, MoveKind, OpenKind, PageDir, PageState, Permission, Role, Run,
     STREAM_FRAME_BYTES, ScreenMode, ServerMsg, StreamEndReason, StreamKind, Theme, VERSION,
     stream_frame,
@@ -111,7 +111,7 @@ const DONE_RUNNING: usize = 64;
 /// after the 45 s idle timeout.
 pub const FOLLOW_FRESH: Duration = Duration::from_secs(20);
 /// What this gateway serves beyond Phase 2 (`welcome.features`).
-const FEATURES: [&str; 31] = [
+const FEATURES: [&str; 32] = [
     "screen",
     "text",
     "output",
@@ -143,6 +143,7 @@ const FEATURES: [&str; 31] = [
     "open_cwd",
     "owner",
     "views",
+    "restart",
 ];
 
 /// Gateway settings. [`Config::new`] takes the limits from the protocol;
@@ -3121,6 +3122,7 @@ fn refusal(msg: &ClientMsg, at: Instant, held: bool) -> Option<ServerMsg> {
         | ClientMsg::ResetElapsed { id, .. }
         | ClientMsg::Open { id, .. }
         | ClientMsg::Close { id, .. }
+        | ClientMsg::Restart { id, .. }
         | ClientMsg::Move { id, .. }
         | ClientMsg::Start { id }
         | ClientMsg::Scroll { id, .. }
@@ -3349,7 +3351,14 @@ impl<'a, S: Source> Requests<'a, S> {
                 id: rid,
                 pane,
                 kind,
-            } => Some(close(shared, device, opens, rid, pane, kind)),
+            } => Some(ends(shared, device, opens, rid, pane, || {
+                shared.source.close(pane, &device.name, kind)
+            })),
+            ClientMsg::Restart { id: rid, pane } => {
+                Some(ends(shared, device, opens, rid, pane, || {
+                    shared.source.restart(pane, &device.name)
+                }))
+            }
             ClientMsg::Move {
                 id: rid,
                 pane,
@@ -5900,15 +5909,15 @@ fn open<S: Source>(
     )
 }
 
-/// `close`: permission and rate like `open`, then the source. On success
-/// every connection gets the new topology before the ack.
-fn close<S: Source>(
+/// `close` and `restart`: permission and rate like `open`, then the source
+/// (`act`). On success every connection gets the new topology before the ack.
+fn ends<S: Source>(
     shared: &Shared<S>,
     device: &Device,
     rate: &mut Rate,
     rid: String,
     pane: u64,
-    kind: CloseKind,
+    act: impl FnOnce() -> Result<(), InputError>,
 ) -> ServerMsg {
     if rid.chars().count() > MAX_REQUEST_ID {
         return ServerMsg::error(
@@ -5922,7 +5931,7 @@ fn close<S: Source>(
     if !rate.allow(Instant::now()) {
         return ServerMsg::ack_err(rid, ErrorCode::Rate, "too many requests; slow down");
     }
-    match shared.source.close(pane, &device.name, kind) {
+    match act() {
         Ok(()) => {
             push_topology(shared);
             ServerMsg::ack_ok(rid)

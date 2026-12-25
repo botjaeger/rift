@@ -406,6 +406,7 @@ impl ControlSource {
                                 waiting: p.waiting,
                                 running: p.running.filter(|_| !starting),
                                 start: p.start,
+                                ended: p.ended,
                             }
                         })
                         .collect(),
@@ -951,6 +952,21 @@ impl Source for ControlSource {
             pane: local_pane(pane),
             device: device.to_string(),
             kind,
+        };
+        self.act(pane, &req).map(|_| ())
+    }
+
+    fn restart(&self, pane: u64, device: &str) -> Result<(), InputError> {
+        if is_background(pane) {
+            // a background shell that ended leaves the list: it runs, or is gone
+            return match self.background.with(pane, |_| ()) {
+                Some(()) => Ok(()),
+                None => Err(InputError::NoPane),
+            };
+        }
+        let req = Request::RemoteRestart {
+            pane: local_pane(pane),
+            device: device.to_string(),
         };
         self.act(pane, &req).map(|_| ())
     }
@@ -2217,6 +2233,17 @@ pub fn closed_toast(device: &str, kind: CloseKind) -> String {
     format!("{} closed {what}", shown(device, TOAST_DEVICE))
 }
 
+/// The desktop's toast for a phone's `restart` of a pane that ended with
+/// `code` ([`crate::views::exited`]): `<device> reconnected a pane`.
+pub fn restarted_toast(device: &str, code: i32) -> String {
+    let did = if code == crate::views::exited::LOST {
+        "reconnected"
+    } else {
+        "restarted"
+    };
+    format!("{} {did} a pane", shown(device, TOAST_DEVICE))
+}
+
 /// The desktop's toast for a phone's text: `<device> typed into a program`.
 /// Never the text itself: it may be a password.
 pub fn typed_toast(device: &str) -> String {
@@ -2653,6 +2680,11 @@ mod tests {
         assert_eq!(opened_toast("phone", OpenKind::Tab), "phone opened a tab");
         assert_eq!(opened_toast("phone", OpenKind::Pane), "phone opened a pane");
         assert_eq!(closed_toast("phone", CloseKind::Tab), "phone closed a tab");
+        assert_eq!(restarted_toast("phone", 3), "phone restarted a pane");
+        assert_eq!(
+            restarted_toast("phone", crate::views::exited::LOST),
+            "phone reconnected a pane"
+        );
         assert_eq!(pasted_toast("phone\n", "a.png"), "phone pasted an image");
         assert_eq!(pasted_toast("phone", "a.jpg"), "phone pasted an image");
         assert_eq!(pasted_toast("phone", "a.txt"), "phone pasted a file");

@@ -305,7 +305,8 @@ remote_access = false             # phone companion (off by default, never turne
                                   # only the gateway's requests (status,
                                   # blocks, screen, output, menu, diff,
                                   # complete, remote-input, remote-open,
-                                  # remote-close, remote-status)
+                                  # remote-close, remote-restart,
+                                  # remote-status)
 remote_listen = "0.0.0.0:7878"    # where the gateway listens
 remote_relay  = "wss://rift-relay.playhaws.com"
                                   # relay for phones outside your network:

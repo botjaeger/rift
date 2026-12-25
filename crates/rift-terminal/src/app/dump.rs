@@ -995,11 +995,11 @@ impl App {
                 let still = p.still.as_ref().map(|s| (s.size.cols, s.size.rows));
                 let _ = writeln!(
                     out,
-                    "    owner={} grid={}x{} still={still:?} notice={:?}",
+                    "    owner={} grid={}x{} still={still:?} on_phone={}",
                     p.owner.describe(),
                     grid.cols,
                     grid.rows,
-                    p.on_phone().then_some(crate::views::on_phone::TEXT),
+                    p.on_phone(),
                 );
                 let _ = writeln!(
                     out,

@@ -242,6 +242,14 @@ pub enum ClientMsg {
         pane: u64,
         kind: CloseKind,
     },
+    /// Start the program of `pane`, which `ended`, again in place, or
+    /// reconnect to its shell when only the session service was lost
+    /// (feature `restart`). A pane that runs is left as it is. Answered with
+    /// `ack`, after the topology.
+    Restart {
+        id: String,
+        pane: u64,
+    },
     /// Move the tab holding `pane` (`kind` `tab`) to position `to` among its
     /// window's tabs, or `pane` itself (`kind` `pane`) to position `to`
     /// among its tab's panes, positions counted from 0 as `topology` lists
@@ -1176,6 +1184,21 @@ pub struct Pane {
     /// desktop cannot tell (a shell without shell integration).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<PaneStart>,
+    /// The pane's program ended and the pane stayed, with its last output
+    /// (feature `restart`); absent while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<PaneEnded>,
+}
+
+/// How a pane's program ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneEnded {
+    /// Its exit code; null when it is not known.
+    pub exit: Option<i32>,
+    /// The computer's session service stopped answering: the shell may still
+    /// run there, and `restart` reconnects to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
 }
 
 /// How far a pane's shell is.
@@ -1467,7 +1490,7 @@ mod tests {
     #[test]
     fn every_client_fixture_round_trips() {
         let all = fixtures("client");
-        assert_eq!(all.len(), 57, "client fixtures");
+        assert_eq!(all.len(), 58, "client fixtures");
         for (name, value) in all {
             let msg: ClientMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -1525,7 +1548,7 @@ mod tests {
     #[test]
     fn every_server_fixture_round_trips() {
         let all = fixtures("server");
-        assert_eq!(all.len(), 54, "server fixtures");
+        assert_eq!(all.len(), 55, "server fixtures");
         for (name, value) in all {
             let msg: ServerMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));

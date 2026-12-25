@@ -623,6 +623,7 @@ impl App {
             | R::RemoteUpload { pane, .. }
             | R::RemoteOpen { pane, .. }
             | R::RemoteClose { pane, .. }
+            | R::RemoteRestart { pane, .. }
             | R::RemoteMove { pane, .. }
             | R::RemoteFit { pane, .. }
             | R::RemoteTake { pane, .. }

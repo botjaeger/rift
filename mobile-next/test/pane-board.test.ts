@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { endedWords } from "../src/ui/paneLoad";
 import { stubColors } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
@@ -268,8 +269,9 @@ describe("the page under the header", () => {
 
 describe("the reconnect line (UxReconnect)", () => {
   const deps = uiDeps("ios", { "./Button": { Button: "Button" }, "./StatusMark": { WaitCursor: "WaitCursor" } });
-  const { ReconnectBanner, PaneSteps } = load("ui/PaneLoading.tsx", { ...deps, "react-native": { ...(deps["react-native"] as object), Animated: { View: "Animated.View" }, AccessibilityInfo: { announceForAccessibility: () => {} }, Easing: {} } }) as {
+  const { ReconnectBanner, EndedCard, PaneSteps } = load("ui/PaneLoading.tsx", { ...deps, "react-native": { ...(deps["react-native"] as object), Animated: { View: "Animated.View" }, AccessibilityInfo: { announceForAccessibility: () => {} }, Easing: {} } }) as {
     ReconnectBanner: (p: object) => unknown;
+    EndedCard: (p: object) => unknown;
     PaneSteps: (p: object) => unknown;
   };
   const banner = { title: "Reconnecting to MacBook Pro", suffix: "try 2 of 5", detail: "Your programs keep running there. This is the screen from 9:38.", tone: "busy", action: "Try again" };
@@ -304,6 +306,38 @@ describe("the reconnect line (UxReconnect)", () => {
     expect(findAll(tree, (n) => n.type === "Button")).toHaveLength(0);
     // the warning mark, muted, where nothing is being tried
     expect(findAll(tree, (n) => n.type === "Icon").map((n) => [n.props.name, n.props.color])).toEqual([["warning", stubColors.textMuted]]);
+  });
+  const card = (ended: Parameters<typeof endedWords>[0], p: object = {}, can = true) => render({ type: EndedCard, props: { words: endedWords(ended, "MacBook Pro", can), busy: false, onPress: vi.fn(), children: [], ...p } }) as Node;
+  it("a lost pane (ReconnectLost): what happened, and Reconnect under the words as wide as the card", () => {
+    const onPress = vi.fn();
+    const tree = card({ exit: null, lost: true }, { onPress });
+    expect(textOf(tree)).toBe("Lost the session serviceThe shell may still be running on MacBook Pro.");
+    expect(flat(tree.props.style)).toMatchObject({ backgroundColor: stubColors.surface, marginHorizontal: 12, borderRadius: 8, flexDirection: "column", alignItems: "stretch" });
+    expect(findAll(tree, (n) => n.type === "Icon").map((n) => [n.props.name, n.props.color])).toEqual([["warning", stubColors.error]]);
+    expect(findAll(tree, (n) => n.props.accessibilityRole === "text")[0]!.props.accessibilityLabel).toBe("Lost the session service, The shell may still be running on MacBook Pro.");
+    const button = findAll(tree, (n) => n.type === "Button")[0]!;
+    expect(button.props).toMatchObject({ label: "Reconnect", variant: "primary", busy: false });
+    // 44 pt: the regular size, never the small one
+    expect(button.props.size).toBeUndefined();
+    (button.props.onPress as () => void)();
+    expect(onPress).toHaveBeenCalledOnce();
+    // the press is out (ReconnectBusy)
+    expect(findAll(card({ exit: null, lost: true }, { busy: true }), (n) => n.type === "Button")[0]!.props).toMatchObject({ label: "Reconnecting", busy: true });
+  });
+  it("an ended program (ReconnectExited) says its code and offers Restart; view-only (ReconnectViewer) only says it", () => {
+    const failed = card({ exit: 3 });
+    expect(textOf(failed)).toBe("Process exited with code 3");
+    expect(findAll(failed, (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.error);
+    expect(findAll(failed, (n) => n.type === "Button")[0]!.props.label).toBe("Restart");
+    expect(findAll(card({ exit: 3 }, { busy: true }), (n) => n.type === "Button")[0]!.props.label).toBe("Restarting");
+    // it ended well: nothing in red
+    expect(findAll(card({ exit: 0 }), (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.textMuted);
+    expect(textOf(card({ exit: null }))).toBe("Process exited");
+    for (const e of [{ exit: 3 }, { exit: null, lost: true }]) expect(findAll(card(e, {}, false), (n) => n.type === "Button")).toHaveLength(0);
+  });
+  it("the pane puts the card in the command line's place, and no reconnect card over it", () => {
+    expect(pane).toMatch(/const composer =\s+ended \? \([\s\S]{0,260}<EndedCard words=\{endedWords\(ended, hostName, canRestart\(host\)\)\} busy=\{restarting\}/);
+    expect(pane).toContain("{ended ? null : banner}");
   });
   it("the steps in Connection wait with the shared cursor, never a static ◌ (b1 carried defect)", () => {
     const tree = render({

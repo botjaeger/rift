@@ -5917,7 +5917,7 @@ remote_run("owner", remote_base + "remote_access = true\n", list(ow_steps()), ti
 def ow_state(tag):
     line = next(l for l in (ow / f"{tag}.txt").read_text().splitlines()
                 if l.strip().startswith("owner="))
-    m = re.match(r"\s*owner=(.+) grid=(\d+x\d+) still=(\S+(?: \S+)?) notice=(.+)$", line)
+    m = re.match(r"\s*owner=(.+) grid=(\d+x\d+) still=(\S+(?: \S+)?) on_phone=(true|false)$", line)
     assert m, line
     return m.groups()
 def ow_read(tag):
@@ -5927,8 +5927,8 @@ for i in range(1, ow_n + 1):
         assert answer(ow, f"r{i}.json")["ok"] is True, (i, answer(ow, f"r{i}.json"))
 own_grid = ow_state("watched")[1]
 own_cols, own_rows = own_grid.split("x")
-mine = ("computer", own_grid, "None", "None")
-theirs = ("phone p1", "40x12", f"Some(({own_cols}, {own_rows}))", 'Some("In use on your phone")')
+mine = ("computer", own_grid, "None", "false")
+theirs = ("phone p1", "40x12", f"Some(({own_cols}, {own_rows}))", "true")
 shell_rows, shell_cols = (ow / "shell.txt").read_text().split()
 assert int(shell_cols) > 40 and int(shell_rows) > 12, (shell_rows, shell_cols)
 assert ow_state("watched") == mine, ow_state("watched")
@@ -5952,7 +5952,8 @@ assert (ow_screen["cols"], ow_screen["rows"]) == (40, 12), ow_screen
 phone_dump = (ow / "phone.txt").read_text()
 # what the window shows (the `| ` rows of a dump are the program's own screen)
 assert f'value="SIZE {own_grid}' in phone_dump, "the window does not show its own picture"
-assert "in use on your phone" in phone_dump and "In use on your phone" in phone_dump, phone_dump[:2000]
+# the chip in the title bar says so on screen, the pane's label to a screen reader
+assert "in use on your phone" in phone_dump and "In use on your phone" not in phone_dump, phone_dump[:2000]
 assert ow_state("idle") == theirs and ow_read("idle") == ow_read("phone"), ow_state("idle")
 assert ow_state("key") == mine, ow_state("key")
 assert ow_read("key")[3:] == [f"size {own_grid}"], ("the key that took it back was passed on", ow_read("key"))
@@ -5973,7 +5974,7 @@ assert answer(ow, "tall-no.json")["error"].startswith("busy"), answer(ow, "tall-
 assert answer(ow, "tall.json")["ok"] is True, answer(ow, "tall.json")
 assert ow_state("tall")[:2] == ("phone p1", "40x200"), ow_state("tall")
 assert ow_state("ended")[0] == "none" and int(ow_state("ended")[1].split("x")[0]) > 40, ow_state("ended")
-assert ow_state("started") == ("phone p1", "40x12", "None", 'Some("In use on your phone")'), ow_state("started")
+assert ow_state("started") == ("phone p1", "40x12", "None", "true"), ow_state("started")
 assert 'value="SIZE 40x12' in (ow / "started.txt").read_text(), "the live screen shows without a picture"
 assert ow_state("lease")[0] == "phone p1", ow_state("lease")
 assert ow_state("gone") == mine, ow_state("gone")
@@ -6194,7 +6195,7 @@ finally:
         window.kill()
 def va_owner(dump):
     line = next(l for l in dump.splitlines() if l.strip().startswith("owner="))
-    return re.match(r"\s*owner=(.+) grid=(\d+x\d+) still=(\S+(?: \S+)?) notice=(.+)$", line).groups()
+    return re.match(r"\s*owner=(.+) grid=(\d+x\d+) still=(\S+(?: \S+)?) on_phone=(true|false)$", line).groups()
 va_grid = va_owner((va / "ready.dump").read_text())[1]
 said = va_said(va, "a1")
 assert "views" in next(m for _, _, m in said if m.get("t") == "welcome")["features"]
@@ -6214,7 +6215,7 @@ for tag, size, view in (("a1", (50, 38), va_first), ("b1", (90, 30), va_other)):
 assert va_ack(said, "s1")["ok"] is True
 dump, agent_log = va_two
 assert agent_log[0] == f"size {va_grid}" and sum(l.startswith("size") for l in agent_log) == 1, agent_log
-assert va_owner(dump) == ("none", va_grid, "None", "None"), va_owner(dump)
+assert va_owner(dump) == ("none", va_grid, "None", "false"), va_owner(dump)
 # the draft was put away, the text is one paste, Enter comes alone, the draft is back
 assert agent_log[-3:] == [r"in b'\x13'", r"in b'\x1b[200~Hi there\nsecond line\x1b[201~'", r"in b'\r'"], agent_log
 assert "my draft" in dump and "draft stashed" not in dump, dump[:3000]
@@ -6242,15 +6243,15 @@ assert va_ack(said, "n1").get("ok") is not True, va_ack(said, "n1")
 # its own screen: the phone's size, until a key here takes it back (and is not passed on)
 dump, agent_log = va_screen
 assert va_owner(dump)[0].startswith("phone ") and va_owner(dump)[1] == "40x12", va_owner(dump)
-assert va_owner(dump)[3] == 'Some("In use on your phone")', va_owner(dump)
+assert va_owner(dump)[3] == "true", va_owner(dump)
 assert agent_log[-2:] == ["size 40x12", "in b'z'"], agent_log
-# (the toast about the phone sits above the notice, whose card starts at 754)
+# (the toast about the phone sits in the pane's corner: no notice under it)
 va_toast = re.search(r"toast_hits=\[\(\[([^\]]+)\]", dump)
 assert va_toast, dump[:3000]
 va_toast = [float(x) for x in va_toast[1].split(",")]
-assert 600 < va_toast[1] + va_toast[3] <= 754, va_toast
+assert 754 < va_toast[1] + va_toast[3] <= 800, va_toast
 dump, agent_log = va_back
-assert va_owner(dump) == ("computer", va_grid, "None", "None"), va_owner(dump)
+assert va_owner(dump) == ("computer", va_grid, "None", "false"), va_owner(dump)
 assert agent_log[-2:] == [f"size {va_grid}", "in b'y'"], agent_log
 # the agent quit: no view, its stream ended, the pane is the shell's
 said = va_said(va, "a3")

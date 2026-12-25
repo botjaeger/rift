@@ -17,7 +17,7 @@ import { phoneClipboard } from "@/phoneClipboard";
 import { clipboardFiles, dismissKeyboard, KeyCaptureView, type KeyCaptureHandle, type KeyEvent } from "../../modules/rift-keys";
 import { RiftTermView, type RiftTermViewRef, type ScreenInfo, type SelectionInfo, type TapCell } from "../../modules/rift-term";
 import { COVER_DRAWN_MS, COVER_MAX_MS, drawn, keepsPicture, OLD_TEXT_MS } from "@/agentView";
-import { showsDeskWidth } from "@/deskWide";
+import { showsDeskWidth, wheelTakes } from "@/deskWide";
 import { draftKey } from "@/fleet";
 import { findQueryOf, type FindCount } from "@/find";
 import { SCREEN_MAX_BYTES, SCREEN_SAVE_EVERY_MS, type StoredScreen } from "@/lastScreen";
@@ -580,9 +580,15 @@ export function StreamTerminal({
     if (typing) capture.current?.focus();
     else dismissKeyboard();
   };
-  // A program at its own size scrolls itself: the view's drags arrive as wheel steps.
+  // A program at its own size scrolls itself: the view's drags arrive as wheel steps. In use
+  // elsewhere: the scroll takes the program, and is not the program's.
+  const wheelSpent = useRef(0);
   const onWheel = (e: { nativeEvent: { lines: number } }) => {
-    if (!canScroll || settling.current) return;
+    const now = Date.now();
+    const whose = wheelTakes(!!inUse, wheelSpent.current, now);
+    wheelSpent.current = whose === "send" ? 0 : now;
+    if (whose === "take") return take();
+    if (whose === "spent" || !canScroll || settling.current) return;
     void fleet.sendScroll(hostKey, paneId, e.nativeEvent.lines).then((r) => {
       if (!r.ok && r.code !== "rate") setError(r.message);
     });

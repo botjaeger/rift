@@ -344,6 +344,7 @@ impl Background {
                             .then(|| crate::views::terminal::remote_running(&s.session))
                             .flatten(),
                         start: s.boot.wire(&s.program),
+                        ended: None,
                     }],
                 }
             })

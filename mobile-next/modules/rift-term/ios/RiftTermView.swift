@@ -115,6 +115,8 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   private var drawnTicks = 0
   /// How far the drag has pulled past an end (points, up positive).
   private var overPull: CGFloat = 0
+  /// `dropGesture` ended the drag or glide that the scroll view still reports.
+  private var dropped = false
   private var wheelPending: CGFloat = 0
   private var lastWheel: CFTimeInterval = 0
   private var lastWheelOffset: CGFloat = 0
@@ -454,9 +456,26 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     // blank rows under its prompt are no part of it), and output shorter than the view sits at
     // the view's bottom: the core lays it out for each height
     let end = followY()
-    if following, scroller.contentOffset.y != end, !scroller.isDragging, !scroller.isDecelerating {
+    if following, scroller.contentOffset.y != end, !held {
       scroller.contentOffset.y = end
     }
+  }
+
+  /// A finger or its glide moves the view (not one that `dropGesture` ended).
+  private var held: Bool {
+    !dropped && (scroller.isDragging || scroller.isDecelerating)
+  }
+
+  /// End the drag or the glide under way: the document it moved is gone (a program came, went or
+  /// got another size). The scroll view reports it a moment longer, thus `dropped`; the next
+  /// drag begins as usual.
+  private func dropGesture() {
+    guard held else { return }
+    dropped = true
+    scroller.panGestureRecognizer.isEnabled = false
+    scroller.panGestureRecognizer.isEnabled = true
+    scroller.setContentOffset(scroller.contentOffset, animated: false)
+    overPull = 0
   }
 
   /// Where the view rests while it follows (rift_view_follow_offset), within the scroll view.
@@ -499,7 +518,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       // no step, else entering a program sent it hundreds of lines up.
       let d = scroller.contentOffset.y - lastWheelOffset
       lastWheelOffset = scroller.contentOffset.y
-      if scroller.isDragging || scroller.isDecelerating {
+      if held {
         wheelPending -= d / CGFloat(max(1, rift_view_row_height(core)))
       }
     } else if altScreen, let core = core {
@@ -508,10 +527,10 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       let y = scroller.contentOffset.y
       let bottom = max(0, scroller.contentSize.height - scroller.bounds.height)
       let over: CGFloat = y < 0 ? -y : (y > bottom ? bottom - y : 0)
-      if scroller.isDragging, abs(over) > abs(overPull), over * overPull >= 0 {
+      if held, scroller.isDragging, abs(over) > abs(overPull), over * overPull >= 0 {
         wheelPending += 2 * (over - overPull) / CGFloat(max(1, rift_view_row_height(core)))
       }
-      overPull = scroller.isDragging ? over : 0
+      overPull = held && scroller.isDragging ? over : 0
     }
     dirty = true
   }
@@ -530,7 +549,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   /// finger took the view away from the cursor (`awayFromCursor`).
   private func showCursor(_ core: OpaquePointer) {
     let row = rift_view_cursor_row(core)
-    guard row != cursorRow, !scroller.isDragging, !scroller.isDecelerating, !awayFromCursor
+    guard row != cursorRow, !held, !awayFromCursor
     else { return }
     cursorRow = row
     let y = scroller.contentOffset.y
@@ -561,6 +580,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   }
 
   func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    dropped = false
     following = false
   }
 
@@ -570,6 +590,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   }
 
   func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    if dropped { return }
     if wheelMode {
       recentre()
       return
@@ -580,6 +601,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   }
 
   func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
+    if dropped { return }
     if !willDecelerate, wheelMode {
       recentre()
     } else if !willDecelerate {
@@ -1165,9 +1187,12 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       let m = rift_view_wheel_mode(core)
       if m != wheelMode {
         wheelMode = m
+        // before the size: a drag that goes on over the new document left it at its first row
+        dropGesture()
         scroller.showsVerticalScrollIndicator = !m
         scroller.contentSize = .zero
-        // back from a full-screen program: at the end, following
+        // back from a full-screen program, or one taken from the computer: at the end, following
+        cursorRow = .max
         following = true
         awayFromCursor = false
         syncContent()
@@ -1176,6 +1201,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       }
       if left {
         // back from a program held tall: at the end, following
+        dropGesture()
         cursorRow = .max
         following = true
         awayFromCursor = false

@@ -116,6 +116,7 @@ impl App {
                 + row
         };
         p.session.blocks.lock().unwrap().on_done(abs, code);
+        p.session.stream_exit(code);
         // its composer has nothing left to send to
         self.end_composer(pane, true);
     }

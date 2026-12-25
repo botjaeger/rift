@@ -51,6 +51,12 @@ const CHIP_PAD = 2 * (2 + 10);
 const CHIP_ICON = 14 + 6;
 /** The branch gives way down to here (its icon and a few letters), as TabBar.tsx draws it. */
 export const BRANCH_MIN = 64;
+/** What a letter of the note takes of row 2, at the usual text size. */
+const NOTE_LETTER = 7.5;
+/** The most of the row kept for the note: a long computer name is cut, never the folder and branch gone. */
+export const NOTE_SHARE = 0.5;
+export const noteWidth = (note: string | null, row: number, scale: number): number =>
+  note === null ? 0 : Math.min(note.length * NOTE_LETTER * scale, row * NOTE_SHARE);
 
 /**
  * Row 2's fit. When its own chips do not all fit the branch gives way first (it is cut at its end),

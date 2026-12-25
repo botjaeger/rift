@@ -4,7 +4,7 @@ import { Pressable, Text, View } from "react-native";
 import { Directions, GestureDetector, useCompetingGestures, useFlingGesture } from "react-native-gesture-handler";
 import { tabEdge } from "@/haptics";
 import type { ChipItem } from "@/promptChips";
-import { BRANCH_MIN, chipWords } from "@/topBar";
+import { BRANCH_MIN, chipWords, NOTE_SHARE } from "@/topBar";
 import { Icon, type IconName } from "./Icon";
 import { needYou } from "./needYou";
 import { ProgramMark } from "./ProgramMark";
@@ -190,6 +190,7 @@ export function PaneHeader({
   onMore,
   moreExpanded,
   note = null,
+  noteMin = 0,
   pill,
   chips,
   compact,
@@ -218,6 +219,8 @@ export function PaneHeader({
   moreExpanded: boolean;
   /** In the caution colour (the desktop in use: its pane shown at its own width), or none. */
   note?: string | null;
+  /** What row 2 keeps for the note (topBar.ts noteWidth); it takes the room the chips leave as well. */
+  noteMin?: number;
   /** Row 1's tab switcher (none while no tab is known). */
   pill: ReactNode;
   /** Row 2's chips; null: the row goes (but for `conn` not live, and the note). */
@@ -303,7 +306,7 @@ export function PaneHeader({
           {chips}
           {note ? (
             // the desktop's window is in use: the pane shows at its width (why it looks zoomed out)
-            <Text style={[styles.note, styles.rowNote]} accessibilityLiveRegion="polite" numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            <Text style={[styles.note, styles.rowNote, { minWidth: noteMin }]} accessibilityLiveRegion="polite" numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
               {note}
             </Text>
           ) : null}
@@ -349,8 +352,10 @@ const useStyles = makeStyles((colors) => ({
   roundFill: { width: BOX, paddingHorizontal: 0 },
   chipText: { ...font.mono, color: colors.textBright },
   shrink: { flexShrink: 1 },
-  note: { ...font.labelSmall, flexShrink: 0, color: colors.warning },
-  rowNote: { marginLeft: "auto", paddingRight: 6 },
+  // a long computer name: at most half of the short line on its side
+  note: { ...font.labelSmall, flexShrink: 0, maxWidth: `${NOTE_SHARE * 100}%`, color: colors.warning },
+  // gives way before the chips do, down to its `noteMin`
+  rowNote: { flexShrink: 1000, maxWidth: "100%", marginLeft: "auto", paddingLeft: 8, paddingRight: 6, textAlign: "right" },
   away: { justifyContent: "space-between", gap: 8, paddingLeft: 20 },
   awayText: { ...font.bodySmall, flexShrink: 1, color: colors.textBright },
   fix: { height: TOUCH, paddingHorizontal: 12, justifyContent: "center", flexShrink: 0 },

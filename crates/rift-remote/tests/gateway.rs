@@ -2,8 +2,8 @@
 //! acts as the phone with `snow` through `rift_remote::transport::connect`.
 
 use rift_remote::protocol::{
-    Block, BlockState, ClientHello, CloseKind, MoveKind, OpenKind, Pane, Permission, Run, Tab,
-    Window,
+    Block, BlockState, ClientHello, CloseKind, MoveKind, OpenKind, Pane, PaneEnded, Permission,
+    Run, Tab, Window,
 };
 use rift_remote::protocol::{
     ChangedFile, Completion, CompletionKind, DiffLine, HistoryEntry, Waiting, WaitingKind,
@@ -60,6 +60,10 @@ struct State {
     /// What `close` was asked: (pane, device name, kind).
     closes: Vec<(u64, String, CloseKind)>,
     moves: Vec<(u64, String, MoveKind, usize)>,
+    /// Panes whose program ended and that stayed.
+    ended: BTreeMap<u64, PaneEnded>,
+    /// What `restart` was asked: (pane, device name).
+    restarts: Vec<(u64, String)>,
     /// `start` allowed (the computer's `remote_access` with durable shells).
     can_start: bool,
     /// Devices that started a shell.
@@ -327,6 +331,7 @@ impl Source for Fake {
                         waiting: st.waiting.get(&id).cloned(),
                         running: None,
                         start: None,
+                        ended: st.ended.get(&id).copied(),
                     })
                     .collect(),
             }],
@@ -530,6 +535,16 @@ impl Source for Fake {
             return Err(InputError::NoPane);
         }
         st.moves.push((pane, device.to_string(), kind, to));
+        Ok(())
+    }
+
+    fn restart(&self, pane: u64, device: &str) -> Result<(), InputError> {
+        let mut st = self.0.lock().unwrap();
+        if !st.panes.contains_key(&pane) {
+            return Err(InputError::NoPane);
+        }
+        st.ended.remove(&pane);
+        st.restarts.push((pane, device.to_string()));
         Ok(())
     }
 
@@ -1263,7 +1278,7 @@ fn pairing_then_reconnecting_gets_welcome_and_topology() {
     assert_eq!(
         welcome,
         json!({"t":"welcome","v":2,"host":"test-host","os":"linux","version":"9.9.9",
-               "device":d.id,"permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","upload_hold","paste","mouse","clipboard","history","stitch","dirs_path","tunnel","open_cwd","owner","views"],
+               "device":d.id,"permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","upload_hold","paste","mouse","clipboard","history","stitch","dirs_path","tunnel","open_cwd","owner","views","restart"],
                // where it listens now (a specific address: that one)
                "addresses":[env.addr.to_string()]})
     );
@@ -2352,6 +2367,62 @@ fn view_devices_are_forbidden_to_close() {
         ((false, "forbidden"), Some("c1"))
     );
     assert!(env.fake.0.lock().unwrap().closes.is_empty());
+}
+
+/// A pane whose shell was lost says so in the topology; `restart` brings it
+/// back, and the topology without `ended` comes before the ack.
+#[test]
+fn restart_answers_after_a_topology_where_the_pane_runs_again() {
+    let env = start(|c| c.topology_poll = Duration::from_secs(60));
+    env.fake.0.lock().unwrap().ended.insert(
+        12,
+        PaneEnded {
+            exit: None,
+            lost: true,
+        },
+    );
+    let (key, _paired, _) = env.pair(Permission::Operate);
+    let mut ch = env.handshake(&key, &hello(None)).unwrap();
+    let welcome = recv(&mut ch);
+    assert!(
+        welcome["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("restart")),
+        "{welcome}"
+    );
+    let ended = |v: &Value| v["windows"][0]["tabs"][0]["panes"][0]["ended"].clone();
+    assert_eq!(
+        ended(&recv_t(&mut ch, "topology")),
+        json!({"exit":null,"lost":true})
+    );
+    put(&mut ch, json!({"t":"restart","id":"r1","pane":12}));
+    let mut told = false;
+    let v = loop {
+        let v = recv(&mut ch);
+        match v["t"].as_str() {
+            Some("topology") => told = ended(&v).is_null(),
+            Some("ack") => break v,
+            _ => {}
+        }
+    };
+    assert_eq!(v, json!({"t":"ack","id":"r1","ok":true}));
+    assert!(told, "the topology without `ended` comes before the ack");
+    put(&mut ch, json!({"t":"restart","id":"r2","pane":99}));
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (false, "no_pane"));
+    assert_eq!(
+        env.fake.0.lock().unwrap().restarts,
+        [(12, "Test Phone".to_string())]
+    );
+}
+
+#[test]
+fn view_devices_are_forbidden_to_restart() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::View);
+    put(&mut ch, json!({"t":"restart","id":"r1","pane":12}));
+    assert_eq!(ack(&recv_t(&mut ch, "ack")), (false, "forbidden"));
+    assert!(env.fake.0.lock().unwrap().restarts.is_empty());
 }
 
 #[test]

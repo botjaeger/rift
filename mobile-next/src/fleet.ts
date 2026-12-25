@@ -448,6 +448,11 @@ export function canClose(host: HostView | undefined): boolean {
   return !!host && canOperate(host) && hasFeature(host, "close");
 }
 
+/** Whether the phone offers Restart / Reconnect for an ended pane: it may operate and the computer's Rift serves `restart`. */
+export function canRestart(host: HostView | undefined): boolean {
+  return !!host && canOperate(host) && hasFeature(host, "restart");
+}
+
 /**
  * The paired computers whose last welcome (this app run) lacks `push_ntfy`: their Rift is too old
  * to send ntfy alerts. Computers not reached yet are left out (their version is unknown).
@@ -730,11 +735,18 @@ export class Fleet {
           if (this.host(key)?.topology) this.refreshes.get(key)?.end();
         },
         onTopology: (msg) => {
+          const shown = this.store.peek().pane;
+          const wasEnded = shown?.host === key && !!findPane(this.host(key)?.windows ?? [], shown.paneId)?.pane.ended;
           this.patchHost(key, { windows: this.withMoving(key, msg.windows), topology: true, failed: msg.failed });
           this.settleWaits(key, msg.windows);
           this.refreshes.get(key)?.end();
           this.rememberTitles(key, msg.windows);
           this.syncView(key);
+          // restarted or reconnected, here or on the computer: another shell's blocks and bytes
+          if (wasEnded) {
+            const now = findPane(msg.windows, shown.paneId)?.pane;
+            if (now && !now.ended) this.refreshPane(key, shown.paneId);
+          }
           const since = this.welcomedAt.get(key);
           // the questions already waiting when it connected are on Now, not news
           this.alertAsks(key, msg.windows, since !== undefined);
@@ -2212,6 +2224,20 @@ export class Fleet {
       return { ok: false, code: "unsupported", message: `Rift on ${name} cannot close panes from the phone. Update it.` };
     const r = await (this.operating(host) ?? this.request(host, (c) => c.closeShell(pane, kind)));
     if (!r.ok && r.code === "busy" && !r.unanswered) return { ...r, message: `${name} could not close it. Try again.` };
+    return r;
+  }
+
+  /**
+   * Starts an ended pane's program again on the computer, or reconnects to the shell of a lost one
+   * (feature `restart`); the topology update comes before the ack, and the pane is asked for anew then.
+   */
+  async restartShell(host: string, pane: number): Promise<ActionResult> {
+    const h = this.host(host);
+    const name = h?.record.name ?? "the computer";
+    if (!hasFeature(h, "restart"))
+      return { ok: false, code: "unsupported", message: `Rift on ${name} cannot restart panes from the phone. Update it.` };
+    const r = await (this.operating(host) ?? this.request(host, (c) => c.restartShell(pane)));
+    if (!r.ok && r.code === "busy" && !r.unanswered) return { ...r, message: `${name} could not restart it. Try again.` };
     return r;
   }
 

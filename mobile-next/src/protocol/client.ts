@@ -847,6 +847,13 @@ export class RiftClient {
     return this.core.send({ t: "close", id, pane, kind }) ? id : null;
   }
 
+  /** Restarts an ended pane's program, or reconnects to its shell (feature `restart`); returns the `ack` id, or null when not connected. */
+  restartShell(pane: number): string | null {
+    if (!this.authed) return null;
+    const id = `n${++this.idN}`;
+    return this.core.send({ t: "restart", id, pane }) ? id : null;
+  }
+
   /** Moves a pane's tab, or the pane, to position `to` (feature `move`); returns the `ack` id, or null when not connected. */
   moveShell(pane: number, kind: MoveKind, to: number): string | null {
     if (!this.authed) return null;

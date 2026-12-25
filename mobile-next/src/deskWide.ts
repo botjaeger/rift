@@ -7,6 +7,16 @@ export const showsDeskWidth = (fitCols: number | undefined, paneCols: number): b
 
 /**
  * What the top bar says while the computer (or another phone) has the pane's full-screen program
- * (feature `owner`): the phone keeps its last picture of it, and a tap takes it.
+ * (feature `owner`): the phone keeps its last picture of it, and a tap or a scroll takes it.
+ * The words of the chip in the computer's title bar, which names the phone.
  */
-export const inUseNote = (os: string): string => (os === "macos" ? "In use on your Mac" : "In use on your computer");
+export const inUseNote = (computer: string): string => `Remote · ${computer}`;
+
+/** A pause this long (ms) ends a scroll, as on the computer. */
+export const WHEEL_REST = 400;
+/**
+ * Whose a wheel step is: the scroll that takes the program from the computer is not the program's,
+ * to the scroll's end (it has another size by then). `spent`: when the last such step came, 0 for none.
+ */
+export const wheelTakes = (inUse: boolean, spent: number, now: number): "take" | "spent" | "send" =>
+  spent > 0 && now - spent < WHEEL_REST ? "spent" : inUse ? "take" : "send";

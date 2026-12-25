@@ -1,0 +1,1 @@
+{"t":"topology","windows":[{"pid":4242,"tabs":[{"index":0,"title":"zsh","active":true,"panes":[{"id":12,"active":true,"cwd":"/Users/me/project1","job":null,"last_command":null,"last_exit":null,"ended":{"exit":null,"lost":true}},{"id":13,"active":false,"cwd":null,"job":null,"last_command":"exit 3","last_exit":3,"ended":{"exit":3}}]}]}]}

@@ -19,7 +19,7 @@ import { chipItems, rowChips, sheetChips, type ChipItem } from "@/promptChips";
 import { canOperate, draftKey, hasFeature, nextWaiting } from "@/fleet";
 import type { FindCount } from "@/find";
 import { focusPane, needTabs, paneKind, programName, runningProgram, switcherLine, switcherStep, tabPane } from "@/now";
-import { awayText, chipWords, paneMark, rowTwoFit, rowTwoShown } from "@/topBar";
+import { awayText, chipWords, paneMark, rowTwoFit, rowTwoShown, noteWidth } from "@/topBar";
 import { keySetFor, NO_MODS, type Mods } from "@/controlKeys";
 import { bareScreen as screenIsBare, runsAgent, screenView, takePaneSearch } from "@/paneView";
 import { fleet, useApp } from "@/runtime";
@@ -38,12 +38,12 @@ import { computerLine } from "@/ui/connLabel";
 import { hostDot } from "@/ui/hostDot";
 import { useConfirm } from "@/ui/ConfirmSheet";
 import { useClose } from "@/ui/useClose";
-import { canClose } from "@/fleet";
+import { canClose, canRestart } from "@/fleet";
 import { canNewPane } from "@/ui/newTab";
 import { Button } from "@/ui/Button";
 import { ErrorText } from "@/ui/Notice";
-import { ReconnectBanner } from "@/ui/PaneLoading";
-import { pageLoaded, paneLoad, storedScreenView } from "@/ui/paneLoad";
+import { EndedCard, ReconnectBanner } from "@/ui/PaneLoading";
+import { endedWords, pageLoaded, paneLoad, storedScreenView } from "@/ui/paneLoad";
 import { lastScreens, useLastScreen } from "@/ui/useLastScreen";
 import { canNewTab } from "@/ui/newTab";
 import { useRetryTab } from "@/ui/useRetryTab";
@@ -62,8 +62,6 @@ import { CONTROL_FONT_SCALE, font, radius, makeStyles, useColors } from "@/ui/th
 
 /** In the top bar while the pane shows at the desktop's width (its window is in use): why the screen shows zoomed out. Only a computer without feature `owner`; the others: deskWide.ts `inUseNote`. */
 const DESK_WIDE_NOTE = "Desktop is active";
-/** What a letter of the note takes of row 2, at the usual text size. */
-const NOTE_LETTER = 7.5;
 /** Where the ⋯ menu hangs: 4 pt under the header's first row. */
 const MENU_TOP = HEADER_ROW + 4;
 /** The wall clock, for effects (reads of it in render are flagged as impure). */
@@ -314,6 +312,15 @@ export default function PaneScreen() {
     if (status === "open") fleet.refreshPane(key, paneId);
     else fleet.retry(key);
   };
+  // the pane's program ended on the computer and the pane stayed (its Restart / Reconnect bar there)
+  const ended = (status === "open" && !closed && loc?.pane.ended) || null;
+  const [restarting, setRestarting] = useState(false);
+  const restart = async () => {
+    setRestarting(true);
+    const r = await fleet.restartShell(key, paneId);
+    setRestarting(false);
+    setError(r.ok ? null : r.message);
+  };
 
   const operate = host ? canOperate(host) : false;
   const canOpenTab = !!host && !closed && canNewTab(host);
@@ -447,13 +454,14 @@ export default function PaneScreen() {
   const rowWords = rowOrder.map((c) => ({ id: c.id, words: chipWords(c).map((t) => t.text).join(" ") }));
   const pillPane = rowLoc ? paneMark(rowLoc.tab.panes.findIndex((p) => p.id === paneId), rowLoc.tab.panes.length) : null;
   const textScale = Math.min(fontScale, CONTROL_FONT_SCALE);
-  // a computer that says who has the program (feature `owner`): the note is that, and a tap takes it
+  // a computer that says who has the program (feature `owner`): the note is that, and a tap or a scroll takes it
   const owners = hasFeature(host, "owner");
   const inUse = owners && operate && status === "open" && ownsScreen(agentView) && s.pane?.host === key && s.pane.paneId === paneId && s.pane.owner === "theirs";
   const wideNote = !owners && deskWide ? DESK_WIDE_NOTE : null;
-  const deskNote = closed ? null : inUse ? inUseNote(host?.welcome?.os ?? "") : wideNote;
+  const deskNote = closed ? null : inUse ? inUseNote(hostName) : wideNote;
+  const noteMin = noteWidth(deskNote, winWidth - 12, textScale);
   const rowFit = rowTwoFit({
-    width: winWidth - 12 - (deskNote?.length ?? 0) * NOTE_LETTER * textScale,
+    width: winWidth - 12 - noteMin,
     scale: textScale,
     chips: rowWords.slice(0, ownCount),
     others: rowWords.slice(ownCount),
@@ -551,7 +559,12 @@ export default function PaneScreen() {
     setMoreUp(true);
   };
   const composer =
-    closed || !host ? null : passwordAsk && waiting ? (
+    ended ? (
+      // the computer's own bar over the pane: nothing there takes what would be typed (the Reconnect boards)
+      <View style={{ paddingBottom: bottomInset + 8 }}>
+        <EndedCard words={endedWords(ended, hostName, canRestart(host))} busy={restarting} onPress={() => void restart()} />
+      </View>
+    ) : closed || !host ? null : passwordAsk && waiting ? (
       <View style={{ paddingBottom: bottomInset }}>
         <PasswordLine key={waiting.prompt} hostKey={key} paneId={paneId} waiting={waiting} program={program} hostName={hostName} onSay={sayAnswer} />
       </View>
@@ -671,6 +684,7 @@ export default function PaneScreen() {
           onMore={openMore}
           moreExpanded={moreUp}
           note={deskNote}
+          noteMin={noteMin}
           pill={pill}
           chips={rowTwo ? topChips : null}
           compact={compact ? (rowLoc ? tabTitle(rowLoc.tab) : "") : undefined}
@@ -776,7 +790,7 @@ export default function PaneScreen() {
             </View>
           )}
           {startLine ? <ShellStartLine line={startLine} /> : null}
-          {banner}
+          {ended ? null : banner}
           {/* every pane has the command line under it, an agent's question over it (the PaneAsk board) */}
           {footer}
         </>

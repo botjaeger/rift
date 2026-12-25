@@ -891,6 +891,7 @@ mod chip_bounds {
                 agent: false,
             }),
             start: None,
+            ended: None,
         };
         let windows = vec![Window {
             pid: 1,
@@ -929,6 +930,7 @@ mod chip_bounds {
             waiting: None,
             running: None,
             start: None,
+            ended: None,
         };
         let windows = vec![Window {
             pid: 1,
@@ -1414,6 +1416,15 @@ pub trait Source: Send + Sync + 'static {
         let _ = (pane, device, kind);
         Err(InputError::Unavailable(
             "this computer cannot close shells".into(),
+        ))
+    }
+    /// Start the program of `pane`, which ended, again, or reconnect to its
+    /// shell, for the device named `device` (feature `restart`). A pane that
+    /// runs is left as it is. Defaults to `Unavailable`.
+    fn restart(&self, pane: u64, device: &str) -> Result<(), InputError> {
+        let _ = (pane, device);
+        Err(InputError::Unavailable(
+            "this computer cannot restart shells".into(),
         ))
     }
     /// Move the tab holding `pane`, or `pane` itself, to position `to` among
