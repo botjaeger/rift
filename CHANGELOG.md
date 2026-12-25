@@ -10,17 +10,24 @@ items.
 
 ## 0.50.0 — 2026-12-25
 
-On Windows, Changes, Files and worktrees work in your WSL folders.
+On Windows, Changes, Files and worktrees work in your WSL folders. From your phone, you can reconnect or restart a pane that stopped (install app 0.16.0).
 
 ### New
 
 - **Changes in WSL folders** — See, stage, discard, commit and push changes in repositories inside WSL, with the Linux side's own Git, hooks and credentials.
 - **Worktrees in WSL folders** — New worktree tab creates the worktree inside WSL and opens its tab there, and tabs show which worktree they are in.
+- **Reconnect from your phone** — A pane that lost its session, or whose program ended, shows Reconnect or Restart on the phone too. Either side can press it.
 
 ### Improved
 
 - **Files in WSL folders** — The Files panel shows the branch and leaves out what Git ignores, such as node_modules.
 - **Shorter WSL paths** — Files, Changes and New worktree tab show ~/project instead of the long network path.
+- **More room for programs your phone uses** — The "In use on your phone" bar over the pane is gone. The chip in the title bar still names the phone.
+
+### Fixed
+
+- **Phone output after a restart** — When a pane restarted or reconnected, the phone could stop showing its output.
+- **Ended commands on the phone** — A command that ended its own shell, such as `exit 3`, no longer looks as if it still runs.
 
 ## 0.49.0 — 2026-12-25
 

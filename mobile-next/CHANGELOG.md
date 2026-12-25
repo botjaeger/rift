@@ -6,6 +6,28 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.16.0 — 2026-12-25
+
+Reconnect a stopped pane from your phone. Update Rift on your computer to 0.50.0 first.
+
+### New
+
+- **Reconnect and Restart** — When a pane loses its session or its program
+  ends, the phone says so and shows *Reconnect* or *Restart* in the command
+  line's place. You no longer need to go to your computer for it.
+
+### Improved
+
+- **Remote · your computer** — While your computer uses a full-screen program,
+  the note at the top names the computer. A long name is shortened.
+
+### Fixed
+
+- **Jumping content** — The text no longer jumps far up when you touch a
+  program that your computer had.
+- **Blank screen** — A program no longer turns blank when your computer takes
+  it back right after your phone took it.
+
 ## 0.15.0 — 2026-12-25
 
 Your phone has its own view of every pane. Update Rift on your computer to 0.49.0 first.
