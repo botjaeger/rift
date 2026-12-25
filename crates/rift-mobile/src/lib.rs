@@ -21,6 +21,7 @@ pub mod select;
 pub mod snapshot;
 pub mod table;
 pub mod term;
+pub mod typing;
 pub mod view;
 pub mod wrap;
 

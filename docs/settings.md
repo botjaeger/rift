@@ -280,8 +280,9 @@ with `…`); the row grows to fit.
     blanks from pastes` toggle (`trim_paste`).
   - Panes: `Scrollbar` segmented `Auto | Always | Never` (`scrollbar`),
     `When its program exits` segmented `Close | Close on success | Keep`
-    (`close_on_exit`), `Mask secrets` (`mask_secrets`) and `Show programs'
-    progress` (`show_progress`) toggles.
+    (`close_on_exit`), `Mask secrets` toggle (`mask_secrets`), `Instant
+    typing echo` segmented `Automatic | Always | Off` (`typing_echo`) and
+    `Show programs' progress` toggle (`show_progress`).
   - Keys (macOS only): `Left Option key is Meta` (`option_as_meta`) and
     `Right Option key is Meta` (`right_option_as_meta`; shows the left one's
     value until set) toggles. Turning the left one changes only the left key.

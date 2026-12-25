@@ -1484,6 +1484,29 @@ local). While a pane's directory is on another host, nothing reads this
 machine's disk for it, and the git, pull request and compose chips clear
 instead of describing a local directory with the same path.
 
+**Instant typing echo** (`typing_echo`, `automatic`). Keys that go straight
+to a program on another computer (a shell without Rift's hooks, `psql`, vim's
+insert mode) show at once, before the answer (the crate `rift-echo`, the
+method of Mosh). Rift guesses plain characters, Backspace, ← and → on the
+cursor's row, and draws the guess over the row: it never enters the
+terminal's text, so copies, blocks, transcripts and the phone hold only what
+the program printed.
+
+- A guess shows only after the program echoed a letter on that row. Enter,
+  Tab, any other key, a paste and a new row start again without that trust.
+  A password prompt echoes nothing, so what is typed there never shows; a
+  field that shows `*` or `•` earns no trust either.
+- `automatic` guesses under `ssh`, `autossh`, `sshpass`, `slogin`, `telnet`,
+  `kubectl`, `aws` and `gcloud`, once the echo takes longer than 30 ms and
+  until it takes less than 20 ms. `always` guesses in every program, `off` in
+  none. mosh guesses by itself.
+- The answer replaces the guess. A guess without an answer is underlined
+  after 250 ms (or twice the usual delay) and goes away after 5 s; a wrong
+  one goes 30 ms after the screen contradicts it.
+- Left to the program: the last column and the wrap, and a line recalled with
+  ↑. Where a program hides the cursor and draws its own as one inverse cell,
+  that cell is the cursor.
+
 **Remote completions.** A pane on another host completes on that host over
 the shared connection of the newest `ssh` command submitted from Rift's
 editor (an SSH profile or one typed there; with

@@ -14,6 +14,7 @@ rift-terminal     winit app, views, input routing, a11y, control socket, script 
 rift-mobile       the phone's core: alacritty Term + rift-renderer into a CAMetalLayer / Android Surface, the connection (Noise, byte stream), C ABI + JNI
   ├── rift-renderer
   ├── rift-remote
+  ├── rift-echo       the guesses of the instant typing echo, shared with rift-terminal
   └── rift-color      the Color type alone, shared by rift-core and rift-renderer
 
 mobile-next/      the phone app (iOS, Android): Expo, pnpm, outside the Cargo workspace; hosts rift-mobile in the rift-term module (modules/rift-term)
@@ -84,6 +85,9 @@ Read the [load-bearing invariants](#load-bearing-invariants) before changing
 - **rift-color** — the `Color` type alone (hex parse, serde), shared by
   rift-core and rift-renderer so the renderer builds for phones without
   rift-core's desktop dependencies.
+- **rift-echo** — the guesses of the instant typing echo (`Echo`) and the row
+  they make (`Overlay::on`), for the desktop (`typing.rs`) and the phone
+  (`rift-mobile/src/typing.rs`). It needs only the terminal's grid.
 - **rift-core** — no graphics deps, unit-tested: theme tokens and TOML/Warp
   themes (`theme/`), config + hot-reload watcher, keymap (`[keybindings]`
   overrides win and unbind the default), OSC/APC byte scanner (`osc.rs`),
@@ -228,6 +232,14 @@ method goes in the file of its subject, or in a new one.
   tells the stream the owner before it resizes: a phone must know whose the
   new size is. While a phone owns the program the window draws
   `PaneState::still`, a copy of the screen it had, never the live `Term`.
+- **A guess is paint.** The instant typing echo (`rift-echo`) is an overlay of
+  one frame. It never goes into a block, a transcript, a phone's stream, a
+  stored snapshot or a text digest, and it shows only on a row where the
+  program echoed a letter since the last key that is not guessed: that rule
+  keeps passwords off the screen. The desktop draws the row beside the
+  `Term`. The phone lays its rows out from the grid, so a view's look
+  (`typing::Shown`) puts the guess on the grid and takes it off before the
+  lock is given back; what feeds the terminal takes it off first.
 - **Held tall.** A stitch job holds a pane's program at 1000 rows
   (`remote-tall`, `PaneOwner::hold_tall`) so it draws its document a thousand
   rows at a time. Only for the phone that owns the program, for `TALL_LEASE`

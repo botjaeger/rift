@@ -1202,6 +1202,9 @@ impl EditorState {
 pub struct PaneState {
     pub session: Session,
     pub view_offset: usize,
+    /// Instant typing echo: the guesses, and what the last frame drew.
+    pub typing: crate::typing::Typing,
+    pub typing_drawn: Option<String>,
     /// Paired phones' own scrolled view of the pane (their `scroll`, their
     /// styled `screen`), apart from `view_offset`: the desktop's view never
     /// moves for a phone.
@@ -1435,6 +1438,8 @@ impl PaneState {
         PaneState {
             session,
             view_offset: 0,
+            typing: Default::default(),
+            typing_drawn: None,
             remote_view: Default::default(),
             last_display_len: 0,
             last_geom: Default::default(),

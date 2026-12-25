@@ -1,0 +1,12 @@
+[package]
+name = "rift-echo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Instant typing echo: what a slow program will show for the keys just typed (desktop and phone)"
+
+[dependencies]
+alacritty_terminal.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

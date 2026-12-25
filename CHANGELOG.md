@@ -8,6 +8,18 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.51.0 — 2026-12-25
+
+Typing over a slow SSH connection feels as fast as typing on your own computer, and held keys work in Claude Code. For instant typing on your phone, install app 0.17.0.
+
+### New
+
+- **Instant typing on slow SSH connections** — Letters show the moment you type them, before the server answers. Passwords stay hidden. Settings → Terminal → Instant typing echo has Automatic, Always and Off.
+
+### Fixed
+
+- **Hold an arrow key in Claude Code** — The cursor keeps moving while you hold the key, as in the shell. Before, only the first press counted. This also covers other held keys and other programs that use the same keyboard mode.
+
 ## 0.50.0 — 2026-12-25
 
 On Windows, Changes, Files and worktrees work in your WSL folders. From your phone, you can reconnect or restart a pane that stopped (install app 0.16.0).

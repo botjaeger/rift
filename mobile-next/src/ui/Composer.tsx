@@ -428,6 +428,13 @@ export function Composer({
     if (anyHeld(sticky)) setSticky(spendMods(sticky));
     void ("keys" in a ? sendKeys(a.keys) : sendText(a.text));
   };
+  // that page's delete and return, the same way
+  const onDirect = (id: string) => {
+    const key = applySticky(id, heldMods(sticky));
+    if (anyHeld(sticky)) setSticky(spendMods(sticky));
+    // Shift+Return is a new line, as in `onRowKey`
+    void sendKeys([key === "shift+enter" ? "ctrl+j" : key]);
+  };
   // fn: the panel in the keyboard's place, and away again; its ABC brings the keyboard back
   // (no message box under a program with its own keys: the screen takes the keyboard, `onScreenKeyboard`)
   const showKeyboard = () => {
@@ -1100,6 +1107,7 @@ export function Composer({
             onKey={onRowKey}
             onChar={onRowChar}
             onAbc={showKeyboard}
+            onDirect={onDirect}
             onSpace={() => onRowChar(" ")}
             onDelete={deleteBack}
             onReturn={() => onRowKey("enter")}

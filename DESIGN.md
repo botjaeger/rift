@@ -566,6 +566,9 @@ No other animation. Motion never delays input.
   pane theme's (`Theme::pane_ground`).
 - **Masked secrets** (`mask_secrets`): one `•` per cell in the cell's own
   colour, so nothing reflows.
+- **Instant typing echo** (`typing_echo`): a guessed letter has the look of
+  the letter left of the cursor, so the answer changes nothing on screen; a
+  late one has a 1 px underline in its own colour until the answer comes.
 - **Find highlights**: `search_match`, the current match `search_active`,
   text on a highlight `#1e1e1e` — in the terminal and the file viewer alike.
   The find field clips its query and scrolls it so the caret stays visible;

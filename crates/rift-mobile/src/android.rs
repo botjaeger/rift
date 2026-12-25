@@ -184,7 +184,7 @@ pub extern "system" fn Java_dev_botjaeger_rift_term_RiftCore_nativeGeneration(
     handle: jlong,
 ) -> jlong {
     let mut g = 0;
-    with(handle, |v| g = v.pane().generation as jlong);
+    with(handle, |v| g = v.generation() as jlong);
     g
 }
 

@@ -1084,6 +1084,15 @@ impl App {
             repaint |= due_now;
             deadlines.extend(next);
         }
+        // a typed letter whose answer is late, or never came
+        let active = self.win.active;
+        if let Some(tab) = self.win.tabs.get_mut(active) {
+            for p in &mut tab.panes {
+                let (due_now, next) = p.typing_due(now);
+                repaint |= due_now;
+                deadlines.extend(next);
+            }
+        }
         // the columns × rows overlay goes
         let (gone, next) = self.resize_overlay_deadline(now);
         repaint |= gone;

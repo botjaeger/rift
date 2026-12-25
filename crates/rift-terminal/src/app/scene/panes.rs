@@ -697,6 +697,12 @@ impl<'a> Panes<'a> {
             Vec::new()
         };
         let at_rest = !pane.running();
+        let guess = pane.typing_overlay(!editor_vis && !pane.composer.open);
+        pane.typing_drawn = guess.as_ref().map(|g| {
+            let text: String = g.cells.iter().map(|c| c.ch).collect();
+            let late = if g.late { " (late)" } else { "" };
+            text.replace('\0', "") + late
+        });
         let out = terminal::render(
             layer,
             engine,
@@ -712,6 +718,7 @@ impl<'a> Panes<'a> {
             Some(&pane.filter),
             masker.as_deref().map(|m| (m, &mut pane.secrets)),
             at_rest,
+            guess.as_ref(),
         );
         if pane.view_offset > 0 && out.display_len > pane.last_display_len {
             pane.view_offset += out.display_len - pane.last_display_len;

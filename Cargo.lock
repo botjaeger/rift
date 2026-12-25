@@ -3081,14 +3081,14 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rift-color"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "rift-core"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "alacritty_terminal",
  "arc-swap",
@@ -3109,8 +3109,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rift-echo"
+version = "0.51.0"
+dependencies = [
+ "alacritty_terminal",
+ "serde_json",
+]
+
+[[package]]
 name = "rift-mobile"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "alacritty_terminal",
  "jni 0.21.1",
@@ -3119,6 +3127,7 @@ dependencies = [
  "ndk",
  "raw-window-handle",
  "rift-color",
+ "rift-echo",
  "rift-pty",
  "rift-remote",
  "rift-renderer",
@@ -3131,7 +3140,7 @@ dependencies = [
 
 [[package]]
 name = "rift-pty"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "alacritty_terminal",
  "flate2",
@@ -3149,7 +3158,7 @@ dependencies = [
 
 [[package]]
 name = "rift-remote"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "base64",
  "libc",
@@ -3166,7 +3175,7 @@ dependencies = [
 
 [[package]]
 name = "rift-renderer"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "bytemuck",
  "glyphon",
@@ -3181,7 +3190,7 @@ dependencies = [
 
 [[package]]
 name = "rift-terminal"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -3202,6 +3211,7 @@ dependencies = [
  "png",
  "regex",
  "rift-core",
+ "rift-echo",
  "rift-pty",
  "rift-remote",
  "rift-renderer",

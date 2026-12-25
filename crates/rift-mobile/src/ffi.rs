@@ -135,7 +135,7 @@ pub extern "C" fn rift_view_content_height(view: *mut View) -> f32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_generation(view: *mut View) -> u64 {
     let mut g = 0;
-    with(view, |v| g = v.pane().generation);
+    with(view, |v| g = v.generation());
     g
 }
 
@@ -144,7 +144,7 @@ pub extern "C" fn rift_view_generation(view: *mut View) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn rift_view_digest(view: *mut View) -> *mut std::ffi::c_char {
     let mut d = None;
-    with(view, |v| d = Some(crate::view::digest(&v.pane())));
+    with(view, |v| d = Some(crate::view::digest(&v.fed_pane())));
     c_string(d)
 }
 

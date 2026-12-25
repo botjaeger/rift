@@ -26,6 +26,7 @@ const HANDLE_REACH: f32 = 44.0;
 use crate::chrome::{FADE, LongLines, SWITCH_REACH};
 use crate::render::{self, Cells, Fold, PAD_X, Palette};
 use crate::term::Pane;
+use crate::typing::Shown;
 
 /// Frame-time counters the app's diagnostics read.
 #[derive(Debug, Default, Clone, Copy)]
@@ -41,6 +42,17 @@ pub struct FrameStats {
 /// A terminal that a view draws and a stream feeds.
 pub type SharedPane = Arc<Mutex<Pane>>;
 
+/// The terminal as the stream left it (a poisoned lock still holds a usable
+/// grid).
+fn real(pane: &SharedPane) -> MutexGuard<'_, Pane> {
+    pane.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The terminal as a view shows it.
+fn show(pane: &SharedPane) -> Shown<'_> {
+    Shown::new(real(pane))
+}
+
 pub struct View {
     gpu: Gpu,
     quads: QuadPipeline,
@@ -54,10 +66,10 @@ pub struct View {
     /// The pane's fold ([`render::fold`]) or its layout
     /// ([`crate::chrome::place_as`]), and what they were worked out for: the
     /// output's generation, its rows, the view's height and width, the text
-    /// size, what long lines do.
+    /// size, what long lines do, whether a guess is on it.
     #[allow(clippy::type_complexity)]
     fold: std::cell::RefCell<(
-        (u64, usize, u32, u32, u32, LongLines),
+        (u64, usize, u32, u32, u32, LongLines, bool),
         Fold,
         Option<Arc<crate::chrome::Chrome>>,
     )>,
@@ -124,7 +136,7 @@ impl View {
             palette: Palette::default(),
             cells,
             fold: std::cell::RefCell::new((
-                (u64::MAX, 0, 0, 0, 0, LongLines::Auto),
+                (u64::MAX, 0, 0, 0, 0, LongLines::Auto, false),
                 Fold::NONE,
                 None,
             )),
@@ -193,7 +205,7 @@ impl View {
     /// there.
     fn wrap_again(&mut self, change: impl FnOnce(&mut View, &mut Pane) -> bool) -> f32 {
         let pane = Arc::clone(&self.pane);
-        let mut pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pane = show(&pane);
         let port = self.port(&pane);
         let y = port.stuck_h();
         let place = port.hold(&pane, y);
@@ -231,7 +243,7 @@ impl View {
             return;
         };
         let pane = Arc::clone(&self.pane);
-        let mut pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pane = show(&pane);
         if let Some((id, x)) = self
             .port(&pane)
             .side_for(&pane, (m.start, m.end), self.width)
@@ -244,7 +256,7 @@ impl View {
     /// size or width wraps its rows again: [`View::place`] finds it.
     pub fn hold_place(&mut self, y: f32) {
         let pane = Arc::clone(&self.pane);
-        let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let pane = show(&pane);
         self.place = Some(self.port(&pane).hold(&pane, y));
     }
 
@@ -265,9 +277,23 @@ impl View {
         );
     }
 
-    /// The terminal, locked (a poisoned lock still holds a usable grid).
-    pub fn pane(&self) -> MutexGuard<'_, Pane> {
-        self.pane.lock().unwrap_or_else(|e| e.into_inner())
+    /// The terminal as this view shows it, locked: with what was typed and
+    /// is not answered yet ([`Shown`]).
+    pub fn pane(&self) -> Shown<'_> {
+        show(&self.pane)
+    }
+
+    /// The terminal as the stream left it, locked.
+    pub fn fed_pane(&self) -> MutexGuard<'_, Pane> {
+        real(&self.pane)
+    }
+
+    /// Changes to the picture since the view started; looked at once a
+    /// frame, so a guess turns late (or goes) without output too.
+    pub fn generation(&self) -> u64 {
+        let mut pane = self.fed_pane();
+        pane.typing_tick();
+        pane.generation
     }
 
     /// A handle to the terminal for whatever feeds it.
@@ -278,14 +304,14 @@ impl View {
     /// The terminal as a stored snapshot (snapshot.rs) of at most
     /// `max_bytes`; None while it holds nothing from the computer.
     pub fn snapshot(&self, max_bytes: usize) -> Option<String> {
-        self.pane().snapshot(max_bytes)
+        self.fed_pane().snapshot(max_bytes)
     }
 
     /// Paints a stored snapshot until the computer's repaint replaces it:
     /// only into a terminal nothing fed yet (never over live output), and
     /// only a snapshot this version wrote. Whether it was painted.
     pub fn restore(&mut self, data: &[u8]) -> bool {
-        crate::snapshot::restore(&mut self.pane(), data)
+        crate::snapshot::restore(&mut self.fed_pane(), data)
     }
 
     pub fn set_scroll(&mut self, y: f32) {
@@ -316,7 +342,7 @@ impl View {
     /// the newest. Returns the count.
     pub fn find(&mut self, query: &str) -> usize {
         let pane = Arc::clone(&self.pane);
-        let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let pane = show(&pane);
         self.found.set(&pane, query);
         drop(pane);
         self.show_match();
@@ -326,7 +352,7 @@ impl View {
     /// Find again after the document changed (no-op while Find is closed).
     pub fn find_refresh(&mut self) -> usize {
         let pane = Arc::clone(&self.pane);
-        let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let pane = show(&pane);
         self.found.refresh(&pane);
         self.found.matches.len()
     }
@@ -334,7 +360,7 @@ impl View {
     /// The next match (`delta` 1) or the previous (-1), round past the ends.
     pub fn find_step(&mut self, delta: i32) {
         let pane = Arc::clone(&self.pane);
-        let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let pane = show(&pane);
         self.found.step(delta, &pane);
         drop(pane);
         self.show_match();
@@ -611,6 +637,7 @@ impl View {
             view_w.to_bits(),
             self.cells.font_size.to_bits(),
             self.long,
+            pane.guessing(),
         );
         let mut held = self.fold.borrow_mut();
         if held.0 != key {
@@ -630,7 +657,7 @@ impl View {
     /// Whether it was a header.
     pub fn select_block_at(&mut self, y: f32) -> bool {
         let pane = Arc::clone(&self.pane);
-        let mut pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pane = show(&pane);
         let Some(id) = self.port(&pane).header_at(y) else {
             return false;
         };
@@ -644,7 +671,7 @@ impl View {
     pub fn spin(&mut self, turn: f32) -> bool {
         self.turn = turn.rem_euclid(1.0);
         let pane = Arc::clone(&self.pane);
-        let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let pane = show(&pane);
         let k = self.preview;
         let (top, height) = (self.scroll_y / k, self.height / k);
         self.geo(&pane)
@@ -664,7 +691,7 @@ impl View {
         let k = self.preview;
         let (width, height) = (self.width / k, self.height / k);
         let pane = Arc::clone(&self.pane);
-        let mut pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pane = show(&pane);
         // another terminal may show since the app chose (a stored one, the
         // shell under a program's picture)
         if pane.marks.ask(self.asked) {

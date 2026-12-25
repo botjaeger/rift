@@ -63,6 +63,7 @@ rebound. Full list: [keyboard shortcuts](keyboard-shortcuts.md).
 | Paste safety | A multi-line paste into a program without bracketed paste asks before running it; `large_paste_warning` asks before a large paste, `trim_paste` drops trailing newlines |
 | Secret masking — keys and tokens hidden on screen, in copies, exports, search and notifications | `mask_secrets = true`, or palette → *Toggle secret masking* |
 | Progress reports (OSC 9;4) | Automatic: a bar under the tab, and the Dock icon badge on macOS |
+| Instant typing echo — on a slow SSH connection a letter shows before the server answers | Automatic; Settings → Terminal → *Instant typing echo* |
 | SSH profiles with remote blocks | Palette → *SSH: host*; *Install Rift shell integration on host* once |
 | Automation socket | `rift-terminal ctl list`, `focus`, `blocks`, `split`, `open`, `send-text` |
 | Phone companion | Settings → *Remote access*: pair an iPhone or Android phone by QR code, follow panes live, switch tabs by swiping, answer an agent's question, run commands and send keys from it; end-to-end encrypted, directly on your network, or from anywhere through Rift's relay (or your own) that only sees ciphertext (app in `mobile-next/`) |

@@ -482,6 +482,7 @@ impl App {
         // mode, kitty flags), never the active pane's encoding
         let (mods, option_as_meta) = (self.win.modifiers, self.option_meta());
         let identity = input::key_identity(event);
+        let typing_echo = self.config.typing_echo;
         for target in self.raw_targets(id) {
             let Some((_, tab)) = self.find_tab_of_pane(target) else {
                 continue;
@@ -517,6 +518,7 @@ impl App {
             if target == id {
                 p.clear_selection();
             }
+            p.typing_sent(&bytes, typing_echo);
             p.session.write(&bytes);
             if !event.committed && enc.kitty_flags & crate::keyboard::EVENT_TYPES != 0 {
                 self.keys_down.insert((target, identity.clone()));

@@ -272,6 +272,9 @@ scrollbar = "auto"                # auto (shown while the pane scrolls and under
 mask_secrets = false              # show tokens, keys and passwords as •••• (built-in
                                   # patterns + [[secret_patterns]]), masked in copies,
                                   # transcripts and on the phone (see Secret masking)
+typing_echo   = "automatic"       # automatic | always | off — show a typed letter before a slow
+                                  # connection answers: automatic under ssh and the like
+                                  # while the echo takes over 30 ms, always in every program
 dim_inactive_panes = false        # wash the unfocused split panes (Warp)
 inactive_pane_dim = 10            # that wash in %, clamped 1–40 (half on a light theme)
 focus_follows_mouse = false       # the split pane under the pointer takes focus
@@ -507,7 +510,8 @@ applies external edits without restarting.
   `ambiguous_width`, `window_width`, `window_height`, `launch_mode`,
   `always_on_top`, `snap_to_cells`, `resize_overlay`, `wheel_zoom`,
   `request_attention`, `large_paste_warning`, `trim_paste`,
-  `hotkey_window_edge`, `hotkey_window_screen` or `word_delimiters` falls
+  `hotkey_window_edge`, `hotkey_window_screen`, `typing_echo` or
+  `word_delimiters` falls
   back to that setting's default with a logged warning; the rest of the file
   applies. So does an unknown `app_icon` name; an unknown `toolbar_left` /
   `toolbar_right` item is skipped. An out-of-range integer in `window_blur`,

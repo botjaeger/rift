@@ -390,10 +390,22 @@ on the desktop (also for shells a phone started while no window is open).
   text. With *ctrl* held the letters show what they send (*^X*), so ctrl, x, y
   is three taps for a program that asks for ⌃X and then y. Shift holds for one
   letter. Its
-  bottom row is *ABC* (the keyboard comes back), space, delete (the character
-  before the cursor, or Backspace to the program with nothing typed), return
-  and *Edit row* (the *Keys* page). A tap on the screen closes it. Under a program with its own keys (vim,
+  bottom row is *ABC* (the keyboard comes back), space, delete, return and
+  *Edit row* (the *Keys* page). On *Letters*, space, delete and return go to the
+  program as the letters do. On the other tabs they write in the message box:
+  delete takes the character before the cursor, or is Backspace to the program
+  with nothing typed. A tap on the screen closes it. Under a program with its own keys (vim,
   htop) *ABC* gives the screen the keyboard.
+- **Instant typing.** Over a slow connection a letter you send to a program
+  (the *Letters* page, a hardware keyboard, a program with its own keys) shows
+  at once, before the computer answers, and Backspace, ← and → act at once too.
+  It works as on the computer ([features.md](features.md#ssh-profiles), *Instant typing
+  echo*), with two differences: it has no setting, and it works in every
+  program, because the phone's own connection can be the slow part. It starts
+  once an answer takes longer than 30 ms. A letter without an answer after
+  250 ms (or twice the usual delay) is underlined. A password never shows. The
+  letters are only drawn: copies, blocks and the stored screen hold what the
+  program printed.
 - **Putting the keys away.** While the keyboard or the key panel is up, a tap on
   the screen only puts it away: it is never a click for a program that tracks
   the mouse, nor brings the keyboard back. Under a program with its own keys a

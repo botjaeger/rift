@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 rift-core.workspace = true
+rift-echo.workspace = true
 rift-pty.workspace = true
 rift-renderer.workspace = true
 rift-remote.workspace = true

@@ -1324,3 +1324,38 @@ fn a_program_still_ours_after_a_new_connection_shows_at_once() {
         assert!(has_row(&sink, "fresh"), "{said}");
     }
 }
+
+#[test]
+fn typing_shows_at_once_on_a_slow_connection() {
+    use rift_mobile::typing::Shown;
+    let (mut t, sink) = streaming(100);
+    let look = |sink: &Arc<Mutex<Pane>>| Shown::new(sink.lock().unwrap()).row_text(1);
+    t.stream(0, Live, 12, 100, b"$ ");
+    let text = |c: &str| format!(r#"{{"t":"text","id":"1","pane":12,"text":"{c}"}}"#);
+    assert!(t.send(&text("l")));
+    assert_eq!(look(&sink), "$", "nothing is known of this program yet");
+    // the guesses' clock is the terminal's own
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    t.stream(0, Live, 12, 102, b"l");
+    assert!(t.send(&text("s")));
+    assert_eq!(look(&sink), "$ ls");
+    assert!(
+        !has_row(&sink, "$ ls"),
+        "the terminal keeps the stream's text"
+    );
+    assert!(t.send(r#"{"t":"keys","id":"2","pane":12,"keys":["backspace"]}"#));
+    assert_eq!(look(&sink), "$ l");
+    // a key whose effect is unknown ends it
+    assert!(t.send(&text("s")));
+    assert!(t.send(r#"{"t":"keys","id":"3","pane":12,"keys":["enter"]}"#));
+    assert!(t.send(&text("x")));
+    assert_eq!(
+        look(&sink),
+        "$ ls",
+        "what follows Return has no known place"
+    );
+    // input for another pane is not this one's
+    let other = r#"{"t":"text","id":"4","pane":13,"text":"zz"}"#;
+    assert!(t.send(other));
+    assert_eq!(look(&sink), "$ ls");
+}

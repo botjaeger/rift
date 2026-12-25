@@ -29,6 +29,18 @@ pub enum AmbiguousWidth {
     Wide,
 }
 
+/// Show what is typed at once while a program on a slow connection has not
+/// answered yet (the crate `rift-echo`): `automatic` under `ssh` and the
+/// like when the echo is slow, `always` in every program, or `off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TypingEcho {
+    #[default]
+    Automatic,
+    Always,
+    Off,
+}
+
 /// Where the command editor sits (Warp "Input position").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -675,6 +687,7 @@ mod lenient {
         trim_paste: bool,
         hotkey_window_edge: super::HotkeyEdge,
         word_delimiters: String,
+        typing_echo: super::TypingEcho,
     }
 
     /// `hotkey_window_screen`: a name, or a screen number written bare
@@ -850,6 +863,8 @@ pub struct Config {
     /// the window opacity.
     #[serde(deserialize_with = "lenient::wheel_zoom")]
     pub wheel_zoom: bool,
+    #[serde(deserialize_with = "lenient::typing_echo")]
+    pub typing_echo: TypingEcho,
     pub input_position: InputPosition,
     pub blocks_start: BlocksStart,
     /// Panes as cards (rounded, a gap between them) or flush (`classic`).
@@ -1141,6 +1156,7 @@ impl Default for Config {
             snap_to_cells: false,
             resize_overlay: false,
             wheel_zoom: false,
+            typing_echo: TypingEcho::Automatic,
             input_position: InputPosition::Bottom,
             blocks_start: BlocksStart::Bottom,
             layout: if classic {
@@ -2628,6 +2644,11 @@ mod tests {
         .unwrap();
         assert_eq!(c.input_position, InputPosition::Top);
         assert_eq!(c.blocks_start, BlocksStart::Bottom);
+        assert_eq!(c.typing_echo, TypingEcho::Automatic);
+        let off: Config = toml::from_str("typing_echo = \"off\"").unwrap();
+        assert_eq!(off.typing_echo, TypingEcho::Off);
+        let bad: Config = toml::from_str("typing_echo = 3").unwrap();
+        assert_eq!(bad.typing_echo, TypingEcho::Automatic);
         let top: Config = toml::from_str("blocks_start = \"top\"").unwrap();
         assert_eq!(top.blocks_start, BlocksStart::Top);
         assert_eq!(c.shell_widgets, ShellWidgets::Auto);

@@ -180,6 +180,12 @@ impl App {
             })
             .collect();
         let _ = writeln!(out, "pane_heads={heads:?}");
+        if let Some(p) = self.active_pane_id().and_then(|id| {
+            let (_, tab) = self.find_tab_of_pane(id)?;
+            tab.pane_mut(id)
+        }) {
+            let _ = writeln!(out, "typing_echo {}", p.typing_dump());
+        }
         let _ = writeln!(
             out,
             "font_size={} line_height={} theme={:?} cursor={:?}",

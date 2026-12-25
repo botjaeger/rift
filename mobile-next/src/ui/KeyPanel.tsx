@@ -26,7 +26,7 @@ export function panelHeight(o: { keyboard: number; own: number; window: number; 
  * The key panel (phone plan §4): fn puts it in the keyboard's place, under the key row, and fn
  * takes it away again. On top the tabs (Control / Letters / Move / Fn / Symbols); then the tab's keys,
  * six to a line (Symbols eight, Letters ten: they go to the program at once); at its foot ABC (the keyboard back: the only one), space, delete and
- * return, which act as the keyboard's own would, and Edit row (the Keys page).
+ * return, which act as the keyboard's own would (on Letters as the letters do), and Edit row (the Keys page).
  * `height`: the keyboard's, so nothing above it moves (`panelHeight`); `onTop`: where it starts in its parent.
  */
 export function KeyPanel({
@@ -40,6 +40,7 @@ export function KeyPanel({
   onKey,
   onChar,
   onAbc,
+  onDirect,
   onSpace,
   onDelete,
   onReturn,
@@ -60,6 +61,8 @@ export function KeyPanel({
   /** A symbol: typed where the keyboard would type it. */
   onChar: (ch: string) => void;
   onAbc: () => void;
+  /** A key by its name, straight to the program: the Letters page's delete and return. */
+  onDirect: (id: string) => void;
   onSpace: () => void;
   onDelete: () => void;
   onReturn: () => void;
@@ -74,6 +77,8 @@ export function KeyPanel({
   };
   // the grid's width, shared out
   const [gridW, setGridW] = useState(0);
+  // Letters types into the program, thus its space, delete and return do too (never the message box)
+  const direct = tab === "Letters";
   const columns = tab === "Letters" ? 10 : tab === "Symbols" ? 8 : 6;
   const keyW = gridW > 0 ? Math.floor((gridW - KEY_GAP * (columns - 1)) / columns) : 0;
   return (
@@ -136,15 +141,15 @@ export function KeyPanel({
             ABC
           </Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Space" disabled={disabled} onPress={onSpace} style={({ pressed }) => [styles.footKey, styles.space, pressed && styles.keyPressed]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Space" disabled={disabled} onPress={direct ? () => onLetter(" ") : onSpace} style={({ pressed }) => [styles.footKey, styles.space, pressed && styles.keyPressed]}>
           <Text style={styles.label} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
             space
           </Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Delete" disabled={disabled} onPress={onDelete} style={({ pressed }) => [styles.footKey, pressed && styles.keyPressed]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Delete" disabled={disabled} onPress={direct ? () => onDirect("backspace") : onDelete} style={({ pressed }) => [styles.footKey, pressed && styles.keyPressed]}>
           <Icon name="backspace" size={keyIconSize("backspace")} color={colors.textBright} />
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Return" disabled={disabled} onPress={onReturn} style={({ pressed }) => [styles.footKey, pressed && styles.keyPressed]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Return" disabled={disabled} onPress={direct ? () => onDirect("enter") : onReturn} style={({ pressed }) => [styles.footKey, pressed && styles.keyPressed]}>
           <Icon name="enter" size={keyIconSize("enter")} color={colors.textBright} />
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Edit row" accessibilityHint="Picks the key row's keys" onPress={onEdit} style={({ pressed }) => [styles.footKey, pressed && styles.keyPressed]}>

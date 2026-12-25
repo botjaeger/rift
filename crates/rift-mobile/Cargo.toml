@@ -13,6 +13,7 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 [dependencies]
 alacritty_terminal.workspace = true
 rift-color.workspace = true
+rift-echo.workspace = true
 rift-renderer.workspace = true
 wgpu.workspace = true
 log.workspace = true

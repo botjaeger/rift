@@ -48,6 +48,10 @@ the desktop, and nothing in the desktop's
   dim colour, or the box filled with it while the lines wrap. The header of a
   block taller than the view stays at the top while its rows scroll. A block
   whose command left the history keeps its header until its last row is gone.
+- **Instant typing:** a letter shown before the computer answers has the look of
+  the letter left of the cursor, so the answer changes nothing on screen. A late
+  one has a 1 px underline in its own colour until the answer comes. No mark, no
+  spinner, no setting.
 - **Shell line:** under a shell's output, on the terminal's ground, in its face,
   size and colours: a ring and *Starting zsh…*, then the prompt (the folder in
   the terminal's blue, the branch and `❯` in its green, a cursor block). Empty

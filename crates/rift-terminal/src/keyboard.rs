@@ -213,9 +213,11 @@ pub fn encode(event: &KeyPress, mods: ModifiersState, enc: KeyEncoding) -> Optio
     if event.released && !events {
         return None;
     }
+    // a repeat is a press for a program that did not ask for event types:
+    // Claude Code (flags 5) drops a held arrow sent as `CSI 1;1:2D`
     let event_type = if event.released {
         3
-    } else if event.repeat {
+    } else if event.repeat && events {
         2
     } else {
         1
@@ -468,6 +470,34 @@ mod tests {
         assert!(encode(&enter, NONE, e).is_none());
         // no release without the flag
         assert!(encode(&up, NONE, enc(DISAMBIGUATE)).is_none());
+    }
+
+    #[test]
+    fn a_held_key_is_a_press_for_a_program_without_event_types() {
+        let keys = [
+            (named(NamedKey::ArrowLeft), NONE),
+            (named(NamedKey::ArrowUp), ModifiersState::ALT),
+            (named(NamedKey::Delete), NONE),
+            (named(NamedKey::Escape), NONE),
+            (named(NamedKey::Backspace), ModifiersState::ALT),
+            (ch("w", None), ModifiersState::CONTROL),
+            (ch("a", Some("a")), NONE),
+        ];
+        for flags in (1..32).filter(|f| f & EVENT_TYPES == 0) {
+            for (key, mods) in &keys {
+                let mut held = key.clone();
+                held.repeat = true;
+                assert_eq!(
+                    s(encode(&held, *mods, enc(flags))),
+                    s(encode(key, *mods, enc(flags))),
+                    "flags {flags}, {:?}",
+                    key.logical_key
+                );
+            }
+        }
+        let mut left = named(NamedKey::ArrowLeft);
+        left.repeat = true;
+        assert_eq!(s(encode(&left, NONE, enc(5))), "\x1b[D");
     }
 
     #[test]

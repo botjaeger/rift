@@ -936,6 +936,7 @@ pub const ROWS: &[&str] = &[
     "scrollbar",
     "close_on_exit",
     "mask_secrets",
+    "typing_echo",
     "show_progress",
     "option_as_meta",
     "right_option_as_meta",
@@ -6171,6 +6172,19 @@ fn terminal_page(form: &mut Form, config: &Config) {
         "Tokens and keys show as ••••",
         config.mask_secrets,
         "mask_secrets",
+    );
+    let y = form.y;
+    form.segment_desc(
+        y,
+        "Instant typing echo",
+        "Shows what you type at once on a slow SSH connection",
+        &["Automatic", "Always", "Off"],
+        match config.typing_echo {
+            rift_core::TypingEcho::Automatic => 0,
+            rift_core::TypingEcho::Always => 1,
+            rift_core::TypingEcho::Off => 2,
+        },
+        "typing_echo",
     );
     let y = form.y;
     form.toggle_desc(

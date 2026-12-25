@@ -6,6 +6,21 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.17.0 — 2026-12-25
+
+Letters show the moment you type them, also on a slow connection.
+
+### New
+
+- **Instant typing** — On a slow connection, letters you send from the
+  *Letters* keys show before your computer answers. The first letter still
+  waits for the answer, and passwords stay hidden.
+
+### Fixed
+
+- **Letters keys** — Space, delete and return on the *Letters* keys now go
+  directly to the program, as the letters do.
+
 ## 0.16.0 — 2026-12-25
 
 Reconnect a stopped pane from your phone. Update Rift on your computer to 0.50.0 first.

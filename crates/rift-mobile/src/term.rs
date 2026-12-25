@@ -73,6 +73,8 @@ pub struct Pane {
     lifted: bool,
     /// The absolute row the screen last started afresh on (`CSI 2 J`).
     erased: Option<u64>,
+    /// What was typed and is not answered yet (typing.rs).
+    pub(crate) typing: crate::typing::Typing,
 }
 
 /// Bytes parsed between two looks at the history: lines pushed past the cap
@@ -119,6 +121,7 @@ impl Pane {
             cap,
             lifted: false,
             erased: None,
+            typing: Default::default(),
         }
     }
 
@@ -127,6 +130,7 @@ impl Pane {
     /// within the first `repaint` bytes (the desktop's, after a repaint): one
     /// in the live output is a program's own and is ignored.
     fn apply(&mut self, bytes: &[u8], repaint: usize) {
+        self.take_guess_off();
         let now = std::time::Instant::now();
         let mut start = 0;
         for (end, event) in self.scanner.scan(bytes) {
@@ -140,6 +144,7 @@ impl Pane {
         self.advance(&bytes[start..]);
         self.marks.prune(self.oldest_abs());
         self.judge();
+        self.typing_seen();
     }
 
     /// Whether the newest blocks' outputs are tables ([`crate::table`]),
@@ -368,6 +373,7 @@ impl Pane {
         // stream order: what was held comes before the new size
         self.term.selection = None;
         self.release();
+        self.typing_reset();
         if self.lifted && !self.alt_screen() {
             self.term.grid_mut().update_history(self.cap);
             self.lifted = false;

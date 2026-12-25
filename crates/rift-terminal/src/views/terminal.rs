@@ -3156,6 +3156,8 @@ pub fn render(
     )>,
     // its program runs but is not working (`header_status`)
     at_rest: bool,
+    // typed letters the program has not answered yet
+    guess: Option<&rift_echo::Overlay>,
 ) -> RenderOutput {
     use std::sync::atomic::Ordering;
     session.dirty.store(false, Ordering::Release);
@@ -3449,12 +3451,15 @@ pub fn render(
                     content_x,
                     y,
                     cursor_here,
-                    cursor.point.column.0,
+                    guess
+                        .filter(|g| g.abs == *abs && !g.painted)
+                        .map_or(cursor.point.column.0, |g| g.cursor),
                     search,
                     sel_range,
                     &links,
                     skip,
                     &masked,
+                    guess.filter(|g| g.abs == *abs),
                 );
             }
             DisplayLine::Pad => {
@@ -3763,6 +3768,7 @@ fn render_grid_line(
     links: &[LinkSpan],
     from_col: usize,
     mask: &[crate::secret_mask::RowSpan],
+    guess: Option<&rift_echo::Overlay>,
 ) -> usize {
     let g = term.grid();
     let rel = abs as i64 - scrolled as i64;
@@ -3770,7 +3776,8 @@ fn render_grid_line(
         return 0;
     }
     let line = Line(rel as i32);
-    let row = &g[line];
+    let guessed = guess.map(|o| o.on(&g[line]));
+    let row = guessed.as_ref().unwrap_or(&g[line]);
     // DECDWL/DECDHL: every cell is two columns wide
     let attr = LineSize::of(row.attr);
     let sx = if attr == LineSize::Single { 1.0 } else { 2.0 };

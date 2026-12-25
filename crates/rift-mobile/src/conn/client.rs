@@ -930,10 +930,37 @@ impl Client {
             }
             _ => {}
         }
+        self.typed(&msg);
         if let ClientMsg::Upload { id, .. } = msg {
             self.upload = Some((id, self.now + UPLOAD_LIVE_MS));
         }
         true
+    }
+
+    /// Input went out: the terminal of the pane it goes to guesses what
+    /// comes back. Not a picture of a program in use elsewhere.
+    fn typed(&mut self, msg: &ClientMsg) {
+        let pane = match msg {
+            ClientMsg::Keys { pane, .. }
+            | ClientMsg::Text { pane, .. }
+            | ClientMsg::Paste { pane, .. }
+            | ClientMsg::Mouse { pane, .. }
+            | ClientMsg::Run { pane, .. }
+            | ClientMsg::Scroll { pane, .. } => *pane,
+            _ => return,
+        };
+        if self.follow.as_ref().is_none_or(|f| f.pane != pane) {
+            return;
+        }
+        self.fed(|p| match msg {
+            ClientMsg::Text { text, .. } => p.typed(Some(text.as_bytes())),
+            ClientMsg::Keys { keys, .. } => {
+                for key in keys {
+                    p.typed(crate::typing::key_bytes(key));
+                }
+            }
+            _ => p.typed(None),
+        });
     }
 
     /// The followed pane's bytes arrived: an input or a scroll waiting

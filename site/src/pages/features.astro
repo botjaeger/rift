@@ -76,7 +76,7 @@ const groups = groupRows(await featureRows(), [
     sample: null,
     title: 'Remote, automation and phone',
     lead: 'Blocks on remote hosts, a control socket for scripts, and your panes on your phone.',
-    prefixes: ['SSH profiles', 'Automation socket', 'The rift command', 'Phone companion'],
+    prefixes: ['SSH profiles', 'Instant typing echo', 'Automation socket', 'The rift command', 'Phone companion'],
   },
 ] as const);
 const count = groups.reduce((n, g) => n + g.rows.length, 0);

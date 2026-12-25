@@ -521,6 +521,13 @@ impl App {
                     _ => Bell::None,
                 }
             }
+            "typing_echo" => {
+                c.typing_echo = match v {
+                    0 => rift_core::TypingEcho::Automatic,
+                    1 => rift_core::TypingEcho::Always,
+                    _ => rift_core::TypingEcho::Off,
+                }
+            }
             "ambiguous_width" => {
                 c.ambiguous_width = if v == 1 {
                     rift_core::AmbiguousWidth::Wide

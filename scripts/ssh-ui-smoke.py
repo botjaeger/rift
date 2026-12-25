@@ -158,7 +158,35 @@ def main():
         connected = (evidence / "settings-connected.txt").read_text()
         assert "cwd_remote=true" in connected and "SETTINGS_SSH_OK" in connected, connected[-5000:]
         assert remote('cat "$HOME/settings-result.txt"') == "SETTINGS_SSH_OK"
-        print(f"SSH UI pass: cancel, install, timeout/retry, actual profile/PTY/output/exit, remote path/shell completion; {evidence}")
+        # Instant typing echo on a link that takes 400 ms: a typed letter is
+        # drawn before its answer, a password never is, and a local program
+        # is left alone.
+        slow = scratch / "slow"
+        slow.write_text(config.read_text().replace(
+            "Host fixture\n",
+            f"Host slow\n ProxyCommand {sys.executable} {ROOT / 'scripts/ssh-delay.py'}"
+            f" 127.0.0.1 {port} 400\n").replace("ConnectTimeout 2", "ConnectTimeout 20"))
+        ui("typing", ["type cat\\n", "wait 400", "type ab", "wait 40",
+            f"dump {evidence}/typing-local.txt", "key ctrl+c", "wait 300", "wait_prompt",
+            f"type env -u LC_TERMINAL ssh -F {slow} slow\\n", "wait 6000",
+            "type echo a", "wait 1200", "type bcd", "wait 60",
+            f"dump {evidence}/typing-early.txt", f"shot {evidence}/typing-early.png",
+            "wait 1200", f"dump {evidence}/typing-settled.txt",
+            # the server stops answering: the letter stays, underlined
+            f"sh docker pause {container}", "type z", "wait 1500",
+            f"dump {evidence}/typing-late.txt", f"shot {evidence}/typing-late.png",
+            f"sh docker unpause {container}", "wait 1500", "type \\n", "wait 1000",
+            "type read -s -p Password: x\\n", "wait 1200", "type hunter", "wait 60",
+            f"dump {evidence}/typing-secret.txt", "wait 1000", "type \\n", "wait 800",
+            "type exit\\n", "wait 1500", "wait_prompt"])
+        echo = {n: re.search(r"^typing_echo (.*)$", (evidence / f"typing-{n}.txt").read_text(),
+                             re.M)[1] for n in ("local", "early", "settled", "late", "secret")}
+        assert echo["local"].startswith("on=false"), echo
+        assert 'trusted=true waiting=3' in echo["early"] and 'drawn=Some("bcd")' in echo["early"], echo
+        assert "waiting=0" in echo["settled"] and "drawn=None" in echo["settled"], echo
+        assert 'drawn=Some("z (late)")' in echo["late"], echo
+        assert re.search(r"trusted=false waiting=[1-9].*drawn=None", echo["secret"]), echo
+        print(f"SSH UI pass: cancel, install, timeout/retry, actual profile/PTY/output/exit, remote path/shell completion, typing echo; {evidence}")
     finally:
         # Only this run's control masters; never discover or signal user sessions.
         control = scratch / "data/rift/ssh"
