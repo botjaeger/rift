@@ -484,6 +484,10 @@ pub struct PanelButtons {
     pub notifications_open: bool,
     /// Unread notifications (dot on the inbox button).
     pub unread: usize,
+    pub ai_open: bool,
+    /// An AI limit is nearly used up, or a sign-in expired (orange dot on
+    /// the gauge).
+    pub ai_warns: bool,
     /// A new release is available: the "Update Rift" chip.
     pub update: bool,
     /// A phone is connected: the remote chip's label ("Remote · Sam's
@@ -595,6 +599,7 @@ const TOOLBAR_ITEM_W: f32 = 26.0;
 pub fn toolbar_icon(item: ToolbarItem) -> Option<Icon> {
     match item {
         ToolbarItem::Explorer => Some(Icon::Sidebar),
+        ToolbarItem::AiLimits => Some(Icon::Gauge),
         ToolbarItem::Notifications => Some(Icon::Inbox),
         ToolbarItem::Palette => Some(Icon::Search),
         ToolbarItem::Settings => Some(Icon::Settings),
@@ -720,6 +725,7 @@ fn toolbar_item(
             panels.explorer_open,
             ClickTarget::ToggleExplorer,
         ),
+        ToolbarItem::AiLimits => (Icon::Gauge, panels.ai_open, ClickTarget::ToggleAiLimits),
         ToolbarItem::Notifications => (
             Icon::Inbox,
             panels.notifications_open,
@@ -750,10 +756,15 @@ fn toolbar_item(
         }
     };
     icon_button(layer, theme, rect, icon, 16.0, on, hover);
-    if item == ToolbarItem::Notifications && panels.unread > 0 {
+    let dot = match item {
+        ToolbarItem::Notifications if panels.unread > 0 => Some(theme.accent),
+        ToolbarItem::AiLimits if panels.ai_warns => Some(theme.warning),
+        _ => None,
+    };
+    if let Some(ink) = dot {
         let c = [x + size - 7.0, by + 7.0];
         layer.circle(c, 9.0, theme.ground(theme.bg_chrome));
-        layer.circle(c, 6.0, theme.accent);
+        layer.circle(c, 6.0, ink);
     }
     hits.push(Hit { rect, target });
     rect

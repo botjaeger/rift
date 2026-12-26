@@ -20,9 +20,9 @@ impl App {
                 step,
                 crate::script::Step::WaitPrompt | crate::script::Step::WaitFile(..)
             ) {
-                log::debug!("script: {step:?}");
+                log::debug!("script: {}", step.logged());
             } else {
-                log::info!("script: {step:?}");
+                log::info!("script: {}", step.logged());
             }
             self.run_step(step, event_loop, &window);
             self.sync_focus();

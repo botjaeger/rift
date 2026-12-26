@@ -764,77 +764,7 @@ pub(crate) fn foreground_job_name(pty: &tty::Pty) -> Option<String> {
     if pgrp <= 0 || pgrp == shell {
         return None;
     }
-    Some(process_name(pgrp))
-}
-
-/// A process's executable name, or the name it was run by when the
-/// executable is named after a version: Claude Code's native install runs
-/// `~/.local/share/claude/versions/2.1.296` through a `claude` link, and
-/// the job must still read as the agent. Empty when the OS does not say.
-#[cfg(unix)]
-fn process_name(pid: i32) -> String {
-    #[cfg(target_os = "macos")]
-    let name = {
-        let mut buf = [0u8; 256];
-        let n = unsafe { libc::proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
-        if n > 0 {
-            String::from_utf8_lossy(&buf[..n as usize]).into_owned()
-        } else {
-            String::new()
-        }
-    };
-    #[cfg(not(target_os = "macos"))]
-    let name = std::fs::read_to_string(format!("/proc/{pid}/comm"))
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
-    let versioned = name.starts_with(|c: char| c.is_ascii_digit())
-        && name.chars().all(|c| c.is_ascii_digit() || c == '.');
-    if !versioned {
-        return name;
-    }
-    argv0(pid)
-        .and_then(|a| a.rsplit('/').next().map(str::to_string))
-        .filter(|a| !a.is_empty())
-        .unwrap_or(name)
-}
-
-/// A process's `argv[0]` (only the user's own processes are readable).
-#[cfg(target_os = "macos")]
-fn argv0(pid: i32) -> Option<String> {
-    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
-    let mut size: libc::size_t = 0;
-    let none = std::ptr::null_mut();
-    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, none, &mut size, none, 0) } != 0 {
-        return None;
-    }
-    let mut buf = vec![0u8; size];
-    if unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            3,
-            buf.as_mut_ptr().cast(),
-            &mut size,
-            none,
-            0,
-        )
-    } != 0
-    {
-        return None;
-    }
-    buf.truncate(size);
-    // argc (an int), the executable's path, NUL padding, then argv[0]
-    let rest = buf.get(std::mem::size_of::<libc::c_int>()..)?;
-    let rest = &rest[rest.iter().position(|&b| b == 0)?..];
-    let rest = &rest[rest.iter().position(|&b| b != 0)?..];
-    let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-    Some(String::from_utf8_lossy(&rest[..end]).into_owned())
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn argv0(pid: i32) -> Option<String> {
-    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    let first = cmdline.split(|&b| b == 0).next()?;
-    Some(String::from_utf8_lossy(first).into_owned())
+    Some(rift_core::sys::process_name(pgrp as u32))
 }
 
 /// The terminal reads a line without echo: ECHO off in canonical mode, as
@@ -2716,7 +2646,8 @@ fn set_progress(slot: &ProgressSlot, report: Option<Progress>, alt: bool) {
 }
 
 /// A pane's shell ([`Session::shell_ref`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ShellRef {
     /// Its process id.
     Local(u32),
@@ -2736,6 +2667,20 @@ impl ShellRef {
                 .map(|s| s.pid),
         }
     }
+}
+
+/// [`ShellRef::pid`] of each of `shells`, with one question to the service.
+pub fn shell_pids(shells: &[ShellRef]) -> Vec<Option<u32>> {
+    let kept = if shells.iter().any(|s| matches!(s, ShellRef::Service(_))) {
+        crate::service::list()
+    } else {
+        Vec::new()
+    };
+    let pid = |shell: &ShellRef| match shell {
+        ShellRef::Local(pid) => Some(*pid),
+        ShellRef::Service(id) => kept.iter().find(|s| s.id == *id).map(|s| s.pid),
+    };
+    shells.iter().map(pid).collect()
 }
 
 /// A pane's byte stream, apart from its [`Session`]. It keeps nothing of the
@@ -5805,10 +5750,10 @@ mod tests {
                 .spawn()
                 .unwrap();
             let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            let mut name = process_name(child.id() as i32);
+            let mut name = rift_core::sys::process_name(child.id());
             while name != want && std::time::Instant::now() < until {
                 std::thread::sleep(std::time::Duration::from_millis(10));
-                name = process_name(child.id() as i32);
+                name = rift_core::sys::process_name(child.id());
             }
             let _ = child.kill();
             let _ = child.wait();

@@ -325,8 +325,9 @@ impl App {
         self.win.dimmed_panes = 0;
         self.win.pane_heads.clear();
         // chrome and pane hover follow the pointer unless a modal surface
-        // covers them (`modal_open`)
-        let chrome_mouse = (!self.modal_open()).then_some(self.win.mouse);
+        // covers them (`modal_open`), or a popover the spot under it
+        let covered = self.modal_open() || self.over_popover();
+        let chrome_mouse = (!covered).then_some(self.win.mouse);
         // the same for views that take a position: off every rect
         let pane_mouse = chrome_mouse.unwrap_or((f32::NAN, f32::NAN));
         // a tab dragged past the slop floats under the pointer
@@ -507,6 +508,8 @@ impl App {
             review_unavailable: settings_open,
             notifications_open: self.win.notifications.open,
             unread: self.unread_attention(),
+            ai_open: self.win.ai_panel.open,
+            ai_warns: self.ai_limits_warn(),
             update: self.update_chip().is_some(),
             remote: self.remote_chip(),
             // Windows draws its own window buttons (`caption`)

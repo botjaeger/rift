@@ -126,6 +126,35 @@ impl App {
         }
     }
 
+    /// Layer 6: Settings › AI limits' dialog (modal).
+    pub(super) fn draw_ai_dialog(&mut self, f: &FrameCtx, out: &mut FrameOut) {
+        self.win.ai_dialog_hits = Default::default();
+        if !self.ai_dialog_shown() || f.confirm.is_some() {
+            return;
+        }
+        let Some(view) = self.ai_dialog_view() else {
+            return;
+        };
+        let Some(engine) = self.text.as_mut() else {
+            return;
+        };
+        let Some(d) = self.win.ai_dialog.as_mut() else {
+            return;
+        };
+        out.hits.clear();
+        self.win.ai_dialog_hits = crate::views::ai_dialog::render(
+            self.win.scene.layer(6),
+            engine,
+            &f.theme,
+            &view,
+            d.focus,
+            &mut d.scroll,
+            [f.w, f.h],
+            self.win.mouse,
+            f.blink,
+        );
+    }
+
     /// Layer 6: the close, quit and other confirm dialogs (modal: every click is
     /// theirs).
     pub(super) fn draw_confirm(&mut self, f: &FrameCtx, out: &mut FrameOut) {
@@ -284,6 +313,24 @@ impl App {
                         lines: commands,
                         empty_line: "",
                         confirm_label: "Revoke",
+                        cancel_label: "Cancel",
+                        destructive: true,
+                        processes: false,
+                        focus_cancel: *focus_cancel,
+                        extra_label: None,
+                        confirm_disabled: false,
+                    }
+                }
+                ConfirmAction::RemoveAiAccount(a) => {
+                    let (title, description) = remove_account_text(a);
+                    update_title = title;
+                    Dialog {
+                        title: &update_title,
+                        description,
+                        note: "",
+                        lines: commands,
+                        empty_line: "",
+                        confirm_label: "Remove",
                         cancel_label: "Cancel",
                         destructive: true,
                         processes: false,

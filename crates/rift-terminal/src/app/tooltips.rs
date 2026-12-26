@@ -58,6 +58,7 @@ impl App {
             ClickTarget::ToggleNotifications => {
                 ("Notifications".into(), self.tip_keys("attention_center"))
             }
+            ClickTarget::ToggleAiLimits => ("AI limits".into(), Some(self.ai_limits_hover())),
             ClickTarget::TogglePalette => ("Command palette".into(), self.tip_keys("palette")),
             ClickTarget::ToggleSettings => ("Settings".into(), self.tip_keys("open_settings")),
             ClickTarget::BlockChevron(pane, block) => {
@@ -308,11 +309,13 @@ impl App {
                 ));
                 continue;
             }
-            // a tab's card: every pane's path and state, the program's title
+            // a tab's card: every pane's path, state and use, the program's
+            // title; only the one under the pointer asks for all that
             if let ClickTarget::TabSelect(i) = hit.target
-                && let Some((title, body)) = self.tab_card(i, &titles)
+                && Tip::new(hit.rect, "", None).contains(self.win.mouse.0, self.win.mouse.1)
+                && let Some((title, card)) = self.tab_card(i, &titles)
             {
-                tips.push(Tip::card(hit.rect, title, body));
+                tips.push(Tip::tab(hit.rect, title, card));
                 continue;
             }
             let (text, detail) = self.tip_for(&hit.target).unwrap_or_default();
@@ -331,6 +334,16 @@ impl App {
             || self.win.compare.open
             || self.win.prompt_editor.is_some()
             || self.win.toolbar_editor.is_some()
+            || self.ai_dialog_shown()
+    }
+
+    /// The pointer is on the notifications' or the AI limits' card: nothing
+    /// under it lights up or names itself.
+    pub(super) fn over_popover(&self) -> bool {
+        let (mx, my) = self.win.mouse;
+        let on = |r: [f32; 4]| mx >= r[0] && mx < r[0] + r[2] && my >= r[1] && my < r[1] + r[3];
+        (self.win.notifications.open && on(self.win.notifications_hits.card))
+            || (self.win.ai_panel.open && on(self.win.ai_panel_hits.card))
     }
 
     /// No tooltip while a modal, a menu or a drag owns the pointer.
@@ -342,6 +355,7 @@ impl App {
                 Some(e) => e.drag.as_ref().is_some_and(|d| d.live),
                 None => self.modal_open(),
             }
+            || self.over_popover()
             || self.win.context_menu.open
             || self.win.chip_menu.is_some()
             || self.win.rename.is_some()

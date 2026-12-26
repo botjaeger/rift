@@ -760,6 +760,68 @@ describe("Fleet done → activity and notifications", () => {
     expect(t.notified).toHaveLength(1);
   });
 
+  it("an AI limit: the app shows it while no push does; the push says so only to a computer with the feature", async () => {
+    const TOKEN = "ExponentPushToken[abc-123]";
+    const alert = { t: "ai_limit_alert", title: "Claude: 90% of the 5-hour limit", text: "user@example.com · resets at 11:20" };
+    const t = await withHost();
+    const pushed = () => t.last().sent.filter((m) => (m as { t: string }).t === "push").at(-1);
+    const tell = async () => {
+      const before = t.notified.length;
+      t.last().recv(alert);
+      await Promise.resolve();
+      return t.notified.slice(before);
+    };
+    t.fleet.setPushToken(TOKEN);
+    expect(pushed()).not.toHaveProperty("ai_limits"); // an older computer
+    expect(await tell()).toEqual([{ title: alert.title, body: alert.text, data: { host: GW_KEY, limits: true } }]);
+
+    t.last().drop();
+    vi.advanceTimersByTime(1_000);
+    t.last().connect();
+    t.last().recv(welcome("operate", ["ai-limits"]));
+    expect(pushed()).toMatchObject({ token: TOKEN, ai_limits: true, long_ms: null });
+    expect(await tell()).toEqual([]); // the computer's push shows it
+
+    // no token: the app itself again, even with commands' notifications off
+    t.fleet.setPushToken(null);
+    expect(await tell()).toHaveLength(1);
+
+    // off here: nothing, and the computer hears of it
+    t.fleet.setPushToken(TOKEN);
+    await t.fleet.updateSettings({ notifyAiLimit: false });
+    expect(pushed()).not.toHaveProperty("ai_limits");
+    expect(await tell()).toEqual([]);
+
+    // on again asks the system, and stays off when it refuses
+    t.setGrant(false);
+    await t.fleet.updateSettings({ notifyAiLimit: true });
+    expect(t.fleet.state.settings.notifyAiLimit).toBe(false);
+    t.setGrant(true);
+    await t.fleet.updateSettings({ notifyAiLimit: true });
+    expect(pushed()).toMatchObject({ ai_limits: true });
+
+    // the computer's own Notifications switch off
+    await t.fleet.setHostNotifications(GW_KEY, false);
+    expect(pushed()).not.toHaveProperty("ai_limits");
+    expect(await tell()).toEqual([]);
+  });
+
+  it("the AI accounts: the answer, and null when the computer refuses", async () => {
+    const t = await withHost();
+    const ask = () => {
+      const p = t.fleet.aiLimits(GW_KEY);
+      return { p, id: (t.last().sent.at(-1) as { t: string; id: string }).id };
+    };
+    const one = ask();
+    expect(t.last().sent.at(-1)).toEqual({ t: "ai_limits", id: one.id });
+    t.last().recv({ t: "ai_limits", id: one.id, accounts: [] });
+    expect(await one.p).toEqual([]);
+    const two = ask();
+    t.last().recv({ t: "ack", id: two.id, ok: false, error: "busy", message: "Rift did not answer" });
+    expect(await two.p).toBeNull();
+    expect(await t.fleet.aiLimits("nobody")).toBeNull();
+  });
+
   it("ignores a push token the gateway would refuse", async () => {
     const t = await withHost();
     t.fleet.setPushToken("fcm:not-an-expo-token");

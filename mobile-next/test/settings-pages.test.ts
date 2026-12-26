@@ -122,6 +122,18 @@ describe("Notifications", () => {
     expect(updateSettings).toHaveBeenLastCalledWith({ notifyAfterMs: 60_000 });
     expect(all(page("app/notifications.tsx", { settings: { notifyPolicy: "off" } }).tree, "Segmented")).toHaveLength(0);
   });
+  it("AI limits: its own switch, on at first, after the commands and before Show the command, also with none of them on", () => {
+    for (const notifyPolicy of ["off", "all"] as const) {
+      const { tree, updateSettings } = page("app/notifications.tsx", { settings: { notifyPolicy } });
+      expect(all(tree, "SwitchRow").map((r) => r.props.label)).toEqual(["Commands I ran here", "A limit reaches 90%", "Show the command"]);
+      const limit = row(tree, "A limit reaches 90%");
+      expect(limit.props).toMatchObject({ value: true, detail: "Once for each limit, until it resets" });
+      (limit.props.onChange as (v: boolean) => void)(false);
+      expect(updateSettings).toHaveBeenLastCalledWith({ notifyAiLimit: false });
+      expect(all(tree, "PageGroup").map((g) => g.props.title)).toContain("AI limits");
+    }
+    expect(row(page("app/notifications.tsx", { settings: { notifyAiLimit: false } }).tree, "A limit reaches 90%").props.value).toBe(false);
+  });
   it("the example alert follows Show the command; Push alerts opens its page", () => {
     const label = (on: boolean) => findAll(page("app/notifications.tsx", { hosts: [host(1)], settings: { showCommandInNotification: on } }).tree, (n) => /^Example alert/.test(String(n.props.accessibilityLabel)))[0]!.props.accessibilityLabel;
     expect(label(true)).toBe("Example alert: ✕ 1 · npm test. Failed after 42s · mac-1 · api");
@@ -206,6 +218,7 @@ describe("every setting still has its control", () => {
     notifyPolicy: ["app/notifications.tsx", "updateSettings({ notifyPolicy:"],
     notifyAfterMs: ["app/notifications.tsx", "updateSettings({ notifyAfterMs:"],
     showCommandInNotification: ["app/notifications.tsx", "updateSettings({ showCommandInNotification:"],
+    notifyAiLimit: ["app/notifications.tsx", "updateSettings({ notifyAiLimit:"],
     keySets: ["app/control-keys.tsx", "updateSettings({ keySets:"],
     keyRowClosed: ["app/control-keys.tsx", "updateSettings({ keyRowClosed:"],
     ntfyServer: ["app/settings-ntfy.tsx", "setNtfyServer("],

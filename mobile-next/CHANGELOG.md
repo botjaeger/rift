@@ -6,6 +6,25 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.18.0 — 2026-12-27
+
+See your AI limits, and the memory and CPU of each tab, on your phone. Update Rift on your computer to 0.52.0 first.
+
+### New
+
+- **AI limits** — *This pane* › *AI limits* shows how much of each AI plan is
+  used, when it resets, and whether it runs out early. Add the accounts on
+  your computer, in Settings › AI limits.
+- **Alert at 90%** — Your phone tells you once when an AI limit reaches 90%.
+  *Notifications* has a switch for it.
+- **Memory and CPU** — *This pane* shows what the pane's programs use. Tap it
+  for every tab of the computer, the heaviest first, and tap a tab to go there.
+
+### Improved
+
+- **Error and success text** — Easier to read in the themes where it had too
+  little contrast.
+
 ## 0.17.0 — 2026-12-25
 
 Letters show the moment you type them, also on a slow connection.

@@ -55,6 +55,7 @@ impl App {
             PaletteMode::Sessions => (self.session_items(), Vec::new()),
             PaletteMode::ReviewBase => (self.review_base_items(), Vec::new()),
             PaletteMode::SendTarget => (self.send_target_items(), Vec::new()),
+            PaletteMode::TabMemory => (self.tab_memory_items(), Vec::new()),
             PaletteMode::SavePath => {
                 // where a relative path goes (the dialog checks its folder)
                 self.win.palette.save_dir = self
@@ -333,6 +334,7 @@ impl App {
         self.win.palette.selected = 0;
         self.win.palette.switcher = false;
         self.win.palette.dialog = None;
+        self.win.palette.memory_order.clear();
         self.refresh_palette();
         self.blink_epoch = Instant::now();
     }

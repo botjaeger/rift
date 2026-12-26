@@ -184,7 +184,7 @@ const notifier: Notifier = {
   async notify({ title, subtitle, body, data, category, urgent, delayMs }) {
     if (!notificationsSupported) return;
     const post = scheduleAlert({ title, subtitle, body, data, category, urgent, delayMs });
-    if (data.ask === undefined) return post;
+    if (!("pane" in data) || data.ask === undefined) return post;
     const key = askAlertKey(data.host, data.pane, data.ask);
     posting.set(key, post);
     try {

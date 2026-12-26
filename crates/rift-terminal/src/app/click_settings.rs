@@ -93,6 +93,9 @@ impl App {
             ClickTarget::ProfileRow(i) => self.press_profile_row(*i),
             ClickTarget::Profile(i, op) => self.profile_op(*i, *op),
             ClickTarget::ProfileAdd => self.add_profile(),
+            ClickTarget::AiAccountRow(i) => self.press_account_row(*i),
+            ClickTarget::AiAccount(i, op) => self.account_op(*i, *op, event_loop),
+            ClickTarget::AiAccountAdd => self.add_ai_account(),
             ClickTarget::Collection(kind, i, op) => self.collection_op(*kind, *i, *op, event_loop),
             ClickTarget::SettingsCopyVersion => {
                 if self.copy_to_clipboard(format!("v{}", env!("CARGO_PKG_VERSION"))) {
@@ -263,6 +266,8 @@ impl App {
             "notifications.password_prompt" => {
                 c.notifications.password_prompt = !c.notifications.password_prompt
             }
+            "notify_ai_limit" => c.notify_ai_limit = !c.notify_ai_limit,
+            "ai_limits.pacing" => c.ai_limits.pacing = !c.ai_limits.pacing,
             "notifications.play_sound" => c.notifications.play_sound = !c.notifications.play_sound,
             "alt_screen_padding" => c.alt_screen_padding = !c.alt_screen_padding,
             "bold_is_bright" => c.bold_is_bright = !c.bold_is_bright,
@@ -414,6 +419,14 @@ impl App {
                     .get(v as usize)
                     .unwrap_or(&"navigate")
                     .to_string();
+            }
+            "ai_limits.percent" => {
+                use rift_core::ai_limits::Percent;
+                c.ai_limits.percent = if v == 1 { Percent::Left } else { Percent::Used };
+            }
+            "ai_limits.reset" => {
+                use rift_core::ai_limits::Reset;
+                c.ai_limits.reset = if v == 1 { Reset::Left } else { Reset::Date };
             }
             "link_click" => {
                 c.link_click = if v == 1 { "open" } else { "prompt" }.into();

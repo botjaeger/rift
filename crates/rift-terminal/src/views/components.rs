@@ -245,6 +245,12 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// The same button without its key hint (no room for it).
+    pub fn without_key(mut self) -> Self {
+        self.key = None;
+        self
+    }
+
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
@@ -871,6 +877,13 @@ pub fn alert_circle(layer: &mut Layer, c: [f32; 2], size: f32, ink: Color) {
     icons::draw(layer, Icon::Alert, c, size * 0.8, ink);
 }
 
+/// A status colour as text on `ground`: a theme keeps `warning` at 3:1,
+/// enough for a dot or an icon, and text needs 4.5:1 (`error` and `success`
+/// have it already).
+pub fn status_text(ink: Color, ground: Color) -> Color {
+    ink.with_min_contrast(ground.with_alpha(1.0), 4.5)
+}
+
 /// Words of `text` in lines no wider than `max` at `size` (sans).
 pub fn wrap_words(engine: &mut TextEngine, text: &str, size: f32, max: f32) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
@@ -1207,6 +1220,7 @@ mod tests {
                 "text caret of the viewer's find field",
             ),
             ("views/chip_menu.rs", "[2.0, 16.0]", "text caret"),
+            ("views/tab_memory.rs", "[2.0, 16.0]", "text caret"),
             ("views/review_panel.rs", "[1.5, 15.0]", "text caret"),
             ("views/settings.rs", "[1.5, 16.0]", "text caret"),
             (
@@ -1237,7 +1251,12 @@ mod tests {
             (
                 "views/settings.rs",
                 "[form.card_w, 2.0]",
-                "drop caret of a dragged profile",
+                "drop caret of a dragged profile or AI account",
+            ),
+            (
+                "views/ai_dialog.rs",
+                "[1.5, 16.0], theme.accent",
+                "text caret",
             ),
             (
                 "views/arranger.rs",

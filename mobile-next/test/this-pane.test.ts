@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import * as aiLimits from "../src/aiLimits";
 import * as now from "../src/now";
 import * as paneView from "../src/paneView";
 import * as promptChips from "../src/promptChips";
 import * as topology from "../src/topology";
+import * as usageText from "../src/usage";
+import { spokenLabel } from "../src/ui/format";
 import { stubColors, themeStub } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
@@ -30,6 +33,9 @@ function sheet({
   closed = false,
   screen = "0",
   notifications = true,
+  usage = null,
+  accounts = null,
+  status = "open",
 }: {
   chips?: unknown[];
   features?: string[];
@@ -37,11 +43,16 @@ function sheet({
   closed?: boolean;
   screen?: string;
   notifications?: boolean;
+  usage?: usageText.UsageMap | null;
+  accounts?: object[] | null;
+  status?: string;
 } = {}) {
+  const useUsage = vi.fn((_host: string, _on: boolean) => ({ now: usage, first: usage }));
+  const useAiLimits = vi.fn((_host: string, _on: boolean) => ({ accounts, silent: false }));
   const shown = panes.map((p, i) => (i === 0 ? { ...p, chips } : p));
   const host = {
     record: { key: "mbp", name: "MacBook Pro", permission: "operate", notifications },
-    conn: { status: "open" },
+    conn: { status },
     welcome: { features },
     windows: [{ pid: 1, background: false, tabs: [{ index: 0, title: "project1", active: true, panes: closed ? [] : shown }] }],
   };
@@ -60,6 +71,11 @@ function sheet({
     "@/runtime": { fleet, useApp: () => ({ hosts: [host], pane: null, settings: {} }), useLock: () => ({ locked: false, covered: false }) },
     "@/topology": topology,
     "@/tunnel": { tunnelAvailable: true },
+    "@/usage": usageText,
+    "@/aiLimits": aiLimits,
+    "@/ui/useAiLimits": { useAiLimits },
+    "@/ui/format": { spokenLabel },
+    "@/ui/useUsage": { useUsage },
     "@/ui/hostDot": { hostDot: (h: typeof host) => (h.conn.status === "open" ? "success" : "textDim") },
     "@/ui/Notice": { ErrorText: "ErrorText" },
     "@/ui/Rows": { NavRow: "NavRow", RowCard: "RowCard", RowGlyph: "RowGlyph", RowStack: "RowStack", SwitchRow: "SwitchRow" },
@@ -75,7 +91,7 @@ function sheet({
   const nav = (label: string) => rows.find((n) => n.props.label === label);
   const switches = findAll(tree, (n) => n.type === "SwitchRow");
   const buttons = findAll(tree, (n) => n.type === "Button");
-  return { tree, rows, nav, switches, buttons, router, fleet, change };
+  return { tree, rows, nav, switches, buttons, router, fleet, change, useUsage, useAiLimits };
 }
 
 describe("This pane: the header and the pane's context on top", () => {
@@ -120,6 +136,60 @@ describe("This pane: the header and the pane's context on top", () => {
   it("a chip with no menu (the computer has no chip menus) only shows: no onPress, so no chevron", () => {
     const t = sheet({ features: ["git", "prompt_chips", "close"] });
     expect(t.nav("Folder")!.props.onPress).toBeUndefined();
+  });
+});
+
+describe("This pane: Memory and CPU", () => {
+  const features = ["git", "chips", "prompt_chips", "tunnel", "usage"];
+  const answer = new Map([[7, { pane: 7, memory: 2254857830, cpu: 140 }], [8, { pane: 8, memory: 9437184, cpu: 0 }]]);
+  it("after the chips, this pane's own numbers in mono; it opens the list in this sheet's place", () => {
+    const t = sheet({ features, usage: answer });
+    expect(t.rows[3]!.props).toMatchObject({ label: "Memory and CPU", value: "2.1 GB · 140%", monoValue: true, accessibilityLabel: "Memory and CPU, 2.1 GB, 140%" });
+    expect((t.rows[3]!.props.leading as Node).props.name).toBe("chip");
+    (t.rows[3]!.props.onPress as () => void)();
+    expect(t.router.replace).toHaveBeenLastCalledWith({ pathname: "/usage", params: { key: "mbp", pane: "7" } });
+    expect(t.useUsage).toHaveBeenLastCalledWith("mbp", true);
+  });
+  it("there without any chip, and before the first answer", () => {
+    expect(sheet({ features, chips: [], usage: answer }).rows[0]!.props.label).toBe("Memory and CPU");
+    expect(sheet({ features }).nav("Memory and CPU")!.props.value).toBe("…");
+  });
+  it("an older computer, a closed pane, a pane on a server: no row, and nothing is asked without need", () => {
+    const old = sheet({ usage: answer });
+    expect(old.nav("Memory and CPU")).toBeUndefined();
+    expect(old.useUsage).toHaveBeenLastCalledWith("mbp", false);
+    const closed = sheet({ features, closed: true, usage: answer });
+    expect(closed.nav("Memory and CPU")).toBeUndefined();
+    expect(closed.useUsage).toHaveBeenLastCalledWith("mbp", false);
+    expect(sheet({ features, usage: new Map([[7, { pane: 7, elsewhere: "remote" }]]) }).nav("Memory and CPU")).toBeUndefined();
+    expect(sheet({ features, panes: [pane(7, { job: "ssh", last_command: "ssh db1" })] }).nav("Memory and CPU")).toBeUndefined();
+  });
+});
+
+describe("This pane: AI limits", () => {
+  const features = ["git", "chips", "prompt_chips", "tunnel", "usage", "ai-limits"];
+  const accounts = (n: number) => Array.from({ length: n }, () => ({ name: "Claude", who: "user@example.com", rows: [] }));
+  it("under Memory and CPU, with the gauge and how many accounts; it opens over This pane", () => {
+    const t = sheet({ features, usage: new Map([[7, { pane: 7, memory: 9437184, cpu: 0 }]]), accounts: accounts(4) });
+    expect(t.rows.slice(3, 5).map((r) => r.props.label)).toEqual(["Memory and CPU", "AI limits"]);
+    const row = t.nav("AI limits")!;
+    expect(row.props).toMatchObject({ value: "4 accounts", monoValue: true, accessibilityLabel: "AI limits, 4 accounts" });
+    expect((row.props.leading as Node).props.name).toBe("gauge");
+    (row.props.onPress as () => void)();
+    expect(t.router.push).toHaveBeenLastCalledWith({ pathname: "/ai-limits", params: { key: "mbp" } });
+    expect(t.useAiLimits).toHaveBeenLastCalledWith("mbp", true);
+  });
+  it("0, 1, 20 and 100 accounts, and before the first answer", () => {
+    const value = (a: object[] | null) => sheet({ features, chips: [], accounts: a }).nav("AI limits")!.props;
+    expect([0, 1, 20, 100].map((n) => value(accounts(n)).value)).toEqual(["None", "1 account", "20 accounts", "100 accounts"]);
+    expect(value([]).accessibilityLabel).toBe("AI limits, no accounts");
+    expect(value(null)).toMatchObject({ value: "…", accessibilityLabel: "AI limits" });
+  });
+  it("an older computer, or one that is not connected: no row, nothing asked", () => {
+    for (const t of [sheet({ accounts: accounts(4) }), sheet({ features, accounts: accounts(4), status: "closed" })]) {
+      expect(t.nav("AI limits")).toBeUndefined();
+      expect(t.useAiLimits).toHaveBeenLastCalledWith("mbp", false);
+    }
   });
 });
 

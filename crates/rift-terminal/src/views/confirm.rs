@@ -1,5 +1,5 @@
 use rift_core::{Color, Theme};
-use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, Weight};
+use rift_renderer::glyphon::{Attrs, Buffer, Family, Metrics, Shaping, TextBounds, Weight};
 use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family};
 
 use crate::views::components::{self as ui, ButtonKind, lift};
@@ -255,6 +255,120 @@ pub struct Dialog<'a> {
 const ROW_PROCESS: f32 = 36.0;
 const ROW_CODE: f32 = 20.0;
 const FOOTER_H: f32 = 56.0;
+/// The card's inner padding.
+const PAD: f32 = 22.0;
+
+fn modal_width(w: f32) -> f32 {
+    460.0_f32.min((w - 32.0).max(160.0))
+}
+
+/// Width of a dialog's text in a window `w` wide.
+pub fn inner_width(w: f32) -> f32 {
+    modal_width(w) - 2.0 * PAD
+}
+
+/// Where a dialog's content goes ([`shell`]).
+pub struct Shell {
+    pub card: [f32; 4],
+    /// Left edge of the content, and the title's top (the text under it
+    /// starts 26 px lower).
+    pub x: f32,
+    pub top: f32,
+    /// Top of the footer's buttons.
+    pub foot: f32,
+    /// What shows of the content, `[x, y, w, h]`, when the window is too
+    /// short for all of it: the footer's buttons always stay in view.
+    pub cut: Option<[f32; 4]>,
+}
+
+/// The title's band above what [`Shell::cut`] cuts.
+const TITLE_H: f32 = 24.0;
+
+/// Whether a footer's buttons fit side by side in `inner_w` with their key
+/// hints; in a narrow window they go without.
+pub fn hints_fit<'a>(
+    engine: &mut TextEngine,
+    buttons: impl IntoIterator<Item = &'a ui::Button<'a>>,
+    inner_w: f32,
+) -> bool {
+    let widths = buttons
+        .into_iter()
+        .map(|b| ui::button_width(engine, b) + 8.0);
+    widths.sum::<f32>() - 8.0 <= inner_w
+}
+
+/// Cut the text drawn from `first_text` on at the content's edge, and end
+/// the clip of the shapes that the caller set to the same edge.
+pub fn end_cut(layer: &mut Layer, cut: Option<[f32; 4]>, first_text: usize) {
+    let Some([x, y, w, h]) = cut else { return };
+    layer.set_clip(None);
+    for t in &mut layer.texts[first_text..] {
+        t.bounds = Some(TextBounds {
+            left: x as i32,
+            top: y as i32,
+            right: (x + w) as i32,
+            bottom: (y + h) as i32,
+        });
+    }
+}
+
+/// The dimmed window, the card with its title, and the footer bar (a
+/// hairline, a slightly sunken strip). `body_h` counts the title (24 px).
+pub fn shell(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    title: &str,
+    [w, h]: [f32; 2],
+    body_h: f32,
+) -> Shell {
+    layer.rect([0.0, 0.0], [w, h], Color::BLACK.with_alpha(0.45), 0.0);
+    let modal_w = modal_width(w);
+    let full_h = PAD + body_h + PAD + FOOTER_H;
+    let modal_h = full_h.min((h - 16.0).max(PAD + TITLE_H + FOOTER_H));
+    let x = ((w - modal_w) / 2.0).round();
+    let y = ((h - modal_h) / 2.0).max(8.0).round();
+    layer.shadow(
+        [x, y + 16.0],
+        [modal_w, modal_h],
+        Color::BLACK.with_alpha(0.5),
+        12.0,
+        32.0,
+    );
+    layer.bordered(
+        [x, y],
+        [modal_w, modal_h],
+        theme.surface,
+        theme.border,
+        12.0,
+        1.0,
+    );
+    let title = elide(engine, title, 16.0, FONT_SANS, inner_width(w));
+    layer.text(
+        text(engine, &title, 16.0, FONT_SANS, Weight::SEMIBOLD),
+        x + PAD,
+        y + PAD,
+        theme.text_bright,
+    );
+    let fy = y + modal_h - FOOTER_H;
+    layer.set_clip(Some((
+        [x + 1.0, y + 1.0, modal_w - 2.0, modal_h - 2.0],
+        11.0,
+    )));
+    layer.rect([x, fy], [modal_w, FOOTER_H], theme.card(), 0.0);
+    layer.set_clip(None);
+    layer.hline(x + 1.0, fy, modal_w - 2.0, 1.0, theme.hairline());
+    Shell {
+        card: [x, y, modal_w, modal_h],
+        x: x + PAD,
+        top: y + PAD,
+        foot: fy + (FOOTER_H - ui::BUTTON_H) / 2.0,
+        cut: (full_h > modal_h).then(|| {
+            let top = y + PAD + TITLE_H;
+            [x + 1.0, top, modal_w - 2.0, (fy - top).max(0.0)]
+        }),
+    }
+}
 
 /// Confirmation modal (close with running processes, multiline paste,
 /// revert, remote install, update): title and description, the affected lines in
@@ -272,13 +386,9 @@ pub fn render(
 ) -> [[f32; 4]; 3] {
     use rift_core::notifications::Agent;
     let commands = dialog.lines;
-    layer.rect([0.0, 0.0], [w, h], Color::BLACK.with_alpha(0.45), 0.0);
-
     let shown = commands.len().min(3);
     let more = commands.len() > shown;
-    let modal_w = 460.0_f32.min((w - 32.0).max(160.0));
-    let pad = 22.0;
-    let inner_w = modal_w - 2.0 * pad;
+    let inner_w = inner_width(w);
     let desc_lines = wrap(engine, &dialog.description, 13.0, inner_w);
     let note_lines = wrap(engine, dialog.note, 12.0, inner_w);
     let row_h = if dialog.processes {
@@ -300,37 +410,14 @@ pub fn render(
             4.0 + note_lines.len() as f32 * 17.0
         }
         + if list_h > 0.0 { 16.0 + list_h } else { 0.0 };
-    let modal_h = pad + body_h + pad + FOOTER_H;
-    let x = ((w - modal_w) / 2.0).round();
-    let y = ((h - modal_h) / 2.0).max(8.0).round();
-    let card = [x, y, modal_w, modal_h];
+    let shell = shell(layer, engine, theme, dialog.title, [w, h], body_h);
+    let card = shell.card;
+    layer.set_clip(shell.cut.map(|r| (r, 0.0)));
+    let first_text = layer.texts.len();
 
-    layer.shadow(
-        [x, y + 16.0],
-        [modal_w, modal_h],
-        Color::BLACK.with_alpha(0.5),
-        12.0,
-        32.0,
-    );
-    layer.bordered(
-        [x, y],
-        [modal_w, modal_h],
-        theme.surface,
-        theme.border,
-        12.0,
-        1.0,
-    );
-
-    // title, description, note
-    let tx = x + pad;
-    let title = elide(engine, dialog.title, 16.0, FONT_SANS, inner_w);
-    layer.text(
-        text(engine, &title, 16.0, FONT_SANS, Weight::SEMIBOLD),
-        tx,
-        y + pad,
-        theme.text_bright,
-    );
-    let mut ty = y + pad + 26.0;
+    // description, note
+    let tx = shell.x;
+    let mut ty = shell.top + 26.0;
     for line in &desc_lines {
         layer.text(
             text(engine, line, 13.0, FONT_SANS, Weight::NORMAL),
@@ -437,17 +524,10 @@ pub fn render(
         }
     }
 
-    // footer bar: a hairline, a slightly sunken strip, buttons on the right
-    let fy = y + modal_h - FOOTER_H;
-    layer.set_clip(Some((
-        [x + 1.0, y + 1.0, modal_w - 2.0, modal_h - 2.0],
-        11.0,
-    )));
-    layer.rect([x, fy], [modal_w, FOOTER_H], theme.card(), 0.0);
-    layer.set_clip(None);
-    layer.hline(x + 1.0, fy, modal_w - 2.0, 1.0, theme.hairline());
+    end_cut(layer, shell.cut, first_text);
 
-    let by = fy + (FOOTER_H - ui::BUTTON_H) / 2.0;
+    // the footer's buttons, on the right
+    let by = shell.foot;
     // ⏎ and esc read Enter and Esc off macOS
     let platform = rift_core::keybindings::Platform::current();
     let enter_key = rift_core::keybindings::cap_for("⏎", platform);
@@ -463,9 +543,21 @@ pub fn render(
         },
     )
     .key(enter_key);
+    // the third button (Discard) goes at the footer's left
+    let hint = &rift_core::keybindings::primary_hint("backspace");
+    let extra_b =
+        (dialog.extra_label).map(|label| ui::Button::new(label, ButtonKind::Secondary).key(hint));
+    let all = [Some(&cancel_b), Some(&confirm_b), extra_b.as_ref()];
+    let hints = hints_fit(engine, all.into_iter().flatten(), inner_w);
+    let (cancel_b, confirm_b, extra_b) = if hints {
+        (cancel_b, confirm_b, extra_b)
+    } else {
+        let bare = extra_b.map(ui::Button::without_key);
+        (cancel_b.without_key(), confirm_b.without_key(), bare)
+    };
     let confirm_w = ui::button_width(engine, &confirm_b);
     let cancel_w = ui::button_width(engine, &cancel_b);
-    let confirm_x = x + modal_w - pad - confirm_w;
+    let confirm_x = tx + inner_w - confirm_w;
     let cancel_x = confirm_x - 8.0 - cancel_w;
     // keyboard focus: the shared 1 px accent ring
     let cancel = ui::button(
@@ -487,20 +579,49 @@ pub fn render(
             .focused(!dialog.focus_cancel),
     );
 
-    // the third button (Discard) at the footer's left
     let mut check = [0.0; 4];
-    if let Some(label) = dialog.extra_label {
-        let hint = &rift_core::keybindings::primary_hint("backspace");
-        let extra = ui::Button::new(label, ButtonKind::Secondary).key(hint);
-        check = ui::button(
-            layer,
-            engine,
-            theme,
-            [x + pad, by],
-            &extra,
-            ui::State::default(),
-        );
+    if let Some(extra) = extra_b {
+        check = ui::button(layer, engine, theme, [tx, by], &extra, ui::State::default());
     }
 
     [cancel, confirm, check]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_buttons_stay_in_the_smallest_window() {
+        let Some(mut engine) = crate::views::ai_limits::tests::engine() else {
+            return;
+        };
+        let lines = vec!["cargo build".to_string(); 5];
+        let [w, h] = [320.0, 200.0];
+        for processes in [true, false] {
+            let dialog = Dialog {
+                title: "Save changes to config.toml?",
+                description: "Your edits in the config.toml pane are not saved.".into(),
+                note: "Discard drops them; Cancel keeps editing.",
+                lines: &lines,
+                empty_line: "",
+                confirm_label: "Save",
+                cancel_label: "Cancel",
+                destructive: false,
+                processes,
+                focus_cancel: false,
+                extra_label: Some("Discard"),
+                confirm_disabled: false,
+            };
+            let mut layer = Layer::default();
+            let theme = Theme::default();
+            let [cancel, confirm, extra] =
+                render(&mut layer, &mut engine, &theme, &dialog, w, h, 1.0);
+            for r in [cancel, confirm, extra] {
+                assert!(r[1] + r[3] <= h - 8.0, "{r:?} is under the window's edge");
+                assert!(r[0] >= 16.0 && r[0] + r[2] <= w - 16.0, "{r:?}");
+            }
+            assert!(extra[0] + extra[2] <= cancel[0] && cancel[0] + cancel[2] <= confirm[0]);
+        }
+    }
 }

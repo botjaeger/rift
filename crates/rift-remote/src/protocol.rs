@@ -135,6 +135,10 @@ pub enum ClientMsg {
         /// The `long_ms` alerts only for commands that failed.
         #[serde(default)]
         failures_only: bool,
+        /// Alert also when a limit of an AI account is nearly reached
+        /// (feature `ai-limits`; an app without it leaves it out).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ai_limits: bool,
     },
     /// Alert when the next command in `pane` finishes, whatever its length
     /// ("Notify me"); with `off` (feature `notify_off`), stop waiting on it.
@@ -267,6 +271,17 @@ pub enum ClientMsg {
         id: String,
         pane: u64,
         kind: crate::MenuKind,
+    },
+    /// What every pane's programs use now (feature `usage`): memory and
+    /// processor. Answered with `usage`; the phone asks again while it shows
+    /// the numbers, and nothing is measured otherwise.
+    Usage {
+        id: String,
+    },
+    /// The limits of the computer's AI accounts (feature `ai-limits`).
+    /// Answered with `ai_limits`.
+    AiLimits {
+        id: String,
     },
     /// Restart the clock of the tab holding `pane`: the Time on tab card's
     /// Reset (feature `prompt_chips`; operate devices only). Answered with
@@ -604,7 +619,7 @@ impl From<Run> for RunArray {
 }
 
 /// Gateway → client.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ServerMsg {
     Welcome {
@@ -819,6 +834,24 @@ pub enum ServerMsg {
         #[serde(flatten)]
         detail: ChipDetail,
         more: bool,
+    },
+    /// The answer to `usage`: the panes with an open shell; `more`: some
+    /// were left out.
+    Usage {
+        id: String,
+        panes: Vec<PaneUsage>,
+        more: bool,
+    },
+    /// The answer to `ai_limits`, in the computer's order.
+    AiLimits {
+        id: String,
+        accounts: Vec<AiAccount>,
+    },
+    /// A limit of an AI account is nearly reached (feature `ai-limits`; sent
+    /// to every connection, once for each limit until it resets).
+    AiLimitAlert {
+        title: String,
+        text: String,
     },
     /// The answer to `complete`.
     Complete {
@@ -1372,6 +1405,80 @@ pub struct PaneChip {
     pub attention: bool,
 }
 
+/// What one pane's shell and everything started in it use (`usage`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneUsage {
+    pub pane: u64,
+    /// Bytes; absent with `elsewhere`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<u64>,
+    /// Percent of one core (above 100 with more than one busy); absent until
+    /// the computer has looked twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<u32>,
+    /// Why there are no numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elsewhere: Option<Elsewhere>,
+}
+
+/// Where a pane's programs run when this computer cannot measure them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Elsewhere {
+    /// ssh and its like: on another computer.
+    Remote,
+    /// In the Linux machine, which Windows sees as one program.
+    Wsl,
+}
+
+/// One AI account and its limits (`ai_limits`). The computer words every
+/// text: it owns the settings for them (used or left, date or time left,
+/// pacing).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AiAccount {
+    /// "Claude".
+    pub name: String,
+    /// Its address; empty when it is not known.
+    pub who: String,
+    /// "2 min ago": when the limits were read; absent before the first time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age: Option<String>,
+    pub rows: Vec<AiLimit>,
+    /// Why there are no limits, or why they are old: "ChatGPT did not
+    /// answer. Rift tries again by itself."
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The sign-in has expired: sign in again on the computer. Absent when
+    /// false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign_in: bool,
+}
+
+/// One limit of an [`AiAccount`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AiLimit {
+    /// "5-hour".
+    pub name: String,
+    /// The used share, 0 to 1: the bar's fill, also where `percent` says
+    /// what is left.
+    pub used: f64,
+    /// The share of the limit's time that is over, 0 to 1: the bar's mark.
+    /// Absent with pacing off, and for a limit without a length.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<f64>,
+    /// "62% used" or "38% left".
+    pub percent: String,
+    /// "resets 11:20" or "resets in 1 h 39 min".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<String>,
+    /// "Runs out at 10:50, 2 h 14 min early".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_out: Option<String>,
+    /// 90% or more is used.
+    #[serde(default)]
+    pub near: bool,
+}
+
 /// One installed interpreter of a `python` or `php` chip menu.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuntimeVersion {
@@ -1490,7 +1597,7 @@ mod tests {
     #[test]
     fn every_client_fixture_round_trips() {
         let all = fixtures("client");
-        assert_eq!(all.len(), 58, "client fixtures");
+        assert_eq!(all.len(), 61, "client fixtures");
         for (name, value) in all {
             let msg: ClientMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -1548,7 +1655,7 @@ mod tests {
     #[test]
     fn every_server_fixture_round_trips() {
         let all = fixtures("server");
-        assert_eq!(all.len(), 55, "server fixtures");
+        assert_eq!(all.len(), 58, "server fixtures");
         for (name, value) in all {
             let msg: ServerMsg =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -1629,7 +1736,8 @@ mod tests {
                 ntfy: None,
                 long_ms: None,
                 show_command: false,
-                failures_only: false
+                failures_only: false,
+                ai_limits: false
             }
         );
         // `after` may be omitted: a fresh subscription

@@ -54,6 +54,8 @@ import { findPane, tabTitle } from "./topology";
 import {
   isPushToken,
   type AckMsg,
+  type AiAccount,
+  type AiLimitAlertMsg,
   type ChipAnswerMsg,
   type ChipDetailKind,
   type ChipMsg,
@@ -65,6 +67,7 @@ import {
   type CloseKind,
   type MoveKind,
   type OpenKind,
+  type PaneUsage,
   type Theme,
   type Waiting,
   type WelcomeMsg,
@@ -191,14 +194,14 @@ export interface Notifier {
   requestPermission(): Promise<boolean>;
   /**
    * `category`: the alert's actions (notify.ts `askCategory`); `data.ask`: the question it is about
-   * (answer.ts `questionKey`); `urgent`: a blocked agent (Time Sensitive where the build may);
+   * (answer.ts `questionKey`), `data.limits`: an AI limit, no pane; `urgent`: a blocked agent (Time Sensitive where the build may);
    * `delayMs`: shown this much later, unless `dismissAsk` takes it back first.
    */
   notify(n: {
     title: string;
     subtitle?: string;
     body: string;
-    data: { host: string; pane: number; ask?: string };
+    data: { host: string; pane: number; ask?: string } | { host: string; limits: true };
     category?: AskCategory;
     urgent?: boolean;
     delayMs?: number;
@@ -338,6 +341,7 @@ function pushChanged(a: Settings, b: Settings): boolean {
     a.notifyPolicy !== b.notifyPolicy ||
     a.notifyAfterMs !== b.notifyAfterMs ||
     a.showCommandInNotification !== b.showCommandInNotification ||
+    a.notifyAiLimit !== b.notifyAiLimit ||
     a.ntfyServer !== b.ntfyServer ||
     a.ntfyEnabled !== b.ntfyEnabled ||
     a.ntfyTopic !== b.ntfyTopic
@@ -801,6 +805,7 @@ export class Fleet {
         },
         onAck: (msg) => this.onAck(key, msg),
         onDone: (msg) => this.onDone(key, msg),
+        onAiLimitAlert: (msg) => this.onAiLimitAlert(key, msg),
         onClipboard: (text) => {
           // only what reached the clipboard is said to have
           void Promise.resolve(this.deps.clipboard?.(text)).then(
@@ -1933,6 +1938,18 @@ export class Fleet {
     return { ok: false, message: describeShowCode(r.code, name, r.message) };
   }
 
+  /** What every pane of the computer uses now (feature `usage`); null when there is no answer. */
+  async usage(host: string): Promise<PaneUsage[] | null> {
+    const r = await this.clients.get(host)?.usage();
+    return r?.ok ? r.msg.panes : null;
+  }
+
+  /** The computer's AI accounts and their limits (feature `ai-limits`); null when there is no answer. */
+  async aiLimits(host: string): Promise<AiAccount[] | null> {
+    const r = await this.clients.get(host)?.aiLimits();
+    return r?.ok ? r.msg.accounts : null;
+  }
+
   /** Restarts the tab clock behind the Time on tab chip (feature `prompt_chips`, operate only). */
   async resetElapsed(host: string, pane: number): Promise<ActionResult> {
     const h = this.host(host);
@@ -2470,6 +2487,16 @@ export class Fleet {
     void this.deps.notifier.notify({ ...text, body: text.body ?? "", data: { host, pane: msg.pane } }).catch(() => undefined);
   }
 
+  /**
+   * An AI limit is nearly reached: the app shows it while it runs, unless it is turned off (here or
+   * for this computer) or the computer sends it to this phone itself.
+   */
+  private onAiLimitAlert(host: string, msg: AiLimitAlertMsg): void {
+    if (!this.store.peek().settings.notifyAiLimit || this.host(host)?.record.notifications === false) return;
+    if (this.pushHosts.get(host)?.aiLimits) return;
+    void this.deps.notifier.notify({ title: msg.title, body: msg.text, data: { host, limits: true } }).catch(() => undefined);
+  }
+
   // --- settings --------------------------------------------------------------------------------
 
   /**
@@ -2487,6 +2514,7 @@ export class Fleet {
       const granted = await this.alertPermission();
       if (!granted) patch = { ...patch, notifyPolicy: "off" };
     }
+    if (patch.notifyAiLimit && !this.store.peek().settings.notifyAiLimit && !(await this.alertPermission())) patch = { ...patch, notifyAiLimit: false };
     // Read after the await, and apply only choices that have not since been replaced.
     const currentPatch = Object.fromEntries(keys.filter((k) => this.settingsIntents.get(k) === intent).map((k) => [k, patch[k]]));
     const cur = this.store.peek().settings;
@@ -2784,12 +2812,10 @@ export class Fleet {
     const token = ntfy ? null : this.pushToken;
     if (!token && !ntfy && !this.pushHosts.has(host) && this.pushCleared.has(host)) return;
     const muted = this.host(host)?.record.notifications === false;
-    const reg = pushRegistration(
-      settings.notifyPolicy,
-      settings.notifyAfterMs,
-      muted,
-      hasFeature(this.host(host), "push_failures"),
-    );
+    const reg: PushRegistration = {
+      ...pushRegistration(settings.notifyPolicy, settings.notifyAfterMs, muted, hasFeature(this.host(host), "push_failures")),
+      ...(settings.notifyAiLimit && !muted && hasFeature(this.host(host), "ai-limits") ? { aiLimits: true as const } : {}),
+    };
     const sent = client.setPush({
       token,
       ...(ntfySupported ? { ntfy } : {}),

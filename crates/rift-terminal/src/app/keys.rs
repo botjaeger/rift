@@ -144,6 +144,11 @@ impl App {
             window.request_redraw();
             return;
         }
+        if self.ai_dialog_shown() {
+            self.ai_dialog_key(event, event_loop);
+            window.request_redraw();
+            return;
+        }
         if self.win.whats_new.open {
             self.handle_whats_new_key(event);
             window.request_redraw();
@@ -155,6 +160,10 @@ impl App {
             return;
         }
         if self.win.notifications.open && self.handle_notifications_key(event) {
+            window.request_redraw();
+            return;
+        }
+        if self.win.ai_panel.open && self.handle_ai_panel_key(event, event_loop) {
             window.request_redraw();
             return;
         }

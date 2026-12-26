@@ -151,6 +151,9 @@ rift-remote://pair?a=192.168.1.29:7878,10.0.0.5:7878&k=<gateway static public ke
 | `upload` | an image of at most 10 MiB, PNG or JPEG by its first bytes, or with `ext` (1 to 8 of `a-z0-9`) a file of any bytes; chunks of 1 to 45 000 bytes (60 000 base64 characters); one upload in flight and 1 started per second per connection; at most 2 in flight across the gateway; 60 s from the first chunk to the last; at most 8 held (`hold`) per device |
 | `output` | 1 to 500 lines and at most 64 KiB per answer, 10 requests per second per connection |
 | `screen` | at most 300 columns and 120 rows (the top-left part of a larger screen), one per 100 ms (per 16 ms for 600 ms after a `scroll`, `keys` or `text`) |
+| `usage` | at most 1000 panes per answer (`more`); shares `output`'s rate |
+| `ai_limits` | at most 100 accounts of 20 limits; an account's `who`, `age` and `note` 300 characters, every other text 80 (cut, without control characters); shares `output`'s rate |
+| `ai_limit_alert` | `title` and `text` 300 characters each; at most 12 taken from the desktop at once |
 | `complete` | the line at most 1 KiB; at most 50 `items` and 50 `history` entries of 1 KiB each; shares `output`'s rate |
 | A pane's `waiting` / `running` | prompt 300 characters, 9 choices of 200, 12 context lines of 200; `running.line` 200 characters |
 | `failed` | 8 shells, 8 lines of 200 characters each, without control characters |
@@ -208,6 +211,7 @@ A window can take seconds to answer. What needs it holds up nothing else:
 {"t":"push","token":"ExponentPushToken[…]","ntfy":null,"long_ms":30000,"show_command":false,"failures_only":true}
 {"t":"push","token":null,"ntfy":"https://ntfy.sh/rift-x7Kq2mP9vT4wL8nR3sY6hZ","long_ms":30000,"show_command":false,"failures_only":false}
 {"t":"push","token":null,"ntfy":null,"long_ms":null,"show_command":false,"failures_only":false}
+{"t":"push","token":null,"ntfy":"https://ntfy.sh/rift-x7Kq2mP9vT4wL8nR3sY6hZ","long_ms":null,"show_command":false,"failures_only":false,"ai_limits":true}
 {"t":"notify","pane":12}
 {"t":"notify","pane":12,"off":true}
 {"t":"visible","on":false}
@@ -354,6 +358,12 @@ A window can take seconds to answer. What needs it holds up nothing else:
   `ack`; `no_pane` for an unknown pane; `view` devices and a desktop with `remote_access` off answer
   `forbidden`. A background shell cannot be moved. Limit: 4 per second per connection, apart from
   `open` / `close`.
+- `usage` (`{"t":"usage","id":"u1"}`, feature `usage`) asks what the programs
+  in every pane use; answered with `usage` (§ Memory and CPU). `view` devices
+  may ask.
+- `ai_limits` (`{"t":"ai_limits","id":"l1"}`, feature `ai-limits`) asks for
+  the limits of the computer's AI accounts; answered with `ai_limits` (§ AI
+  limits). `view` devices may ask.
 - `reset_elapsed` (feature `prompt_chips`) restarts the clock of the tab
   holding `pane`, as the Time on tab card's Reset does on the desktop. Answered
   with `ack`; `view` devices and a desktop with `remote_access` off answer
@@ -525,7 +535,8 @@ A window can take seconds to answer. What needs it holds up nothing else:
   `topology`, below), `fit` and `owner` (§ Phase 3), `views` (§ Views of a coding agent), `prompt_chips` (a pane's `chips`
   in `topology`, below, and the `chip` and `reset_elapsed` requests, §
   Prompt chip menus), `open` and `close`, `restart` (and a pane's `ended` in `topology`, below), `move` (tab and pane reorder), `closing` (below), `scroll` and
-  `upload`, `upload_files`, `upload_hold`, `paste` and `mouse` (above), `clipboard`, `theme` and `history` (below), and `start` (listed only while
+  `upload`, `upload_files`, `upload_hold`, `paste` and `mouse` (above), `clipboard`, `theme` and `history` (below), `usage` (§ Memory and CPU), `ai-limits` (listed only when the
+  desktop has AI limits: `ai_limits`, `ai_limit_alert` and `push.ai_limits`, § AI limits), and `start` (listed only while
   the computer allows it: macOS, `remote_access`, durable sessions). A
   gateway that leaves
   the field out serves none of them; the app then hides what needs them.
@@ -836,6 +847,11 @@ Rift app, so it works in builds without an Apple Developer Program account.
   `rift-<22 random base64url characters>`; the topic name is the secret
   (anyone who knows it can read the alerts). A bad token or URL refuses the
   whole message (`bad_request`) and keeps the previous registration.
+- `ai_limits` (default `false`; the app sends it only as `true`, and only to a
+  gateway with the `ai-limits` feature) asks for an alert when a limit of an
+  AI account is nearly reached (§ AI limits). Each half in `devices.json`
+  keeps it as `"ai_limits":true`, absent when false; older builds ignore it.
+  `long_ms`, `failures_only` and `show_command` do not change these alerts.
 - `notify` asks for one alert when the next command in `pane` finishes,
   whatever its length ("Notify me"); at most 32 panes per device, each
   forgotten after 24 h. `"off": true` (only to a gateway with
@@ -1413,6 +1429,74 @@ running and view-only devices apply as for any command.
   window cannot answer. Bounds,
   rate and errors are the other chip menus' (`more` is true when entries
   were left out); `view` devices may read these menus.
+
+### AI limits (feature `ai-limits`)
+
+`ai_limits` is answered with every AI account of the computer and its limits,
+in the computer's order, to the phone that asked and to no other:
+
+```json
+{"t":"ai_limits","id":"l1","accounts":[
+  {"name":"Claude","who":"user@example.com","age":"2 min ago","rows":[
+    {"name":"5-hour","used":0.62,"pace":0.4,"percent":"62% used","reset":"resets 11:20","runs_out":"Runs out at 10:50, 30 min early","near":false}]},
+  {"name":"Claude","who":"team@example.com","age":"3 h ago","rows":[],"note":"The sign-in has expired.","sign_in":true}]}
+```
+
+- The computer words every text, because its settings say how: used or left,
+  a date or the time left, pacing. The phone only writes `reset` with a
+  capital letter.
+- `who` is the account's address, empty when it is not known. `age` says when
+  the limits were read. `note` says why there are none, or why they are old.
+  `sign_in` `true` (absent when false) says that the sign-in has expired; the
+  phone then says *Sign in again on* and the computer's name instead of `note`.
+- `used` is the used share from 0 to 1, also where `percent` says what is
+  left. `pace` is the share of the limit's time that is over: the mark on the
+  bar. `near` is `true` from 90% used.
+- `age`, `note`, `pace`, `reset` and `runs_out` are absent when there is none.
+- An empty `accounts` means that no account was added. When the desktop cannot
+  say (it does not answer), the request gets an `ack` with `busy`; a computer
+  without the feature answers `bad_request`.
+- The answer holds what the computer read last: a request starts no read. The
+  phone asks when *This pane* or its *AI limits* sheet opens, and again every
+  30 s while one of them is in front.
+
+When a limit reaches 90%, the desktop hands the gateway one alert, once for
+each limit until it resets. The gateway sends it:
+
+- to every connection, as `{"t":"ai_limit_alert","title":"Claude: 90% of the
+  5-hour limit","text":"user@example.com · resets at 11:20"}`. The app shows it
+  itself unless its registration covers it (`push` with `ai_limits`), the
+  setting is off or the computer's notifications are off;
+- through push to each device whose registration has `ai_limits`, also when
+  it follows a pane, within the 12 alerts per minute (§ Push). The Expo
+  message has `title`, `subtitle` (the text) and `data`
+  `{"host":"<gateway key>","limits":true}`: `limits` and no `pane` tell it
+  apart from a command's alert. The ntfy post has the same title and text,
+  `Priority` `default`, `Tags` `warning` and `Click`
+  `rift://ai-limits?key=<gateway key, percent-encoded>`. A tap opens the *AI
+  limits* sheet of that computer.
+
+The text carries the account's address through the push service; the phone's
+*Push alerts* page says so while the switch is on.
+
+### Memory and CPU (feature `usage`)
+
+What each pane's shell and every program started from it use.
+
+```json
+{"t":"usage","id":"u1"}
+{"t":"usage","id":"u1","panes":[{"pane":12,"memory":2254857830,"cpu":140},{"pane":13,"memory":9437184},{"pane":14,"elsewhere":"remote"},{"pane":15,"elsewhere":"wsl"}],"more":false}
+```
+
+- `memory` is in bytes. `cpu` is a percent of one core, above 100 with more
+  than one busy. It needs two looks: the first answer leaves it out, and the
+  phone asks again after 600 ms.
+- `elsewhere` stands in place of the numbers for a pane whose programs run on
+  another computer (`remote`: ssh) or in WSL's Linux (`wsl`). An app shows a
+  value it does not know as `remote`.
+- A pane whose shell has ended is absent.
+- Nothing is measured unless a phone asks. The app asks every 2 s while
+  *This pane* or its *Memory and CPU* list is in front.
 
 ### Completion and history (feature `complete`)
 

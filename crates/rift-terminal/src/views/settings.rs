@@ -9,6 +9,7 @@ use rift_renderer::{FONT_SANS, Layer, TextEngine, mono_family};
 use crate::state::{ClickTarget, Hit};
 use crate::views::components::{self as ui, ButtonKind};
 use crate::views::icons::{self, Icon};
+pub mod ai_limits;
 pub mod collections;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -22,6 +23,7 @@ pub enum Page {
     Features,
     Terminal,
     Files,
+    AiLimits,
     Notifications,
     Keybindings,
     Themes,
@@ -34,7 +36,7 @@ pub enum Page {
 
 impl Page {
     #[cfg(target_os = "macos")]
-    pub const ALL: [Page; 13] = [
+    pub const ALL: [Page; 14] = [
         Page::General,
         Page::Profiles,
         Page::Actions,
@@ -42,6 +44,7 @@ impl Page {
         Page::Features,
         Page::Terminal,
         Page::Files,
+        Page::AiLimits,
         Page::Notifications,
         Page::Keybindings,
         Page::Themes,
@@ -50,7 +53,7 @@ impl Page {
         Page::About,
     ];
     #[cfg(not(target_os = "macos"))]
-    pub const ALL: [Page; 12] = [
+    pub const ALL: [Page; 13] = [
         Page::General,
         Page::Profiles,
         Page::Actions,
@@ -58,6 +61,7 @@ impl Page {
         Page::Features,
         Page::Terminal,
         Page::Files,
+        Page::AiLimits,
         Page::Notifications,
         Page::Keybindings,
         Page::Themes,
@@ -74,6 +78,7 @@ impl Page {
             Page::Features => "Input",
             Page::Terminal => "Terminal",
             Page::Files => "Files",
+            Page::AiLimits => "AI limits",
             Page::Notifications => "Notifications",
             Page::Keybindings => "Keybindings",
             Page::Themes => "Themes",
@@ -95,6 +100,7 @@ impl Page {
             Page::Features => "The command line and blocks.",
             Page::Terminal => "Mouse, clipboard and keys inside the terminal.",
             Page::Files => "Where files open, and the file explorer.",
+            Page::AiLimits => "How much of each AI plan is used.",
             Page::Notifications => {
                 "Toasts, desktop notifications and sounds; everything also lands in the inbox."
             }
@@ -127,6 +133,7 @@ impl Page {
             // the mouse and the clipboard
             Page::Terminal => Icon::Copy,
             Page::Files => Icon::File,
+            Page::AiLimits => Icon::Gauge,
             Page::Notifications => Icon::Inbox,
             Page::Keybindings => Icon::Keyboard,
             Page::Themes => Icon::Themes,
@@ -436,6 +443,9 @@ pub struct SettingsState {
     pub query: String,
     /// Keybindings page: type-to-filter query over action names/shortcuts.
     pub kb_filter: String,
+    /// ⌘A selected the search (on Keybindings: the filter): typing
+    /// replaces it, ⌫ clears it.
+    pub search_selected: bool,
     /// Keybindings page: action waiting for its new shortcut.
     pub recording: Option<String>,
     /// Page control with keyboard focus (Tab / ⇧Tab); `None` = the arrow
@@ -466,6 +476,9 @@ pub struct SettingsState {
     pub profile_error: Option<String>,
     /// Settings › Profiles: a row pressed for a drag.
     pub profile_drag: Option<ProfileDrag>,
+    /// AI limits' accounts (set by the app), and one's row pressed for a drag.
+    pub ai_accounts: Vec<ai_limits::Row>,
+    pub account_drag: Option<ProfileDrag>,
     /// Settings › Themes: which themes the grid shows.
     pub theme_filter: ThemeFilter,
     /// Why config.toml did not load (its cause, one line): a banner over
@@ -623,8 +636,8 @@ pub fn remote_heading(on: bool, gateway: &GatewayLine) -> (String, &'static str)
     }
 }
 
-/// A Settings › Profiles row held by the pointer: past a few pixels it moves
-/// with it; released, it lands at `to`.
+/// A Settings › Profiles or AI limits row held by the pointer: past a few
+/// pixels it moves with it; released, it lands at `to`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProfileDrag {
     pub from: usize,
@@ -634,8 +647,63 @@ pub struct ProfileDrag {
     pub to: usize,
 }
 
-/// Pointer travel (logical px) before a pressed profile row drags.
-pub const PROFILE_DRAG_SLOP: f32 = 4.0;
+/// Pointer travel (logical px) before a pressed row drags.
+const PROFILE_DRAG_SLOP: f32 = 4.0;
+
+impl ProfileDrag {
+    /// A press on row `i` at height `y`: it may become a drag.
+    pub fn press(i: usize, y: f32) -> ProfileDrag {
+        ProfileDrag {
+            from: i,
+            press_y: y,
+            live: false,
+            to: i,
+        }
+    }
+
+    /// The pointer is at `y`: past the slop the row drags; its landing place
+    /// is the first of `rows` (index, rect) whose middle is below the
+    /// pointer (none: the end, `n`). True while it drags.
+    pub fn follow(
+        &mut self,
+        y: f32,
+        rows: impl Iterator<Item = (usize, [f32; 4])>,
+        n: usize,
+    ) -> bool {
+        if !self.live && (y - self.press_y).abs() < PROFILE_DRAG_SLOP {
+            return false;
+        }
+        self.live = true;
+        self.to = rows
+            .filter(|(_, r)| r[1] + r[3] / 2.0 > y)
+            .map(|(i, _)| i)
+            .min()
+            .unwrap_or(n);
+        true
+    }
+
+    /// Released here it goes to another place (not just above or below
+    /// itself).
+    pub fn moves(&self) -> bool {
+        self.to != self.from && self.to != self.from + 1
+    }
+
+    /// Its index once the list is without it (`to` counts the row itself).
+    pub fn lands(&self) -> usize {
+        if self.to > self.from {
+            self.to - 1
+        } else {
+            self.to
+        }
+    }
+}
+
+/// What a screen reader says of a row that can be moved.
+const MOVE_HINT: &str = if cfg!(target_os = "macos") {
+    "Drag, or Option up and down arrows, to move it"
+} else {
+    "Drag, or Alt up and down arrows, to move it"
+};
 
 /// How long the "updated" check stays beside "Open config.toml".
 pub const SAVED_SHOWN: std::time::Duration = std::time::Duration::from_secs(3);
@@ -656,6 +724,7 @@ impl SettingsState {
         }
         self.page = page;
         self.query.clear();
+        self.search_selected = false;
         self.dropdown = None;
         self.open = true;
         self.tab = true;
@@ -669,6 +738,7 @@ impl SettingsState {
         self.page = Page::General;
         self.scroll = 0.0;
         self.query.clear();
+        self.search_selected = false;
         self.history_top = 0;
         self.focus = None;
         self.dropdown = None;
@@ -679,6 +749,7 @@ impl SettingsState {
         self.collection = None;
         self.profile_error = None;
         self.profile_drag = None;
+        self.account_drag = None;
     }
 
     /// Keyboard sidebar navigation, clamped at the first/last page.
@@ -758,6 +829,9 @@ fn focusable(target: &ClickTarget) -> bool {
             | ClickTarget::ProfileRow(_)
             | ClickTarget::Profile(..)
             | ClickTarget::ProfileAdd
+            | ClickTarget::AiAccountRow(_)
+            | ClickTarget::AiAccount(..)
+            | ClickTarget::AiAccountAdd
             | ClickTarget::Collection(..)
     )
 }
@@ -944,6 +1018,10 @@ pub const ROWS: &[&str] = &[
     "link_editor",
     "file_editor",
     "explorer_hidden_files",
+    // AI limits
+    "ai_limits.percent",
+    "ai_limits.reset",
+    "ai_limits.pacing",
     // Notifications
     "notifications.enabled",
     "notifications.toasts",
@@ -955,6 +1033,7 @@ pub const ROWS: &[&str] = &[
     "notifications.agent_task_completed",
     "notifications.needs_attention",
     "notifications.password_prompt",
+    "notify_ai_limit",
     "notifications.play_sound",
     "notifications.sound",
     "notifications.sound_finished",
@@ -1023,6 +1102,8 @@ const SIDEBAR_W: f32 = 224.0;
 const HEAD_H: f32 = 32.0;
 /// A page row in the sidebar: the shared list row (32 px, PLAN batch 4).
 const NAV_ROW_H: f32 = 32.0;
+/// The shortest page row, in a short window.
+const NAV_ROW_MIN_H: f32 = 20.0;
 /// The sidebar's foot (Open config.toml; spec: h-7).
 const FOOT_H: f32 = 28.0;
 /// How far a group's card reaches beyond its rows' text (spec: px-4).
@@ -1189,10 +1270,10 @@ pub fn render(
     // ── sidebar ──
     // head: "Settings" in the pane-title style over a hairline (icons only:
     // no room for it). A short window gives it up first, so every page row
-    // (22 px at least) and the foot still fit
+    // (`NAV_ROW_MIN_H` at least) and the foot still fit
     let foot_room = 6.0 + 40.0;
     let rows_room = side_bottom - top - (6.0 + ui::INPUT_H + 6.0) - foot_room;
-    let head = !compact && rows_room - HEAD_H >= 22.0 * Page::ALL.len() as f32;
+    let head = !compact && rows_room - HEAD_H >= NAV_ROW_MIN_H * Page::ALL.len() as f32;
     let mut ny = top;
     if head {
         layer.text(
@@ -1230,6 +1311,11 @@ pub fn render(
             ("Search settings", theme.text_dim)
         };
         let shown = super::palette::elide_to(engine, text, ui::UI_SM, FONT_SANS, r[2] - 40.0);
+        if searching && state.search_selected && state.page != Page::Keybindings {
+            let tw = engine.measure(&shown, ui::UI_SM, FONT_SANS, Weight::NORMAL);
+            let at = [r[0] + 29.0, r[1] + 7.0];
+            layer.rect(at, [tw + 2.0, 18.0], theme.selection, 2.0);
+        }
         layer.text(
             sans(engine, &shown, ui::UI_SM, Weight::NORMAL),
             r[0] + 30.0,
@@ -1258,13 +1344,13 @@ pub fn render(
     }
 
     // the page rows: 32 px, 2 px apart (spec: space-y-0.5). A short
-    // window closes the gaps, then shortens the rows (down to 22 px),
+    // window closes the gaps, then shortens the rows (to `NAV_ROW_MIN_H`),
     // before the foot (Open config.toml) runs out of room
     let fit = (side_bottom - foot_room - ny) / Page::ALL.len() as f32;
     let pitch = if fit >= NAV_ROW_H + 2.0 {
         NAV_ROW_H + 2.0
     } else {
-        fit.clamp(22.0, NAV_ROW_H)
+        fit.clamp(NAV_ROW_MIN_H, NAV_ROW_H)
     };
     let row_h = pitch.min(NAV_ROW_H);
     let mid = row_h / 2.0;
@@ -1548,6 +1634,8 @@ pub fn render(
         card: None,
         row_error: None,
         row_invalid: None,
+        desc_ink: None,
+        drop_y: None,
         last_rule: None,
     };
     if searching {
@@ -1559,6 +1647,7 @@ pub fn render(
             Page::Features,
             Page::Terminal,
             Page::Files,
+            Page::AiLimits,
             Page::Notifications,
             Page::Remote,
             Page::Permissions,
@@ -1580,6 +1669,7 @@ pub fn render(
                 Page::Features => features_page(&mut form, config),
                 Page::Terminal => terminal_page(&mut form, config),
                 Page::Files => files_page(&mut form, config),
+                Page::AiLimits => ai_limits::page(&mut form, config, state),
                 // its switch only: pairing and devices need the page
                 Page::Remote => remote_switch(&mut form, config),
                 Page::Permissions => permissions_page(&mut form, &state.permissions),
@@ -1610,6 +1700,7 @@ pub fn render(
             Page::Features => features_page(&mut form, config),
             Page::Terminal => terminal_page(&mut form, config),
             Page::Files => files_page(&mut form, config),
+            Page::AiLimits => ai_limits::page(&mut form, config, state),
             Page::Notifications => notifications_page(&mut form, config),
             Page::Keybindings => keybindings_page(&mut form, keymap, config, state, blink_on),
             Page::Themes => themes_page(&mut form, config, state.theme_filter),
@@ -1628,6 +1719,17 @@ pub fn render(
                 &state.update,
             ),
         }
+    }
+    // a dragged row's landing place, over the rows
+    if let Some(cy) = form.drop_y
+        && form.visible_band(cy - 1.0, 2.0)
+    {
+        form.layer.rect(
+            [form.x, cy - 1.0],
+            [form.card_w, 2.0],
+            form.theme.accent,
+            0.0,
+        );
     }
     form.close_card();
     // content_h - view_h (the area's height) is the furthest scroll: the
@@ -1977,6 +2079,10 @@ struct Form<'a> {
     /// The `row_error` of the row being drawn: its field takes the error
     /// border and ink, and its accessible name says why.
     row_invalid: Option<String>,
+    /// The next row's description in this colour (taken by `label_desc`).
+    desc_ink: Option<Color>,
+    /// Where a dragged row lands ([`drop_caret`]).
+    drop_y: Option<f32>,
     /// The last row hairline: its quad and the row's foot (`close_card`
     /// drops the one at the card's foot).
     last_rule: Option<(usize, f32)>,
@@ -2188,6 +2294,7 @@ impl Form<'_> {
         let reserve = std::mem::replace(&mut self.reserve, DEFAULT_RESERVE);
         let extra = std::mem::take(&mut self.extra_h);
         let error = self.row_error.take();
+        let desc_ink = self.desc_ink.take();
         self.row_invalid = error.clone();
         let f = &self.filter;
         self.hidden =
@@ -2241,10 +2348,11 @@ impl Form<'_> {
                 self.theme.text_bright,
             );
             if !desc.is_empty() {
+                let status = |c| ui::status_text(c, self.theme.surface);
                 let ink = if invalid {
-                    self.theme.error
+                    status(self.theme.error)
                 } else {
-                    self.theme.text_dim
+                    desc_ink.map_or(self.theme.text_dim, status)
                 };
                 for (k, line) in desc_lines.iter().enumerate() {
                     self.layer.text(
@@ -2992,15 +3100,18 @@ impl Form<'_> {
         id: &'static str,
     ) {
         let total = self.segmented_width(options);
-        self.reserve = total + 40.0;
+        // no room for the name beside it: the options go under the name
+        let under = total + 48.0 + 60.0 > self.card_w;
+        self.reserve = if under { 40.0 } else { total + 40.0 };
+        self.extra_h = if under { CONTROL_H + 8.0 } else { 0.0 };
         self.label_desc(label, desc, y);
-        let sy = y + (ROW_H - CONTROL_H) / 2.0;
+        let sy = y + (ROW_H - CONTROL_H) / 2.0 + if under { CONTROL_H + 8.0 } else { 0.0 };
         let sx = self.right() - total;
         let targets: Vec<ClickTarget> = (0..options.len())
             .map(|i| ClickTarget::SettingsSegment(id, i as u8))
             .collect();
         self.segmented(sx, sy, label, options, active, &targets);
-        self.changed(id, y, sx);
+        self.changed(id, y, if under { self.right() } else { sx });
     }
 
     /// Width of a segmented control of `options`.
@@ -5008,13 +5119,9 @@ fn profiles_page(form: &mut Form, config: &Config, state: &SettingsState) {
     form.group("Your profiles");
     let drag = state.profile_drag.filter(|d| d.live);
     let n = config.profiles.len();
-    // the dragged row's landing place: a caret at its top edge (or the
-    // last row's bottom)
-    let mut caret = None;
     for (i, p) in config.profiles.iter().enumerate() {
-        // (just above or below itself it would not move)
-        if drag.is_some_and(|d| d.to == i && d.to != d.from && d.to != d.from + 1) {
-            caret = Some(form.y);
+        if drag.is_some_and(|d| d.to == i && d.moves()) {
+            drop_caret(form);
         }
         let open = state.profile_open == Some(i);
         profile_row(
@@ -5036,18 +5143,8 @@ fn profiles_page(form: &mut Form, config: &Config, state: &SettingsState) {
             );
         }
     }
-    if drag.is_some_and(|d| d.to >= n && d.from + 1 < n) {
-        caret = Some(form.y);
-    }
-    if let Some(cy) = caret
-        && form.visible_band(cy - 1.0, 2.0)
-    {
-        form.layer.rect(
-            [form.x, cy - 1.0],
-            [form.card_w, 2.0],
-            form.theme.accent,
-            0.0,
-        );
+    if drag.is_some_and(|d| d.to >= n && d.moves()) {
+        drop_caret(form);
     }
     // (New profile is at the page's lead line)
     if config.profiles.is_empty() {
@@ -5061,8 +5158,43 @@ fn profiles_page(form: &mut Form, config: &Config, state: &SettingsState) {
     }
 }
 
-/// Width of the drag grip column left of a profile's name.
+/// Width of the drag grip column left of a row's name.
 const GRIP_W: f32 = 24.0;
+
+/// Where a dragged row lands: a caret at the next row's top edge (or the
+/// last row's bottom), over the rows drawn after it.
+fn drop_caret(form: &mut Form) {
+    form.drop_y = Some(form.y);
+}
+
+/// A row that can be dragged: its band lifted while it is (tinted under
+/// the pointer), and the grip.
+fn grip_row(form: &mut Form, row: [f32; 4], dragged: bool) {
+    let y = row[1];
+    if !form.visible(y, ROW_H) {
+        return;
+    }
+    let fill = if dragged {
+        Some(form.theme.selected())
+    } else {
+        form.hot(row).then(|| ui::hover_fill(form.theme))
+    };
+    if let Some(fill) = fill {
+        form.layer.rect(
+            [form.x - CARD_PAD, y],
+            [form.card_w + 2.0 * CARD_PAD, ROW_H - 1.0],
+            fill,
+            0.0,
+        );
+    }
+    icons::draw(
+        form.layer,
+        Icon::Grip,
+        [form.x + 8.0, y + ROW_H / 2.0],
+        14.0,
+        form.theme.text_muted,
+    );
+}
 
 /// One profile's row: grip, name over what it runs, its badges (Default,
 /// Detected, Hidden, Not found) and Edit (Done while its form is open).
@@ -5107,37 +5239,7 @@ fn profile_row(
         return;
     }
     let row = [form.x, y, form.card_w, ROW_H];
-    if form.visible(y, ROW_H) {
-        // across the card: the dragged row lifted, the hovered one tinted
-        let band = [
-            form.x - CARD_PAD,
-            y,
-            form.card_w + 2.0 * CARD_PAD,
-            ROW_H - 1.0,
-        ];
-        if dragged {
-            form.layer.rect(
-                [band[0], band[1]],
-                [band[2], band[3]],
-                theme.selected(),
-                0.0,
-            );
-        } else if form.hot(row) {
-            form.layer.rect(
-                [band[0], band[1]],
-                [band[2], band[3]],
-                ui::hover_fill(theme),
-                0.0,
-            );
-        }
-        icons::draw(
-            form.layer,
-            Icon::Grip,
-            [form.x + 8.0, y + ROW_H / 2.0],
-            14.0,
-            theme.text_muted,
-        );
-    }
+    grip_row(form, row, dragged);
     let bx = form.right() - bw;
     let mut tx = bx - tags_w;
     for ((text, ink), w) in badges.iter().zip(&widths) {
@@ -5156,7 +5258,7 @@ fn profile_row(
     let tags: Vec<&str> = badges.iter().map(|(t, _)| *t).collect();
     form.push_hit(row, ClickTarget::ProfileRow(i));
     form.name_last(format!(
-        "Profile {}, {} of {n}{}{}: {what}. Drag, or Option up and down arrows, to move it",
+        "Profile {}, {} of {n}{}{}: {what}. {MOVE_HINT}",
         p.name,
         i + 1,
         if tags.is_empty() { "" } else { ", " },
@@ -6820,6 +6922,14 @@ fn notifications_page(form: &mut Form, config: &Config) {
         n.password_prompt,
         "notifications.password_prompt",
     );
+    let y = form.y;
+    form.toggle_desc(
+        y,
+        "An AI limit reaches 90%",
+        "Once for each limit, until it resets",
+        config.notify_ai_limit,
+        "notify_ai_limit",
+    );
 
     form.group("Sounds");
     let y = form.y;
@@ -7060,6 +7170,14 @@ fn keybindings_page(
         } else {
             (state.kb_filter.as_str(), form.theme.text_bright)
         };
+        if state.search_selected && !state.kb_filter.is_empty() {
+            let tw = form
+                .engine
+                .measure(text, ui::UI_SM, FONT_SANS, Weight::NORMAL);
+            let at = [field[0] + 31.0, fy + 7.0];
+            form.layer
+                .rect(at, [tw + 2.0, 18.0], form.theme.selection, 2.0);
+        }
         form.layer.text(
             sans(form.engine, text, ui::UI_SM, Weight::NORMAL),
             field[0] + 32.0,

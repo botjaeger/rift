@@ -608,6 +608,13 @@ fn curl_spawn_error(e: std::io::Error) -> String {
     }
 }
 
+/// The system's own `curl`, without the user's `~/.curlrc`.
+pub fn system_curl() -> std::process::Command {
+    let mut c = tool("curl");
+    c.arg("-q");
+    c
+}
+
 fn curl(allow_file: bool) -> std::process::Command {
     let mut c = tool("curl");
     let protos = if allow_file { "=https,file" } else { "=https" };

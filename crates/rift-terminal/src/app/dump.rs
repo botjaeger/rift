@@ -333,9 +333,10 @@ impl App {
         let _ = writeln!(out, "tips={tips:?}");
         let _ = writeln!(
             out,
-            "settings_tab={} settings_query={:?} settings_select={:?} completion_tab={} completion_selected={} history={} scope={:?} history_rows={} history_selected={:?} settings_open={}",
+            "settings_tab={} settings_query={:?} settings_search_selected={} settings_select={:?} completion_tab={} completion_selected={} history={} scope={:?} history_rows={} history_selected={:?} settings_open={}",
             self.win.settings.tab,
             self.win.settings.query,
+            self.win.settings.search_selected,
             self.win.settings.dropdown.as_ref().map(|d| d.id),
             self.win.completion.tab.is_some(),
             self.win.completion.selected,
@@ -755,6 +756,8 @@ impl App {
             self.win.notifications.scroll,
             (self.win.notifications.content_h - self.win.notifications.view_h).max(0.0)
         );
+        self.dump_ai_limits(out);
+        self.dump_ai_accounts(out);
         let _ = writeln!(
             out,
             "update={} chip={:?} dismissed={:?} busy={} version={}",

@@ -1,7 +1,8 @@
-// The transport's cost on this device's JavaScript engine: one Noise XX handshake and 1 MiB of
-// application data framed and sealed the way the gateway sends a snapshot (65 000-byte chunks,
-// ChaCha20-Poly1305), then opened again. Run from the hidden diagnostics screen
-// (rift://diagnostics) on a real phone to decide whether a native cipher is needed.
+// The web tunnel's cipher cost on this device's JavaScript engine: one Noise XX handshake and
+// 1 MiB of application data framed and sealed in 65 000-byte chunks (ChaCha20-Poly1305), then
+// opened again. Run from the hidden diagnostics screen (rift://diagnostics). Only the tunnel
+// (./tunnel/channel.ts) uses this cipher: the session and its panes use the native one in
+// crates/rift-mobile/src/conn, which this does not time.
 
 import { generateKeyPair, XXHandshake, type RandomBytes } from "./noise/noise";
 import { frameMessage, Reassembler } from "./protocol/framing";

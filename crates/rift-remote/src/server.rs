@@ -111,7 +111,7 @@ const DONE_RUNNING: usize = 64;
 /// after the 45 s idle timeout.
 pub const FOLLOW_FRESH: Duration = Duration::from_secs(20);
 /// What this gateway serves beyond Phase 2 (`welcome.features`).
-const FEATURES: [&str; 32] = [
+const FEATURES: [&str; 33] = [
     "screen",
     "text",
     "output",
@@ -144,6 +144,7 @@ const FEATURES: [&str; 32] = [
     "owner",
     "views",
     "restart",
+    "usage",
 ];
 
 /// Gateway settings. [`Config::new`] takes the limits from the protocol;
@@ -1381,6 +1382,7 @@ fn poll_loop<S: Source>(shared: &Shared<S>) {
             last_copy = Instant::now();
             forward_copy(shared, &mut copies);
             alert_agents(shared);
+            alert_limits(shared);
         }
         if last_view.elapsed() >= crate::VIEW_POLL {
             last_view = Instant::now();
@@ -1560,7 +1562,41 @@ fn alert_agents<S: Source>(shared: &Shared<S>) {
     }
 }
 
-/// Queue `msgs` to every connection.
+/// Tell of the AI limits nearly reached: every connection (its app shows the
+/// alert when no push does), and through push the devices that asked. Read
+/// every time, so an alert raised while nobody takes it is used up.
+fn alert_limits<S: Source>(shared: &Shared<S>) {
+    let found: Vec<crate::AiLimitAlert> = shared
+        .source
+        .ai_limit_alerts()
+        .into_iter()
+        .take(crate::push::PUSH_RATE)
+        .map(|a| crate::AiLimitAlert {
+            title: crate::shown_text(&a.title, crate::MAX_AI_TEXT),
+            text: crate::shown_text(&a.text, crate::MAX_AI_TEXT),
+        })
+        .collect();
+    if found.is_empty() {
+        return;
+    }
+    let out = {
+        let devices = shared.devices.lock().unwrap();
+        found
+            .iter()
+            .flat_map(|a| crate::push::limit_alerts(a, &devices))
+            .collect()
+    };
+    shared.pusher.send(out);
+    let msgs: Vec<ServerMsg> = found
+        .into_iter()
+        .map(|a| ServerMsg::AiLimitAlert {
+            title: a.title,
+            text: a.text,
+        })
+        .collect();
+    broadcast(shared, &msgs);
+}
+
 /// What a program copied since the last look goes to the phones that may
 /// operate; a phone connecting later does not get an older copy.
 fn forward_copy<S: Source>(shared: &Shared<S>, copies: &mut Option<u64>) {
@@ -1606,6 +1642,7 @@ fn forward_theme<S: Source>(shared: &Shared<S>, last: &mut Option<Theme>) {
     broadcast(shared, &[ServerMsg::Theme { theme: now }]);
 }
 
+/// Queue `msgs` to every connection.
 fn broadcast<S>(shared: &Shared<S>, msgs: &[ServerMsg]) {
     if msgs.is_empty() {
         return;
@@ -2383,6 +2420,7 @@ fn serve_device<S: Source, T: Socket>(
                 // only where the computer allows shells while Rift is closed
                 .chain(shared.source.can_start().then_some("start"))
                 .chain(theme.is_some().then_some("theme"))
+                .chain(shared.source.has_ai_limits().then_some("ai-limits"))
                 .chain(shared.source.can_stream().then_some("stream"))
                 .chain(shared.source.can_stream().then_some("tall"))
                 .map(String::from)
@@ -2740,6 +2778,7 @@ fn session<S: Source, T: Socket>(
                 long_ms,
                 show_command,
                 failures_only,
+                ai_limits,
             }) => set_push(
                 shared,
                 device,
@@ -2749,6 +2788,7 @@ fn session<S: Source, T: Socket>(
                     long_ms,
                     show_command,
                     failures_only,
+                    ai_limits,
                 },
             ),
             Ok(ClientMsg::Notify { pane, off: true }) => {
@@ -3119,6 +3159,8 @@ fn refusal(msg: &ClientMsg, at: Instant, held: bool) -> Option<ServerMsg> {
         | ClientMsg::Diff { id, .. }
         | ClientMsg::Complete { id, .. }
         | ClientMsg::Chip { id, .. }
+        | ClientMsg::Usage { id }
+        | ClientMsg::AiLimits { id }
         | ClientMsg::ResetElapsed { id, .. }
         | ClientMsg::Open { id, .. }
         | ClientMsg::Close { id, .. }
@@ -3283,6 +3325,8 @@ impl<'a, S: Source> Requests<'a, S> {
                 pane,
                 kind,
             } => Some(chip(shared, outputs, rid, pane, kind)),
+            ClientMsg::Usage { id: rid } => Some(usage(shared, outputs, rid)),
+            ClientMsg::AiLimits { id: rid } => Some(ai_limits(shared, outputs, rid)),
             ClientMsg::ResetElapsed { id: rid, pane } => {
                 Some(reset_elapsed(shared, device, opens, rid, pane))
             }
@@ -3792,6 +3836,8 @@ fn fit_reply(reply: &ServerMsg) -> Arc<str> {
         | ServerMsg::Changes { id, .. }
         | ServerMsg::Chip { id, .. }
         | ServerMsg::Diff { id, .. }
+        | ServerMsg::Usage { id, .. }
+        | ServerMsg::AiLimits { id, .. }
         | ServerMsg::Complete { id, .. } => id,
         // the rest are small; `send` drops one with a log line
         _ => return f,
@@ -6443,6 +6489,39 @@ fn chip<S: Source>(
         );
     }
     menu(shared, rate, rid, pane, kind)
+}
+
+/// `usage`: what every pane uses, bounded. A read: `view` devices may ask.
+fn usage<S: Source>(shared: &Shared<S>, rate: &mut Rate, rid: String) -> ServerMsg {
+    if let Some(refused) = chip_admit(&rid, rate) {
+        return refused;
+    }
+    let mut panes = shared.source.usage();
+    let more = panes.len() > crate::MAX_USAGE_PANES;
+    panes.truncate(crate::MAX_USAGE_PANES);
+    ServerMsg::Usage {
+        id: rid,
+        panes,
+        more,
+    }
+}
+
+/// `ai_limits`: the AI accounts and their limits, bounded. A read: `view`
+/// devices may ask.
+fn ai_limits<S: Source>(shared: &Shared<S>, rate: &mut Rate, rid: String) -> ServerMsg {
+    if let Some(refused) = chip_admit(&rid, rate) {
+        return refused;
+    }
+    if !shared.source.has_ai_limits() {
+        return ServerMsg::ack_err(rid, ErrorCode::BadRequest, "this computer has no AI limits");
+    }
+    match shared.source.ai_limits() {
+        Some(accounts) => ServerMsg::AiLimits {
+            id: rid,
+            accounts: crate::bound_ai_limits(accounts),
+        },
+        None => ServerMsg::ack_err(rid, ErrorCode::Busy, "Rift did not answer"),
+    }
 }
 
 /// `reset_elapsed`: permission and rate like `open`, then the source.

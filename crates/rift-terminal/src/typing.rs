@@ -47,7 +47,8 @@ impl Default for Typing {
     }
 }
 
-fn is_remote(job: &str) -> bool {
+/// Whether program `job` only shows another computer's shell.
+pub fn is_remote(job: &str) -> bool {
     let name = job.rsplit(['/', '\\']).next().unwrap_or(job);
     let name = name.strip_suffix(".exe").unwrap_or(name);
     REMOTE.contains(&name)

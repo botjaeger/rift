@@ -19,6 +19,9 @@ import {
   decodeServer,
   utf8Length,
   type AckMsg,
+  type AiLimitAlertMsg,
+  type AiLimitsMsg,
+  type AiLimitsRequestMsg,
   type ClientHello,
   type ClientMsg,
   type DoneMsg,
@@ -45,6 +48,8 @@ import {
   type Theme,
   type TopologyMsg,
   type UpdateMsg,
+  type UsageMsg,
+  type UsageRequestMsg,
   type ViewMsg,
   type WelcomeMsg,
 } from "./types";
@@ -176,6 +181,8 @@ export interface ClientEvents {
   onPane?(msg: SnapshotMsg | UpdateMsg | OlderMsg): void;
   onAck?(msg: AckMsg): void;
   onDone?(msg: DoneMsg): void;
+  /** A limit of an AI account is nearly reached (feature `ai-limits`). */
+  onAiLimitAlert?(msg: AiLimitAlertMsg): void;
   /** A program on the computer copied this (feature `clipboard`). */
   onClipboard?(text: string): void;
   /** The desktop's theme changed (feature `theme`); the welcome carries the first one. */
@@ -738,6 +745,16 @@ export class RiftClient {
     ) as Promise<ChipResult<Extract<ChipMsg, { kind: K }>>>;
   }
 
+  /** What every pane uses now (feature `usage`): resolves like `chipMenu`. */
+  usage(): Promise<ChipResult<UsageMsg>> {
+    return this.askChip({ t: "usage", id: "" }, (m) => m.t === "usage") as Promise<ChipResult<UsageMsg>>;
+  }
+
+  /** The limits of the computer's AI accounts (feature `ai-limits`): resolves like `chipMenu`. */
+  aiLimits(): Promise<ChipResult<AiLimitsMsg>> {
+    return this.askChip({ t: "ai_limits", id: "" }, (m) => m.t === "ai_limits") as Promise<ChipResult<AiLimitsMsg>>;
+  }
+
   /** Restarts the pane's tab clock (feature `prompt_chips`); returns the `ack` id, or null when not connected. */
   resetElapsed(pane: number): string | null {
     if (!this.authed) return null;
@@ -766,7 +783,7 @@ export class RiftClient {
   }
 
   private askChip(
-    req: ChipRequestMsg | ChipDetailRequestMsg | DiffRequestMsg | CompleteRequestMsg,
+    req: ChipRequestMsg | ChipDetailRequestMsg | DiffRequestMsg | CompleteRequestMsg | UsageRequestMsg | AiLimitsRequestMsg,
     fits: (m: ChipAnswerMsg) => boolean,
   ): Promise<ChipResult<ChipAnswerMsg>> {
     const id = this.authed ? `c${++this.idN}` : null;
@@ -871,6 +888,8 @@ export class RiftClient {
     longMs: number | null;
     showCommand: boolean;
     failuresOnly: boolean;
+    /** Only true, and only to a gateway with `ai-limits`. */
+    aiLimits?: true;
   }): boolean {
     return (
       this.authed &&
@@ -881,6 +900,7 @@ export class RiftClient {
         long_ms: reg.longMs,
         show_command: reg.showCommand,
         failures_only: reg.failuresOnly,
+        ...(reg.aiLimits ? { ai_limits: true as const } : {}),
       })
     );
   }
@@ -992,6 +1012,8 @@ export class RiftClient {
       case "branches":
       case "changes":
       case "chip":
+      case "usage":
+      case "ai_limits":
       case "diff":
       case "complete":
         this.settleChip(msg.id, msg);
@@ -1008,6 +1030,9 @@ export class RiftClient {
         return;
       case "done":
         this.events.onDone?.(msg);
+        return;
+      case "ai_limit_alert":
+        this.events.onAiLimitAlert?.(msg);
         return;
       case "clipboard":
         this.events.onClipboard?.(msg.text);

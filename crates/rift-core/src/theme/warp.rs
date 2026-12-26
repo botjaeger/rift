@@ -278,7 +278,9 @@ background_image:
         assert_eq!(t.ansi[15], Color::WHITE);
 
         // semantics track the normal palette
-        assert_eq!(t.error, t.ansi[1]);
+        // (the red lifted toward white, to read as text)
+        assert_eq!((t.error.r, t.error.g), (1.0, t.error.b));
+        assert!(t.error.contrast(t.surface) >= 4.5 && t.ansi[1].contrast(t.surface) < 4.5);
         assert_eq!(t.success, t.ansi[2]);
         assert_eq!(t.warning, t.ansi[3]);
         assert_eq!(t.syntax.flag, t.ansi[6]);

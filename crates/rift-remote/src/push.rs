@@ -12,7 +12,8 @@
 //!
 //! An alert carries the host's name, the exit status, how long it ran, the
 //! host key and pane (to open it on a tap) and, only when the device asked
-//! for it, the command line; never output.
+//! for it, the command line; never output. An AI limit alert (`limit_alerts`)
+//! carries the two lines the computer worded and the host key, and no pane.
 
 use crate::registry::{self, Device};
 use serde_json::{Value, json};
@@ -197,7 +198,8 @@ pub(crate) struct Alert {
     pub title: String,
     /// "Finished in 113ms · Mac · api".
     pub subtitle: String,
-    pub pane: u64,
+    /// The pane a tap opens; `None`: an AI limit, whose tap opens the limits.
+    pub pane: Option<u64>,
     pub exit: Option<i32>,
     /// The device asked about this pane ("Notify me").
     pub asked: bool,
@@ -331,7 +333,7 @@ pub(crate) fn alerts(
             ntfy: reg.ntfy.clone(),
             title,
             subtitle,
-            pane: done.pane,
+            pane: Some(done.pane),
             exit: done.exit,
             asked,
         });
@@ -372,8 +374,29 @@ pub(crate) fn agent_alerts(
                 ntfy: reg.ntfy.clone(),
                 title: title.clone(),
                 subtitle,
-                pane: a.pane,
+                pane: Some(a.pane),
                 exit: a.failed.then_some(1),
+                asked: true,
+            })
+        })
+        .collect()
+}
+
+/// The alerts of an AI limit nearly reached, for every device that asked for
+/// them (`push` with `ai_limits`), in the computer's words.
+pub(crate) fn limit_alerts(a: &crate::AiLimitAlert, devices: &[Device]) -> Vec<Alert> {
+    devices
+        .iter()
+        .filter_map(|d| {
+            let reg = d.alerts().filter(|r| r.ai_limits)?;
+            Some(Alert {
+                device: d.id.clone(),
+                token: reg.token,
+                ntfy: reg.ntfy,
+                title: a.title.clone(),
+                subtitle: a.text.clone(),
+                pane: None,
+                exit: None,
                 asked: true,
             })
         })
@@ -403,7 +426,10 @@ fn title_text(text: &str) -> String {
 /// with neither is removed.
 pub(crate) fn skip_followed(alerts: &mut Vec<Alert>, followed: &HashSet<(String, u64)>) {
     alerts.retain_mut(|a| {
-        if !a.asked && followed.contains(&(a.device.clone(), a.pane)) {
+        if !a.asked
+            && a.pane
+                .is_some_and(|p| followed.contains(&(a.device.clone(), p)))
+        {
             a.ntfy = None;
         }
         a.token.is_some() || a.ntfy.is_some()
@@ -411,16 +437,20 @@ pub(crate) fn skip_followed(alerts: &mut Vec<Alert>, followed: &HashSet<(String,
 }
 
 /// The push service request for `alerts` (one message each; `data` opens
-/// the pane on a tap). Only alerts with a token belong in it.
+/// the pane, or the AI limits, on a tap). Only alerts with a token belong in it.
 pub(crate) fn payload(alerts: &[&Alert], host_key: &str) -> String {
     let msgs: Vec<Value> = alerts
         .iter()
         .map(|a| {
+            let data = match a.pane {
+                Some(pane) => json!({"host": host_key, "pane": pane}),
+                None => json!({"host": host_key, "limits": true}),
+            };
             json!({
                 "to": a.token,
                 "title": a.title,
                 "subtitle": a.subtitle,
-                "data": {"host": host_key, "pane": a.pane},
+                "data": data,
                 "priority": "high",
                 "sound": "default",
             })
@@ -434,6 +464,15 @@ pub(crate) fn payload(alerts: &[&Alert], host_key: &str) -> String {
 pub fn pane_link(host_key: &str, pane: u64) -> String {
     format!(
         "rift://host/{}/pane/{pane}",
+        registry::percent_encode(host_key)
+    )
+}
+
+/// The app link that opens the AI limits of the gateway with key `host_key`
+/// (expo-router route `ai-limits`).
+pub fn limits_link(host_key: &str) -> String {
+    format!(
+        "rift://ai-limits?key={}",
         registry::percent_encode(host_key)
     )
 }
@@ -466,11 +505,16 @@ pub(crate) fn ntfy_request(alert: &Alert, host_key: &str) -> (Vec<String>, Strin
         }
         body.truncate(end);
     }
+    let (tag, link) = match alert.pane {
+        None => ("warning", limits_link(host_key)),
+        Some(pane) if failed => ("x", pane_link(host_key, pane)),
+        Some(pane) => ("white_check_mark", pane_link(host_key, pane)),
+    };
     let headers = vec![
         format!("Title: {}", header_value(&alert.title)),
         format!("Priority: {}", if failed { "high" } else { "default" }),
-        format!("Tags: {}", if failed { "x" } else { "white_check_mark" }),
-        format!("Click: {}", pane_link(host_key, alert.pane)),
+        format!("Tags: {tag}"),
+        format!("Click: {link}"),
     ];
     (headers, body)
 }
@@ -788,6 +832,7 @@ mod tests {
             long_ms,
             show_command,
             failures_only: false,
+            ai_limits: false,
         })
     }
 
@@ -811,7 +856,7 @@ mod tests {
         assert_eq!(out[1].subtitle, "Mac · api");
         assert!(
             out.iter()
-                .all(|x| x.asked && x.pane == 9 && x.exit.is_none())
+                .all(|x| x.asked && x.pane == Some(9) && x.exit.is_none())
         );
         let failed = crate::AgentAlert {
             failed: true,
@@ -823,6 +868,46 @@ mod tests {
         assert_eq!(out[0].subtitle.chars().count(), MAX_AGENT_TEXT);
         assert_eq!(out[1].subtitle, "Mac");
         assert_eq!(out[0].exit, Some(1));
+    }
+
+    #[test]
+    fn an_ai_limit_alerts_only_the_devices_that_asked_and_names_no_pane() {
+        let asks = |mut r: Option<PushReg>| {
+            r.as_mut().unwrap().ai_limits = true;
+            r
+        };
+        let mut both = asks(reg(None, false));
+        both.as_mut().unwrap().ntfy = Some("https://ntfy.sh/t".into());
+        let devices = vec![
+            device("on", both),
+            // every command, and no limits: an older app, or its switch is off
+            device("off", reg(Some(0), true)),
+            device("none", None),
+        ];
+        let a = crate::AiLimitAlert {
+            title: "Claude: 90% of the 5-hour limit".into(),
+            text: "user@example.com · resets at 11:20".into(),
+        };
+        let mut out = limit_alerts(&a, &devices);
+        // following a pane does not hold it back
+        skip_followed(&mut out, &HashSet::from([("on".to_string(), 0)]));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].device, "on");
+        let v: Value = serde_json::from_str(&payload(&[&out[0]], "K")).unwrap();
+        assert_eq!(v[0]["title"], "Claude: 90% of the 5-hour limit");
+        assert_eq!(v[0]["subtitle"], "user@example.com · resets at 11:20");
+        assert_eq!(v[0]["data"], json!({"host": "K", "limits": true}));
+        let (h, body) = ntfy_request(&out[0], "a/b");
+        assert_eq!(
+            h,
+            [
+                "Title: Claude: 90% of the 5-hour limit",
+                "Priority: default",
+                "Tags: warning",
+                "Click: rift://ai-limits?key=a%2Fb"
+            ]
+        );
+        assert_eq!(body, "user@example.com · resets at 11:20");
     }
 
     #[test]
@@ -941,7 +1026,7 @@ mod tests {
             ntfy: None,
             title: "✓ 0 · make release".into(),
             subtitle: "Finished in 113ms · Mac".into(),
-            pane: 12,
+            pane: Some(12),
             exit: Some(0),
             asked: false,
         };
@@ -1034,7 +1119,7 @@ mod tests {
             ntfy: Some("https://ntfy.sh/t".into()),
             title: title.into(),
             subtitle: subtitle.into(),
-            pane: 12,
+            pane: Some(12),
             exit,
             asked: false,
         }
@@ -1197,6 +1282,7 @@ mod tests {
             long_ms: Some(1_000),
             show_command: false,
             failures_only: true,
+            ai_limits: false,
         });
         let empty = Some(PushReg {
             token: None,
@@ -1204,6 +1290,7 @@ mod tests {
             long_ms: Some(1_000),
             show_command: false,
             failures_only: false,
+            ai_limits: false,
         });
         let devices = vec![device("n", ntfy), device("e", empty)];
         let mut w = Watches::default();
@@ -1251,7 +1338,7 @@ mod tests {
         let mut asked = alert(Some(1), "s", "t");
         asked.asked = true;
         let mut other_pane = alert(Some(1), "s", "t");
-        other_pane.pane = 13;
+        other_pane.pane = Some(13);
         let mut other_device = alert(Some(1), "s", "t");
         other_device.device = "e".into();
         let mut list = vec![
@@ -1263,7 +1350,7 @@ mod tests {
         ];
         let followed: HashSet<(String, u64)> = [("d".to_string(), 12)].into();
         skip_followed(&mut list, &followed);
-        let got: Vec<(String, u64, bool, bool)> = list
+        let got: Vec<(String, Option<u64>, bool, bool)> = list
             .iter()
             .map(|a| {
                 (
@@ -1279,10 +1366,10 @@ mod tests {
             [
                 // the ntfy-only alert about the followed pane is gone;
                 // the one with a token keeps only its Expo delivery
-                ("d".to_string(), 12, true, false),
-                ("d".to_string(), 12, false, true),
-                ("d".to_string(), 13, false, true),
-                ("e".to_string(), 12, false, true),
+                ("d".to_string(), Some(12), true, false),
+                ("d".to_string(), Some(12), false, true),
+                ("d".to_string(), Some(13), false, true),
+                ("e".to_string(), Some(12), false, true),
             ]
         );
     }

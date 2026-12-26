@@ -232,11 +232,16 @@ pub(crate) fn set_shell_path(path: &OsStr) {
 /// `$PATH` reported by its probe ([`crate::shell_env::ShellEnv`]), else
 /// Rift's own. See [`commands_on`] for when it is scanned again.
 pub fn path_commands() -> Arc<Vec<String>> {
+    commands_on(&shell_path())
+}
+
+/// The interactive shell's `$PATH` as its probe reported it, else Rift's own.
+pub fn shell_path() -> OsString {
     let shell = SHELL_PATH
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    commands_on(&shell.unwrap_or_else(|| std::env::var_os("PATH").unwrap_or_default()))
+    shell.unwrap_or_else(|| std::env::var_os("PATH").unwrap_or_default())
 }
 
 /// Executable names in the directories of `path` (a `$PATH` value), sorted

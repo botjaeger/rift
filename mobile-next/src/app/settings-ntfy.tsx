@@ -112,7 +112,7 @@ export default function NtfyScreen() {
   return (
     <View style={styles.fill}>
       <SettingsPage title="Push alerts" notice={<SaveError />} flush>
-        <PageGroup footer={on ? undefined : pushFooter(s.push, false)}>
+        <PageGroup footer={on ? undefined : pushFooter(s.push, false, st.notifyAiLimit)}>
           <RowCard>
             <SwitchRow
               label="Alerts through ntfy"
@@ -199,7 +199,7 @@ export default function NtfyScreen() {
                 Update Rift on {h.record.name} to get alerts there through ntfy.
               </Note>
             ))}
-            <Note>{ntfyFooter(serverError ? null : server, st.showCommandInNotification)}</Note>
+            <Note>{ntfyFooter(serverError ? null : server, st.showCommandInNotification, st.notifyAiLimit)}</Note>
           </View>
         ) : null}
       </SettingsPage>

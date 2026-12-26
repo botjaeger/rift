@@ -2,9 +2,9 @@
 // desktop's QR code) opens the pairing confirmation with the whole link, which parses it; it
 // never pairs by itself. A pane's link (rift://host/<key>/pane/<id>, the Live Activity's) while
 // the app runs closes the sheets open first, then opens the pane as a page (ui/openOnTop.ts);
-// at a cold start it is routed as it is.
+// at a cold start it is routed as it is. So does an AI limits link (an ntfy alert's), a sheet.
 
-import { openOnTop, paneOfLink, type TopRouter } from "../ui/openOnTop";
+import { limitsOfLink, openOnTop, paneOfLink, type TopRouter } from "../ui/openOnTop";
 
 // the app's router, read when a link comes (imported then: this file loads before the router)
 const appRouter = async (): Promise<TopRouter> => (await import("expo-router")).router;
@@ -40,6 +40,11 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     if (pane) {
       // after this link's own handling is skipped (null): a navigation now would race it
       setTimeout(() => void nav().then((r) => openOnTop(r, { pathname: "/host/[key]/pane/[id]", params: { key: pane.key, id: pane.id } })), 0);
+      return null;
+    }
+    const limits = initial ? null : limitsOfLink(path);
+    if (limits !== null) {
+      setTimeout(() => void nav().then((r) => openOnTop(r, { pathname: "/ai-limits", params: { key: limits } })), 0);
       return null;
     }
     return path;

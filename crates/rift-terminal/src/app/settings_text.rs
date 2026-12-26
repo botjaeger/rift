@@ -302,6 +302,68 @@ impl App {
         }
         true
     }
+
+    /// The text that typing changes while no field is edited: the search, or
+    /// the filter of Keybindings. None while a shortcut is recorded.
+    fn settings_search(&mut self) -> Option<(&mut bool, &mut String)> {
+        let s = &mut self.win.settings;
+        if !s.open || s.recording.is_some() {
+            return None;
+        }
+        let text = match s.page {
+            settings::Page::Keybindings => &mut s.kb_filter,
+            _ => &mut s.query,
+        };
+        Some((&mut s.search_selected, text))
+    }
+
+    /// ⌘A in the search, and the key after it.
+    pub(super) fn settings_search_key(&mut self, event: &input::KeyPress) -> bool {
+        let mods = self.win.modifiers;
+        let Some((selected, text)) = self.settings_search() else {
+            return false;
+        };
+        let before = text.len();
+        let taken = select_all_key(selected, text, event, mods);
+        *selected &= !text.is_empty();
+        if text.len() != before {
+            self.win.settings.scroll = 0.0;
+        }
+        taken
+    }
+
+    /// Select All with Settings shown: the edited field, else the search.
+    pub(super) fn select_settings_text(&mut self) {
+        let s = &mut self.win.settings;
+        if s.text_edit.is_some() || s.remote.relay_edit.is_some() {
+            s.text_all_selected = true;
+        } else if let Some((selected, text)) = self.settings_search() {
+            *selected = !text.is_empty();
+        }
+    }
+
+    /// A paste with Settings shown and no field edited: into the search, on
+    /// one line. False when Settings is not shown.
+    pub(super) fn paste_into_settings_search(&mut self, text: &str) -> bool {
+        if !self.win.settings.open {
+            return false;
+        }
+        if let Some((selected, search)) = self.settings_search() {
+            let clean: String = text.trim().chars().filter(|c| !c.is_control()).collect();
+            if std::mem::take(selected) {
+                search.clear();
+            }
+            if search.len() + clean.len() <= MAX_TEXT {
+                search.push_str(&clean);
+            }
+            self.win.settings.scroll = 0.0;
+            self.win.settings.focus = None;
+        }
+        if let Some(w) = &self.win.window {
+            w.request_redraw();
+        }
+        true
+    }
 }
 
 /// ⌘A in a Settings text field (`draft`, also the relay's): selects it, and
@@ -321,7 +383,9 @@ pub(super) fn select_all_key(
         *selected = true;
         return true;
     }
-    if mods.super_key() || mods.control_key() || !std::mem::take(selected) {
+    // (⇧ on its own, for a capital letter, keeps the selection)
+    let shift = event.logical_key == Key::Named(NamedKey::Shift);
+    if mods.super_key() || mods.control_key() || shift || !std::mem::take(selected) {
         return false;
     }
     if event.logical_key == Key::Named(NamedKey::Backspace) {

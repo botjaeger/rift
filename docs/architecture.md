@@ -70,11 +70,12 @@ Checking the companion against a real `wss://` relay without a domain: run
 screen times a Noise handshake and 1 MiB sealed and opened in gateway-sized
 chunks on the device's JavaScript engine (Hermes on an arm64 emulator and
 the iOS 27 simulator: about 90 ms per handshake and 220–280 ms per MiB each
-way, so about 15–18 ms per 65 000-byte frame); run it on a real phone before
-deciding a native cipher is needed. Android emulators need `-dns-server
-1.1.1.1` when headless for a working network; a phone image
-(`system-images;android-35;google_apis`) has the cellular radio that
-`svc wifi disable` hands over to.
+way, so about 15–18 ms per 65 000-byte frame). Only the web tunnel
+(`mobile-next/src/tunnel/`) uses this JavaScript cipher. The session and its
+panes use the native one in `rift-mobile` (`snow`), which the screen does not
+time. Android emulators need `-dns-server 1.1.1.1` when headless for a
+working network; a phone image (`system-images;android-35;google_apis`) has
+the cellular radio that `svc wifi disable` hands over to.
 
 Dependencies flow downward only; `rift-core` has no graphics dependencies.
 Read the [load-bearing invariants](#load-bearing-invariants) before changing
@@ -98,6 +99,8 @@ Read the [load-bearing invariants](#load-bearing-invariants) before changing
   the steps of a coding agent from its hooks and session file, painted as
   terminal bytes (`agent_view/`: `parse_hook` and `Assembler` read the events,
   `SessionFile` the file, `Feed` holds the steps, `Painter` draws them),
+  the limits of the user's AI plans (`ai_limits.rs`: what each tool answers,
+  pacing, every text, the 90% rule and the account file; it starts no process),
   and every Unix/Windows difference (`sys.rs`: process groups, liveness, file
   modes, PATHEXT, home, `canonicalize`, `rename`) — platform code goes there,
   not inline `cfg` in feature modules.
@@ -140,6 +143,11 @@ Read the [load-bearing invariants](#load-bearing-invariants) before changing
   session files and paints; the PTY readers and the UI thread
   (`app/agent_ui.rs`) only send it messages, and control connections answer
   from its shared state. `app/say.rs` types a phone's message into an agent.
+  `ai_limits/` reads the limits of the user's AI plans. One worker thread runs
+  `claude`, `codex` and `agy`, each with a time limit, and reports with
+  `UserEvent::AiLimits`; the window never waits for a tool. Claude Code is
+  asked by its own control requests (`initialize`, `get_usage`), as its SDK
+  does: that costs nothing, keeps no session and changes none of its files.
 - **rift-remote** — no app or graphics deps: the mobile wire protocol
   (`protocol.rs`, fixtures shared with `mobile-next/` in `fixtures/`), the Noise
   transport (`transport.rs`), the device registry (`registry.rs`), the

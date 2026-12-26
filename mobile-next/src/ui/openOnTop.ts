@@ -21,3 +21,9 @@ export function paneOfLink(path: string): { key: string; id: string } | null {
   const m = /(?:^|\/)host\/([^/?#]+)\/pane\/(\d+)(?:[?#].*)?$/.exec(path);
   return m ? { key: decodeURIComponent(m[1]!), id: m[2]! } : null;
 }
+
+/** The computer of an AI limits link (`rift://ai-limits?key=<key>`: an ntfy alert's), else null. */
+export function limitsOfLink(path: string): string | null {
+  const m = /(?:^|\/)ai-limits\/?\?(?:[^#]*&)?key=([^&#]+)/.exec(path);
+  return m ? decodeURIComponent(m[1]!) : null;
+}

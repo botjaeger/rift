@@ -98,6 +98,10 @@ export function load(path: string, deps: Record<string, unknown>, edit?: (source
       React: react,
       // the test's timers, looked up per call (fake timers swap them in after the load)
       setTimeout: (...a: Parameters<typeof setTimeout>) => globalThis.setTimeout(...a),
+      // (and its clock)
+      get Date() {
+        return globalThis.Date;
+      },
       clearTimeout: (id?: ReturnType<typeof setTimeout>) => globalThis.clearTimeout(id),
       require: (name: string) => {
         if (name in deps) return deps[name];

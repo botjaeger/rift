@@ -253,6 +253,8 @@ export interface Settings {
   /** Only commands that ran at least this long notify (one of NOTIFY_AFTER_CHOICES). */
   notifyAfterMs: number;
   showCommandInNotification: boolean;
+  /** "A limit reaches 90%": the computers alert about their AI accounts' limits. */
+  notifyAiLimit: boolean;
   /** Face ID / fingerprint (or the device passcode) on launch and after 5 minutes away. */
   biometricLock: boolean;
   /** With the lock and "Ask before running" on: authenticate before Run ("Run with Face ID"). */
@@ -331,6 +333,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifyPolicy: "off",
   notifyAfterMs: 30_000,
   showCommandInNotification: false,
+  notifyAiLimit: true,
   biometricLock: false,
   // Takes effect only with the lock on, so turning the lock on also asks before running.
   authBeforeRun: true,
@@ -385,6 +388,8 @@ export async function loadSettings(kv: KeyValueStore): Promise<Settings> {
           ? v.notifyAfterMs
           : DEFAULT_SETTINGS.notifyAfterMs,
       showCommandInNotification: bool("showCommandInNotification"),
+      // absent before AI limits: on
+      notifyAiLimit: bool("notifyAiLimit"),
       biometricLock: bool("biometricLock"),
       authBeforeRun: bool("authBeforeRun"),
       // before the sets one list (`controlKeys`): a customised one is the Shell set now

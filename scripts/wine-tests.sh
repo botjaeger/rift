@@ -64,6 +64,7 @@ rift_core update::windows_tests::a_version_windows_refuses_to_start_is_rolled_ba
 rift_core update::windows_tests::the_helper_rolls_back_a_version_that_exits_unconfirmed powershell.exe is a stub
 rift_core update::windows_tests::a_zip_is_unpacked_swapped_in_and_restored no tar.exe
 rift_core update::windows_tests::digests_and_tokens certutil.exe is a stub
+rift_core usage::tests::a_busy_child_shows_its_memory_and_processor no PrivateUsage, and a child's processor time is the caller's
 LIST
 }
 

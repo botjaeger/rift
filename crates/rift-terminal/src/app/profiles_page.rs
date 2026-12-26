@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::state::ProfileOp;
-use crate::views::settings::{PROFILE_DRAG_SLOP, ProfileDrag, split_words};
+use crate::views::settings::{ProfileDrag, split_words};
 use rift_core::profiles::Profile;
 
 impl App {
@@ -366,42 +366,21 @@ impl App {
     /// A press on profile row `i`: it may become a drag.
     pub(super) fn press_profile_row(&mut self, i: usize) {
         self.win.settings.focus = Some(ClickTarget::ProfileRow(i));
-        self.win.settings.profile_drag = Some(ProfileDrag {
-            from: i,
-            press_y: self.win.mouse.1,
-            live: false,
-            to: i,
-        });
+        self.win.settings.profile_drag = Some(ProfileDrag::press(i, self.win.mouse.1));
     }
 
-    /// The pointer moved while a profile row is held: past the slop it
-    /// drags; its landing place is the first row whose middle is below the
-    /// pointer (none: the end).
+    /// The pointer moved while a profile row is held.
     pub(super) fn drag_profile_row(&mut self) -> bool {
         let Some(mut d) = self.win.settings.profile_drag else {
             return false;
         };
-        let y = self.win.mouse.1;
-        if !d.live && (y - d.press_y).abs() < PROFILE_DRAG_SLOP {
-            return false;
-        }
-        d.live = true;
-        let mut rows: Vec<(usize, f32)> = self
-            .win
-            .hits
-            .iter()
-            .filter_map(|h| match h.target {
-                ClickTarget::ProfileRow(j) => Some((j, h.rect[1] + h.rect[3] / 2.0)),
-                _ => None,
-            })
-            .collect();
-        rows.sort_by_key(|(j, _)| *j);
-        d.to = rows
-            .iter()
-            .find(|(_, mid)| *mid > y)
-            .map_or(self.config.profiles.len(), |(j, _)| *j);
+        let rows = self.win.hits.iter().filter_map(|h| match h.target {
+            ClickTarget::ProfileRow(j) => Some((j, h.rect)),
+            _ => None,
+        });
+        let moved = d.follow(self.win.mouse.1, rows, self.config.profiles.len());
         self.win.settings.profile_drag = Some(d);
-        true
+        moved
     }
 
     /// The button let go of a held profile row: a drag drops it where it
@@ -412,9 +391,7 @@ impl App {
             return false;
         };
         if d.live {
-            // `to` counts the row itself: past it, one fewer
-            let to = if d.to > d.from { d.to - 1 } else { d.to };
-            self.move_profile(d.from, to);
+            self.move_profile(d.from, d.lands());
         } else {
             self.profile_op(d.from, ProfileOp::Edit);
             self.win.settings.focus = Some(ClickTarget::ProfileRow(d.from));

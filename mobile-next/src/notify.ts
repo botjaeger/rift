@@ -86,16 +86,20 @@ export const NTFY_ROTATED =
   "New topic made. Subscribe to it in ntfy; computers that get it stop posting to the old topic. " +
   "One that is offline may post there until it reconnects, and one unpaired while offline may keep posting there.";
 
+/** What an AI limit's alert carries through a push service (the board: "user@example.com · resets at 11:20"). */
+const ACCOUNT_SEEN = " An AI limit’s alert names its account.";
+
 /** An ntfy server as the app shows it, without its `https://`. */
 export const serverHost = (server: string): string => server.replace(/^https:\/\//, "");
 
 /**
  * Settings › Notifications › Push alerts: what the ntfy server sees. With "Show the command" on,
- * the command too. `server` null: the typed one is not usable yet.
+ * the command too; with AI limits on, the account an alert is about. `server` null: the typed one
+ * is not usable yet.
  */
-export function ntfyFooter(server: string | null, showCommand = false): string {
+export function ntfyFooter(server: string | null, showCommand = false, aiLimits = false): string {
   const who = server === null ? "The server" : serverHost(server);
-  return `${who} sees the computer’s name, the exit status and a link to the tab${showCommand ? ", and the command" : ""}. Never output.`;
+  return `${who} sees the computer’s name, the exit status and a link to the tab${showCommand ? ", and the command" : ""}.${aiLimits ? ACCOUNT_SEEN : ""} Never output.`;
 }
 
 /** The default "Notify after": commands at least this long notify without being asked to. */
@@ -146,6 +150,8 @@ export interface PushRegistration {
    * about a pane this device follows (no ntfy banner for the pane on screen).
    */
   ntfyOnly?: boolean;
+  /** The computer alerts about AI limits too (absent: it does not). */
+  aiLimits?: true;
 }
 
 /**
@@ -282,17 +288,27 @@ export interface TapTarget {
   reply?: string;
 }
 
+/** A tapped AI limit alert: it opens the computer's AI limits, and names no pane. */
+export interface LimitsTap {
+  host: string;
+  limits: true;
+}
+
 /**
- * The pane a tapped notification opens, once per notification: the launch response and the
+ * The pane (or the AI limits) a tapped notification opens, once per notification: the launch response and the
  * response listener can both deliver the same tap, and a remounted root layout asks for the
  * launch response again. `handled` holds the identifiers already opened. Null when the tap was
  * handled already or carries no pane.
  */
-export function tapTarget(r: TapResponse | null, handled: Set<string>): TapTarget | null {
+export function tapTarget(r: TapResponse | null, handled: Set<string>): TapTarget | LimitsTap | null {
   if (!r) return null;
   const id = r.notification.request.identifier;
   if (handled.has(id)) return null;
-  const data = r.notification.request.content.data as { host?: unknown; pane?: unknown; ask?: unknown } | undefined;
+  const data = r.notification.request.content.data as { host?: unknown; pane?: unknown; ask?: unknown; limits?: unknown } | undefined;
+  if (typeof data?.host === "string" && data.limits === true) {
+    handled.add(id);
+    return { host: data.host, limits: true };
+  }
   if (typeof data?.host !== "string" || typeof data.pane !== "number") return null;
   handled.add(id);
   const out: TapTarget = { host: data.host, pane: data.pane };
@@ -322,12 +338,13 @@ export function pushTokenProblem(detail: string): string {
 export function pushFooter(
   push: { state: "on" } | { state: "off" } | { state: "unavailable"; reason: string },
   ntfyOn = false,
+  aiLimits = false,
 ): string {
   // ntfy replaces Expo push for the computers that support it (fleet `sendPush`)
   if (ntfyOn) return "While the app is closed, your computers send these through the ntfy app.";
   switch (push.state) {
     case "on":
-      return "While the app is closed, your computers send these through Expo and Apple's or Google's push service: the computer's name, the exit status and, only with “Show the command”, the command line. Never output.";
+      return "While the app is closed, your computers send these through Expo and Apple's or Google's push service: the computer's name, the exit status and, only with “Show the command”, the command line." + (aiLimits ? ACCOUNT_SEEN : "") + " Never output.";
     case "off":
       return "Notifications come from this app while it is open. Allow notifications to get them while it is closed too.";
     case "unavailable":

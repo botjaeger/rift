@@ -381,6 +381,13 @@ impl App {
         );
     }
 
+    /// [`Self::close_window`], and the tab of its sign-in goes too, also from
+    /// the window it was moved to.
+    pub(super) fn close_whole_window(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        self.cancel_ai_dialog(event_loop);
+        self.close_window()
+    }
+
     /// Close the window being served when another is open (its shells end)
     /// and serve the most recently focused of the rest. False when it is
     /// the last window: closing it quits.
@@ -395,6 +402,7 @@ impl App {
         }
         // a theme picker open in it: the theme it previewed goes back
         self.revert_theme_preview();
+        self.ai_window_closes();
         for p in self.win.tabs.iter().flat_map(|t| &t.panes) {
             p.session.terminate();
         }

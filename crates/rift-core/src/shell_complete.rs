@@ -339,7 +339,7 @@ impl Completer {
     /// Whether a server process is running (started or starting).
     pub fn is_running(&mut self) -> bool {
         match &mut self.running {
-            Some(r) => matches!(r.child.try_wait(), Ok(None)),
+            Some(r) => crate::sys::child_runs(&mut r.child),
             None => false,
         }
     }

@@ -100,6 +100,55 @@ pub struct ControlSource {
     /// The newest phone alert number of each Rift process (by pid) the
     /// gateway has read (`remote-agent-alerts`).
     agent_alerts: Mutex<HashMap<u32, u64>>,
+    /// The same for the AI limits nearly reached (`remote-ai-alerts`).
+    ai_alerts: Mutex<HashMap<u32, u64>>,
+}
+
+/// Ask each Rift process for its alerts after the number `seen` holds for it,
+/// and give `take` each answer with its pid. A process says itself what the
+/// first look at it (no number) gets: of the agents' alerts nothing, of the AI
+/// limits the ones that just came.
+fn since_each(
+    seen: &Mutex<HashMap<u32, u64>>,
+    ask: impl Fn(Option<u64>) -> Request,
+    seq_of: impl Fn(&control::Response) -> Option<u64>,
+    take: impl FnMut(u32, control::Response),
+) {
+    let ask = |path: &std::path::Path, since: Option<u64>| control::request(path, &ask(since)).ok();
+    since_each_of(control::sockets(), seen, ask, seq_of, take);
+}
+
+/// [`since_each`] of the processes with these `sockets`.
+fn since_each_of(
+    sockets: Vec<PathBuf>,
+    seen: &Mutex<HashMap<u32, u64>>,
+    ask: impl Fn(&std::path::Path, Option<u64>) -> Option<control::Response>,
+    seq_of: impl Fn(&control::Response) -> Option<u64>,
+    mut take: impl FnMut(u32, control::Response),
+) {
+    let mut seen = seen.lock().unwrap();
+    let pid_of = |path: &std::path::Path| {
+        path.file_stem()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.parse::<u32>().ok())
+    };
+    // a Rift that quit is forgotten
+    seen.retain(|pid, _| sockets.iter().any(|s| pid_of(s) == Some(*pid)));
+    // one socket per Rift process (`<pid>.sock`)
+    for path in sockets {
+        let since = pid_of(&path).and_then(|pid| seen.get(&pid).copied());
+        let Some(r) = ask(&path, since) else {
+            continue;
+        };
+        let (Some(pid), Some(seq)) = (r.pid, seq_of(&r)) else {
+            continue;
+        };
+        // (a socket without its pid in its name is always asked without a
+        // number: only its first answer counts)
+        if seen.insert(pid, seq).is_none() || since.is_some() {
+            take(pid, r);
+        }
+    }
 }
 
 /// A window's last `status` answer ([`ControlSource::answered`]).
@@ -585,36 +634,43 @@ impl Source for ControlSource {
     }
 
     fn agent_alerts(&self) -> Vec<rift_remote::AgentAlert> {
-        let mut seen = self.agent_alerts.lock().unwrap();
         let mut out = Vec::new();
-        let sockets = control::sockets();
-        let pid_of = |path: &std::path::Path| {
-            path.file_stem()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.parse::<u32>().ok())
-        };
-        // a Rift that quit is forgotten
-        seen.retain(|pid, _| sockets.iter().any(|s| pid_of(s) == Some(*pid)));
-        // one socket per Rift process (`<pid>.sock`)
-        for path in sockets {
-            let pid = pid_of(&path);
-            let since = pid.and_then(|pid| seen.get(&pid).copied());
-            let Ok(r) = control::request(&path, &Request::RemoteAgentAlerts { since }) else {
-                continue;
-            };
-            let (Some(pid), Some(seq)) = (r.pid, r.agent_alerts_seq) else {
-                continue;
-            };
-            let first = !seen.contains_key(&pid);
-            seen.insert(pid, seq);
-            if first || since.is_none() {
-                continue;
-            }
-            out.extend(r.agent_alerts.unwrap_or_default().into_iter().map(|mut a| {
-                a.pane = remote_pane(pid, a.pane);
-                a
-            }));
-        }
+        since_each(
+            &self.agent_alerts,
+            |since| Request::RemoteAgentAlerts { since },
+            |r| r.agent_alerts_seq,
+            |pid, r| {
+                out.extend(r.agent_alerts.unwrap_or_default().into_iter().map(|mut a| {
+                    a.pane = remote_pane(pid, a.pane);
+                    a
+                }));
+            },
+        );
+        out
+    }
+
+    fn has_ai_limits(&self) -> bool {
+        true
+    }
+
+    fn ai_limits(&self) -> Option<Vec<rift_remote::protocol::AiAccount>> {
+        // every Rift reads the same accounts: the first that answers is
+        // enough (one from before the request, or with none read yet, is
+        // passed over)
+        control::sockets().into_iter().find_map(|path| {
+            let r = control::request(&path, &Request::RemoteAiLimits).ok()?;
+            r.ai_limits.filter(|_| r.ok)
+        })
+    }
+
+    fn ai_limit_alerts(&self) -> Vec<rift_remote::AiLimitAlert> {
+        let mut out = Vec::new();
+        since_each(
+            &self.ai_alerts,
+            |since| Request::RemoteAiAlerts { since },
+            |r| r.ai_alerts_seq,
+            |_, r| out.extend(r.ai_alerts),
+        );
         out
     }
 
@@ -874,6 +930,50 @@ impl Source for ControlSource {
             rows,
         };
         self.act(pane, &req).map(|_| ())
+    }
+
+    /// Measured here, in the gateway: a window only names its shells.
+    fn usage(&self) -> Vec<rift_remote::protocol::PaneUsage> {
+        use rift_remote::protocol::PaneUsage;
+        let mut elsewhere = Vec::new();
+        let mut here = self.background.shells();
+        for path in control::sockets() {
+            // (a window that does not answer, or is from before the request,
+            // has no numbers)
+            let Ok(r) = control::request(&path, &Request::RemoteUsage) else {
+                continue;
+            };
+            let Some(pid) = r.pid.filter(|_| r.ok) else {
+                continue;
+            };
+            for s in r.shells.into_iter().filter(|s| s.pane < 1 << LOCAL_BITS) {
+                let pane = remote_pane(pid, s.pane);
+                match s.elsewhere {
+                    None => here.push((pane, s.shell)),
+                    why => elsewhere.push(PaneUsage {
+                        pane,
+                        elsewhere: why,
+                        ..Default::default()
+                    }),
+                }
+            }
+        }
+        let refs: Vec<_> = here.iter().map(|(_, shell)| *shell).collect();
+        let pids = rift_pty::session::shell_pids(&refs);
+        let known: Vec<u32> = pids.iter().flatten().copied().collect();
+        let mut read = rift_core::usage::read(&known);
+        (here.iter().zip(pids))
+            .filter_map(|((pane, _), pid)| {
+                let used = read.remove(&pid?)?;
+                Some(PaneUsage {
+                    pane: *pane,
+                    memory: Some(used.memory),
+                    cpu: used.cpu,
+                    elsewhere: None,
+                })
+            })
+            .chain(elsewhere)
+            .collect()
     }
 
     fn reset_elapsed(&self, pane: u64, device: &str) -> Result<(), InputError> {
@@ -2283,6 +2383,55 @@ pub fn spawn_managed(dir: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// A gateway that starts just after a limit was told gets it with its
+    /// first look, and nothing twice. The agents' alerts of before stay out.
+    #[test]
+    fn the_gateways_first_look_takes_what_the_window_gives_it() {
+        use crate::ai_limits::{AiLimits, Update};
+        use crate::control::Response;
+        let mut limits = AiLimits::default();
+        let mut raise = |title: &str| {
+            limits.apply(Update::Notices(vec![rift_core::ai_limits::Notice {
+                account: "a".into(),
+                title: title.into(),
+                body: String::new(),
+            }]));
+            let (none, just) = (limits.phone_alerts(None), limits.phone_alerts(Some(1)));
+            (none, just)
+        };
+        let seen = Default::default();
+        let look = |answers: ((u64, Vec<_>), (u64, Vec<_>))| {
+            let mut got = Vec::new();
+            super::since_each_of(
+                vec!["/run/7.sock".into()],
+                &seen,
+                |_, since| {
+                    let (seq, ai_alerts) = match since {
+                        None => answers.0.clone(),
+                        Some(1) => answers.1.clone(),
+                        Some(n) => panic!("{n}"),
+                    };
+                    Some(Response {
+                        pid: Some(7),
+                        ai_alerts_seq: Some(seq),
+                        ai_alerts,
+                        ..Default::default()
+                    })
+                },
+                |r| r.ai_alerts_seq,
+                |pid, r| got.extend(r.ai_alerts.into_iter().map(|a| (pid, a.title))),
+            );
+            got
+        };
+        let first = raise("one");
+        assert_eq!(look(first.clone()), [(7, "one".to_string())]);
+        assert_eq!(look(first), []);
+        assert_eq!(look(raise("two")), [(7, "two".to_string())]);
+        let mut agents = crate::cli_agent::Numbered::default();
+        agents.push(1);
+        assert!(agents.since(None).1.is_empty());
+    }
+
     /// Turning `remote_access` off while Rift runs tells the phones so
     /// (`remote_off`), never that Rift quit; an update says when it is back.
     #[test]

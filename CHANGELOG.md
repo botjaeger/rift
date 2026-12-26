@@ -8,6 +8,29 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.52.0 — 2026-12-27
+
+See how much of each AI plan you have used, and which tab uses the most memory. For both on your phone, install app 0.18.0.
+
+### New
+
+- **AI limits** — The gauge button at the top right shows how much of each Claude, ChatGPT, OpenCode and Antigravity plan is used, when it resets, and whether it runs out early at your present rate.
+- **Several AI accounts** — Add accounts in Settings → AI limits: use the sign-in a tool already has, or sign in to another one, which leaves the tool's own sign-in as it is. The same page sets used or left, date and time or time left, and pacing.
+- **Alert at 90%** — Rift tells you once when an AI limit reaches 90%, until it resets. Settings → Notifications turns it off.
+- **Memory and CPU for each tab** — Rest the pointer on a tab to see what its programs use. *Tabs by memory* in the command palette lists every tab, the heaviest first.
+
+### Improved
+
+- **Error and success text** — Easier to read in the themes where it had too little contrast, also in themes you made or imported.
+
+### Fixed
+
+- **Search in Settings** — Select All and Paste now work in the search field.
+- **Dialogs in small windows** — The buttons of a dialog stay in view, and its text scrolls.
+- **Settings in a narrow window** — The options of a setting no longer cover its name.
+- **Screen readers on Windows and Linux** — Rift says Alt for the Alt key, not Option.
+- **Links in the log** — Rift's own log no longer keeps the part of an opened link after the "?", which can hold a sign-in code.
+
 ## 0.51.0 — 2026-12-25
 
 Typing over a slow SSH connection feels as fast as typing on your own computer, and held keys work in Claude Code. For instant typing on your phone, install app 0.17.0.

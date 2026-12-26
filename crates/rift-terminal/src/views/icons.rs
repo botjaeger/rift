@@ -65,6 +65,8 @@ pub enum Icon {
     Download,
     /// A speech bubble (a program's own notification).
     Message,
+    /// A dial with its needle (AI limits).
+    Gauge,
 }
 
 /// Draws `icon` centred on `c` at `size` px (the 16-unit box scaled).
@@ -302,6 +304,10 @@ pub fn draw(layer: &mut Layer, icon: Icon, c: [f32; 2], size: f32, color: Color)
             ring(layer, 8.0, 8.0, 6.0);
             dot(layer, 8.0, 5.2, 1.6);
             poly(layer, &[(8.0, 7.5), (8.0, 11.5)]);
+        }
+        Icon::Gauge => {
+            arc(layer, 8.0, 9.0, 6.0, 150.0, 390.0);
+            poly(layer, &[(8.0, 9.0), (10.8, 6.0)]);
         }
         Icon::Alert => {
             poly(layer, &[(8.0, 3.5), (8.0, 9.0)]);

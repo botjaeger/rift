@@ -212,6 +212,10 @@ export type Feature =
   | "close"
   // a pane whose program ended says so (`ended`), and `restart` starts it again or reconnects to it
   | "restart"
+  // what every pane's programs use now: memory and processor
+  | "usage"
+  // the limits of the computer's AI accounts, and `push` with `ai_limits`
+  | "ai-limits"
   | "move"
   | "prompt_chips"
   | "start"
@@ -422,6 +426,8 @@ export interface PushMsg {
   show_command: boolean;
   /** The `long_ms` alerts only for commands that failed (an exit status other than 0). */
   failures_only: boolean;
+  /** Alert when a limit of an AI account is nearly reached; only to a gateway with `ai-limits`, and left out when off. */
+  ai_limits?: true;
 }
 /** Alert when the next command in `pane` finishes ("Notify me"); `off`: stop waiting (feature `notify_off`). */
 export interface NotifyMsg {
@@ -621,6 +627,21 @@ export interface ChipDetailRequestMsg {
   pane: number;
   kind: ChipDetailKind;
 }
+/** What every pane's programs use now (feature `usage`); asked again while the numbers show. */
+export interface UsageRequestMsg {
+  t: "usage";
+  id: string;
+}
+/** Most `panes` in one `usage` answer (the computer's MAX_USAGE_PANES). */
+export const MAX_USAGE_PANES = 1000;
+/** The limits of the computer's AI accounts (feature `ai-limits`); asked again while they show. */
+export interface AiLimitsRequestMsg {
+  t: "ai_limits";
+  id: string;
+}
+/** Most `accounts` in one `ai_limits` answer, and limits of one account (the computer's MAX_AI_ACCOUNTS, MAX_AI_ROWS). */
+export const MAX_AI_ACCOUNTS = 100;
+export const MAX_AI_ROWS = 20;
 /** Restarts the clock of the pane's tab (feature `prompt_chips`, operate only); answered with an `ack`. */
 export interface ResetElapsedMsg {
   t: "reset_elapsed";
@@ -647,6 +668,8 @@ export type ClientMsg =
   | CompleteRequestMsg
   | ChipRequestMsg
   | ChipDetailRequestMsg
+  | UsageRequestMsg
+  | AiLimitsRequestMsg
   | ResetElapsedMsg
   | DiffRequestMsg
   | SubscribeMsg
@@ -1045,7 +1068,66 @@ export type ChipMsg =
   | (ChipAnswer & { kind: "python" | "php"; current: string | null; versions: RuntimeVersion[] })
   | (ChipAnswer & { kind: "docker"; project: string | null; error: string | null; containers: ComposeContainer[] })
   | (ChipAnswer & { kind: "elapsed"; seconds: number; counting: boolean; line: string });
-export type ChipAnswerMsg = DirsMsg | BranchesMsg | ChangesMsg | ChipMsg | DiffMsg | CompleteMsg | HistoryMsg;
+/** What one pane's shell and everything started in it use. */
+export interface PaneUsage {
+  pane: number;
+  /** Bytes; absent with `elsewhere`. */
+  memory?: number;
+  /** Percent of one core; absent until the computer has looked twice. */
+  cpu?: number;
+  /** Its programs run where the computer cannot measure them: over ssh, or in WSL's Linux. */
+  elsewhere?: "remote" | "wsl" | (string & {});
+}
+/** The answer to `usage`: the panes with an open shell. */
+export interface UsageMsg {
+  t: "usage";
+  id: string;
+  panes: PaneUsage[];
+  more: boolean;
+}
+/** One limit of an AI account; the computer words every text. */
+export interface AiLimit {
+  /** "5-hour" */
+  name: string;
+  /** The used share, 0 to 1 (also where `percent` says what is left). */
+  used: number;
+  /** The share of the limit's time that is over, 0 to 1; absent with pacing off. */
+  pace?: number;
+  /** "62% used", "38% left" */
+  percent: string;
+  /** "resets 11:20", "resets in 1 h 39 min" */
+  reset?: string;
+  /** "Runs out at 10:50, 2 h 14 min early" */
+  runs_out?: string;
+  /** 90% or more is used. */
+  near: boolean;
+}
+export interface AiAccount {
+  /** "Claude" */
+  name: string;
+  /** Its address; "" when it is not known. */
+  who: string;
+  /** "2 min ago": when its limits were read. */
+  age?: string;
+  rows: AiLimit[];
+  /** Why there are no limits, or why they are old. */
+  note?: string;
+  /** The sign-in has expired: sign in again on the computer. */
+  sign_in?: boolean;
+}
+/** The answer to `ai_limits`, in the computer's order. */
+export interface AiLimitsMsg {
+  t: "ai_limits";
+  id: string;
+  accounts: AiAccount[];
+}
+/** A limit of an AI account is nearly reached: sent once for each limit until it resets. */
+export interface AiLimitAlertMsg {
+  t: "ai_limit_alert";
+  title: string;
+  text: string;
+}
+export type ChipAnswerMsg = DirsMsg | BranchesMsg | ChangesMsg | ChipMsg | DiffMsg | CompleteMsg | HistoryMsg | UsageMsg | AiLimitsMsg;
 export type ServerMsg =
   | ChipAnswerMsg
   | WelcomeMsg
@@ -1055,6 +1137,7 @@ export type ServerMsg =
   | OlderMsg
   | AckMsg
   | DoneMsg
+  | AiLimitAlertMsg
   | PongMsg
   | ClipboardMsg
   | ThemeMsg
@@ -1085,6 +1168,30 @@ const arrayOf =
   <T>(g: (v: unknown) => v is T) =>
   (v: unknown): v is T[] =>
     Array.isArray(v) && v.every(g);
+
+const isPaneUsage = (v: unknown): v is PaneUsage =>
+  isObj(v) &&
+  isUint(v.pane) &&
+  (v.memory === undefined || isUint(v.memory)) &&
+  (v.cpu === undefined || isUint(v.cpu)) &&
+  (v.elsewhere === undefined || isStr(v.elsewhere)) &&
+  // numbers, or why there are none
+  (v.memory !== undefined) !== (v.elsewhere !== undefined);
+
+const optional = (v: unknown, g: (v: unknown) => boolean) => v === undefined || g(v);
+const isShare = (v: unknown): v is number => typeof v === "number" && v >= 0 && v <= 1;
+const isAiLimit = (v: unknown): v is AiLimit =>
+  isObj(v) && isStr(v.name) && isShare(v.used) && optional(v.pace, isShare) && isStr(v.percent) && optional(v.reset, isStr) && optional(v.runs_out, isStr) && isBool(v.near);
+const isAiAccount = (v: unknown): v is AiAccount =>
+  isObj(v) &&
+  isStr(v.name) &&
+  isStr(v.who) &&
+  optional(v.age, isStr) &&
+  Array.isArray(v.rows) &&
+  v.rows.length <= MAX_AI_ROWS &&
+  v.rows.every(isAiLimit) &&
+  optional(v.note, isStr) &&
+  optional(v.sign_in, isBool);
 
 const isStrOrNull = orNull(isStr);
 const isIntOrNull = orNull(isInt);
@@ -1486,6 +1593,16 @@ export function decodeServer(json: unknown): ServerMsg | null {
         isBool(m.more)
         ? (m as unknown as ChangesMsg)
         : null;
+    case "usage":
+      return isStr(m.id) && Array.isArray(m.panes) && m.panes.length <= MAX_USAGE_PANES && m.panes.every(isPaneUsage) && isBool(m.more)
+        ? (m as unknown as UsageMsg)
+        : null;
+    case "ai_limits":
+      return isStr(m.id) && Array.isArray(m.accounts) && m.accounts.length <= MAX_AI_ACCOUNTS && m.accounts.every(isAiAccount)
+        ? (m as unknown as AiLimitsMsg)
+        : null;
+    case "ai_limit_alert":
+      return isStr(m.title) && isStr(m.text) ? (m as unknown as AiLimitAlertMsg) : null;
     case "chip":
       return isStr(m.id) && isUint(m.pane) && isBool(m.more) && isChipDetail(m) ? (m as unknown as ChipMsg) : null;
     case "complete":
@@ -1644,7 +1761,8 @@ export function isClientMsg(v: unknown): v is ClientMsg {
         (v.ntfy === undefined || v.ntfy === null || (isStr(v.ntfy) && isNtfyUrl(v.ntfy))) &&
         (v.long_ms === null || (isUint(v.long_ms) && v.long_ms <= MAX_LONG_MS)) &&
         typeof v.show_command === "boolean" &&
-        typeof v.failures_only === "boolean"
+        typeof v.failures_only === "boolean" &&
+        (v.ai_limits === undefined || v.ai_limits === true)
       );
     case "notify":
       return isUint(v.pane) && (v.off === undefined || v.off === true);
@@ -1742,6 +1860,9 @@ export function isClientMsg(v: unknown): v is ClientMsg {
       );
     case "chip":
       return isId(v.id) && isUint(v.pane) && (v.kind === "pr" || v.kind === "python" || v.kind === "php" || v.kind === "docker" || v.kind === "elapsed");
+    case "usage":
+    case "ai_limits":
+      return isId(v.id);
     case "reset_elapsed":
       return isId(v.id) && isUint(v.pane);
     case "diff":

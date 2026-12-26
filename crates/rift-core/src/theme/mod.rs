@@ -366,12 +366,20 @@ impl Theme {
 
     /// Text and marks kept readable on every surface they are drawn on
     /// ([`Theme::text_surfaces`]): text (`text_bright`, `text_ui`,
-    /// `text_dim`) at 4.5:1, muted text and the status colours (`success`,
-    /// `error`, `warning`: glyphs, icons, dots) at 3:1. A scheme's own
+    /// `text_dim`) and the colours of a result (`success`, `error`: words
+    /// too, "exit 1") at 4.5:1, muted text and `warning` (glyphs, icons,
+    /// dots; its few words lift themselves) at 3:1. A scheme's own
     /// colours may sit below that on the card or the selected lift it never
     /// had. Colours that already reach it are unchanged. The accent is the
     /// scheme's identity (cursor, gradient, fills) and is left as it is.
     pub(crate) fn settle(&mut self) {
+        // `error` first: the wash under the others is made from it, and moves
+        // with it a little less each time
+        for _ in 0..8 {
+            for s in self.text_surfaces() {
+                self.error = self.error.with_min_contrast(s, 4.5);
+            }
+        }
         for _ in 0..2 {
             for s in self.text_surfaces() {
                 for (c, floor) in [
@@ -379,8 +387,7 @@ impl Theme {
                     (&mut self.text_ui, 4.5),
                     (&mut self.text_dim, 4.5),
                     (&mut self.text_muted, 3.0),
-                    (&mut self.success, 3.0),
-                    (&mut self.error, 3.0),
+                    (&mut self.success, 4.5),
                     (&mut self.warning, 3.0),
                 ] {
                     *c = c.with_min_contrast(s, floor);
@@ -1119,7 +1126,9 @@ mod tests {
         let t = Theme::parse_toml(base).unwrap();
         assert_eq!(t.name, "Mine");
         assert_eq!(t.bg.to_hex(), "#101010");
-        assert_eq!(t.error.to_hex(), "#cc3333");
+        // the ANSI red, lifted to read as text; the palette keeps its own
+        assert_eq!(t.error.to_hex(), "#d96868");
+        assert_eq!(t.ansi[1].to_hex(), "#cc3333");
         // no cursor: the accent is ANSI blue, desaturated
         assert_ne!(t.accent.to_hex(), "#3366cc");
         assert_eq!(t.cursor.to_hex(), t.accent.to_hex());
@@ -1284,8 +1293,8 @@ mod tests {
         "error_wash",
     ];
 
-    /// Text at 4.5:1, muted text and the semantic colours (glyphs, icons,
-    /// dots) at 3:1, on every surface they are drawn on.
+    /// Text, `success` and `error` (words too) at 4.5:1, muted text and the
+    /// other marks at 3:1, on every surface they are drawn on.
     fn assert_readable_everywhere(name: &str, t: &Theme) {
         for (surface, s) in SURFACE_NAMES.iter().zip(t.text_surfaces()) {
             for (role, c, floor) in [
@@ -1294,8 +1303,8 @@ mod tests {
                 ("text_dim", t.text_dim, 4.5),
                 ("text_muted", t.text_muted, 3.0),
                 ("accent", t.accent, 3.0),
-                ("success", t.success, 3.0),
-                ("error", t.error, 3.0),
+                ("success", t.success, 4.5),
+                ("error", t.error, 4.5),
                 ("warning", t.warning, 3.0),
             ] {
                 let r = c.contrast(s);

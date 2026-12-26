@@ -1,0 +1,11 @@
+{
+  "t": "usage",
+  "id": "u1",
+  "panes": [
+    { "pane": 12, "memory": 2254857830, "cpu": 140 },
+    { "pane": 13, "memory": 9437184 },
+    { "pane": 14, "elsewhere": "remote" },
+    { "pane": 15, "elsewhere": "wsl" }
+  ],
+  "more": false
+}

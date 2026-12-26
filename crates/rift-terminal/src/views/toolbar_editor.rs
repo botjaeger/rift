@@ -112,6 +112,7 @@ mod tests {
             ed.palette(),
             [
                 ToolbarItem::Explorer,
+                ToolbarItem::AiLimits,
                 ToolbarItem::Notifications,
                 ToolbarItem::Palette
             ]

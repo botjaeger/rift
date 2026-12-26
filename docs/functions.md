@@ -44,9 +44,11 @@ rebound. Full list: [keyboard shortcuts](keyboard-shortcuts.md).
 | Keep a pane after its shell exits, with a Restart button | `close_on_exit = "never"` (or `"graceful"`) |
 | A colour scheme per pane | Palette → *Pane theme: name*, or `theme` in a profile |
 | Session switcher (tabs, panes, other windows, recent blocks) | ⇧⌘O |
+| Memory and CPU of every tab — which one uses the most, and the program behind it | Palette → *Tabs by memory* lists them, the heaviest first; rest the pointer on a tab for its own |
 | Hint mode (open or copy visible links, paths, blocks by letter) | ⇧⌘H |
 | Synchronized input to every pane of a tab | ⌥⌘I |
 | Notifications — finished and failed commands, Claude Code / Codex and program notifications, password prompts; toasts, sounds per event | ⇧⌘A or the inbox button at the top right; Settings → Notifications |
+| AI limits — how much of each Claude, ChatGPT, OpenCode and Antigravity plan is used, when it resets, and whether it runs out early; an alert at 90% | The gauge button at the top right, or palette → *AI limits*; add accounts in Settings → AI limits |
 | **File explorer** — the project tree with git status, a read-only file viewer that renders Markdown | ⇧⌘E or the sidebar button next to the traffic lights; click a file to view it, ⌥-click to insert its path, right-click to copy its path, add a file or reveal it |
 | Run a Markdown shell block, or open a printed `.md` file in the viewer | The code block's *Run…* button (asks first); block menu → *Open in viewer* after `cat file.md` |
 | **Code review** — staged and unstaged diffs; stage, unstage or revert a file or hunk; commit and push | ⇧⌘G or the `± +N −M` button at the top right |

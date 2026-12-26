@@ -45,10 +45,11 @@ describe("Settings words (the Settings board)", () => {
   });
 
   it("notifySummary: what alerts, with the phone's own commands", () => {
-    expect(notifySummary({ notifyPolicy: "all", notifyMyCommands: false })).toBe("Everything");
-    expect(notifySummary({ notifyPolicy: "failures", notifyMyCommands: true })).toBe("Failures");
-    expect(notifySummary({ notifyPolicy: "off", notifyMyCommands: true })).toBe("Mine only");
-    expect(notifySummary({ notifyPolicy: "off", notifyMyCommands: false })).toBe("Off");
+    expect(notifySummary({ notifyPolicy: "all", notifyMyCommands: false, notifyAiLimit: true })).toBe("Everything");
+    expect(notifySummary({ notifyPolicy: "failures", notifyMyCommands: true, notifyAiLimit: true })).toBe("Failures");
+    expect(notifySummary({ notifyPolicy: "off", notifyMyCommands: true, notifyAiLimit: true })).toBe("Mine only");
+    expect(notifySummary({ notifyPolicy: "off", notifyMyCommands: false, notifyAiLimit: true })).toBe("AI limits");
+    expect(notifySummary({ notifyPolicy: "off", notifyMyCommands: false, notifyAiLimit: false })).toBe("Off");
   });
 
   it("notifyExample is the alert as the app posts it, the command only when shown", () => {

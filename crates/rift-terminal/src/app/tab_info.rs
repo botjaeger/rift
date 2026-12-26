@@ -86,15 +86,27 @@ impl App {
     }
 
     /// Tab `i`'s tooltip card: its shown title over every pane's full path
-    /// and state (`· focused` on a split tab), the program's own title (an
-    /// agent's session name, without its status glyph), a linked worktree,
-    /// and the shortcut.
-    pub(super) fn tab_card(&self, i: usize, titles: &[String]) -> Option<(String, String)> {
+    /// and state (`· focused` on a split tab) with the memory and processor
+    /// it uses, the program's own title (an agent's session name, without its
+    /// status glyph), the process that weighs most, the sum of a split tab,
+    /// a linked worktree, and the shortcut.
+    pub(super) fn tab_card(
+        &self,
+        i: usize,
+        titles: &[String],
+    ) -> Option<(String, crate::views::tooltip::TabCard)> {
+        use crate::views::tooltip::{CardPane, CardUse, TabCard};
+        use rift_core::secrets::mask_owned;
+        use rift_core::usage::{Usage, cpu_text, memory_text};
         let tab = self.win.tabs.get(i)?;
         let title = titles.get(i).cloned()?;
         let states = self.pane_statuses(tab);
         let split = tab.panes.len() > 1;
-        let mut lines = Vec::new();
+        let shown = |u: &Usage| CardUse {
+            memory: memory_text(u.memory),
+            cpu: cpu_text(u.cpu),
+        };
+        let mut card = TabCard::default();
         for (p, st) in tab.panes.iter().zip(&states) {
             let path = p
                 .session
@@ -104,30 +116,58 @@ impl App {
                 .as_deref()
                 .map(editor::shorten_home)
                 .unwrap_or_else(|| "shell".into());
-            let mut line = path;
+            let mut state = String::new();
             if let Some(st) = st {
-                line.push_str(&format!(" · {}", st.words()));
+                state.push_str(&format!(" · {}", st.words()));
             }
             if split && p.session.id == tab.active_pane {
-                line.push_str(" · focused");
+                state.push_str(" · focused");
             }
-            lines.push(line);
+            let mut notes = Vec::new();
             let mut program = rift_core::notifications::agent_session_title(&p.title);
             // Windows' default console title, the shell's own path: noise
             if crate::tab_status::is_program_path(program, &self.pane_program(p)) {
                 program = "";
             }
             match (p.agent_status, program.is_empty()) {
-                (Some(a), true) => lines.push(format!("  {}", a.describe())),
-                (Some(a), false) => lines.push(format!("  {}: {program}", a.describe())),
-                (None, false) => lines.push(format!("  {program}")),
+                (Some(a), true) => notes.push(a.describe().to_string()),
+                (Some(a), false) => notes.push(format!("{}: {program}", a.describe())),
+                (None, false) => notes.push(program.to_string()),
                 (None, true) => {}
             }
+            // no numbers for an ended pane, nor for programs that run elsewhere
+            let here = p.exited.is_none() && usage_ui::elsewhere(p).is_none();
+            let used = self.usage_of(p.session.id).filter(|_| here);
+            if let Some(top) = used.and_then(Usage::mostly) {
+                notes.push(format!("Mostly {}, {}", top.name, memory_text(top.memory)));
+            }
+            card.measured |= here;
+            card.panes.push(CardPane {
+                path: mask_owned(path),
+                state,
+                usage: used.map(shown).or_else(|| {
+                    (here && self.usage_waits(p.session.id)).then(|| CardUse {
+                        memory: "…".into(),
+                        cpu: "…".into(),
+                    })
+                }),
+                notes: notes.into_iter().map(mask_owned).collect(),
+            });
+        }
+        if split && card.measured {
+            let sum = Usage::sum(
+                (tab.panes.iter().zip(&card.panes))
+                    .filter(|(_, row)| row.usage.is_some())
+                    .filter_map(|(p, _)| self.usage_of(p.session.id)),
+            );
+            let label = format!("All {} panes", tab.panes.len());
+            card.total = sum.as_ref().map(|u| (label, shown(u)));
         }
         if let Some(wt) = Self::tab_worktree(tab)
             && let Some(branch) = tab.active().and_then(|p| Some(&p.git.as_ref()?.branch))
         {
-            lines.push(format!("Worktree {} · {branch}", wt.name));
+            let line = format!("Worktree {} · {branch}", wt.name);
+            card.foot.push(mask_owned(line));
         }
         let slots = self.strip_slots();
         let place = slots.iter().position(|&j| j == Some(i));
@@ -138,10 +178,9 @@ impl App {
                 .flatten()
         });
         if let Some(keys) = number.and_then(|n| self.tip_keys(&format!("tab_select_{n}"))) {
-            lines.push(keys);
+            card.foot.push(keys);
         }
-        let body = rift_core::secrets::mask_owned(lines.join("\n"));
-        Some((rift_core::secrets::mask_owned(title), body))
+        Some((mask_owned(title), card))
     }
 
     /// Every tab's shown title (`tab_status::titles`): its name, or its

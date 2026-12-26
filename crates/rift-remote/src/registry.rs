@@ -112,6 +112,8 @@ struct PushFile {
     show_command: bool,
     #[serde(default)]
     failures_only: bool,
+    #[serde(default)]
+    ai_limits: bool,
 }
 
 impl From<DeviceFile> for Device {
@@ -123,6 +125,7 @@ impl From<DeviceFile> for Device {
                 long_ms: p.long_ms,
                 show_command: p.show_command,
                 failures_only: p.failures_only,
+                ai_limits: p.ai_limits,
             }
             .split(),
             None => (None, None),
@@ -151,6 +154,9 @@ pub struct ExpoReg {
     /// Absent in files written before Phase 3.
     #[serde(default)]
     pub failures_only: bool,
+    /// Absent when false, and in files written before AI limits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai_limits: bool,
 }
 
 /// A device's ntfy registration as `devices.json` stores it.
@@ -161,6 +167,9 @@ pub struct NtfyReg {
     pub long_ms: Option<u64>,
     pub show_command: bool,
     pub failures_only: bool,
+    /// Absent when false, and in files written before AI limits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai_limits: bool,
 }
 
 /// A device's alert registration, as the last `push` set it
@@ -181,6 +190,8 @@ pub struct PushReg {
     /// The `long_ms` alerts only for commands that failed (`notify` alerts
     /// either way).
     pub failures_only: bool,
+    /// Alert when a limit of an AI account is nearly reached.
+    pub ai_limits: bool,
 }
 
 impl PushReg {
@@ -191,12 +202,14 @@ impl PushReg {
             long_ms: self.long_ms,
             show_command: self.show_command,
             failures_only: self.failures_only,
+            ai_limits: self.ai_limits,
         });
         let ntfy = self.ntfy.map(|url| NtfyReg {
             url,
             long_ms: self.long_ms,
             show_command: self.show_command,
             failures_only: self.failures_only,
+            ai_limits: self.ai_limits,
         });
         (expo, ntfy)
     }
@@ -205,9 +218,9 @@ impl PushReg {
 impl Device {
     /// The device's alert registration, if it has one (Expo, ntfy or both).
     pub fn alerts(&self) -> Option<PushReg> {
-        let (long_ms, show_command, failures_only) = match (&self.push, &self.ntfy) {
-            (Some(e), _) => (e.long_ms, e.show_command, e.failures_only),
-            (None, Some(n)) => (n.long_ms, n.show_command, n.failures_only),
+        let (long_ms, show_command, failures_only, ai_limits) = match (&self.push, &self.ntfy) {
+            (Some(e), _) => (e.long_ms, e.show_command, e.failures_only, e.ai_limits),
+            (None, Some(n)) => (n.long_ms, n.show_command, n.failures_only, n.ai_limits),
             (None, None) => return None,
         };
         Some(PushReg {
@@ -216,6 +229,7 @@ impl Device {
             long_ms,
             show_command,
             failures_only,
+            ai_limits,
         })
     }
 
@@ -1611,20 +1625,24 @@ mod tests {
             long_ms: Some(30_000),
             show_command: false,
             failures_only: true,
+            ai_limits: true,
         };
         assert!(set_push(&dir, &d.id, Some(reg.clone())).unwrap());
         assert_eq!(devices(&dir).unwrap()[0].alerts().as_ref(), Some(&reg));
         let mut file: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dir.join(DEVICES_FILE)).unwrap()).unwrap();
         assert_eq!(file[0]["push"]["failures_only"], true, "{file}");
+        assert_eq!(file[0]["push"]["ai_limits"], true, "{file}");
         // a Phase 2 file has no `failures_only`: every long command alerts
         file[0]["push"]
             .as_object_mut()
             .unwrap()
             .remove("failures_only");
+        file[0]["push"].as_object_mut().unwrap().remove("ai_limits");
         std::fs::write(dir.join(DEVICES_FILE), file.to_string()).unwrap();
         let read = devices(&dir).unwrap()[0].push.clone().unwrap();
         assert!(!read.failures_only);
+        assert!(!read.ai_limits, "an older file asks for no limit alert");
         assert_eq!(read.long_ms, Some(30_000));
         std::fs::remove_dir_all(dir.parent().unwrap()).ok();
     }
@@ -1644,6 +1662,7 @@ mod tests {
             long_ms: None,
             show_command: true,
             failures_only: false,
+            ai_limits: false,
         };
         assert!(set_push(&dir, &d.id, Some(reg.clone())).unwrap());
         assert_eq!(devices(&dir).unwrap()[0].alerts().as_ref(), Some(&reg));
@@ -1709,6 +1728,7 @@ mod tests {
             long_ms: Some(1000),
             show_command: false,
             failures_only: true,
+            ai_limits: true,
         };
         set_push(&dir, &ids[0], Some(reg(None, Some("https://ntfy.sh/a")))).unwrap();
         set_push(
@@ -1768,6 +1788,7 @@ mod tests {
                 long_ms: Some(10000),
                 show_command: false,
                 failures_only: true,
+                ai_limits: false,
             })
         );
         assert_eq!(list[1].alerts(), None);

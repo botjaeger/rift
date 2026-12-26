@@ -356,6 +356,14 @@ impl Background {
         })
     }
 
+    /// Every shell, for the gateway to measure (`Source::usage`).
+    pub fn shells(&self) -> Vec<(u64, rift_pty::session::ShellRef)> {
+        let shells = self.shells.lock().unwrap();
+        (shells.iter())
+            .map(|s| (s.id, s.session.shell_ref()))
+            .collect()
+    }
+
     /// Run `f` on the shell of pane `id`; `None` when there is none.
     pub fn with<T>(&self, id: u64, f: impl FnOnce(&Session) -> T) -> Option<T> {
         let shells = self.shells.lock().unwrap();

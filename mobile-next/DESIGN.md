@@ -33,7 +33,8 @@ the desktop, and nothing in the desktop's
   filled with the accent when on, an outline when off.
 - **Chosen:** a check in the accent at the row's end, never a radio ring.
 - **Buttons:** 44 pt (36 small), corner 8. One primary (the filled accent) on
-  a screen. Red words only for what ends something. Amber only means waiting.
+  a screen. Red words only for what ends something. Amber only means waiting, and in
+AI limits a limit that is nearly reached or runs out before it resets.
 - **Icons:** the app's own drawn set (`src/ui/icons.data.ts`, a 24 grid, 1.5
   strokes). A tab shows its program's own logo (Claude Code, Codex,
   OpenCode), the prompt for a shell, a window for anything else.

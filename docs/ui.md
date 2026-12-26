@@ -4,7 +4,7 @@ Every visual element in Rift, top to bottom; the Settings tab has its own
 page, [settings.md](settings.md). Layer order for compositing:
 0 chrome → 1 terminal + editor → 2 completion, history, search, file viewer →
 3 settings page, maximized review → 4 palette, settings select lists →
-5 context and chip menus, hints, notifications popover → 6 toasts, confirm
+5 context and chip menus, hints, notifications popover, AI limits panel → 6 toasts, confirm
 dialogs, What's New, Edit prompt, Edit toolbar → 7 tooltips (and the item
 dragged in Edit prompt or Edit toolbar). Visual
 tokens, metrics, radii and the icon set: [DESIGN.md](../DESIGN.md). The
@@ -234,6 +234,11 @@ removes both within a moment.
   Classic template sweep`), a linked worktree (`Worktree <dir> · <branch>`)
   and its shortcut. Its accessible label adds the status (`, needs you in
   another pane` when it is another pane's), the agent and the progress.
+  At its right, *Memory* and *CPU*: what the programs of each pane use, with
+  `All N panes` under a hairline on a split tab and `Mostly node, 1.8 GB`
+  where one program holds more than half (features.md, Memory and CPU). A
+  pane on a server or in WSL has no numbers. `…` stands for the CPU until the
+  second look. A card with more panes than fit ends with `and N more panes`.
 - `+` spawns a new tab
   (the default profile), at the end of the strip or, with
   `new_tab_placement = "after_current"`, right after the active tab. A `⌄`
@@ -275,7 +280,9 @@ removes both within a moment.
   nothing (tooltip `No repository on the Settings tab`), and an open review
   panel hides until a shell tab is shown again, as it was. Left of it, an inbox
   (bell) icon opens the notifications popover; an accent dot marks unread
-  entries. The vertical-tab layout's top strip has the same buttons.
+  entries. A gauge beside `±` opens the [AI limits](#ai-limits) panel; its
+  `warning` dot is described there. The vertical-tab layout's top strip has
+  the same buttons.
 - **Configurable toolbar** (Warp): those buttons, plus *Command palette*
   (search icon) and *Settings*, can go left of the tabs or at the strip's
   right end, in the order `toolbar_left` / `toolbar_right` list them, or be
@@ -1140,6 +1147,14 @@ click on a chip switches mode. Modes:
   from 1 in opening order; Enter raises that window), tabs of other Rift
   processes, detached session-service shells, and the 40 newest finished
   blocks of this window. Enter jumps there.
+- **Tabs by memory** (palette; `tabs_by_memory`, no default key): every
+  window's tabs, the heaviest first, with *Memory* and *CPU* columns (72 and
+  52 px, right-aligned) and the heaviest program after the name. 580 px wide,
+  32 px rows, 10 at most before it scrolls. Typing narrows it; Enter or a
+  click goes to the tab. The first numbers settle the order and then only the
+  numbers change, so no row moves under the pointer. A tab on a server reads
+  `Remote`, one in WSL `WSL`, both last. The footer has the total
+  (`11.7 GB in 20 tabs`).
 
 - **Send output to command…** — a fourth mode, opened from the block menu or
   the action `Send block output to a command`, with no mode chips. The
@@ -1243,6 +1258,35 @@ the popover or Settings is open.
 status (failed, done; a request is needs you; a notification or bell is
 new output), see *Tab bar*.
 
+## AI limits
+
+**Panel** — how much of each AI plan is used, dropped from the gauge button,
+or palette → *AI limits* (`ai_limits`, no default key). 420 px wide, at most
+the window's width less 16 px, its right edge under the button's. With the
+button hidden it opens at the top right.
+
+- Header `AI limits`, `Manage accounts` (opens Settings › AI limits) and ✕.
+- One group for each account, in the order of the Settings page: the
+  provider, the address, and the age of the numbers (`2 min ago`).
+- One line for each limit: its name (`5-hour`, `7-day`, `7-day Fable`), a
+  bar, the share used and the reset time. The name column has the width of
+  the longest name in the panel, 110 px at most; a longer name keeps its last
+  word. A limit at 90% or more has a `warning` bar and share. A window too
+  narrow for a bar of 16 px shows none.
+- *Pacing*: a mark on the bar shows where even use would be now. A limit that
+  runs out before it resets says when: `Runs out at 10:50, 2 h 14 min early`.
+- An expired sign-in shows no numbers, but `The sign-in has expired.` and
+  *Sign in again* (OpenCode: *Change key*). A tool that did not answer keeps
+  its last numbers and says so under them.
+- No accounts: one sentence and *Add account…*.
+- The times stay current while the panel is open. The panel asks the tools
+  again when it opens.
+- Tab / ⇧Tab move between the controls, ⏎ presses one, ↑ ↓, Page Up/Down,
+  Home and End scroll. Esc, ✕, a right-click or a click outside closes it.
+- The button's tooltip names the limit nearest its end: `Claude
+  me@example.com: 5-hour 92% used, resets 11:20`. Its dot (`warning`) shows
+  for a limit at 90% or more and for an expired sign-in.
+
 ## Hint mode (⇧⌘H)
 
 Every visible URL, existing file path and block header gets a short letter
@@ -1329,6 +1373,20 @@ Nothing else changes on screen.
   next control shows its tooltip at once; a click, key or scroll hides it
   until the pointer moves to another control. No tooltips while a menu,
   dialog, palette, What's New, a tab rename or a drag is open.
+- **AI accounts** (Settings › AI limits) — dialogs on the confirm dialog's
+  card. *Add an account* lists Claude and ChatGPT (*Use current sign-in*,
+  *Sign in…*), OpenCode (*Add…*) and Antigravity (*Add*). *Add OpenCode* has
+  a field that shows dots, *Get a key* (opens OpenCode's page), *Cancel* and
+  *Add*. A sign-in to Claude runs Claude Code in a new tab: the dialog offers
+  *Show tab*, and dialog and tab close by themselves when it is done. A sign-in
+  to ChatGPT opens the browser. A failure says why, with *Try again*. There
+  is one sign-in at a time: a new one, or the removal of its account, ends
+  the one that waits and closes its tab.
+- **A dialog in a small window** — the confirm dialogs and the AI account
+  dialogs are never taller than the window: the footer's buttons stay in
+  view and the content above them is cut. The AI account dialogs scroll it
+  with the wheel, and Tab brings the control it lands on into view. Where the
+  footer's buttons do not fit side by side, they show no key hints.
 - **What's New** — release notes from `CHANGELOG.md`, newest first: title
   with the current version and date, then each release's summary and its
   New / Improved / Fixed items (section titles in accent / success / warning).

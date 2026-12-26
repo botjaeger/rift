@@ -903,19 +903,28 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   (Settings › Appearance › Tabs › *Tab style*, picture cards) draws it as a
   dot, an underline, or a second line in words. The tooltip card lists
   every pane's path and state.
+- Memory and CPU: the tab card, *Tabs by memory* (command palette) and the
+  phone show what a pane's shell and every program started from it use.
+  Memory is the figure Activity Monitor shows on macOS, resident less shared
+  memory on Linux, and private memory on Windows. CPU is a percent of one
+  core, so a program on several cores reads above 100%. Nothing is measured
+  while none of the three is open; an open one looks every 2 s. A pane that
+  runs `ssh` or a WSL shell is not measured: its programs run elsewhere.
 - Tab settings (Settings › Appearance › Tabs): ⌘T and + open the new tab at
   the end or right after the active tab (`new_tab_placement`); the × shows
   on the hovered tab, always, or never (`tab_close_button`);
   `tab_bar_with_one_tab = false` hides the lone tab (and the vertical rail)
   until a second tab opens.
 - Toolbar (Warp's configurable toolbar; `toolbar_left` / `toolbar_right`):
-  the file explorer, code review, notifications, command palette and
-  Settings buttons go left of the tabs, at the strip's right end, or off.
+  the file explorer, code review, AI limits, notifications, command palette
+  and Settings buttons go left of the tabs, at the strip's right end, or off.
   *Edit toolbar* arranges them (right-click a toolbar button or the empty
   strip → *Rearrange toolbar items*, or Settings › Appearance › Toolbar
   buttons): drag between the Left and Right buckets, click a hidden one to
   add it at the right end, × or drag out to hide one, Tab / ← → / Delete
-  by keyboard; Save writes the config.
+  by keyboard; Save writes the config. A button that came in a later version
+  joins a toolbar you arranged before one time (AI limits: in front of
+  Changes); once you remove it, it stays away.
 - ⌃Tab order (`tab_switch_order`): the strip's order (default), or `mru`:
   the tabs last used first, per window, with a *Recent tabs* switcher while
   ⌃ is held (release switches, Esc cancels; a quick ⌃Tab toggles the two
@@ -1231,7 +1240,7 @@ selects the block. The list keeps the newest 200.
   of view, an enabled event also raises a toast (Rift focused) or a desktop
   notification (Rift in the background), and plays its sound. Events: long
   command finished, command failed, agent task completed, needs attention,
-  password prompt. Toasts show over the Settings tab too (only the open
+  password prompt, AI limit at 90%. Toasts show over the Settings tab too (only the open
   inbox hides them). A card reads as its desktop banner: the result as the
   title ("✕ Failed · exit 1 after 8s"), the command or message · the tab
   below. Settings › Notifications › *Try it* raises a sample of every kind
@@ -1274,6 +1283,31 @@ selects the block. The list keeps the newest 200.
 - **Password prompts**: a running command in a background pane whose cursor
   line ends like `Password:` or `Enter passphrase for key …:` raises one
   alert per command.
+
+### AI limits
+
+The gauge button and Settings › AI limits show how much of each AI plan is
+used: Claude, ChatGPT, OpenCode and Antigravity, with several accounts of
+each of the first three.
+
+- **Source**: Rift asks the tools themselves, every 5 minutes and when the
+  panel opens: Claude Code, Codex and Antigravity (`agy`) on this computer,
+  and OpenCode's server with your API key. A question costs nothing of the
+  plan. An older Claude Code that does not know the question says that it is
+  too old.
+- **Accounts**: *Use current sign-in* follows the account the tool is signed
+  in to. *Sign in…* adds another one in a folder of its own, so the tool's
+  own sign-in stays as it is.
+- **Pacing**: a limit used at an even rate ends at its reset. The mark shows
+  where even use would be now; a limit that ends sooner at the present rate
+  says when.
+- **90% alert**: one alert for each limit until it resets, also with several
+  windows and after a restart. It comes as a toast or a desktop notification
+  with the *Needs attention* sound, and lands in the inbox; a click opens the
+  panel. `notify_ai_limit` turns it off on this computer. A paired phone has
+  its own switch and gets the alert either way.
+- **Privacy**: Rift reads no tokens of the tools. An OpenCode key is kept in
+  a file only you can read, after OpenCode accepted it, and in no log.
 
 ### Agent plugins
 

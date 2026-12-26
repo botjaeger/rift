@@ -5,6 +5,7 @@
 mod a11y;
 mod agent_status;
 mod agent_views;
+mod ai_limits;
 mod app;
 mod background;
 mod block_export;

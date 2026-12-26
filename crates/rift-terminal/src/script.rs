@@ -101,6 +101,18 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::input::KeyPress;
 
+impl Step {
+    /// The step as the log names it: text that is pasted can be a key or a
+    /// password, so only its length is told.
+    pub fn logged(&self) -> String {
+        match self {
+            Step::Paste(t) => format!("Paste({} characters)", t.chars().count()),
+            Step::Clipboard(t) => format!("Clipboard({} characters)", t.chars().count()),
+            step => format!("{step:?}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     Wait(u64),
@@ -641,6 +653,18 @@ pub fn char_press(ch: char) -> (KeyPress, ModifiersState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_gets_no_pasted_text() {
+        for step in [
+            Step::Paste("sk-1234".into()),
+            Step::Clipboard("sk-1234".into()),
+        ] {
+            let logged = step.logged();
+            assert!(logged.contains("7 characters") && !logged.contains("sk-"));
+        }
+        assert_eq!(Step::Key("cmd+v".into()).logged(), r#"Key("cmd+v")"#);
+    }
 
     #[test]
     fn wait_file_takes_an_optional_timeout() {

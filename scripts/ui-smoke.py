@@ -8848,6 +8848,9 @@ def tb_run(name, steps):
     for sub in ("cfg/rift", "data"):
         (d / sub).mkdir(parents=True, exist_ok=True)
     (d / "cfg/rift/config.toml").write_text(TB_CONFIG)
+    # a toolbar arranged after the AI limits button came: it is not added
+    (d / "data/rift").mkdir(exist_ok=True)
+    (d / "data/rift/toolbar-buttons").write_text("ai_limits\n")
     (d / "t.rift").write_text("\n".join(
         ["resize 1200 600", "wait_prompt", *(s.replace("{d}", str(d)) for s in steps), "quit"]) + "\n")
     with (d / "log.txt").open("w") as log:
@@ -8895,7 +8898,7 @@ d = tb_run("out", [*TB_MENU, f"drag {center('Item(0, 0)')} {bx + 10} {by - 14}",
 assert "toolbar_editor=Some((([Review], [Settings]), None, None, true, true))" in tb_line(d), tb_line(d)
 # Restore default puts the defaults back (and goes inert)
 d = tb_run("restore", [*TB_MENU, f"click {center('Restore')}", "wait 200", "dump {d}/a.txt"])
-assert "toolbar_editor=Some((([Explorer], [Notifications, Review]), None, None, false, true))" in tb_line(d), tb_line(d)
+assert "toolbar_editor=Some((([Explorer], [Notifications, AiLimits, Review]), None, None, false, true))" in tb_line(d), tb_line(d)
 assert "Restore@" not in tb_line(d)
 # Esc and Cancel leave config.toml alone
 d = tb_run("esc", [*TB_MENU, f"click {center('Palette(Explorer)')}", "key escape", "wait 200",
@@ -11660,7 +11663,8 @@ for ss_layout in ("cards", "classic"):
 # 32 px (list row), an icon button 24 x 24.
 for layout in ("cards", "classic"):
     cm = run_own(f"components-{layout}", f'layout = "{layout}"\nworking_directory = "~"\n', [
-        "key cmd+,", "wait 800", f"dump {scratch}/components-{layout}/settings.txt"])
+        # (room for every page row: a short window makes them shorter)
+        "resize 1200 700", "key cmd+,", "wait 800", f"dump {scratch}/components-{layout}/settings.txt"])
     ctl = json.loads(re.search(r"^settings_controls=(.*)$", (cm / "settings.txt").read_text(), re.M)[1])
     by = {name: rect for rect, name in ctl}
     assert by["Search settings: "][3] == 32.0, (layout, by["Search settings: "])
@@ -11734,6 +11738,250 @@ assert sn_state("first") == ("0", "false"), sn_state("first")
 assert sn_state("last") == ("0", "true"), sn_state("last")
 sn_hints = re.findall(r'hint=(\S+)', re.search(r"^strip .*$", sn_t("hints"), re.M)[0])
 assert sn_hints == [f"⌘{n}" if MAC else f"Ctrl+{n}" for n in (1, 2, 3)], (sn_hints, sn)
+
+# tab-memory: what a tab's programs use, on its card and in Tabs by memory,
+# where the heaviest tab comes first and Enter goes to it
+um = run_own("tab-memory", "", [
+    "type python3 -c 'import time; x = b\"x\" * 200000000; time.sleep(60)'\\n", "wait 1500",
+    "key cmd+t", "wait_prompt", "wait 300",
+    # (the second look, for the processor, comes 600 ms after the first)
+    "move tab:0", "wait 2500", f"dump {scratch}/tab-memory/card.txt", "move 500 400",
+    "key cmd+p", "type tabs by memory", "wait 300", "key enter", "wait 2500", f"dump {scratch}/tab-memory/list.txt",
+    "key enter", "wait 300", f"dump {scratch}/tab-memory/went.txt"])
+um_t = lambda n: (um / f"{n}.txt").read_text()
+um_mb = lambda text: [float(n) * (1024 if u == "GB" else 1) for n, u in re.findall(r"([\d.]+) (MB|GB) memory", text)]
+um_rows = um_mb(um_t("list"))
+assert len(um_rows) == 2 and um_rows[0] >= 190 > 100 > um_rows[1], (um_rows, um)
+assert re.search(r"MB memory, \d+% CPU", um_t("list")), um
+um_card = re.search(r"tooltip=(.*)", um_t("card"))[1]
+assert re.search(r"· (19\d|2\d\d) MB · \d+%.*Mostly [Pp]ython\S*, (19|2\d)\d MB", um_card), (um_card, um)
+assert re.search(r"^window 0: tabs=2 active=0", um_t("went"), re.M), um
+
+# settings-search-keys: Select All and Paste work in the search of Settings
+# and in the filter of Keybindings; both leave Settings on screen
+sk = run_own("settings-search-keys", "", [
+    "key cmd+,", "wait 400", "type cursor", f"key {P}+a", f"dump {scratch}/settings-search-keys/all.txt",
+    "type font", f"dump {scratch}/settings-search-keys/typed.txt",
+    f"key {P}+a", "clipboard  opacity ", "key cmd+v", f"dump {scratch}/settings-search-keys/pasted.txt",
+    f"key {P}+a", "key backspace", f"dump {scratch}/settings-search-keys/cleared.txt",
+    "a11y click Keybindings", "wait 300", "type zz", f"key {P}+a", "type reopen", "wait 200",
+    f"dump {scratch}/settings-search-keys/filter.txt"])
+sk_t = lambda n: re.search(r'settings_query=(".*?") settings_search_selected=(\w+) .*settings_open=(\w+)',
+                           (sk / f"{n}.txt").read_text()).groups()
+assert sk_t("all") == ('"cursor"', "true", "true"), sk_t("all")
+assert sk_t("typed") == ('"font"', "false", "true"), sk_t("typed")
+assert sk_t("pasted") == ('"opacity"', "false", "true"), sk_t("pasted")
+assert sk_t("cleared") == ('""', "false", "true"), sk_t("cleared")
+sk_rows = [n for _, n in json.loads(re.search(r"^settings_controls=(.*)$", (sk / "filter.txt").read_text(), re.M)[1])]
+assert sk_t("filter")[1:] == ("false", "true") and any("eopen" in n for n in sk_rows), (sk_rows, sk)
+
+# ai-limits: the toolbar's AI limits button, its panel and Settings › AI
+# limits, on accounts and readings a scratch data folder holds. Fake tools
+# stand on PATH, and the network's proxy is a closed port: nothing real is
+# asked.
+AI_CLAUDE = r"""#!/bin/sh
+who="${CLAUDE_CONFIG_DIR:-$HOME/own}/who"
+if [ "$1" = auth ] && [ -f "$HOME/hold" ]; then exec sleep 20; fi
+if [ "$1" = auth ]; then echo new@example.com > "$who"; exec sleep 20; fi
+[ -n "$AI_USED" ] || exec sleep 20
+say() { printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$1" "$2"; }
+while read -r l; do case "$l" in
+  *'"initialize"'*)
+    if [ -f "$who" ]; then say initialize "{\"account\":{\"email\":\"$(cat "$who")\"}}"; else say initialize '{"account":{}}'; fi ;;
+  *'"get_usage"'*)
+    say get_usage '{"rate_limits_available":true,"rate_limits":{"limits":[{"kind":"session","group":"session","percent":'"$AI_USED"',"resets_at":"2090-01-01T00:00:00+00:00","scope":null}]}}' ;;
+esac; done
+"""
+
+def ai_run(name, accounts, steps, config="", used="", data=None):
+    """A run on `accounts`: (provider, who, share of the 5-hour limit used,
+    problem). `used`: what the fake Claude Code answers; without it every
+    tool hangs, and the readings in the folder stay what is shown. `data`:
+    the folder of an earlier run, as a restart."""
+    d = scratch / name
+    ai = (data or d / "data") / "rift/ai-limits"
+    for folder in (d / "cfg/rift", d / "home/own", d / "bin", ai):
+        folder.mkdir(parents=True, exist_ok=True)
+    now = int(time.time())
+    if data is None:
+        (ai / "accounts.json").write_text(json.dumps({"version": 1, "accounts": [
+            {"id": f"{p}-{i}", "provider": p, "who": who} for i, (p, who, _, _) in enumerate(accounts)]}))
+        for i, (p, _, share, problem) in enumerate(accounts):
+            (ai / f"reading-{p}-{i}.json").write_text(json.dumps({
+                "at": now - 120, "problem": problem, "windows": [] if problem else [
+                    {"name": "5-hour", "minutes": 300, "used": share, "resets_at": now + 6000},
+                    {"name": "7-day Fable", "minutes": 10080, "used": 10, "resets_at": now + 200000}]}))
+    (d / "home/own/who").write_text("work@example.com\n")
+    for tool in ("claude", "codex", "agy"):
+        (d / "bin" / tool).write_text(AI_CLAUDE if tool == "claude" else "#!/bin/sh\nexec sleep 20\n")
+        (d / "bin" / tool).chmod(0o755)
+    path = f"{d}/bin:/usr/bin:/bin"
+    for rc_file in (".bashrc", ".bash_profile"):
+        (d / "home" / rc_file).write_text(f"export PATH={shlex.quote(path)}\n")
+    if not (d / "cfg/rift/config.toml").exists():
+        (d / "cfg/rift/config.toml").write_text(
+            'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n' + config)
+    (d / "t.rift").write_text("\n".join(["resize 1200 600", "wait_prompt", "focus true", *steps, "quit"]) + "\n")
+    with (d / "log.txt").open("w") as log:
+        rc = subprocess.run([str(binary), "--script", str(d / "t.rift"), "--headless"],
+                            env=dict(env, XDG_CONFIG_HOME=str(d / "cfg"), XDG_DATA_HOME=str(data or d / "data"),
+                                     HOME=str(d / "home"), PATH=path, AI_USED=used,
+                                     HTTPS_PROXY="http://127.0.0.1:9", https_proxy="http://127.0.0.1:9"),
+                            stdout=log, stderr=log, timeout=90).returncode
+    assert rc == 0, died(f"{name} run failed", d / "log.txt")
+    # an address belongs in no log
+    assert not [l for l in (d / "log.txt").read_text().splitlines()
+                if "@example.com" in l and " script: " not in l], d / "log.txt"
+    return lambda dump: (d / f"{dump}.txt").read_text()
+
+def ai_no_key(folder):
+    """No file of the run holds the key: no log, dump, session or stall file.
+    Only `t.rift` may, the script that this test wrote."""
+    held = [f for f in folder.rglob("*") if f.is_file() and f != folder / "t.rift"
+            and b"sk-not-a-real" in f.read_bytes()]
+    assert not held, held
+
+AI_OPEN = ["key cmd+p", "type ai limits", "wait 300", "key enter", "wait 400"]
+ai_line = lambda t: re.search(r"^ai_limits=.*$", t, re.M)[0]
+ai_list = lambda t: json.loads(re.search(r"^ai_accounts=(\[.*?\]) drag=", t, re.M)[1])
+
+# ai-limits panel: at every size it stays in the window; more accounts scroll
+for ai_n in (0, 1, 4, 20):
+    ai_d = scratch / f"ai-limits-{ai_n}"
+    ai_t = ai_run(f"ai-limits-{ai_n}", [("claude", f"team{i}@example.com", i * 4, None) for i in range(ai_n)], [
+        *AI_OPEN, f"dump {ai_d}/open.txt", "move 1000 200", "scroll -10", "wait 300", f"dump {ai_d}/scrolled.txt",
+        "key escape", "wait 200", f"dump {ai_d}/closed.txt"])
+    ai_l = ai_line(ai_t("open"))
+    assert ai_l.startswith(f"ai_limits=true accounts={ai_n} ") and "warns=false" in ai_l, ai_l
+    ai_x, ai_y, ai_w, ai_h = json.loads(re.search(r"card=(\[.*?\])", ai_l)[1])
+    assert ai_w == 420 and 0 < ai_x <= 1200 - 420 - 8 and 0 < ai_y and ai_y + ai_h <= 600 - 8, ai_l
+    ai_scroll = re.search(r"scroll=(\d+)/", ai_line(ai_t("scrolled")))[1]
+    assert (int(ai_scroll) > 0) == (ai_n == 20), (ai_n, ai_scroll)
+    assert ('Button "Add account…"' in ai_t("open")) == (ai_n == 0), ai_n
+    assert ('Button "Manage accounts"' in ai_t("open")) == (ai_n > 0), ai_n
+    assert ai_line(ai_t("closed")).startswith("ai_limits=false"), ai_n
+
+# ai-limits page: a full limit and an expired sign-in mark the button; it lists,
+# orders and removes the accounts
+ai_d = scratch / "ai-limits-page"
+ai_t = ai_run("ai-limits-page", [
+    ("claude", "work@example.com", 92, None), ("claude", "old@example.com", 0, "sign_in"),
+    ("chatgpt", "me@example.com", 20, None), ("opencode", "API key …ab12", 5, None)], [
+    *AI_OPEN, f"dump {ai_d}/open.txt", "click_on Manage accounts", "wait 500", f"dump {ai_d}/page.txt",
+    "click_on ChatGPT me@example.com, 3 of 4. Drag, or " + ("Option" if MAC else "Alt")
+    + " up and down arrows, to move it", "key alt+up", "wait 300", f"dump {ai_d}/moved.txt",
+    "click_on Remove Claude work@example.com", "wait 400", f"dump {ai_d}/ask.txt", "key enter", "wait 400",
+    f"dump {ai_d}/removed.txt",
+    "click_on Add an account", "wait 400", f"dump {ai_d}/add.txt", "click_on OpenCode: Add…", "wait 300",
+    "paste sk-not-a-real-key", "wait 200", f"dump {ai_d}/key.txt", "key enter", "wait 300", f"dump {ai_d}/asked.txt"])
+ai_l = ai_line(ai_t("open"))
+assert "warns=true" in ai_l and "Claude work@example.com: 5-hour 92% used" in ai_l, ai_l
+assert 'Button "Sign in again, Claude old@example.com"' in ai_t("open"), ai_d
+assert ai_list(ai_t("page")) == ["Claude work@example.com", "Claude old@example.com", "ChatGPT me@example.com",
+                                 "OpenCode API key …ab12"], ai_list(ai_t("page"))
+assert ai_list(ai_t("moved"))[1] == "ChatGPT me@example.com", ai_list(ai_t("moved"))
+assert "RemoveAiAccount" in ai_t("ask"), ai_d
+assert ai_list(ai_t("removed")) == ["ChatGPT me@example.com", "Claude old@example.com", "OpenCode API key …ab12"], \
+    ai_list(ai_t("removed"))
+assert 'ai_dialog=Some("Add an account")' in ai_t("add"), ai_d
+# (a screen reader reads the controls in the order that Tab walks them)
+assert ai_t("add").index('Button "Claude: Use current sign-in"') < ai_t("add").index('Button "Claude: Sign in…"'), ai_d
+assert ai_t("open").index('Button "Manage accounts"') < ai_t("open").index('Button "Close"'), ai_d
+assert 'ai_dialog=Some("Add OpenCode")' in ai_t("key") and "key_len=17" in ai_t("key"), ai_d
+assert 'text="Asking OpenCode…"' in ai_t("asked"), ai_d
+ai_no_key(ai_d)
+
+# ai-limits narrow: options with no room beside their name go under it, so
+# neither they nor the reset button cover it
+ai_d = scratch / "ai-limits-narrow"
+ai_t = ai_run("ai-limits-narrow", [("claude", "work@example.com", 5, None)], [
+    "resize 360 600", "wait 300", *AI_OPEN, "click_on Manage accounts", "wait 500", f"dump {ai_d}/page.txt"],
+    '[ai_limits]\npercent = "left"\nreset = "left"\n')
+ai_at = {n: r for r, n in json.loads(re.search(r"^settings_controls=(.*)$", ai_t("page"), re.M)[1])}
+ai_seg, ai_undo = ai_at["Reset times: Date and time"], ai_at["Reset Reset times to default"]
+assert ai_undo[1] + ai_undo[3] <= ai_seg[1], (ai_undo, ai_seg, ai_d)
+ai_seg, ai_undo = ai_at["Percentages: Used"], ai_at["Reset Percentages to default"]
+assert ai_undo[0] + ai_undo[2] <= ai_seg[0], (ai_undo, ai_seg, ai_d)
+
+# ai-limits key: pasted from the clipboard, a key that is not accepted stays
+# in the dialog. Copy and cut in the field take nothing, and the session that
+# a quit under the open dialog saves does not hold it.
+ai_d = scratch / "ai-limits-key"
+(ai_d / "cfg/rift").mkdir(parents=True)
+(ai_d / "cfg/rift/config.toml").write_text('shell = "/bin/bash"\nrestore_session = true\ndurable_sessions = false\n')
+ai_t = ai_run("ai-limits-key", [], [
+    *AI_OPEN, "click_on Add account…", "wait 500", "click_on OpenCode: Add…", "wait 300",
+    "clipboard sk-not-a-real-key", "key cmd+v", "wait 200", "clipboard other", f"dump {ai_d}/key.txt",
+    f"key {P}+a", f"key {P}+c", f"key {P}+x", "wait 200", f"dump {ai_d}/copied.txt",
+    "key enter", "wait 2500", f"dump {ai_d}/refused.txt"])
+assert "key_len=17" in ai_t("key"), re.search(r"key_len=\d+", ai_t("key"))[0]
+assert re.search(r'^clipboard="other"$', ai_t("copied"), re.M), re.findall(r"^clipboard=.*$", ai_t("copied"), re.M)
+assert 'ai_dialog=Some("Could not add OpenCode")' in ai_t("refused"), ai_d
+assert json.loads((ai_d / "data/rift/ai-limits/accounts.json").read_text())["accounts"] == []
+ai_no_key(ai_d)
+
+# ai-limits sign-in: Claude Code opens in a tab, and both go when it is done
+ai_d = scratch / "ai-limits-sign-in"
+ai_t = ai_run("ai-limits-sign-in", [], [
+    *AI_OPEN, "click_on Add account…", "wait 500", "click_on Claude: Sign in…", "wait 1500",
+    f"dump {ai_d}/tab.txt", "wait 9000", f"dump {ai_d}/done.txt"], used="24")
+assert "login_tab=true" in ai_t("tab") and 'ai_dialog=Some("Sign in to Claude Code")' in ai_t("tab"), ai_d
+assert ai_list(ai_t("done")) == ["Claude new@example.com"], ai_list(ai_t("done"))
+assert "login_tab=false ai_dialog=None" in ai_t("done"), ai_d
+
+# ai-limits one sign-in: a second one ends the first with its tab, and so does
+# the question for a new key
+ai_d = scratch / "ai-limits-one-sign-in"
+(ai_d / "home").mkdir(parents=True)
+(ai_d / "home/hold").touch()
+ai_store = ai_d / "data/rift/ai-limits"
+ai_old = [("claude-0", "claude", "a@example.com"), ("claude-1", "claude", "b@example.com"), ("opencode-2", "opencode", "API key …ab12")]
+for ai_id, _, _ in ai_old:
+    (ai_store / "homes" / ai_id).mkdir(parents=True)
+    (ai_store / f"reading-{ai_id}.json").write_text(json.dumps(
+        {"at": int(time.time()) - 120, "problem": "sign_in", "windows": []}))
+(ai_store / "accounts.json").write_text(json.dumps({"version": 1, "accounts": [
+    {"id": i, "provider": p, "who": who, **({"home": str(ai_store / "homes" / i)} if p == "claude" else {})}
+    for i, p, who in ai_old]}))
+ai_t = ai_run("ai-limits-one-sign-in", [], [
+    *AI_OPEN, "click_on Sign in again, Claude a@example.com", "wait 1500", "key enter", "wait 500", f"dump {ai_d}/first.txt",
+    *AI_OPEN, "click_on Sign in again, Claude b@example.com", "wait 1500", "key enter", "wait 500", f"dump {ai_d}/second.txt",
+    *AI_OPEN, "click_on Change key, OpenCode API key …ab12", "wait 800", f"dump {ai_d}/key.txt",
+    # the account of a sign-in that waits is removed in another window
+    "key escape", "wait 200", *AI_OPEN, "click_on Sign in again, Claude a@example.com", "wait 1500",
+    "new_window", "wait 2000", *AI_OPEN, "click_on Manage accounts", "wait 400", "click_on Remove Claude a@example.com", "wait 300",
+    "key enter", "wait 500", "window 0", "wait 300", f"dump {ai_d}/removed.txt",
+    # the tab of a sign-in is moved to another window, and the dialog's window closes
+    *AI_OPEN, "click_on Sign in again, Claude b@example.com", "wait 1500", "key enter", "wait 500", "drag_tab 0 1 1 0", "wait 800",
+    f"dump {ai_d}/moved.txt", "window 0", "close_window", "wait 1500", f"dump {ai_d}/closed.txt"], used="24", data=ai_d / "data")
+ai_tabs = [int(re.search(r"^tabs=(\d+)", ai_t(x), re.M)[1]) for x in ("first", "second", "key", "removed")]
+assert ai_tabs == [2, 2, 1, 1], (ai_tabs, ai_d)
+assert "login_tab=true" in ai_t("second") and "login_tab=false" in ai_t("key"), ai_d
+assert "login_tab=false ai_dialog=None" in ai_t("removed"), ai_d
+ai_wins = [re.findall(r"^window \d+: tabs=(\d+)", ai_t(x), re.M) for x in ("moved", "closed")]
+assert ai_wins == [["1", "2"], ["1"]], (ai_wins, ai_d)
+
+# ai-limits notice: 90% is told once, also after a restart; with the switch off not at all
+ai_toasts = lambda t: re.search(r"^note_toasts=(\[.*?\])", t, re.M)[1]
+AI_WORK = [("claude", "work@example.com", 40, None)]
+for ai_name, ai_cfg, ai_data, ai_want in (("first", "", None, True), ("again", "", scratch / "ai-limits-first/data", False),
+                                          ("off", "notify_ai_limit = false\n", None, False)):
+    ai_d = scratch / f"ai-limits-{ai_name}"
+    ai_t = ai_run(ai_d.name, AI_WORK, ["wait 4000", f"dump {ai_d}/toast.txt"], ai_cfg, used="95", data=ai_data)
+    assert "5-hour 95% used" in ai_line(ai_t("toast")), (ai_name, ai_line(ai_t("toast")))
+    assert ("Claude: 95% of the 5-hour limit used" in ai_t("toast")) == ai_want, (ai_name, ai_d)
+
+# ai-limits toolbar: one that was arranged before gets the button once, before Changes;
+# a removed one stays away
+ai_d = scratch / "ai-limits-toolbar"
+AI_BAR = 'toolbar_left = []\ntoolbar_right = ["explorer", "review", "notifications"]\n'
+ai_t = ai_run("ai-limits-toolbar", [], [f"dump {ai_d}/one.txt"], AI_BAR)
+ai_bar = lambda: tomllib.loads((ai_d / "cfg/rift/config.toml").read_text())["toolbar_right"]
+assert '"AI limits@' in ai_t("one") and ai_bar() == ["explorer", "ai_limits", "review", "notifications"], ai_bar()
+(ai_d / "cfg/rift/config.toml").write_text(
+    'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n' + AI_BAR)
+ai_t = ai_run("ai-limits-toolbar", [], [f"dump {ai_d}/two.txt"], data=ai_d / "data")
+assert '"AI limits@' not in ai_t("two") and "ai_limits" not in ai_bar(), ai_bar()
 
 for client in clients:
     client.close()

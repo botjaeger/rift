@@ -32,6 +32,8 @@ pub(super) struct Attention {
     /// Title and detail of its notification card, worded as its desktop
     /// banner (`notify::compose`): set when the card is raised.
     pub(super) card: Option<(String, String)>,
+    /// An AI limit reached 90%: it is about no pane, and opens the limits.
+    pub(super) ai_limits: bool,
 }
 
 impl Attention {
@@ -51,6 +53,7 @@ impl Attention {
             quiet: false,
             inputs: 0,
             card: None,
+            ai_limits: false,
         }
     }
 
@@ -300,6 +303,7 @@ impl App {
         });
         alert.pane = a.pane;
         alert.attention = a.id;
+        alert.private = a.ai_limits;
         alert
     }
 
@@ -492,7 +496,12 @@ impl App {
             return;
         };
         let (title, body) = a.desktop_text();
-        log::info!("alert {event:?}: {title} — {body}");
+        if a.ai_limits {
+            // (the body names the account)
+            log::info!("alert {event:?}: an AI limit");
+        } else {
+            log::info!("alert {event:?}: {title} — {body}");
+        }
         let any_focused = self.win.focused || self.parked.iter().any(|w| w.focused);
         let a = a.clone();
         if any_focused && cfg.toasts {
@@ -1058,6 +1067,7 @@ impl App {
 
     pub(super) fn open_notifications(&mut self) {
         self.win.notifications.open();
+        self.win.ai_panel.close();
         self.win.palette.open = false;
         self.win.context_menu.close();
     }
@@ -1081,6 +1091,10 @@ impl App {
         a.read = true;
         let a = a.clone();
         self.win.note_toasts.retain(|(t, _)| *t != id);
+        if a.ai_limits {
+            self.reveal_hotkey_window();
+            return self.open_ai_panel();
+        }
         // the pane may be in another window: that one comes forward
         if self.win.tabs.iter().all(|t| t.pane(a.pane).is_none()) && self.enter_pane_window(a.pane)
         {

@@ -126,6 +126,8 @@ pub(super) enum ConfirmAction {
         detected: bool,
         default: bool,
     },
+    /// Stop showing an AI account (Settings › AI limits).
+    RemoveAiAccount(rift_core::ai_limits::Account),
     /// Restart a pane while a job runs in it (`restart_pane`).
     Restart(PaneId),
     /// End the session service and start every pane's shell again in a new
@@ -364,7 +366,7 @@ impl App {
                 self.save_session();
             }
             // one of several windows: it closes, its shells end
-            CloseScope::Window if self.close_window() => {}
+            CloseScope::Window if self.close_whole_window(event_loop) => {}
             CloseScope::Window | CloseScope::App => {
                 // a quit is intentional: every shell ends and the next launch
                 // starts fresh (an update's restart, a crash or a reboot
@@ -480,6 +482,7 @@ impl App {
             ConfirmAction::LaunchLink { config, new_window } => {
                 self.launch_from_link(&config, new_window, event_loop);
             }
+            ConfirmAction::RemoveAiAccount(a) => self.remove_ai_account(&a.id, event_loop),
             ConfirmAction::Restart(pane) => self.restart_pane(pane),
             ConfirmAction::RestartHelper => self.restart_helper(),
             ConfirmAction::Overwrite { path, what, text } => {

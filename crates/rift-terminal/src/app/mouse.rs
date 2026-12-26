@@ -22,6 +22,12 @@ impl App {
             Some(CursorIcon::Grabbing)
         } else if self.win.confirm.is_some() {
             Some(hand(self.win.confirm_rects.iter().any(inside)))
+        } else if self.ai_dialog_shown() {
+            let act = (self.win.ai_dialog_hits.acts.iter()).find(|(r, _)| inside(r));
+            Some(match act {
+                Some((_, crate::views::ai_dialog::Act::Field)) => CursorIcon::Text,
+                a => hand(a.is_some()),
+            })
         } else if self.win.whats_new.open {
             let h = &self.win.whats_new_hits;
             Some(hand(inside(&h.close) || inside(&h.done)))
@@ -39,6 +45,17 @@ impl App {
                             matches!(x.target, ClickTarget::ToggleNotifications)
                                 && x.contains(mx, my)
                         }),
+            ))
+        } else if self.win.ai_panel.open {
+            let h = &self.win.ai_panel_hits;
+            Some(hand(
+                h.presses.iter().any(|(r, _)| inside(r))
+                    || !inside(&h.card)
+                        && self
+                            .win
+                            .hits
+                            .iter()
+                            .any(|x| x.target == ClickTarget::ToggleAiLimits && x.contains(mx, my)),
             ))
         } else if self.win.note_toast_hits.iter().any(|t| inside(&t.rect)) {
             Some(CursorIcon::Pointer)
@@ -173,6 +190,7 @@ impl App {
                     | ClickTarget::ToggleExplorer
                     | ClickTarget::ToggleReview
                     | ClickTarget::ToggleNotifications
+                    | ClickTarget::ToggleAiLimits
                     | ClickTarget::TogglePalette
                     | ClickTarget::ToggleSettings
                     | ClickTarget::JumpToBlock(..)
@@ -195,13 +213,20 @@ impl App {
                     | ClickTarget::SettingsReloadConfig
                     | ClickTarget::Profile(..)
                     | ClickTarget::ProfileAdd
+                    | ClickTarget::AiAccount(..)
+                    | ClickTarget::AiAccountAdd
                     | ClickTarget::Collection(..),
                 ) => Some(CursorIcon::Pointer),
                 // a profile row moves under the hand that holds it
                 Some(ClickTarget::ProfileRow(_)) if self.win.settings.profile_drag.is_some() => {
                     Some(CursorIcon::Grabbing)
                 }
-                Some(ClickTarget::ProfileRow(_)) => Some(CursorIcon::Grab),
+                Some(ClickTarget::AiAccountRow(_)) if self.win.settings.account_drag.is_some() => {
+                    Some(CursorIcon::Grabbing)
+                }
+                Some(ClickTarget::ProfileRow(_) | ClickTarget::AiAccountRow(_)) => {
+                    Some(CursorIcon::Grab)
+                }
                 Some(ClickTarget::RemoteRelay | ClickTarget::SettingsText(_)) => {
                     Some(CursorIcon::Text)
                 }
@@ -321,7 +346,8 @@ impl App {
             && self.win.tab_drag.is_none()
             && self.win.pane_drag.is_none()
             && self.win.slider_drag.is_none();
-        if idle && self.config.focus_follows_mouse && !self.win.notifications.open {
+        let popover = self.win.notifications.open || self.win.ai_panel.open;
+        if idle && self.config.focus_follows_mouse && !popover {
             self.focus_pane_under(pos, window);
         }
         if idle && self.report_motion() {
@@ -441,7 +467,7 @@ impl App {
             self.set_slider(id, t);
             window.request_redraw();
         }
-        if self.drag_profile_row() {
+        if self.drag_profile_row() || self.drag_account_row() {
             window.request_redraw();
         }
     }
@@ -491,6 +517,11 @@ impl App {
         }
         if self.win.notifications.open {
             self.close_notifications();
+            window.request_redraw();
+            return;
+        }
+        if self.win.ai_panel.open {
+            self.win.ai_panel.close();
             window.request_redraw();
             return;
         }
@@ -578,6 +609,7 @@ impl App {
                             | ClickTarget::ToggleReview
                             | ClickTarget::ReviewUnavailable
                             | ClickTarget::ToggleNotifications
+                            | ClickTarget::ToggleAiLimits
                             | ClickTarget::TogglePalette
                             | ClickTarget::ToggleSettings
                             | ClickTarget::WindowDrag
@@ -660,6 +692,23 @@ impl App {
         if self.win.prompt_editor.is_some() || self.win.toolbar_editor.is_some() {
             return;
         }
+        if self.ai_dialog_shown() {
+            let px = match delta {
+                MouseScrollDelta::LineDelta(_, y) => y * 3.0 * 20.0,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32,
+            };
+            if let Some(d) = self
+                .win
+                .ai_dialog
+                .as_mut()
+                .filter(|_| self.win.confirm.is_none())
+            {
+                // (the next frame keeps it inside the content)
+                d.scroll.at -= px;
+                window.request_redraw();
+            }
+            return;
+        }
         // ⌘ + wheel zooms (`wheel_zoom`)
         if self.wheel_zoom(delta) {
             window.request_redraw();
@@ -710,6 +759,19 @@ impl App {
                     MouseScrollDelta::PixelDelta(p) => p.y as f32,
                 };
                 self.win.notifications.scroll_by(-px);
+                window.request_redraw();
+                return;
+            }
+        }
+        if self.win.ai_panel.open && self.win.confirm.is_none() {
+            let (mx, my) = self.win.mouse;
+            let c = self.win.ai_panel_hits.card;
+            if mx >= c[0] && mx < c[0] + c[2] && my >= c[1] && my < c[1] + c[3] {
+                let px = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y * 3.0 * 20.0,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                };
+                self.win.ai_panel.scroll_by(-px);
                 window.request_redraw();
                 return;
             }

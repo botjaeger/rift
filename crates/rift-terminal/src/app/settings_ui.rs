@@ -237,7 +237,7 @@ impl App {
         if self.collection_record_key(event) {
             return true;
         }
-        if self.text_edit_key(event) {
+        if self.text_edit_key(event) || self.settings_search_key(event) {
             return true;
         }
         // ⌥↑ / ⌥↓ move a focused profile row
@@ -248,7 +248,8 @@ impl App {
                 && !m.control_key()
                 && let Key::Named(k @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) =
                     &event.logical_key
-                && self.move_focused_profile(*k == NamedKey::ArrowUp)
+                && (self.move_focused_profile(*k == NamedKey::ArrowUp)
+                    || self.move_focused_account(*k == NamedKey::ArrowUp))
             {
                 return true;
             }
@@ -293,6 +294,11 @@ impl App {
                 | AppAction::ScrollTop
                 | AppAction::ScrollBottom,
             ) => {}
+            // Settings has its own text to select and to paste into
+            Some(a @ (AppAction::SelectAll | AppAction::Paste)) => {
+                self.handle_action(a, event_loop);
+                return true;
+            }
             // tabs, palette and the rest act as from any tab (leaving this one)
             Some(a) => {
                 self.win.settings.open = false;

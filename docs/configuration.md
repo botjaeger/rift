@@ -20,6 +20,7 @@
 | `~/.local/share/rift/updates/` | Update downloads (deleted after installing; an interrupted install's leftovers go at the next one), `install.lock` and persistent `install.guard` (one window installs at a time, including after an interrupted install) and `relaunch.log` (the restarted app's output until it is confirmed; emptied past 1 MB) |
 | `~/.local/share/rift/update-pending.json` | An update in progress (readable by you only; holds the token other windows' `prepare-restart` needs); the new version removes it 10 s after its first frame (30 s after startup if no frame is presented). A crash before confirmation puts the old app back (`update-failed.json`); an intentional quit or restart keeps the new version |
 | `~/.local/share/rift/remote/` | Remote access (directory 0700, files 0600): `gateway.key` (the desktop's key phones pin), `devices.json` (paired phones), `pairing.json` (live pairing secrets, hashed), `status.json` and `gateway.lock` (the running gateway), `gateway.log`, `relay.json` (the gateway's secret at the relay), `tunnel.json` (the Cloudflare tunnel's state), `history.jsonl` (the newest 500 connections) |
+| `~/.local/share/rift/ai-limits/` | AI limits (directory 0700, files 0600): `accounts.json` (the accounts in their order; a damaged one is moved to `accounts.json.bad`), `reading-<id>.json` (the last answer for each), `told.json` (the 90% alerts already given), `homes/<id>/` (the folder of a Claude Code or Codex sign-in added in Rift; its tokens stay the tool's) and `key-<id>` (an OpenCode API key). A sign-in folder, a key or a reading that belongs to no account goes after an hour, at the next start, but not while `accounts.json.bad` exists |
 | `~/.local/share/rift/ssh/` | SSH profiles' shared-connection sockets (`ControlPath=…/%C`, directory 0700) |
 | `~/.local/share/rift/stalls/` | Stall reports: the window's main thread blocked over 2 s (no repaint, a Quit that does nothing), or the process not ending after a quit; each `stall-<unix time>-<pid>.txt` says what was under way, how long it lasted and, on macOS, every thread's stack (`/usr/bin/sample`, taken again every few seconds while the block lasts, up to 8 times; if Rift ended before `sample` finished, in the `stall-<unix time>-<pid>.sample.txt` beside it); the newest 10 are kept |
 | `~/.local/share/rift/restart/` | Each Rift process's windows while an update restarts them (`<pid>.toml` or `main-<pid>.toml`, the session file's format; consumed on relaunch, every window reopening in the one new process; left by a crash, reopened at the next plain launch) |
@@ -250,13 +251,13 @@ tab_switch_order = "in_order"    # in_order | mru: ⌃Tab / ⌃⇧Tab step the s
 tab_bar_with_one_tab = true       # false: no tab in the strip (and no vertical rail)
                                   # while one tab is open; the bar's buttons and + stay
 toolbar_left  = []                # toolbar buttons left of the tabs, in order
-toolbar_right = ["explorer", "review", "notifications"]  # and at the bar's right end
+toolbar_right = ["explorer", "ai_limits", "review", "notifications"]  # and at the bar's right end
                                   # (in cards too, explorer and review are icon
                                   # buttons, named Files and Changes; each one's
                                   # panel opens on its side, a hidden one's on the
                                   # layout's: classic explorer left, else right); each of
-                                  # explorer | review | notifications | palette |
-                                  # settings, in neither list = hidden (listed twice:
+                                  # explorer | ai_limits | review | notifications |
+                                  # palette | settings, in neither list = hidden (listed twice:
                                   # the first place wins; an unknown name is skipped)
 sticky_command_header = true      # pin a block's header while its output scrolls past
 block_spacing = "compact"         # compact (blocks flush) | normal (a blank row above
@@ -360,6 +361,8 @@ vim_clipboard = "none"            # none | unnamed (vim's unnamed register is th
                                   # system clipboard, like clipboard=unnamed)
 notify_on_completion = true       # alert when a long command finishes out of view
 notify_threshold_secs = 10        # what counts as long (stepper: 0–3600, ±5)
+notify_ai_limit = true            # alert when an AI limit reaches 90%, once for each
+                                  # limit until it resets
 show_progress = true              # programs' OSC 9;4 progress: a bar under the tab,
                                   # the Dock badge (macOS); false hides both
 bell          = "both"            # visual | audible | both | none
@@ -485,6 +488,12 @@ sound_finished = ""               # per-event overrides; "" = use `sound`
 sound_failed = ""
 sound_attention = ""
 
+[ai_limits]                       # how the limits of your AI plans are written
+percent = "used"                  # used | left
+reset = "date"                    # date (the date and time) | left (the time left)
+pacing = true                     # mark where even use would be now, and say when a
+                                  # limit runs out before it resets
+
 [keybindings]                     # action name → chord; overrides also unbind
 # new_tab = "cmd+n"               # the action's default alternates
 # clear_blocks = "none"           # "none" unbinds an action
@@ -510,8 +519,8 @@ applies external edits without restarting.
   `ambiguous_width`, `window_width`, `window_height`, `launch_mode`,
   `always_on_top`, `snap_to_cells`, `resize_overlay`, `wheel_zoom`,
   `request_attention`, `large_paste_warning`, `trim_paste`,
-  `hotkey_window_edge`, `hotkey_window_screen`, `typing_echo` or
-  `word_delimiters` falls
+  `hotkey_window_edge`, `hotkey_window_screen`, `typing_echo`,
+  `notify_ai_limit`, a key of `[ai_limits]` or `word_delimiters` falls
   back to that setting's default with a logged warning; the rest of the file
   applies. So does an unknown `app_icon` name; an unknown `toolbar_left` /
   `toolbar_right` item is skipped. An out-of-range integer in `window_blur`,
@@ -973,6 +982,7 @@ an app bundle; `notify-send` on Linux; a toast from Windows PowerShell on Window
 | Agent task completed | `notifications.agent_task_completed` | Glass / `complete` |
 | Program or agent needs attention; agent error | `notifications.needs_attention` | Ping / `message-new-instant` (Basso for errors) |
 | Password prompt | `notifications.password_prompt` | Ping / `message-new-instant` |
+| An AI limit reaches 90% | `notify_ai_limit` | Ping / `message-new-instant` |
 
 - **Sounds**: `default` plays the event's sound above; `none` is silent; a
   name is looked up as `<name>.{aiff,aif,wav,caf,mp3,m4a,oga}` in

@@ -29,6 +29,14 @@ const MAX_W: f32 = 420.0;
 const CARD_W: f32 = 300.0;
 const BODY_GAP: f32 = 4.0;
 const MARGIN: f32 = 8.0;
+/// A tab's card: its width, a row, its columns, the space around its rule.
+const TAB_CARD_W: f32 = 380.0;
+const LINE: f32 = 16.0;
+const MEMORY_W: f32 = 56.0;
+const CPU_W: f32 = 44.0;
+const RULE_GAP: f32 = 5.0;
+const TAB_PAD_TOP: f32 = 4.0;
+const TAB_PAD_BOTTOM: f32 = 6.0;
 /// A card's button: height, label padding, gap above it.
 const BTN_H: f32 = ui::BUTTON_H;
 const BTN_GAP: f32 = 8.0;
@@ -46,6 +54,62 @@ pub struct Tip {
     /// interactive: it stays open while the pointer moves from the control
     /// into it.
     pub action: Option<String>,
+    /// A tab's card is a table: `body` is then its text for a reader.
+    pub tab: Option<TabCard>,
+}
+
+/// What a tab's card lists.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TabCard {
+    /// A pane is measured: the columns have names.
+    pub measured: bool,
+    pub panes: Vec<CardPane>,
+    /// `All 3 panes` and their sum, on a split tab that is measured.
+    pub total: Option<(String, CardUse)>,
+    /// The worktree, the shortcut.
+    pub foot: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CardPane {
+    pub path: String,
+    /// ` · running · focused`: stays whole when the path is cut.
+    pub state: String,
+    pub usage: Option<CardUse>,
+    /// What it runs, what weighs most: a line each under it.
+    pub notes: Vec<String>,
+}
+
+/// Memory and processor as drawn.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CardUse {
+    pub memory: String,
+    pub cpu: String,
+}
+
+/// A tab with more panes than this lists them without their notes.
+const NOTED_PANES: usize = 6;
+
+impl TabCard {
+    /// The card as text: a line for each of its rows.
+    pub fn text(&self) -> String {
+        let with = |line: String, u: Option<&CardUse>| match u {
+            Some(u) => format!("{line} · {} · {}", u.memory, u.cpu),
+            None => line,
+        };
+        let mut lines = Vec::new();
+        for p in &self.panes {
+            lines.push(with(format!("{}{}", p.path, p.state), p.usage.as_ref()));
+            if self.panes.len() <= NOTED_PANES {
+                lines.extend(p.notes.iter().map(|n| format!("  {n}")));
+            }
+        }
+        if let Some((label, sum)) = &self.total {
+            lines.push(with(label.clone(), Some(sum)));
+        }
+        lines.extend(self.foot.iter().cloned());
+        lines.join("\n")
+    }
 }
 
 impl Tip {
@@ -56,6 +120,15 @@ impl Tip {
             detail,
             body: None,
             action: None,
+            tab: None,
+        }
+    }
+
+    /// A tab's card.
+    pub fn tab(rect: [f32; 4], title: impl Into<String>, card: TabCard) -> Self {
+        Tip {
+            tab: Some(card.clone()),
+            ..Tip::card(rect, title, card.text())
         }
     }
 
@@ -139,13 +212,25 @@ pub fn render(
     (w, h): (f32, f32),
     mouse: (f32, f32),
 ) -> Drawn {
+    if let Some(card) = &tip.tab {
+        return render_tab(layer, engine, theme, tip, card, (w, h));
+    }
     if let Some(body) = &tip.body {
         return render_card(layer, engine, theme, tip, body, (w, h), mouse);
     }
     let detail = tip.detail.as_deref().unwrap_or("");
     let gap = if detail.is_empty() { 0.0 } else { 10.0 };
-    // a detail (often a path) keeps its end, the label its start
-    let detail = crate::views::editor::elide_head(detail, MAX_W / 2.0, |s| {
+    // a detail (often a path) keeps its end, the label its start; beside a
+    // short label the detail has the rest of the width
+    let label_w = engine.measure(&tip.text, FONT, FONT_SANS, Weight::NORMAL);
+    let max = (MAX_W - 2.0 * PAD_X - gap - label_w).max(MAX_W / 2.0);
+    // only a path loses its start: a sentence that is too wide wraps
+    if !detail.contains(['/', '\\'])
+        && engine.measure(detail, FONT, FONT_SANS, Weight::NORMAL) > max
+    {
+        return render_card(layer, engine, theme, tip, detail, (w, h), mouse);
+    }
+    let detail = crate::views::editor::elide_head(detail, max, |s| {
         engine.measure(s, FONT, FONT_SANS, Weight::NORMAL)
     });
     let detail_w = if detail.is_empty() {
@@ -191,6 +276,152 @@ fn plate(layer: &mut Layer, theme: &Theme, [x, y]: [f32; 2], size: [f32; 2]) {
         10.0,
     );
     layer.bordered([x, y], size, theme.surface, theme.border, 4.0, 1.0);
+}
+
+/// A tab's card: its panes with the memory and processor they use in columns
+/// at the right. Each row is one line: a path loses its start, a note its
+/// end. Panes the window has no room for are counted.
+fn render_tab(
+    layer: &mut Layer,
+    engine: &mut TextEngine,
+    theme: &Theme,
+    tip: &Tip,
+    card: &TabCard,
+    (w, h): (f32, f32),
+) -> Drawn {
+    let card_w = TAB_CARD_W.min(w - 2.0 * MARGIN);
+    let noted = card.panes.len() <= NOTED_PANES;
+    let rows_of = |p: &CardPane| 1 + if noted { p.notes.len() } else { 0 };
+    // the title, the rule and its space, the sum and the foot stay
+    let fixed = TAB_PAD_TOP
+        + LINE
+        + BODY_GAP
+        + card
+            .total
+            .as_ref()
+            .map_or(0.0, |_| 2.0 * RULE_GAP + 1.0 + LINE)
+        + if card.foot.is_empty() {
+            0.0
+        } else {
+            BODY_GAP + card.foot.len() as f32 * LINE
+        }
+        + TAB_PAD_BOTTOM;
+    let room = ((h - 2.0 * MARGIN - fixed) / LINE).max(1.0) as usize;
+    let all: usize = card.panes.iter().map(rows_of).sum();
+    let (mut shown, mut used) = (0, 0);
+    for p in &card.panes {
+        // (a line is kept for "and 12 more panes")
+        if used + rows_of(p) > if all > room { room - 1 } else { room } {
+            break;
+        }
+        used += rows_of(p);
+        shown += 1;
+    }
+    let left_out = card.panes.len() - shown;
+    let rows = used + usize::from(left_out > 0);
+    let size = [card_w, fixed + rows as f32 * LINE];
+    let [x, y] = place(tip.rect, size, w, h);
+    plate(layer, theme, [x, y], size);
+
+    let left = x + PAD_X;
+    let cpu_r = x + card_w - PAD_X;
+    let memory_r = cpu_r - CPU_W - PAD_X;
+    let text_w = if card.measured {
+        memory_r - MEMORY_W - PAD_X - left
+    } else {
+        cpu_r - left
+    };
+    let right = |layer: &mut Layer, engine: &mut TextEngine, text: &str, x: f32, y: f32, ink| {
+        let tw = ui::tnum_width(engine, text, FONT, Weight::NORMAL);
+        layer.text(ui::tnum(engine, text, FONT, Weight::NORMAL), x - tw, y, ink);
+    };
+    let numbers = |layer: &mut Layer, engine: &mut TextEngine, u: &CardUse, y: f32, ink| {
+        right(layer, engine, &u.memory, memory_r, y, ink);
+        right(layer, engine, &u.cpu, cpu_r, y, ink);
+    };
+    let mut ty = y + TAB_PAD_TOP;
+    let title = crate::views::palette::elide_to(engine, &tip.text, FONT, FONT_SANS, text_w);
+    layer.text(
+        sans(engine, &title, Weight::MEDIUM),
+        left,
+        ty,
+        theme.text_bright,
+    );
+    if card.measured {
+        right(layer, engine, "Memory", memory_r, ty, theme.text_muted);
+        right(layer, engine, "CPU", cpu_r, ty, theme.text_muted);
+    }
+    ty += LINE + BODY_GAP;
+    for p in &card.panes[..shown] {
+        let state_w = engine.measure(&p.state, FONT, FONT_SANS, Weight::NORMAL);
+        let path = crate::views::editor::elide_head(&p.path, text_w - state_w, |s| {
+            engine.measure(s, FONT, FONT_SANS, Weight::NORMAL)
+        });
+        let line = format!("{path}{}", p.state);
+        layer.text(
+            sans(engine, &line, Weight::NORMAL),
+            left,
+            ty,
+            theme.text_dim,
+        );
+        if let Some(u) = &p.usage {
+            numbers(layer, engine, u, ty, theme.fg);
+        }
+        ty += LINE;
+        for note in p.notes.iter().filter(|_| noted) {
+            // nothing is beside a note: it has the whole width
+            let room = cpu_r - left - PAD_X;
+            let note = crate::views::palette::elide_to(engine, note, FONT, FONT_SANS, room);
+            layer.text(
+                sans(engine, &note, Weight::NORMAL),
+                left + PAD_X,
+                ty,
+                theme.text_dim,
+            );
+            ty += LINE;
+        }
+    }
+    if left_out > 0 {
+        let more = format!(
+            "and {}",
+            crate::views::palette::counted(left_out, "more pane")
+        );
+        layer.text(
+            sans(engine, &more, Weight::NORMAL),
+            left,
+            ty,
+            theme.text_muted,
+        );
+        ty += LINE;
+    }
+    if let Some((label, sum)) = &card.total {
+        ty += RULE_GAP;
+        layer.hline(left, ty, card_w - 2.0 * PAD_X, 1.0, theme.border);
+        ty += 1.0 + RULE_GAP;
+        layer.text(
+            sans(engine, label, Weight::NORMAL),
+            left,
+            ty,
+            theme.text_bright,
+        );
+        numbers(layer, engine, sum, ty, theme.text_bright);
+        ty += LINE;
+    }
+    ty += BODY_GAP;
+    for line in &card.foot {
+        let line = crate::views::palette::elide_to(engine, line, FONT, FONT_SANS, cpu_r - left);
+        layer.text(
+            sans(engine, &line, Weight::NORMAL),
+            left,
+            ty,
+            theme.text_muted,
+        );
+        ty += LINE;
+    }
+    Drawn {
+        rect: [x, y, size[0], size[1]],
+        action: None,
+    }
 }
 
 /// A hover card: the title in medium weight, the body wrapped under it.

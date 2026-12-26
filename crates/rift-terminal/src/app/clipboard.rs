@@ -246,12 +246,10 @@ impl App {
         };
         if text.is_empty() {
             // only a program reading bracketed pastes sees an empty one
-            let relay_edit = self.win.settings.open
-                && (self.win.settings.remote.relay_edit.is_some()
-                    || self.win.settings.text_edit.is_some());
+            let settings = self.win.settings.open;
             // (the composer's program too: Claude Code and Codex read an
             // image on the clipboard when an empty paste arrives)
-            if !relay_edit
+            if !settings
                 && (!self.win.editor_active || self.composing_pane().is_some())
                 && let Some(id) = self
                     .win
@@ -262,6 +260,13 @@ impl App {
                 && !self.mac_used(id)
             {
                 self.paste_here(id, text);
+            }
+            return;
+        }
+        // the key of an AI account (Settings › AI limits)
+        if self.paste_into_ai_dialog(text) {
+            if let Some(w) = &self.win.window {
+                w.request_redraw();
             }
             return;
         }
@@ -292,6 +297,10 @@ impl App {
             if let Some(w) = &self.win.window {
                 w.request_redraw();
             }
+            return;
+        }
+        // no field is edited: the search, as typing does
+        if self.paste_into_settings_search(text) {
             return;
         }
         if let Some(id) = self.active_pane_id()

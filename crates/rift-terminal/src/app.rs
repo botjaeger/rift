@@ -37,6 +37,8 @@ use winit::window::{Window, WindowAttributes, WindowId};
 mod a11y_tree;
 mod actions;
 mod agent_ui;
+mod ai_accounts;
+mod ai_limits_ui;
 mod attention;
 mod block_nav;
 mod block_tools;
@@ -106,11 +108,13 @@ mod tab_mru;
 mod theme_picker;
 mod tooltips;
 mod update;
+mod usage_ui;
 mod user_actions;
 mod viewer_ui;
 mod window_opts;
 mod windows;
 
+use ai_accounts::remove_account_text;
 use attention::{
     AppNote, AppNoteAction, Attention, TOASTS_MAX, Toast, ToastAction, status_tab_watched,
     status_watched,
@@ -184,6 +188,10 @@ pub enum UserEvent {
         Vec<(u32, std::path::PathBuf, Vec<crate::control::TabInfo>)>,
         bool,
     ),
+    /// What the panes asked for use (`usage_ui`), by pane.
+    UsageRead(std::collections::HashMap<PaneId, Option<rift_core::usage::Usage>>),
+    /// The accounts' AI limits, or a step of a sign-in (`ai_limits`).
+    AiLimits(crate::ai_limits::Update),
     /// Detached service shells, for the window that asked.
     DetachedLoaded(Option<WindowId>, Vec<rift_pty::ipc::SessionInfo>),
     /// "New worktree tab…" finished, for the window that asked: the new
@@ -456,6 +464,12 @@ pub struct App {
     /// The newest thing a program copied (OSC 52) for phones, numbered
     /// (`remote_clipboard`).
     phone_copy: Option<(u64, String)>,
+    /// Memory and processor of the panes a surface shows (`usage_ui`).
+    usage: usage_ui::UsageState,
+    /// The AI accounts, their limits and a sign-in under way.
+    ai_limits: crate::ai_limits::AiLimits,
+    /// The tab a sign-in runs in (Settings › AI limits).
+    ai_login: Option<PaneId>,
     /// Every other window (in-process, one per ⌘N or restored window).
     parked: Vec<Box<WindowState>>,
     /// Every window's id in the order they were opened (the session file
@@ -827,6 +841,12 @@ struct WindowState {
     /// Notifications popover (views/notifications.rs) under the inbox button.
     notifications: NotificationsState,
     notifications_hits: NotificationsHits,
+    /// AI limits popover (views/ai_limits.rs) under the gauge button.
+    ai_panel: crate::views::ai_limits::AiPanel,
+    ai_panel_hits: crate::views::ai_limits::AiHits,
+    /// Settings › AI limits' dialog (views/ai_dialog.rs).
+    ai_dialog: Option<crate::views::ai_dialog::AiDialog>,
+    ai_dialog_hits: crate::views::ai_dialog::Hits,
     /// Side panels (views/explorer.rs, views/review_panel.rs) and the file
     /// viewer over the pane area, with their last frame's click targets.
     explorer: ExplorerState,
@@ -1149,6 +1169,10 @@ impl WindowState {
             whats_new_hits: WhatsNewHits::default(),
             notifications: NotificationsState::default(),
             notifications_hits: NotificationsHits::default(),
+            ai_panel: Default::default(),
+            ai_panel_hits: Default::default(),
+            ai_dialog: None,
+            ai_dialog_hits: Default::default(),
             explorer: ExplorerState::default(),
             explorer_hits: Vec::new(),
             review: ReviewPanelState::default(),
@@ -1316,6 +1340,9 @@ impl App {
             control_server: None,
             attention: Vec::new(),
             phone_copy: None,
+            usage: Default::default(),
+            ai_limits: Default::default(),
+            ai_login: None,
             next_attention_id: 0,
             test_alerts: Default::default(),
             try_bounce: None,

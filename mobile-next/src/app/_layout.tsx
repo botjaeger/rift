@@ -92,7 +92,7 @@ async function until(ok: () => boolean, ms: number): Promise<boolean> {
   return true;
 }
 
-/** Opens the pane a tapped notification is about, once per notification. */
+/** Opens the pane (or the AI limits) a tapped notification is about, once per notification. */
 function useNotificationTaps() {
   const router = useRouter();
   useEffect(() => {
@@ -102,6 +102,10 @@ function useNotificationTaps() {
       if (!target) return;
       // Handled: a later launch-response read must not open it again.
       Notifications.clearLastNotificationResponse();
+      if ("limits" in target) {
+        openOnTop(router, { pathname: "/ai-limits", params: { key: target.host } });
+        return;
+      }
       if (target.ask === undefined) {
         openOnTop(router, { pathname: "/host/[key]/pane/[id]", params: { key: target.host, id: String(target.pane) } });
         return;
@@ -399,6 +403,32 @@ export default function RootLayout() {
               name="pane-chips"
               options={{
                 title: "This pane",
+                presentation: "formSheet",
+                sheetAllowedDetents: "fitToContents",
+                sheetGrabberVisible: false,
+                sheetCornerRadius: radius.control,
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.sheet },
+              }}
+            />
+            {/* Memory and CPU (ui: app/usage.tsx): This pane's row of that name opens it */}
+            <Stack.Screen
+              name="usage"
+              options={{
+                title: "Memory and CPU",
+                presentation: "formSheet",
+                sheetAllowedDetents: "fitToContents",
+                sheetGrabberVisible: false,
+                sheetCornerRadius: radius.control,
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.sheet },
+              }}
+            />
+            {/* AI limits (app/ai-limits.tsx): This pane's row of that name and an AI limit's alert open it */}
+            <Stack.Screen
+              name="ai-limits"
+              options={{
+                title: "AI limits",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
                 sheetGrabberVisible: false,

@@ -1,0 +1,17 @@
+{
+  "t": "ai_limits",
+  "id": "l1",
+  "accounts": [
+    {
+      "name": "Claude",
+      "who": "user@example.com",
+      "age": "2 min ago",
+      "rows": [
+        { "name": "5-hour", "used": 0.62, "pace": 0.4, "percent": "62% used", "reset": "resets 11:20", "runs_out": "Runs out at 10:50, 30 min early", "near": false },
+        { "name": "7-day", "used": 0.92, "percent": "92% used", "near": true }
+      ]
+    },
+    { "name": "Claude", "who": "team@example.com", "age": "3 h ago", "rows": [], "note": "The sign-in has expired.", "sign_in": true },
+    { "name": "ChatGPT", "who": "user@example.com", "rows": [], "note": "ChatGPT did not answer. Rift tries again by itself." }
+  ]
+}

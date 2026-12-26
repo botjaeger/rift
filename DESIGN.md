@@ -135,9 +135,9 @@ error). After parsing (a Rift theme file or an imported Warp theme),
 `Theme::settle` lifts each colour that falls short on any surface it is
 drawn on (`Theme::text_surfaces`: `card`, `surface`, `band`, `selected`,
 `selected_band`, `bg_chrome`, `bg` and the error wash over `card`): text
-(`text_bright`, `text_ui`, `text_dim`) to 4.5:1, `text_muted` and the
-status colours (`success`, `error`, `warning`: glyphs, icons, dots) to
-3:1. A colour that already reaches it is unchanged; `accent` is the
+(`text_bright`, `text_ui`, `text_dim`) and the colours of a result
+(`success`, `error`: words too) to 4.5:1, `text_muted` and `warning`
+(glyphs, icons, dots; words use `components::status_text`) to 3:1. A colour that already reaches it is unchanged; `accent` is the
 scheme's identity and is left as it is.
 
 | Derived | Dark | Light |
@@ -221,6 +221,7 @@ One anatomy in Cards and Classic (`views/terminal.rs`):
 | History pane header / row / footer | 36 px / 32 px / 32 px (≤ 8 rows; Cards: an inset card 12 px from the pane's sides, 8 px above the command line) | `history::HEADER_H`, `ROW_H`, `FOOTER_H`, `INSET_X`, `INSET_Y` |
 | Context menu width / row | 224 px (up to 320 px for a long label) / 32 px | `MENU_W`, `MENU_MAX_W`, `ROW_H` |
 | Notifications popover / toast width | 384 px / 360 px | `notifications::CARD_W`, `TOAST_W` |
+| AI limits panel width / limit row / bar / list height at most | 420 px / 24 px / 4 px / 410 px | `ai_limits::CARD_W`, `ROW_LINE_H`, `BAR_H`, `LIST_MAX_H` |
 | Recent tabs card / row | 448 px, radius 6 / 44 px | `tab_switcher::CARD_W`, `ROW_H` |
 | Find bar padding / row / query | 10 px / 24 px / 176 px | `search::PAD`, `ROW`, `QUERY_W` |
 | Settings sidebar width / page row / setting row / body | 224 px / 32 px / 52 px / ≤ 1024 px | `SIDEBAR_W`, `NAV_ROW_H`, `ROW_H`, `BODY_MAX_W` |
@@ -245,7 +246,7 @@ One anatomy in Cards and Classic (`views/terminal.rs`):
 | 2 | Completion panel, history pane, find bar, file viewer (over the pane area), sticky block header, visual-bell flash |
 | 3 | The Settings tab's page; the maximized code review; the file viewer's inactive-pane dim |
 | 4 | Palette and its modes (history, switcher); an open Settings select list |
-| 5 | Block context menu, prompt chip pickers, hint labels, notification toasts and popover, pane drop zone, a lifted tab |
+| 5 | Block context menu, prompt chip pickers, hint labels, notification toasts and popover, AI limits panel, pane drop zone, a lifted tab |
 | 6 | Toasts, confirm dialogs, What's New, Edit prompt, Edit toolbar, the dragged pane's chip |
 | 7 | Tooltips and chip hover cards, the item dragged in Edit prompt or Edit toolbar (alone on top: text of a shared layer would draw over their plate) |
 
@@ -447,7 +448,9 @@ No other animation. Motion never delays input.
   shadow like a context menu; 12 px Geist `text_bright`, then the shortcut
   (or a path) in `text_muted`; 8 px side padding, at most 420 px. Centred
   6 px under the control, above it at the window bottom, 8 px inside the
-  window edges.
+  window edges. A tab's card has *Memory* and *CPU* columns at its right,
+  figures right-aligned in `fg`, heads in `text_muted`, the sum of a split
+  tab under a hairline.
 - **Chips and pills**: radius 4 (badges keep their pill), muted text, used
   for shortcuts, counts (`3`, `All (N)`), and modes (`NORMAL`).
 - **Notifications popover**: `surface` card (radius 8, hairline border,
@@ -464,6 +467,13 @@ No other animation. Motion never delays input.
   `Mark all as read` 11 `text_dim`, ✕); filter chips `All (N)`, `Unread
   (N)`, `Errors (N)` in 11 px tabular figures as `choice()` chips, 24 px
   tall in a 34 px row.
+- **AI limits panel**: the notifications popover's card and header, 420 px.
+  An account: name 13 medium `text_bright`, address `text_dim`, age 12
+  `text_muted` at the right. A limit: name `text_dim`, a 4 px bar (track: a
+  lift of 8 %; fill `text_ui`), share in tabular figures, reset time
+  right-aligned `text_dim`. The pace mark is a 2 × 12 px `text_muted` line.
+  `warning` colours only the bar and share of a limit at 90 % or more, and the
+  line that says when a limit runs out.
 - **Recent tabs** (⌃Tab): a 448 px `surface` card (radius 6, border) over a
   40 % black scrim, centred; head `RECENT TABS (MRU)` 11 medium
   `text_dim` with a ⌃Tab cap; 44 px rows with the shared selected-row fill:

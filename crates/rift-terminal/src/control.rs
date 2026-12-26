@@ -399,6 +399,21 @@ pub enum Request {
         pane: u64,
         device: String,
     },
+    /// The shells of every pane, for the remote gateway to measure (feature
+    /// `usage`). Accepted only while `remote_access` is on, like
+    /// `remote-input`.
+    RemoteUsage,
+    /// The AI accounts and their limits as last read, for the remote
+    /// gateway (feature `ai-limits`); it starts no read. Accepted only while
+    /// `remote_access` is on, like `remote-input`.
+    RemoteAiLimits,
+    /// The AI limits nearly reached after alert number `since` (`None`: the
+    /// ones of the last minute). Accepted only while `remote_access` is on,
+    /// like `remote-input`.
+    RemoteAiAlerts {
+        #[serde(default)]
+        since: Option<u64>,
+    },
     /// A paired phone follows `pane`'s output as a byte stream (feature
     /// `stream`), sent by the remote gateway: after the response line the
     /// connection carries the stream's frames (`remote_stream.rs`),
@@ -466,6 +481,9 @@ impl Request {
             | Request::RemoteUnview { .. }
             | Request::RemoteSay { .. }
             | Request::RemoteResetElapsed { .. }
+            | Request::RemoteUsage
+            | Request::RemoteAiLimits
+            | Request::RemoteAiAlerts { .. }
             | Request::RemoteOpen { .. }
             | Request::RemoteMove { .. }
             | Request::RemoteRestart { .. }
@@ -554,6 +572,16 @@ pub struct TabInfo {
     pub panes: Vec<PaneInfo>,
 }
 
+/// Where a pane's programs are to be measured (`remote-usage`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PaneShell {
+    pub pane: u64,
+    pub shell: rift_pty::session::ShellRef,
+    /// They run where this computer cannot measure them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elsewhere: Option<rift_remote::protocol::Elsewhere>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Response {
     pub ok: bool,
@@ -623,6 +651,18 @@ pub struct Response {
     /// `complete`: completions and history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complete: Option<rift_remote::CompletePage>,
+    /// `remote-usage`: every pane whose program has not ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shells: Vec<PaneShell>,
+    /// `remote-ai-limits`: every account, in the user's order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_limits: Option<Vec<rift_remote::protocol::AiAccount>>,
+    /// `remote-ai-alerts`: the newest alert's number, and the alerts after
+    /// the one asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_alerts_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_alerts: Vec<rift_remote::AiLimitAlert>,
     /// `remote-view`: how the phone's view stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<rift_remote::View>,
@@ -1410,6 +1450,8 @@ mod tests {
             r#"{"cmd":"remote-tall","pane":12,"rows":1000}"#,
             r#"{"cmd":"remote-tall","pane":12,"rows":null}"#,
             r#"{"cmd":"remote-stream","pane":12,"after":4096}"#,
+            r#"{"cmd":"remote-ai-limits"}"#,
+            r#"{"cmd":"remote-ai-alerts","since":3}"#,
             r#"{"cmd":"remote-stream","pane":12,"after":null}"#,
             // which phone it is (`pane_owner`)
             r#"{"cmd":"remote-input","pane":12,"device":"d","phone":"p1","text":"x"}"#,
@@ -1557,6 +1599,7 @@ mod tests {
             r#"{"cmd":"menu","pane":1,"kind":"changes"}"#,
             r#"{"cmd":"menu","pane":1,"kind":"docker"}"#,
             r#"{"cmd":"remote-reset-elapsed","pane":1,"device":"d"}"#,
+            r#"{"cmd":"remote-usage"}"#,
             r#"{"cmd":"diff","pane":1,"path":"a.rs"}"#,
             r#"{"cmd":"complete","pane":1,"line":"ls","cursor":2}"#,
             r#"{"cmd":"remote-open","pane":1,"device":"d","kind":"tab"}"#,

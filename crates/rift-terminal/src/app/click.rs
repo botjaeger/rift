@@ -92,7 +92,7 @@ impl App {
         }
         self.win.viewer.line_drag = false;
         // a held Settings › Profiles row: dropped, or clicked
-        if self.release_profile_row() {
+        if self.release_profile_row() || self.release_account_row() {
             window.request_redraw();
             return;
         }
@@ -202,6 +202,14 @@ impl App {
             window.request_redraw();
             return true;
         }
+        if self.ai_dialog_shown() {
+            let act = self.win.ai_dialog_hits.acts.iter();
+            if let Some(act) = act.clone().find(|(r, _)| inside(r)).map(|(_, a)| *a) {
+                self.ai_dialog_act(act, event_loop);
+            }
+            window.request_redraw();
+            return true;
+        }
         if self.win.whats_new.open {
             let h = self.win.whats_new_hits;
             if inside(&h.close) || inside(&h.done) || !inside(&h.card) {
@@ -232,6 +240,18 @@ impl App {
             } else if !inside(&h.card) {
                 // outside closes; the inbox button itself must not reopen it
                 self.close_notifications();
+            }
+            window.request_redraw();
+            return true;
+        }
+        if self.win.ai_panel.open {
+            let h = &self.win.ai_panel_hits;
+            if let Some((_, press)) = h.presses.iter().find(|(r, _)| inside(r)) {
+                let press = press.clone();
+                self.press_ai_panel(press, event_loop);
+            } else if !inside(&h.card) {
+                // outside closes; the gauge itself must not reopen it
+                self.win.ai_panel.close();
             }
             window.request_redraw();
             return true;
@@ -548,6 +568,7 @@ impl App {
             | ClickTarget::ToggleReview
             | ClickTarget::ReviewUnavailable
             | ClickTarget::ToggleNotifications
+            | ClickTarget::ToggleAiLimits
             | ClickTarget::TogglePalette
             | ClickTarget::ToggleSettings
             | ClickTarget::UpdateChip
@@ -603,6 +624,9 @@ impl App {
             | ClickTarget::ProfileRow(..)
             | ClickTarget::Profile(..)
             | ClickTarget::ProfileAdd
+            | ClickTarget::AiAccountRow(..)
+            | ClickTarget::AiAccount(..)
+            | ClickTarget::AiAccountAdd
             | ClickTarget::Collection(..)
             | ClickTarget::SettingsCopyVersion
             | ClickTarget::SettingsOpenConfig
@@ -797,6 +821,7 @@ impl App {
             ClickTarget::ToggleNotifications => {
                 self.handle_action(AppAction::AttentionCenter, event_loop)
             }
+            ClickTarget::ToggleAiLimits => self.handle_action(AppAction::AiLimits, event_loop),
             ClickTarget::TogglePalette => self.handle_action(AppAction::TogglePalette, event_loop),
             ClickTarget::ToggleSettings => self.handle_action(AppAction::OpenSettings, event_loop),
             ClickTarget::UpdateChip => self.handle_action(AppAction::UpdateRift, event_loop),

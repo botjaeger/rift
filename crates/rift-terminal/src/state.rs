@@ -75,6 +75,7 @@ pub enum ClickTarget {
     ReviewUnavailable,
     /// Top-bar inbox: the notifications popover.
     ToggleNotifications,
+    ToggleAiLimits,
     /// Toolbar buttons (`toolbar_left` / `toolbar_right`): the command
     /// palette and Settings.
     TogglePalette,
@@ -229,6 +230,11 @@ pub enum ClickTarget {
     Profile(usize, ProfileOp),
     /// Settings › Profiles: "Add" (a new profile running the login shell).
     ProfileAdd,
+    /// Settings › AI limits: account `.0`'s row (held, it moves), a button
+    /// of it, and "Add account…".
+    AiAccountRow(usize),
+    AiAccount(usize, AccountOp),
+    AiAccountAdd,
     /// Structured Settings editors, using the same forms as Profiles.
     Collection(CollectionKind, usize, CollectionOp),
 }
@@ -273,6 +279,15 @@ pub enum ProfileOp {
     ToggleHidden,
     /// Asked first (`ConfirmAction::DeleteProfile`).
     Delete,
+}
+
+/// What a Settings › AI limits button does to its account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountOp {
+    /// Sign in again.
+    Again,
+    /// Asked first (`ConfirmAction::RemoveAiAccount`).
+    Remove,
 }
 
 pub struct Hit {

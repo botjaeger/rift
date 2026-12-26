@@ -60,8 +60,8 @@ export function onlineFirst<T extends { conn: Pick<ConnState, "status"> }>(hosts
 export const shownHosts = (count: number) => (count > 4 ? 3 : count);
 
 /** Settings' Notifications value: what alerts, beside the commands this phone ran. */
-export function notifySummary(s: { notifyPolicy: NotifyPolicy; notifyMyCommands: boolean }): string {
-  if (s.notifyPolicy === "off") return s.notifyMyCommands ? "Mine only" : "Off";
+export function notifySummary(s: { notifyPolicy: NotifyPolicy; notifyMyCommands: boolean; notifyAiLimit: boolean }): string {
+  if (s.notifyPolicy === "off") return s.notifyMyCommands ? "Mine only" : s.notifyAiLimit ? "AI limits" : "Off";
   return s.notifyPolicy === "all" ? "Everything" : "Failures";
 }
 

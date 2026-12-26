@@ -563,14 +563,27 @@ on the desktop (also for shells a phone started while no window is open).
   An older computer shows no line.
 - **This pane** (⋯ › *This pane*, or the *+N* after the top bar's chips). One
   sheet for the pane: every prompt chip as a row with its value (the folder,
-  the branch and the changes first, each opening its sheet), the computer (its
+  the branch and the changes first, each opening its sheet), *Memory and CPU*
+  (what this pane's programs use, `2.1 GB · 140%`; absent for a pane on a
+  server), *AI limits* (how many AI accounts the computer has; absent for an
+  older computer), the computer (its
   state's dot; opens *Connection*), *Open a local page*, *Tabs*, *Find* and
   *Notifications* (for all of this computer, as on its page), and *Text size*
   under a full-screen program (− / size / + and *Reset*; one adjustable control
   for a screen reader). *Split*, *New tab* and the closes are the ⋯ menu's, not
-  this sheet's. *Find* closes the sheet and opens the pane's Find bar. Toasts
+  this sheet's. *Memory and CPU* opens a list in this sheet's place: every tab
+  of the computer, the heaviest first, with the total under the title. A tap
+  goes to the tab. The order stays while the list is open. The computer
+  measures only while one of the two is on screen; an older computer shows no
+  row. *Find* closes the sheet and opens the pane's Find bar. Toasts
   are one neutral line, centred 12 pt over the message box (or over the bottom
   of the screen where there is none).
+  *AI limits* opens a sheet over this one: each AI account of the computer with
+  its address, when it was read, and a bar for each limit (what is used, the
+  reset, a mark where an even use would be now, and *Runs out …* when it ends
+  before the reset). A limit from 90% is amber. The computer's own settings
+  choose the words. Accounts are added on the computer (Settings › AI limits).
+  The sheet asks again every 30 s while it is open.
 - **The terminal, selection and links.** Every pane is the computer's
   terminal, drawn by the Rust core: the pane's whole scrollback as the desktop
   keeps it (its `scrollback`, at most 5,000 rows sent when the pane opens), a
@@ -810,7 +823,9 @@ on the desktop (also for shells a phone started while no window is open).
   commands* chooses *Nothing*, *Failures* or *Everything*
   and *Only if it ran longer than* how long a command must run (10 s – 5
   min); each computer's page (Settings › Computers) and *This pane* have a *Notifications* switch that turns its notifications off; a command run from the phone still notifies
-  while *Commands I ran here* is on. A computer's notification preference changes only
+  while *Commands I ran here* is on. *AI limits* › *A limit reaches 90%* (on by
+  default) alerts once for each limit of the computer's AI accounts, until it
+  resets; a tap opens the *AI limits* sheet. A computer's notification preference changes only
   after the phone saves it; a failed save shows an error and leaves the
   control available to retry. A failed Unpair also leaves a retry path.
   Settings keeps an unsaved phone name available after a failed save, and a

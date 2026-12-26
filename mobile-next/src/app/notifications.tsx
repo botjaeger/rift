@@ -123,7 +123,7 @@ function TryIt({ host, showCommand }: { host: string; showCommand: boolean }) {
 
 /**
  * Settings › Notifications: the commands this phone ran, which of the others alert and after how
- * long, whether an alert names its command (with an example of it), and the alerts sent while Rift
+ * long, the AI limits, whether an alert names its command (with an example of it), and the alerts sent while Rift
  * is closed, and Try it: a sample of each.
  */
 export default function NotificationsScreen() {
@@ -158,6 +158,16 @@ export default function NotificationsScreen() {
           />
         </PageGroup>
       )}
+      <PageGroup title="AI limits">
+        <RowCard>
+          <SwitchRow
+            label="A limit reaches 90%"
+            detail="Once for each limit, until it resets"
+            value={st.notifyAiLimit}
+            onChange={(v) => void fleet.updateSettings({ notifyAiLimit: v })}
+          />
+        </RowCard>
+      </PageGroup>
       <View style={styles.shown}>
         <PageGroup>
           <RowCard>

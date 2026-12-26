@@ -61,6 +61,18 @@ pub struct Alert {
     pub attention: u64,
     /// Offer Rerun beside Show (a failed command).
     pub rerun: bool,
+    /// It names an account: the log gets the title only.
+    pub private: bool,
+}
+
+impl Alert {
+    /// The text for the log.
+    fn logged(&self) -> String {
+        if self.private {
+            return self.title.clone();
+        }
+        format!("{} — {} — {}", self.title, self.subtitle, self.body)
+    }
 }
 
 /// What a finished or running command did, for its notification.
@@ -378,12 +390,7 @@ pub fn send(title: &str, body: &str) {
 /// Post `a` as a desktop notification.
 pub fn send_alert(a: &Alert) {
     if suppressed() {
-        log::info!(
-            "notify (suppressed): {} — {} — {}",
-            a.title,
-            a.subtitle,
-            a.body
-        );
+        log::info!("notify (suppressed): {}", a.logged());
         return;
     }
     #[cfg(target_os = "macos")]
@@ -631,7 +638,7 @@ mod native {
             );
             super::fallback(&fallback);
         });
-        log::info!("notify: {} — {} — {}", a.title, a.subtitle, a.body);
+        log::info!("notify: {}", a.logged());
         center().addNotificationRequest_withCompletionHandler(&request, Some(&done));
     }
 }
@@ -852,6 +859,18 @@ mod tests {
         f.cwd = None;
         f.branch = None;
         assert_eq!(compose(&f).subtitle, "");
+    }
+
+    #[test]
+    fn the_log_names_no_account() {
+        let mut a = Alert {
+            title: "Claude: 92% of the 5-hour limit used".into(),
+            body: "me@example.com".into(),
+            ..Alert::default()
+        };
+        assert!(a.logged().contains("me@example.com"));
+        a.private = true;
+        assert_eq!(a.logged(), a.title);
     }
 
     #[test]

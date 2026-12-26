@@ -246,6 +246,10 @@ pub enum AppAction {
     SaveLaunchConfig,
     /// Searchable switcher over tabs, panes and recent blocks.
     SessionSwitcher,
+    /// Every tab with the memory and processor its programs use.
+    TabsByMemory,
+    /// The popover with how much of each AI plan is used.
+    AiLimits,
     /// Letter hints over visible links, paths and block headers.
     HintMode,
     /// Send the selected block's output to a new command's stdin.
@@ -495,6 +499,8 @@ pub fn action_from_name(name: &str) -> Option<AppAction> {
         "reset_tab_timer" => AppAction::ResetTabTimer,
         "save_launch_config" => AppAction::SaveLaunchConfig,
         "session_switcher" => AppAction::SessionSwitcher,
+        "tabs_by_memory" => AppAction::TabsByMemory,
+        "ai_limits" => AppAction::AiLimits,
         "hint_mode" => AppAction::HintMode,
         "pipe_block_output" => AppAction::PipeBlockOutput,
         "new_worktree_tab" => AppAction::NewWorktreeTab,

@@ -137,6 +137,7 @@ impl App {
         self.draw_menus(&f, &mut out);
         self.draw_toasts(&f);
         self.draw_modals(&f, &mut out);
+        self.draw_ai_dialog(&f, &mut out);
         self.draw_confirm(&f, &mut out);
         self.draw_arrangers(&f, &mut out);
         self.draw_pane_drag(&f, &mut out);

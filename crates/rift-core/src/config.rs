@@ -378,6 +378,8 @@ pub enum TabBarVisibility {
 pub enum ToolbarItem {
     /// The file explorer toggle.
     Explorer,
+    /// How much of each AI plan is used.
+    AiLimits,
     /// Code review (shows the working tree's `+added −removed`).
     Review,
     /// The notifications inbox.
@@ -389,8 +391,9 @@ pub enum ToolbarItem {
 }
 
 impl ToolbarItem {
-    pub const ALL: [ToolbarItem; 5] = [
+    pub const ALL: [ToolbarItem; 6] = [
         ToolbarItem::Explorer,
+        ToolbarItem::AiLimits,
         ToolbarItem::Review,
         ToolbarItem::Notifications,
         ToolbarItem::Palette,
@@ -409,6 +412,7 @@ impl ToolbarItem {
     pub fn label(self) -> &'static str {
         match self {
             ToolbarItem::Explorer => "Files",
+            ToolbarItem::AiLimits => "AI limits",
             ToolbarItem::Review => "Changes",
             ToolbarItem::Notifications => "Notifications",
             ToolbarItem::Palette => "Command palette",
@@ -639,7 +643,11 @@ fn saturating_u8<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error>
 /// A setting whose value has the wrong type, is out of its type's range or
 /// is not one of its names falls back to its default with a warning: one
 /// bad option must not reject the whole file.
-fn lenient_or<'de, D, T>(d: D, key: &str, fallback: impl FnOnce() -> T) -> Result<T, D::Error>
+pub(crate) fn lenient_or<'de, D, T>(
+    d: D,
+    key: &str,
+    fallback: impl FnOnce() -> T,
+) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::de::DeserializeOwned,
@@ -688,6 +696,7 @@ mod lenient {
         hotkey_window_edge: super::HotkeyEdge,
         word_delimiters: String,
         typing_echo: super::TypingEcho,
+        notify_ai_limit: bool,
     }
 
     /// `hotkey_window_screen`: a name, or a screen number written bare
@@ -976,6 +985,9 @@ pub struct Config {
     pub notify_on_completion: bool,
     /// Minimum command duration (seconds) for a completion notification.
     pub notify_threshold_secs: u64,
+    /// Alert when an AI limit reaches 90%, once until it resets.
+    #[serde(deserialize_with = "lenient::notify_ai_limit")]
+    pub notify_ai_limit: bool,
     /// Show programs' OSC 9;4 progress reports: a bar under the tab and the
     /// Dock tile badge (macOS).
     pub show_progress: bool,
@@ -1089,6 +1101,8 @@ pub struct Config {
     /// Toasts, desktop notifications and sounds per event (`[notifications]`;
     /// tables stay after the plain keys so the TOML writer accepts them).
     pub notifications: crate::notifications::Notifications,
+    /// How the AI limits are written (`[ai_limits]`).
+    pub ai_limits: crate::ai_limits::Display,
     /// Named ssh hosts (`[[ssh_profiles]]`); ~/.ssh/config hosts are added
     /// to the palette automatically.
     pub ssh_profiles: Vec<crate::ssh::SshProfile>,
@@ -1182,10 +1196,15 @@ impl Default for Config {
                 Vec::new()
             },
             toolbar_right: if classic {
-                vec![ToolbarItem::Notifications, ToolbarItem::Review]
+                vec![
+                    ToolbarItem::Notifications,
+                    ToolbarItem::AiLimits,
+                    ToolbarItem::Review,
+                ]
             } else {
                 vec![
                     ToolbarItem::Explorer,
+                    ToolbarItem::AiLimits,
                     ToolbarItem::Review,
                     ToolbarItem::Notifications,
                 ]
@@ -1220,6 +1239,7 @@ impl Default for Config {
             vim_clipboard: "none".into(),
             notify_on_completion: true,
             notify_threshold_secs: 10,
+            notify_ai_limit: true,
             show_progress: true,
             bell: Bell::Both,
             request_attention: false,
@@ -1255,6 +1275,7 @@ impl Default for Config {
             file_editor: crate::editors::RIFT.into(),
             explorer_hidden_files: true,
             notifications: Default::default(),
+            ai_limits: Default::default(),
             ssh_profiles: Vec::new(),
             profiles: Vec::new(),
             actions: Vec::new(),
@@ -2417,9 +2438,9 @@ mod tests {
         // the default: Files, Changes and the bell on the right (cards), or
         // the explorer left of the tabs (classic defaults, scripted runs)
         let want = if classic_defaults() {
-            (vec![Explorer], vec![Notifications, Review])
+            (vec![Explorer], vec![Notifications, AiLimits, Review])
         } else {
-            (vec![], vec![Explorer, Review, Notifications])
+            (vec![], vec![Explorer, AiLimits, Review, Notifications])
         };
         assert_eq!(c.toolbar(), want);
         c.toolbar_left = vec![Review, Palette];
@@ -2666,6 +2687,34 @@ mod tests {
         let logged: Config = toml::from_str("elapsed_counts = \"running\"").unwrap();
         assert_eq!(logged.elapsed_counts, ElapsedCounts::Running);
         assert!(toml::from_str::<Config>("elapsed_counts = \"never\"").is_err());
+        use crate::ai_limits::{Display, Percent, Reset};
+        assert!(c.notify_ai_limit);
+        assert_eq!(
+            (c.ai_limits.percent, c.ai_limits.reset, c.ai_limits.pacing),
+            (Percent::Used, Reset::Date, true)
+        );
+        let set = "notify_ai_limit = false\n[ai_limits]\npercent = \"left\"\nreset = \"left\"\npacing = false";
+        let set: Config = toml::from_str(set).unwrap();
+        assert!(!set.notify_ai_limit);
+        assert_eq!(
+            set.ai_limits,
+            Display {
+                percent: Percent::Left,
+                reset: Reset::Left,
+                pacing: false
+            }
+        );
+        // a wrong value is its default, and the next one still counts
+        let bad = "[ai_limits]\npercent = 7\nreset = \"soon\"\npacing = false";
+        let bad: Config = toml::from_str(bad).unwrap();
+        assert_eq!(
+            (
+                bad.ai_limits.percent,
+                bad.ai_limits.reset,
+                bad.ai_limits.pacing
+            ),
+            (Percent::Used, Reset::Date, false)
+        );
         assert_eq!(c.prompt, PromptMode::Shell);
         assert_eq!(c.bell, Bell::None);
         assert!(c.vim_mode);

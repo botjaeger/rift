@@ -106,6 +106,10 @@ impl App {
         p.exited = Some(code.unwrap_or(-1));
         p.settle_owner();
         p.view_offset = 0;
+        self.ai_login_closed(pane);
+        let Some(p) = self.win.tabs.iter().find_map(|t| t.pane(pane)) else {
+            return;
+        };
         // the command that ended the shell (`exit 3`) is done, with its code
         let abs = {
             let term = p.session.term.lock();

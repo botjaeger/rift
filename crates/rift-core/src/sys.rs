@@ -74,6 +74,15 @@ pub fn child_ended(pid: u32) -> bool {
     }
 }
 
+/// Whether `child` still runs. It stays unreaped, so [`kill_group`] can come
+/// after this. (A Windows handle keeps the number by itself.)
+pub fn child_runs(child: &mut Child) -> bool {
+    match cfg!(unix) {
+        true => !child_ended(child.id()),
+        false => matches!(child.try_wait(), Ok(None)),
+    }
+}
+
 /// Ask the process group `group` to end (hang-up and terminate), or with
 /// `kill` stop it. Only for the group of a child of this process that was not
 /// reaped yet: its number is no other's then. Unix only.
@@ -669,6 +678,302 @@ pub fn process_dir(pid: u32) -> Option<std::path::PathBuf> {
     }
 }
 
+/// Where a process stands among the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessLink {
+    pub pid: u32,
+    pub parent: u32,
+    /// Its session: on Unix the pid of the shell whose terminal it was
+    /// started in, also after its parent ended. 0 when the system does not say.
+    pub session: u32,
+}
+
+/// `struct proc_bsdshortinfo` of `sys/proc_info.h` (not in our `libc` yet).
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct ShortInfo {
+    pid: u32,
+    parent: u32,
+    group: u32,
+    status: u32,
+    name: [libc::c_char; 16],
+    flags: u32,
+    ids: [u32; 6],
+    reserved: u32,
+}
+
+/// Its `proc_pidinfo` flavor.
+#[cfg(target_os = "macos")]
+const PROC_PIDT_SHORTBSDINFO: libc::c_int = 13;
+
+/// Every process of the computer. Empty when the system does not say.
+pub fn process_links() -> Vec<ProcessLink> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: a null buffer asks for the count
+        let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        let Ok(n) = usize::try_from(n) else {
+            return Vec::new();
+        };
+        // (some may start meanwhile)
+        let mut pids = vec![0 as libc::pid_t; n + 64];
+        let bytes = std::mem::size_of_val(pids.as_slice()) as libc::c_int;
+        // SAFETY: fills at most the size it is given
+        let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        pids.truncate(usize::try_from(n).unwrap_or(0));
+        pids.into_iter()
+            .filter(|pid| *pid > 0)
+            .filter_map(|pid| {
+                // the short form also answers for other users' processes
+                // (sudo between the shell and its command)
+                // SAFETY: proc_pidinfo fills at most the size it is given
+                let mut info: ShortInfo = unsafe { std::mem::zeroed() };
+                let size = std::mem::size_of::<ShortInfo>() as libc::c_int;
+                let out = (&raw mut info).cast();
+                let n = unsafe { libc::proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, out, size) };
+                // SAFETY: plain syscall
+                let session = unsafe { libc::getsid(pid) };
+                (n == size).then(|| ProcessLink {
+                    pid: pid as u32,
+                    parent: info.parent,
+                    session: u32::try_from(session).unwrap_or(0),
+                })
+            })
+            .collect()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(dir) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        dir.filter_map(|e| {
+            let pid = e.ok()?.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            // after the name in parentheses: state ppid pgrp session
+            let mut rest = stat[stat.rfind(')')? + 1..].split_whitespace().skip(1);
+            Some(ProcessLink {
+                pid,
+                parent: rest.next()?.parse().ok()?,
+                session: rest.nth(1)?.parse().ok()?,
+            })
+        })
+        .collect()
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        };
+        let mut links = Vec::new();
+        // SAFETY: a snapshot handle closed below; the entry says its own size
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap != INVALID_HANDLE_VALUE {
+                let mut e: PROCESSENTRY32W = std::mem::zeroed();
+                e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+                let mut more = Process32FirstW(snap, &mut e) != 0;
+                while more {
+                    links.push(ProcessLink {
+                        pid: e.th32ProcessID,
+                        parent: e.th32ParentProcessID,
+                        session: 0,
+                    });
+                    more = Process32NextW(snap, &mut e) != 0;
+                }
+                CloseHandle(snap);
+            }
+        }
+        links
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    Vec::new()
+}
+
+/// What a process uses now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessUse {
+    /// Its own memory in bytes, shared pages left out so that a sum counts
+    /// none twice: macOS the footprint Activity Monitor shows, Linux the
+    /// resident pages that are not shared, Windows the private bytes.
+    pub memory: u64,
+    /// The processor time it took since its start, over all cores.
+    pub cpu: std::time::Duration,
+    /// When it started, in the system's own unit: only to compare.
+    pub started: u64,
+}
+
+/// What process `pid` uses. `None` for another user's process, and where the
+/// system does not say.
+pub fn process_use(pid: u32) -> Option<ProcessUse> {
+    #[cfg(target_os = "macos")]
+    {
+        let pid = libc::pid_t::try_from(pid).ok()?;
+        // SAFETY: fills the struct its flavor names
+        let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+        let out = (&raw mut info).cast();
+        if unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, out) } != 0 {
+            return None;
+        }
+        // the times are in the clock's ticks (125/3 ns on Apple silicon)
+        let ticks = info.ri_user_time.saturating_add(info.ri_system_time);
+        let (numer, denom) = clock_tick();
+        let ns = u128::from(ticks) * u128::from(numer) / u128::from(denom);
+        Some(ProcessUse {
+            memory: info.ri_phys_footprint,
+            cpu: std::time::Duration::from_nanos(u64::try_from(ns).unwrap_or(u64::MAX)),
+            started: info.ri_proc_start_abstime,
+        })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // /proc tells every user's; only this user's count, as on macOS
+        // SAFETY: plain syscall
+        if std::fs::metadata(format!("/proc/{pid}")).ok()?.uid() != unsafe { libc::geteuid() } {
+            return None;
+        }
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // after the name in parentheses, from field 3 (state) on
+        let stat: Vec<&str> = stat[stat.rfind(')')? + 1..].split_whitespace().collect();
+        let field = |n: usize| stat.get(n - 3)?.parse::<u64>().ok();
+        let statm = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
+        let mut pages = statm.split_whitespace().skip(1).map(str::parse::<u64>);
+        let (resident, shared) = (pages.next()?.ok()?, pages.next()?.ok()?);
+        // SAFETY: plain calls without side effects
+        let (page, hz) = unsafe {
+            (
+                libc::sysconf(libc::_SC_PAGESIZE),
+                libc::sysconf(libc::_SC_CLK_TCK),
+            )
+        };
+        let (page, hz) = (u64::try_from(page).ok()?, u64::try_from(hz).ok()?.max(1));
+        Some(ProcessUse {
+            memory: resident.saturating_sub(shared) * page,
+            cpu: std::time::Duration::from_millis((field(14)? + field(15)?) * 1000 / hz),
+            started: field(22)?,
+        })
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let units = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+        // SAFETY: plain Win32 calls on structs of the sizes they are told;
+        // the handle is closed before returning
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            let mut mem: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+            let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+            mem.cb = size;
+            let zero = FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let (mut start, mut end, mut kernel, mut user) = (zero, zero, zero, zero);
+            let ok = K32GetProcessMemoryInfo(h, (&raw mut mem).cast(), size) != 0
+                && GetProcessTimes(h, &mut start, &mut end, &mut kernel, &mut user) != 0;
+            CloseHandle(h);
+            // in units of 100 ns
+            let cpu = units(kernel)
+                .saturating_add(units(user))
+                .saturating_mul(100);
+            ok.then(|| ProcessUse {
+                memory: mem.PrivateUsage as u64,
+                cpu: std::time::Duration::from_nanos(cpu),
+                started: units(start),
+            })
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// How many nanoseconds a tick of the system clock is, as a fraction.
+#[cfg(target_os = "macos")]
+fn clock_tick() -> (u32, u32) {
+    static TICK: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+    // libc marks these as moved to the mach2 crate; one call is no reason
+    // for a dependency
+    #[allow(deprecated)]
+    *TICK.get_or_init(|| {
+        let mut t = libc::mach_timebase_info { numer: 0, denom: 0 };
+        // SAFETY: fills the struct
+        unsafe { libc::mach_timebase_info(&mut t) };
+        if t.numer == 0 || t.denom == 0 {
+            (1, 1)
+        } else {
+            (t.numer, t.denom)
+        }
+    })
+}
+
+/// A process's executable name, or the name it was run by when the
+/// executable is named after a version: Claude Code's native install runs
+/// `~/.local/share/claude/versions/2.1.296` through a `claude` link, and
+/// the job must still read as the agent. Without `.exe` on Windows. Empty
+/// when the system does not say.
+pub fn process_name(pid: u32) -> String {
+    #[cfg(target_os = "macos")]
+    let name = {
+        let mut buf = [0u8; 256];
+        let out = buf.as_mut_ptr().cast();
+        // SAFETY: fills at most the size it is given
+        let n = unsafe { libc::proc_name(pid as i32, out, buf.len() as u32) };
+        String::from_utf8_lossy(&buf[..usize::try_from(n).unwrap_or(0)]).into_owned()
+    };
+    #[cfg(target_os = "linux")]
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    #[cfg(windows)]
+    let name = {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        };
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        // SAFETY: fills at most the size it is given; the handle is closed
+        let ok = unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            !h.is_null() && {
+                let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) != 0;
+                CloseHandle(h);
+                ok
+            }
+        };
+        let path = String::from_utf16_lossy(&buf[..if ok { len as usize } else { 0 }]);
+        crate::profiles::basename(&path).to_lowercase()
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    let name = {
+        let _ = pid;
+        String::new()
+    };
+    let versioned = name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_digit() || c == '.');
+    if !versioned {
+        return name;
+    }
+    process_info(pid)
+        .and_then(|p| Some(p.args.first()?.rsplit('/').next()?.to_string()))
+        .filter(|a| !a.is_empty())
+        .unwrap_or(name)
+}
+
 /// `program` with `args`, wrapped so that it never outlives this process:
 /// a watcher in its process group ends the group when this process is gone,
 /// also after a crash. Unix only (`None` elsewhere).
@@ -694,6 +999,135 @@ exec \"$@\"";
     ];
     argv.extend(args.iter().map(|a| a.to_string()));
     Some(("/bin/sh".into(), argv))
+}
+
+/// Local wall-clock time, minute resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LocalTime {
+    pub year: i32,
+    /// 1–12
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+}
+
+impl LocalTime {
+    pub fn now() -> Self {
+        Self::at(std::time::SystemTime::now())
+    }
+
+    /// The local time of `secs` after 1970 (UTC).
+    pub fn at_unix(secs: u64) -> Self {
+        // (a time no system knows is the start, not a panic)
+        let at = std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(secs));
+        Self::at(at.unwrap_or(std::time::UNIX_EPOCH))
+    }
+
+    /// The local time of `when`.
+    #[cfg(windows)]
+    pub fn at(when: std::time::SystemTime) -> Self {
+        use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        use windows_sys::Win32::System::Time::{
+            FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime,
+        };
+        // FILETIME: 100 ns ticks since 1601-01-01
+        const EPOCH_DIFF_SECS: u64 = 11_644_473_600;
+        let secs = when
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        // (a time no calendar has fails below, it does not overflow)
+        let ticks = secs
+            .saturating_add(EPOCH_DIFF_SECS)
+            .saturating_mul(10_000_000);
+        let ft = FILETIME {
+            dwLowDateTime: ticks as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
+        // SAFETY: plain conversions between stack values
+        unsafe {
+            let mut utc: SYSTEMTIME = std::mem::zeroed();
+            let mut local: SYSTEMTIME = std::mem::zeroed();
+            if FileTimeToSystemTime(&ft, &mut utc) == 0
+                || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0
+            {
+                return Self::default();
+            }
+            LocalTime {
+                year: i32::from(local.wYear),
+                month: u32::from(local.wMonth),
+                day: u32::from(local.wDay),
+                hour: u32::from(local.wHour),
+                minute: u32::from(local.wMinute),
+            }
+        }
+    }
+
+    /// The local time of `when`.
+    #[cfg(unix)]
+    pub fn at(when: std::time::SystemTime) -> Self {
+        let t = when
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()) as libc::time_t;
+        // SAFETY: localtime_r fills the zeroed tm from a valid time_t
+        unsafe {
+            let mut tm: libc::tm = std::mem::zeroed();
+            if libc::localtime_r(&t, &mut tm).is_null() {
+                return Self::default();
+            }
+            LocalTime {
+                year: tm.tm_year.saturating_add(1900),
+                month: tm.tm_mon as u32 + 1,
+                day: tm.tm_mday as u32,
+                hour: tm.tm_hour as u32,
+                minute: tm.tm_min as u32,
+            }
+        }
+    }
+
+    /// `October`
+    fn month_name(&self) -> &'static str {
+        const MONTHS: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        MONTHS[(self.month.clamp(1, 12) - 1) as usize]
+    }
+
+    /// `October 11, 2026`
+    pub fn date(&self) -> String {
+        format!("{} {}, {}", self.month_name(), self.day, self.year)
+    }
+
+    /// `Oct`
+    pub fn month_short(&self) -> &'static str {
+        &self.month_name()[..3]
+    }
+
+    /// `03:48 pm`
+    pub fn time12(&self) -> String {
+        let h = match self.hour % 12 {
+            0 => 12,
+            h => h,
+        };
+        let ampm = if self.hour < 12 { "am" } else { "pm" };
+        format!("{h:02}:{:02} {ampm}", self.minute)
+    }
+
+    /// `15:48`
+    pub fn time24(&self) -> String {
+        format!("{:02}:{:02}", self.hour, self.minute)
+    }
 }
 
 #[cfg(test)]
@@ -808,6 +1242,26 @@ mod tests {
             Ok("sleeper") => std::thread::sleep(std::time::Duration::from_secs(30)),
             _ => {}
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_ended_is_seen_and_stays_unreaped() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "read x; exit 7"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert!(child_runs(&mut child));
+        drop(child.stdin.take());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while child_runs(&mut child) {
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // SAFETY: signal 0 only asks if the number is still taken
+        assert_eq!(unsafe { libc::kill(child.id() as libc::pid_t, 0) }, 0);
+        assert_eq!(child.wait().unwrap().code(), Some(7));
     }
 
     #[test]

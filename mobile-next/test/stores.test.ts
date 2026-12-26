@@ -184,6 +184,7 @@ describe("settings", () => {
     expect(await loadSettings(kv)).toEqual(DEFAULT_SETTINGS);
     expect(DEFAULT_SETTINGS).toMatchObject({ askBeforeRun: false, notifyMyCommands: true });
     expect(DEFAULT_SETTINGS.showCommandInNotification).toBe(false);
+    expect(DEFAULT_SETTINGS.notifyAiLimit).toBe(true);
     await saveSettings(kv, { ...DEFAULT_SETTINGS, deviceName: "Pixel", notifyPolicy: "failures" });
     expect(await loadSettings(kv)).toEqual({ ...DEFAULT_SETTINGS, deviceName: "Pixel", notifyPolicy: "failures" });
     kv.data.set("rift.settings", JSON.stringify({ askBeforeRun: "no", notifyMyCommands: 0, deviceName: "  " }));

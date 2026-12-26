@@ -16,6 +16,8 @@ export const SHEET_ROUTES: ReadonlySet<string> = new Set([
   "chips",
   "this-pane",
   "pane-chips",
+  "usage",
+  "ai-limits",
   "diff",
   "confirm",
 ]);

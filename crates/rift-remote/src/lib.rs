@@ -387,6 +387,14 @@ pub const MAX_OUTPUT_PAGE_LINES: usize = 500;
 pub const MAX_MENU_ITEMS: usize = 500;
 /// Longest name or path in a chip menu answer, in bytes (longer ones are left out).
 pub const MAX_MENU_NAME: usize = 1024;
+/// Most `panes` in one `usage` answer.
+pub const MAX_USAGE_PANES: usize = 1000;
+/// Most `accounts` in one `ai_limits` answer, limits of one account, and the
+/// characters of an account's texts and of a limit's.
+pub const MAX_AI_ACCOUNTS: usize = 100;
+pub const MAX_AI_ROWS: usize = 20;
+pub const MAX_AI_TEXT: usize = 300;
+pub const MAX_AI_ROW_TEXT: usize = 80;
 /// Most lines of a `diff` answer, its bytes, and the characters kept per line.
 pub const MAX_DIFF_LINES: usize = 2000;
 pub const MAX_DIFF_BYTES: usize = 256 * 1024;
@@ -781,6 +789,42 @@ pub fn bound_complete(page: CompletePage) -> (CompletePage, bool) {
     let (items, a) = keep(page.items, |c| &c.text);
     let (history, b) = keep(page.history, |h| &h.text);
     (CompletePage { items, history }, a || b)
+}
+
+/// `text` as shown on one line: no control or bidirectional formatting
+/// characters, at most `max` characters.
+fn shown_text(text: &str, max: usize) -> String {
+    text.chars()
+        .filter(|&c| registry::shown_char(c))
+        .take(max)
+        .collect()
+}
+
+/// `accounts` within the wire bounds: at most [`MAX_AI_ACCOUNTS`] of at most
+/// [`MAX_AI_ROWS`] limits, texts cut, shares from 0 to 1.
+pub fn bound_ai_limits(mut accounts: Vec<protocol::AiAccount>) -> Vec<protocol::AiAccount> {
+    let cut = |s: &mut String, max| *s = shown_text(s, max);
+    // JSON has no NaN or infinity: such a share would make the answer unreadable
+    let share = |v: f64| v.is_finite().then(|| v.clamp(0.0, 1.0));
+    accounts.truncate(MAX_AI_ACCOUNTS);
+    for a in &mut accounts {
+        a.rows.truncate(MAX_AI_ROWS);
+        cut(&mut a.name, MAX_AI_ROW_TEXT);
+        cut(&mut a.who, MAX_AI_TEXT);
+        for t in [&mut a.age, &mut a.note].into_iter().flatten() {
+            cut(t, MAX_AI_TEXT);
+        }
+        for r in &mut a.rows {
+            r.used = share(r.used).unwrap_or(0.0);
+            r.pace = r.pace.and_then(share);
+            cut(&mut r.name, MAX_AI_ROW_TEXT);
+            cut(&mut r.percent, MAX_AI_ROW_TEXT);
+            for t in [&mut r.reset, &mut r.runs_out].into_iter().flatten() {
+                cut(t, MAX_AI_ROW_TEXT);
+            }
+        }
+    }
+    accounts
 }
 
 /// Every pane's `waiting` within the wire bounds (see the `MAX_WAITING_`
@@ -1266,6 +1310,17 @@ pub struct AgentAlert {
     pub text: String,
 }
 
+/// A limit of an AI account is nearly reached
+/// ([`Source::ai_limit_alerts`]): the alert's two lines.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AiLimitAlert {
+    /// "Claude: 90% of the 5-hour limit".
+    pub title: String,
+    /// "user@example.com · resets at 11:20".
+    #[serde(default)]
+    pub text: String,
+}
+
 /// What the gateway reads, and where validated input goes.
 pub trait Source: Send + Sync + 'static {
     /// Every window with its tabs and panes.
@@ -1299,6 +1354,12 @@ pub trait Source: Send + Sync + 'static {
     /// since the last call; the first call only learns where things stand.
     /// Defaults to none.
     fn agent_alerts(&self) -> Vec<AgentAlert> {
+        Vec::new()
+    }
+    /// The AI limits nearly reached since the last call, each reported once
+    /// until it resets; the first call also gets the ones that just came.
+    /// Asked every [`COPY_POLL`]: it must be quick. Defaults to none.
+    fn ai_limit_alerts(&self) -> Vec<AiLimitAlert> {
         Vec::new()
     }
     /// The desktop's resolved theme (feature `theme`): the welcome carries
@@ -1370,6 +1431,22 @@ pub trait Source: Send + Sync + 'static {
     fn menu(&self, pane: u64, kind: MenuKind) -> Result<Menu, OutputError> {
         let _ = (pane, kind);
         Err(OutputError::NoPane)
+    }
+    /// What every pane's programs use now (feature `usage`). Defaults to
+    /// none.
+    fn usage(&self) -> Vec<protocol::PaneUsage> {
+        Vec::new()
+    }
+    /// Whether this computer has AI limits: the welcome then lists
+    /// `ai-limits`. Defaults to false.
+    fn has_ai_limits(&self) -> bool {
+        false
+    }
+    /// The AI accounts with their limits as last read, in the computer's
+    /// order (feature `ai-limits`; empty: no account). It starts no read and
+    /// waits for none. `None`: the computer cannot say now. Defaults to `None`.
+    fn ai_limits(&self) -> Option<Vec<protocol::AiAccount>> {
+        None
     }
     /// Restart the Time on tab clock of the tab holding `pane` for the
     /// device named `device` (feature `prompt_chips`). Defaults to

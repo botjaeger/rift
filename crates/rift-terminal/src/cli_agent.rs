@@ -165,34 +165,54 @@ pub type PhoneAlert = rift_remote::AgentAlert;
 /// Alerts kept for the gateway; older ones are dropped.
 const ALERTS_CAP: usize = 32;
 
-/// The phone alerts so far: (number, alert), oldest first.
-static ALERTS: Mutex<(u64, Vec<(u64, PhoneAlert)>)> = Mutex::new((0, Vec::new()));
+/// Alerts the gateway takes by number: the newest number, and (number,
+/// alert) oldest first.
+pub struct Numbered<T>(u64, Vec<(u64, T)>);
 
-/// Queue `alert` for the gateway's next look.
-pub fn queue_phone_alert(alert: PhoneAlert) {
-    let mut q = ALERTS.lock().unwrap();
-    q.0 += 1;
-    let seq = q.0;
-    q.1.push((seq, alert));
-    if q.1.len() > ALERTS_CAP {
-        let extra = q.1.len() - ALERTS_CAP;
-        q.1.drain(..extra);
+impl<T> Default for Numbered<T> {
+    fn default() -> Self {
+        Numbered::new()
     }
 }
 
-/// The newest alert number and the alerts after `since` (`None`: none, the
-/// gateway's first look only learns where the count stands).
+impl<T> Numbered<T> {
+    const fn new() -> Self {
+        Numbered(0, Vec::new())
+    }
+
+    pub fn push(&mut self, alert: T) {
+        self.0 += 1;
+        self.1.push((self.0, alert));
+        if self.1.len() > ALERTS_CAP {
+            let extra = self.1.len() - ALERTS_CAP;
+            self.1.drain(..extra);
+        }
+    }
+}
+
+impl<T: Clone> Numbered<T> {
+    /// The newest alert number and the alerts after `since` (`None`: none,
+    /// the gateway's first look only learns where the count stands).
+    pub fn since(&self, since: Option<u64>) -> (u64, Vec<T>) {
+        let Some(since) = since else {
+            return (self.0, Vec::new());
+        };
+        let new = self.1.iter().filter(|(seq, _)| *seq > since);
+        (self.0, new.map(|(_, a)| a.clone()).collect())
+    }
+}
+
+/// The phone alerts so far.
+static ALERTS: Mutex<Numbered<PhoneAlert>> = Mutex::new(Numbered::new());
+
+/// Queue `alert` for the gateway's next look.
+pub fn queue_phone_alert(alert: PhoneAlert) {
+    ALERTS.lock().unwrap().push(alert);
+}
+
+/// [`Numbered::since`] of the phone alerts.
 pub fn phone_alerts_since(since: Option<u64>) -> (u64, Vec<PhoneAlert>) {
-    let q = ALERTS.lock().unwrap();
-    let Some(since) = since else {
-        return (q.0, Vec::new());
-    };
-    let list =
-        q.1.iter()
-            .filter(|(seq, _)| *seq > since)
-            .map(|(_, a)| a.clone())
-            .collect();
-    (q.0, list)
+    ALERTS.lock().unwrap().since(since)
 }
 
 /// How long an agent runs without a plugin message before the install

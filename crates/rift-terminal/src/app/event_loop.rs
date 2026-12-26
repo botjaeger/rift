@@ -179,6 +179,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.save_session();
         }
         self.open_start_links(event_loop);
+        self.start_ai_limits();
         self.load_shell_env();
         self.plan_start_confirmation();
         self.sync_update_checks();
@@ -529,6 +530,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::ShellEnvLoaded(env) => {
                 self.shell_env = Some(env);
+                // the shell's PATH is known now: the tools can be found
+                self.ai_limits.refresh();
                 self.each_window(|app| {
                     if let Some(w) = &app.win.window {
                         w.request_redraw();
@@ -724,6 +727,8 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                 }
             }
+            UserEvent::UsageRead(read) => self.on_usage(read),
+            UserEvent::AiLimits(update) => self.on_ai_limits(update, event_loop),
             UserEvent::DetachedLoaded(_, detached) => {
                 self.win.detached = detached;
                 self.win.detached_loading = false;
@@ -898,16 +903,16 @@ impl ApplicationHandler<UserEvent> for App {
                 let due = tip_due.map_or(due, |t| t.min(due));
                 let due = select_due.map_or(due, |t| t.min(due));
                 // a long `wait` still wakes for the gateway's files (a gateway
-                // that died is started again) and the git/Docker beat, as
-                // the app does without a script
+                // that died is started again), the git/Docker beat and the
+                // memory and processor numbers, as the app does without a script
                 let now = Instant::now();
                 let mut due = due;
                 if self.remote_polling() {
                     due = due.min(self.remote.polled.map_or(now, |t| t + REMOTE_POLL));
                 }
                 self.each_window(|app| {
-                    if let Some(t) = app.status_poll_due() {
-                        due = due.min(t);
+                    for t in [app.status_poll_due(), app.tick_usage(now)] {
+                        due = due.min(t.unwrap_or(due));
                     }
                 });
                 event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(due));
@@ -929,6 +934,8 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.each_window(|app| deadlines.extend(app.window_deadlines(now)));
         self.each_window(|app| deadlines.extend(app.status_poll_due()));
+        // an open surface with memory and processor numbers reads them again
+        self.each_window(|app| deadlines.extend(app.tick_usage(now)));
         deadlines.extend(output_frame);
         deadlines.extend(tip_due);
         event_loop.set_control_flow(match deadlines.into_iter().min() {
@@ -1059,6 +1066,15 @@ impl App {
                 repaint = true;
             } else {
                 deadlines.push(until);
+            }
+        }
+        // the open AI limits panel: a repaint when a time in it changes
+        if let Some(t) = self.win.ai_panel.redraw_at {
+            if now >= t {
+                self.win.ai_panel.redraw_at = None;
+                repaint = true;
+            } else {
+                deadlines.push(t);
             }
         }
         // the Elapsed chip: a repaint when its minutes change

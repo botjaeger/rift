@@ -29,7 +29,7 @@ function draw(state: State = {}, opts: { on?: boolean; old?: string[] } = {}) {
       useApp: () => ({
         hosts: [],
         push: { state: "off" },
-        settings: { ntfyServer: notify.NTFY_SERVER, ntfyEnabled: on, ntfyTopic: TOPIC, showCommandInNotification: false },
+        settings: { ntfyServer: notify.NTFY_SERVER, ntfyEnabled: on, ntfyTopic: TOPIC, showCommandInNotification: false, notifyAiLimit: true },
       }),
     },
     "@/ui/ConfirmSheet": { useConfirm: () => ({ ask, sheet: null }) },
@@ -64,7 +64,7 @@ describe("Push alerts", () => {
     ]);
     expect(notes(tree)).toEqual([
       ["amber", "Update Rift on devbox to get alerts there through ntfy."],
-      ["dim", "ntfy.sh sees the computer’s name, the exit status and a link to the tab. Never output."],
+      ["dim", "ntfy.sh sees the computer’s name, the exit status and a link to the tab. An AI limit’s alert names its account. Never output."],
     ]);
     expect(all(tree, "Toast")).toHaveLength(0);
   });
@@ -105,7 +105,7 @@ describe("Push alerts", () => {
     const why = findAll(tree, (n) => n.props.accessibilityRole === "alert")[0]!;
     expect(textOf(why)).toBe(bad);
     expect(flat(why.props.style).color).toBe(stubColors.error);
-    expect(notes(tree)).toEqual([["dim", "The server sees the computer’s name, the exit status and a link to the tab. Never output."]]);
+    expect(notes(tree)).toEqual([["dim", "The server sees the computer’s name, the exit status and a link to the tab. An AI limit’s alert names its account. Never output."]]);
   });
 
   it("copied, then subscribe: the step under the rows and the Topic copied toast", () => {

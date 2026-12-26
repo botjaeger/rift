@@ -171,6 +171,8 @@ pub enum PaletteMode {
     Themes,
     /// The tab's colour: a name or any `#rrggbb` typed.
     TabColor,
+    /// "Tabs by memory": every tab, the heaviest first.
+    TabMemory,
 }
 
 impl PaletteMode {
@@ -187,6 +189,7 @@ impl PaletteMode {
                 | PaletteMode::RenameWindow
                 | PaletteMode::Themes
                 | PaletteMode::TabColor
+                | PaletteMode::TabMemory
         )
     }
 }
@@ -250,6 +253,12 @@ pub struct PaletteState {
     pub save_dir: Option<std::path::PathBuf>,
     /// The save prompt names a new empty file (the explorer's New file…).
     pub new_file: bool,
+    /// Tabs by memory: the tabs' order once the first numbers came, each by
+    /// its focused pane (none before); the rows' numbers, by what the row
+    /// does; and the sum.
+    pub memory_order: Vec<rift_pty::PaneId>,
+    pub memory: Vec<(PaletteAction, super::tab_memory::Numbers)>,
+    pub memory_total: String,
 }
 
 /// [`render`]'s target for a dialog's body: a click there keeps it open.
@@ -361,6 +370,16 @@ pub fn base_items(
             "Go to tab, pane or block",
             "session_switcher",
             PaletteAction::App(AppAction::SessionSwitcher),
+        ),
+        item(
+            "Tabs by memory",
+            "tabs_by_memory",
+            PaletteAction::App(AppAction::TabsByMemory),
+        ),
+        item(
+            "AI limits",
+            "ai_limits",
+            PaletteAction::App(AppAction::AiLimits),
         ),
         item(
             "Notifications: finished commands and alerts",
@@ -1222,6 +1241,11 @@ pub fn render(
         }
         PaletteMode::Themes => {
             return render_themes(layer, engine, theme, state, results, w, h, row_hits);
+        }
+        PaletteMode::TabMemory => {
+            return super::tab_memory::render(
+                layer, engine, theme, state, results, w, h, blink_on, row_hits,
+            );
         }
         _ => {}
     }
@@ -2302,6 +2326,7 @@ pub(crate) fn placeholder(mode: PaletteMode) -> &'static str {
         PaletteMode::RenameWindow => "Name of this window…",
         PaletteMode::Themes => "Search themes: ↑ ↓ preview, ⏎ keeps, esc reverts…",
         PaletteMode::TabColor => "Tab color: a name or #rrggbb…",
+        PaletteMode::TabMemory => "Tabs by memory",
     }
 }
 

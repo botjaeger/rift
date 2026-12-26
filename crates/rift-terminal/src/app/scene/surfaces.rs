@@ -495,6 +495,9 @@ impl App {
 
     /// Layer 3: the Settings tab's page.
     pub(super) fn draw_settings(&mut self, f: &FrameCtx, out: &mut FrameOut) {
+        if f.settings_open {
+            self.sync_ai_accounts();
+        }
         let &FrameCtx {
             w,
             h,
@@ -761,6 +764,31 @@ impl App {
             );
         } else {
             self.win.notifications_hits = Default::default();
+        }
+        // the AI limits popover, dropped from the gauge
+        if self.win.ai_panel.open {
+            let anchor = hits
+                .iter()
+                .find(|h| h.target == ClickTarget::ToggleAiLimits)
+                .map(|h| h.rect)
+                .unwrap_or([w - 80.0, 7.0, 28.0, 28.0]);
+            self.win.ai_panel_hits = crate::views::ai_limits::render(
+                scene.layer(5),
+                engine,
+                theme,
+                &mut self.win.ai_panel,
+                &crate::views::ai_limits::Shown {
+                    entries: self.ai_limits.entries(),
+                    texts: rift_core::ai_limits::Texts::new(self.config.ai_limits),
+                    now: super::super::ai_limits_ui::unix_now(),
+                },
+                anchor[0] + anchor[2] + 4.0,
+                anchor[1] + anchor[3] + 6.0,
+                [w, h],
+                self.win.mouse,
+            );
+        } else {
+            self.win.ai_panel_hits = Default::default();
         }
         if let Some(hs) = &self.win.hints {
             let items: Vec<(&str, [f32; 4], bool)> = hs

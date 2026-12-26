@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { redirectSystemPath } from "../src/app/+native-intent";
-import { openOnTop, paneOfLink } from "../src/ui/openOnTop";
+import { limitsOfLink, openOnTop, paneOfLink } from "../src/ui/openOnTop";
 
 // Sweep A (phone UX redesign): a page opened from outside over a sheet, the empty search under a
 // filter, the New sheet's foot in Split mode.
@@ -40,11 +40,25 @@ describe("a page opened from outside the app closes the sheets first (D8)", () =
     expect(redirectSystemPath({ path: "/host/mbp/pane/7", initial: true })).toBe("/host/mbp/pane/7");
     expect(redirectSystemPath({ path: "/settings", initial: false })).toBe("/settings");
   });
+  it("an AI limits link (an ntfy alert's) opens the sheet on top; a cold one is routed as it is", async () => {
+    expect(limitsOfLink("rift://ai-limits?key=a%2Fb")).toBe("a/b");
+    expect(limitsOfLink("/ai-limits?x=1&key=mbp#top")).toBe("mbp");
+    expect(limitsOfLink("rift://ai-limits")).toBeNull();
+    expect(limitsOfLink("rift://host/mbp/pane/7?key=x")).toBeNull();
+    vi.useFakeTimers();
+    const r = fakeRouter(true);
+    expect(redirectSystemPath({ path: "rift://ai-limits?key=mbp", initial: false }, async () => r)).toBeNull();
+    await vi.runAllTimersAsync();
+    expect(r.calls).toEqual(["dismissAll", 'push /ai-limits {"key":"mbp"}']);
+    vi.useRealTimers();
+    expect(redirectSystemPath({ path: "rift://ai-limits?key=mbp", initial: true })).toBe("rift://ai-limits?key=mbp");
+  });
   it("alert taps open on top too", async () => {
     const { readFileSync } = await import("node:fs");
     const layout = readFileSync(new URL("../src/app/_layout.tsx", import.meta.url), "utf8");
     expect(layout).toContain('openOnTop(router, { pathname: "/host/[key]/pane/[id]"');
     expect(layout).toContain('openOnTop(router, { pathname: "/answer"');
+    expect(layout).toContain('openOnTop(router, { pathname: "/ai-limits"');
     expect(layout).not.toMatch(/router\.push\(\{ pathname: "\/(answer|host)/);
   });
 });

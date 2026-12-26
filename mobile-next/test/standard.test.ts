@@ -393,7 +393,7 @@ describe("a row's line says what a pane does, in words (the New Lists board: all
 describe("the standard is wired into every page and sheet", () => {
   const src = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
   const routes = [...readdirSync(new URL("../src/app", import.meta.url)).filter((f) => f.endsWith(".tsx") && !f.startsWith("_") && !f.startsWith("+")).map((f) => `app/${f}`), "app/host/[key]/index.tsx"];
-  const SHEETS = ["attach", "block", "chips", "confirm", "connection", "diff", "local-page", "new", "new-pane", "new-tab", "pane-chips", "this-pane", "whats-new"];
+  const SHEETS = ["ai-limits", "attach", "block", "chips", "confirm", "connection", "diff", "local-page", "new", "new-pane", "new-tab", "pane-chips", "this-pane", "usage", "whats-new"];
   // the root page keeps its large title; Settings' pages draw PageHeader through SettingsPage
   const PAGE_VIA = { "app/index.tsx": "FirstRun", "app/settings.tsx": "SettingsPage", "app/settings-ntfy.tsx": "SettingsPage", "app/computer.tsx": "SettingsPage", "app/appearance.tsx": "SettingsPage", "app/speed.tsx": "SettingsPage", "app/control-keys.tsx": "SettingsPage", "app/notifications.tsx": "SettingsPage", "app/about.tsx": "SettingsPage", "app/diagnostics.tsx": "SettingsPage" } as Record<string, string>;
   it("pages draw PageHeader, sheets SheetHeader", () => {
@@ -408,7 +408,7 @@ describe("the standard is wired into every page and sheet", () => {
       else if (name === "computers") expect(text, r).toContain("<SettingsPage");
       // the New sheet (the old New tab and New pane routes land on it)
       else if (["new", "new-tab", "new-pane"].includes(name)) expect(text, r).toContain("<NewSheet");
-      else if (["attach", "block", "confirm", "whats-new", "local-page"].includes(name)) expect(text, r).toContain("<SheetFrame");
+      else if (["ai-limits", "attach", "block", "confirm", "whats-new", "local-page", "usage"].includes(name)) expect(text, r).toContain("<SheetFrame");
       // This pane (the old pane-chips route lands on it)
       else if (name === "this-pane") expect(text, r).toContain('<SheetFrame board="thisPane"');
       else if (name === "pane-chips") expect(text, r).toContain("<ThisPaneScreen />");

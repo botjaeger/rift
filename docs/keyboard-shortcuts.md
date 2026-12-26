@@ -57,6 +57,8 @@ Ctrl, Alt, Shift, Win (Super on Linux), Enter, Backspace.
 | ⌃⇧← / ⌃⇧→ | `move_tab_left` / `_right` | Reorder current tab |
 | ⇧⌘T | `reopen_closed_tab` | Reopen last closed tab (its cwd, name, colour and place) |
 | ⇧⌘O | `session_switcher` | Fuzzy switcher over tabs, panes and recent blocks |
+| — | `tabs_by_memory` | Palette *Tabs by memory*: every tab with its memory and CPU, the heaviest first |
+| — | `ai_limits` | Palette *AI limits*: how much of each AI plan is used |
 | — | `new_worktree_tab` | Palette *New worktree tab…*: name a branch, add its git worktree, open a tab there |
 | — | `toggle_tab_layout` | Tabs on top ↔ vertical rail |
 | — | `rename_tab` | Rename the current tab |

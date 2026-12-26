@@ -12,9 +12,9 @@ the Settings tab (its tab, ⌘, or *Open Settings* in the palette) shows the
 page it showed; once closed, it opens again on General. Other app
 shortcuts (new tab, next tab, palette…) work from it and leave it.
 
-A 224 px sidebar: a search field, the twelve pages (thirteen on macOS, with Permissions) with icons (arrow keys
+A 224 px sidebar: a search field, the thirteen pages (fourteen on macOS, with Permissions) with icons (arrow keys
 navigate pages; PageUp/PageDown scroll the body; in a short window the page
-rows close their 2 px gaps, then shorten to as little as 22 px, so the foot keeps its room) and *Open config.toml* at
+rows close their 2 px gaps, then shorten to as little as 20 px, so the foot keeps its room) and *Open config.toml* at
 the foot (opens the file beside the page, in the Settings tab; ✕ closes it; for 3 s after config.toml is
 written or reloaded, a green check sits at its end, a green dot on its icon
 in the icon-only sidebar). When the settings area is
@@ -27,7 +27,7 @@ with `…`); the row grows to fit.
 
 - **Search**: typing anywhere outside Keybindings fills the search field and
   lists the matching settings of General, Profiles (its two settings, not
-  the list), Appearance, Input, Terminal, Files, Notifications, Remote
+  the list), Appearance, Input, Terminal, Files, AI limits, Notifications, Remote
   access's switch (by name or description; not Keybindings) and the themes
   by name (a theme's row applies it, `active` on the one in use), each
   with its `Page › Group`, under the title `Results for “q”` and the subtitle
@@ -297,6 +297,17 @@ with `…`); the row grows to fit.
     (or the system opener for a folder) with a toast.
   - File explorer: `Show hidden files` toggle (dotfiles; `.git`, `.DS_Store`
     and git-ignored entries stay hidden).
+- **AI limits** (gauge icon) — *How much of each AI plan is used*.
+  - Display: `Percentages` segmented `Used | Left` (`ai_limits.percent`),
+    `Reset times` segmented `Date and time | Time left` (`ai_limits.reset`),
+    `Pacing` toggle (*Marks where even use would be now, and says when a limit
+    runs out early*; `ai_limits.pacing`).
+  - Accounts: `New account` with *Add account…*, then a row for each account:
+    a grip, the provider and the address, *Remove…* (asks first; the tool
+    itself stays signed in). An expired sign-in shows in `warning` with *Sign
+    in again…* (OpenCode: *Change key…*). Drag a row, or press ⌥↑ / ⌥↓ on it,
+    to change the order; the panel and the phone use it. The search finds an
+    account by its address. The dialogs: [ui.md](ui.md#dialogs-and-toasts).
 - **Notifications** (inbox icon) — *Toasts, desktop notifications and sounds;
   everything also lands in the inbox*.
   - Alerts: `Notifications` master toggle, `Notification cards` toggle,
@@ -311,8 +322,9 @@ with `…`); the row grows to fit.
     title / subtitle / body.
   - Notify me when: `A long command finishes` toggle, `Long command
     threshold` stepper (s, ±5 within 0–3600), `A command fails`, `An agent finishes its
-    task`, `A program or agent needs attention`, `A password prompt appears`
-    toggles.
+    task`, `A program or agent needs attention`, `A password prompt appears`,
+    `An AI limit reaches 90%` (*Once for each limit, until it resets*;
+    `notify_ai_limit`) toggles.
   - Sounds: `Play notification sounds` toggle; `Sound`, `Finished`, `Failed`,
     `Needs attention` selects — the list holds `Default`, `None`, then every
     sound file found, and picking one plays it; the per-event ones start at

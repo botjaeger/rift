@@ -62,6 +62,7 @@ impl App {
     /// Re-apply everything derived from Config (theme, metrics, keymap).
     pub(super) fn apply_config(&mut self) {
         self.sync_control_server();
+        self.sync_ai_limits();
         // remote access turned on starts a gateway now; off clears pairing
         self.poll_remote(true);
         if self.win.window.is_some() {
@@ -395,6 +396,15 @@ impl App {
             && let Err(e) = rift_core::generated::sync_default(file)
         {
             log::warn!("installed shells not added to config.toml: {e}");
+        }
+        // a button that is new in this version joins an arranged toolbar one
+        // time (a scripted run: only with a scratch data directory)
+        let scratch = std::env::var_os("XDG_DATA_HOME").is_some_and(|d| !d.is_empty());
+        if (startup || self.config_error.is_some())
+            && (self.script.is_none() || scratch)
+            && let Err(e) = rift_core::toolbar::sync_default()
+        {
+            log::warn!("new toolbar buttons not added to config.toml: {e}");
         }
         match Config::try_load() {
             Ok(c) => {

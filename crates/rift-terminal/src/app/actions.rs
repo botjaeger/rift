@@ -108,6 +108,7 @@ impl App {
                     self.win.viewer.select_all();
                 }
             }
+            AppAction::SelectAll if self.win.settings.open => self.select_settings_text(),
             AppAction::SelectAll => self.select_all(),
             AppAction::SaveLaunchConfig => self.save_current_layout(),
             AppAction::SessionSwitcher => {
@@ -119,6 +120,9 @@ impl App {
                     .preferred("session_switcher")
                     .map(|b| b.label())
                     .unwrap_or_default();
+            }
+            AppAction::TabsByMemory => {
+                self.open_palette(crate::views::palette::PaletteMode::TabMemory);
             }
             AppAction::PipeBlockOutput => self.open_pipe(),
             AppAction::NewWorktreeTab => self.open_new_worktree(),
@@ -137,6 +141,13 @@ impl App {
                     self.close_notifications();
                 } else {
                     self.open_notifications();
+                }
+            }
+            AppAction::AiLimits => {
+                if self.win.ai_panel.open {
+                    self.win.ai_panel.close();
+                } else {
+                    self.open_ai_panel();
                 }
             }
             AppAction::ClearTranscripts => self.clear_transcripts(),

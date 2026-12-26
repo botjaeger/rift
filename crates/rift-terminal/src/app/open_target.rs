@@ -219,7 +219,7 @@ pub(super) fn reveal_external(path: &std::path::Path) -> Result<(), String> {
 
 /// Hand a URL or path to the OS opener (documents only, never script
 /// handlers; programs are revealed, not run). `Err` says why nothing opened.
-fn open_external(target: &str) -> Result<(), String> {
+pub(super) fn open_external(target: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let opener = "open";
     // Explorer hands a document or a web link to its default app (programs
@@ -231,6 +231,15 @@ fn open_external(target: &str) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let opener = "xdg-open";
     open_external_with(target, opener)
+}
+
+/// `target` for the log: a link without its query and its fragment, which can
+/// hold a token (the page of a sign-in).
+fn logged(target: &str) -> &str {
+    match scheme_of(target) {
+        Some(_) => target.split(['?', '#']).next().unwrap_or(target),
+        None => target,
+    }
 }
 
 /// [`open_external`] through `opener`.
@@ -247,7 +256,7 @@ fn open_external_with(target: &str, opener: &str) -> Result<(), String> {
             None => return Err("not a link or an absolute path".into()),
         },
     }
-    log::info!("open {target}");
+    log::info!("open {}", logged(target));
     std::process::Command::new(opener)
         .arg(target)
         .stdin(std::process::Stdio::null())
@@ -400,7 +409,7 @@ impl App {
                 self.toast_error(format!("Could not open {target}: {e}"));
             }
         } else if self.headless {
-            log::info!("headless: not opening {target}");
+            log::info!("headless: not opening {}", logged(target));
             self.toast(format!("Headless: not opening {target}"));
         } else if let Some(path) = local_path_of(target).filter(|p| opens_as_program(p)) {
             // a program: show it in the file manager instead of running it
@@ -653,6 +662,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_links_query_is_not_logged() {
+        let page = "https://auth.example.com/authorize?state=secret&code_challenge=x#y";
+        assert_eq!(logged(page), "https://auth.example.com/authorize");
+        assert_eq!(logged("https://example.com/#token"), "https://example.com/");
+        assert_eq!(logged("/tmp/what?.txt"), "/tmp/what?.txt");
+    }
 
     #[test]
     fn programs_are_revealed_not_opened() {

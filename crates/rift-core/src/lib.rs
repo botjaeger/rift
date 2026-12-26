@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod agent_view;
+pub mod ai_limits;
 pub mod block;
 pub mod changelog;
 pub mod cli_install;
@@ -48,9 +49,11 @@ pub mod tab_clock;
 pub mod tab_color;
 pub mod table;
 pub mod theme;
+pub mod toolbar;
 pub mod transcript;
 pub mod update;
 pub mod uri;
+pub mod usage;
 pub mod watch;
 pub mod wsl;
 mod wsl_git;

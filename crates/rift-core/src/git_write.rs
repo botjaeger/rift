@@ -484,7 +484,7 @@ mod tests {
         let hook = work.join(".git/hooks/pre-commit");
         fs::write(
             &hook,
-            format!("#!/bin/sh\nsleep 3\ntouch '{}'\n", done.display()),
+            format!("#!/bin/sh\nsleep 12\ntouch '{}'\n", done.display()),
         )
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
@@ -494,12 +494,10 @@ mod tests {
         let start = Instant::now();
         let e = commit_within(&work, "hang", Duration::from_millis(300)).unwrap_err();
         assert!(e.contains("stopped"), "{e}");
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "{:?}",
-            start.elapsed()
-        );
-        std::thread::sleep(Duration::from_secs(4));
+        // (before the hook's own end, with room for a loaded machine)
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        std::thread::sleep(Duration::from_secs(14).saturating_sub(took));
         assert!(
             !done.exists(),
             "the hook kept running after git was stopped"

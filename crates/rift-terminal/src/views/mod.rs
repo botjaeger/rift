@@ -1,3 +1,5 @@
+pub mod ai_dialog;
+pub mod ai_limits;
 pub mod arranger;
 pub mod block_filter;
 pub use rift_renderer::box_drawing;
@@ -28,6 +30,7 @@ pub mod search;
 pub mod send_agent;
 pub mod settings;
 pub mod subshell;
+pub mod tab_memory;
 pub mod tab_switcher;
 pub mod tabbar;
 pub mod terminal;

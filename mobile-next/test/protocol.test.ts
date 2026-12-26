@@ -33,6 +33,8 @@ describe("server fixtures", () => {
     const types = new Set(server.map((f) => (f.json as { t: string }).t));
     expect([...types].sort()).toEqual([
       "ack",
+      "ai_limit_alert",
+      "ai_limits",
       "branches",
       "changes",
       "chip",
@@ -58,10 +60,11 @@ describe("server fixtures", () => {
       "theme",
       "topology",
       "update",
+      "usage",
       "view",
       "welcome",
     ]);
-    expect(server).toHaveLength(55);
+    expect(server).toHaveLength(58);
   });
 
   it.each(server.map((f) => [f.name, f.json] as const))("decodes %s", (_name, json) => {
@@ -82,6 +85,31 @@ describe("owner and take (feature owner)", () => {
   it("a take names a pane", () => {
     expect(isClientMsg({ t: "take" })).toBe(false);
     expect(isClientMsg({ t: "take", pane: -1 })).toBe(false);
+  });
+});
+
+describe("ai_limits (feature ai-limits)", () => {
+  const row = { name: "5-hour", used: 0.5, percent: "50% used", near: false };
+  const answer = (accounts: unknown) => decodeServer({ t: "ai_limits", id: "l1", accounts });
+  const account = (extra: object = {}) => ({ name: "Claude", who: "user@example.com", rows: [row], ...extra });
+  it("0, 100 accounts and 20 limits are an answer; more are not", () => {
+    expect(answer([])).not.toBeNull();
+    expect(answer(Array(100).fill(account()))).not.toBeNull();
+    expect(answer(Array(101).fill(account()))).toBeNull();
+    expect(answer([account({ rows: Array(20).fill(row) })])).not.toBeNull();
+    expect(answer([account({ rows: Array(21).fill(row) })])).toBeNull();
+  });
+  it("a share outside 0 to 1, and a text that is none, are refused", () => {
+    for (const bad of [{ used: 1.1 }, { used: -0.1 }, { used: null }, { used: "1" }, { pace: 2 }, { pace: null }, { near: undefined }, { reset: 5 }])
+      expect(answer([account({ rows: [{ ...row, ...bad }] })]), JSON.stringify(bad)).toBeNull();
+    for (const bad of [{ who: undefined }, { age: 2 }, { note: null }, { sign_in: "yes" }, { rows: undefined }]) expect(answer([account(bad)]), JSON.stringify(bad)).toBeNull();
+    expect(decodeServer({ t: "ai_limit_alert", title: "x" })).toBeNull();
+  });
+  it("push says ai_limits only as true", () => {
+    const push = { t: "push", token: null, long_ms: null, show_command: false, failures_only: false };
+    expect(isClientMsg({ ...push, ai_limits: true })).toBe(true);
+    expect(isClientMsg({ ...push, ai_limits: false })).toBe(false);
+    expect(isClientMsg({ t: "ai_limits" })).toBe(false);
   });
 });
 
@@ -116,6 +144,7 @@ describe("client fixtures", () => {
   it("covers every client message type", () => {
     const types = new Set(client.map((f) => (f.json as { t: string }).t));
     expect([...types].sort()).toEqual([
+      "ai_limits",
       "attach",
       "branches",
       "changes",
@@ -155,10 +184,11 @@ describe("client fixtures", () => {
       "unsubscribe",
       "unview",
       "upload",
+      "usage",
       "view",
       "visible",
     ]);
-    expect(client).toHaveLength(58);
+    expect(client).toHaveLength(61);
   });
 
   it.each(client.map((f) => [f.name, f.json] as const))("%s is a ClientMsg", (_name, json) => {

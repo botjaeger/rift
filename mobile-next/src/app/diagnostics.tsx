@@ -7,7 +7,7 @@ import { NavRow, PageGroup, RowCard, SettingsPage } from "@/ui/Rows";
 
 /**
  * Hidden diagnostics (rift://diagnostics): how fast this device's JavaScript engine runs the
- * transport. A snapshot is at most 1 MiB; the gateway's frames are this size or smaller. The
+ * web tunnel's cipher (src/bench.ts). The session and its panes use the native one. The
  * app's own page header: the system bar it had named Back after the page under it.
  */
 export default function DiagnosticsScreen() {

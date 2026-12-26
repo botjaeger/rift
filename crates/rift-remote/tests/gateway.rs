@@ -2,8 +2,8 @@
 //! acts as the phone with `snow` through `rift_remote::transport::connect`.
 
 use rift_remote::protocol::{
-    Block, BlockState, ClientHello, CloseKind, MoveKind, OpenKind, Pane, PaneEnded, Permission,
-    Run, Tab, Window,
+    AiAccount, AiLimit, Block, BlockState, ClientHello, CloseKind, MoveKind, OpenKind, Pane,
+    PaneEnded, Permission, Run, Tab, Window,
 };
 use rift_remote::protocol::{
     ChangedFile, Completion, CompletionKind, DiffLine, HistoryEntry, Waiting, WaitingKind,
@@ -154,6 +154,10 @@ struct State {
     /// Views that stream, and the device of each.
     view_of: BTreeMap<u64, String>,
     says: Vec<(u64, String, String)>,
+    /// The AI accounts (`None`: an older computer, no feature; `Some(None)`:
+    /// it cannot say now), and the alerts to tell of.
+    ai: Option<Option<Vec<AiAccount>>>,
+    ai_alerts: Vec<rift_remote::AiLimitAlert>,
 }
 
 /// A stream the test feeds ([`State::streams`]).
@@ -732,6 +736,29 @@ impl Source for Fake {
         st.ready_error.clone().map_or(Ok(()), Err)
     }
 
+    /// More panes than the wire allows: the gateway bounds them.
+    fn usage(&self) -> Vec<rift_remote::protocol::PaneUsage> {
+        (0..rift_remote::MAX_USAGE_PANES as u64 + 5)
+            .map(|pane| rift_remote::protocol::PaneUsage {
+                pane,
+                memory: Some(pane << 20),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    fn has_ai_limits(&self) -> bool {
+        self.0.lock().unwrap().ai.is_some()
+    }
+
+    fn ai_limits(&self) -> Option<Vec<AiAccount>> {
+        self.0.lock().unwrap().ai.clone().flatten()
+    }
+
+    fn ai_limit_alerts(&self) -> Vec<rift_remote::AiLimitAlert> {
+        std::mem::take(&mut self.0.lock().unwrap().ai_alerts)
+    }
+
     fn reset_elapsed(&self, pane: u64, device: &str) -> Result<(), InputError> {
         let mut st = self.0.lock().unwrap();
         if !st.panes.contains_key(&pane) {
@@ -1278,7 +1305,7 @@ fn pairing_then_reconnecting_gets_welcome_and_topology() {
     assert_eq!(
         welcome,
         json!({"t":"welcome","v":2,"host":"test-host","os":"linux","version":"9.9.9",
-               "device":d.id,"permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","upload_hold","paste","mouse","clipboard","history","stitch","dirs_path","tunnel","open_cwd","owner","views","restart"],
+               "device":d.id,"permission":"operate","features":["screen","text","output","push_failures","push_ntfy","git","notify_off","chips","waiting","complete","running","open","close","move","fit","prompt_chips","closing","scroll","upload","upload_files","upload_hold","paste","mouse","clipboard","history","stitch","dirs_path","tunnel","open_cwd","owner","views","restart","usage"],
                // where it listens now (a specific address: that one)
                "addresses":[env.addr.to_string()]})
     );
@@ -4844,6 +4871,189 @@ fn dirs_with_a_path_lists_that_folder_for_operate_devices_only() {
         );
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn usage_is_answered_within_bounds_also_to_a_view_device() {
+    let env = start(|_| {});
+    let (_k, mut ch, _) = env.pair(Permission::View);
+    put(&mut ch, json!({"t":"usage","id":"u1"}));
+    let v = recv_t(&mut ch, "usage");
+    let panes = v["panes"].as_array().unwrap();
+    assert_eq!(panes.len(), rift_remote::MAX_USAGE_PANES);
+    assert_eq!(panes[3], json!({"pane":3,"memory":3 << 20}));
+    assert_eq!((&v["id"], &v["more"]), (&json!("u1"), &json!(true)));
+    // a phone that asks without pause is told to slow down
+    for i in 0..30 {
+        put(&mut ch, json!({"t":"usage","id":format!("r{i}")}));
+    }
+    let refused = (0..200).map(|_| recv(&mut ch)).find(|v| v["t"] == "ack");
+    assert_eq!(refused.unwrap()["error"], json!("rate"));
+}
+
+fn ai_account(i: usize) -> AiAccount {
+    AiAccount {
+        name: "Claude".into(),
+        who: format!("user{i}@example.com"),
+        rows: vec![AiLimit {
+            name: "5-hour".into(),
+            used: 0.5,
+            percent: "50% used".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn ai_limits_go_only_to_the_phone_that_asked() {
+    let env = start(|_| {});
+    env.fake.0.lock().unwrap().ai = Some(Some(vec![ai_account(1)]));
+    let (_a, mut asks, welcome) = env.pair(Permission::View);
+    let (_b, mut other, _) = env.pair(Permission::Operate);
+    let features = welcome["features"].as_array().unwrap();
+    assert!(features.contains(&json!("ai-limits")));
+    put(&mut asks, json!({"t":"ai_limits","id":"l1"}));
+    assert_eq!(
+        recv_t(&mut asks, "ai_limits"),
+        json!({"t":"ai_limits","id":"l1","accounts":[{"name":"Claude","who":"user1@example.com",
+               "rows":[{"name":"5-hour","used":0.5,"percent":"50% used","near":false}]}]})
+    );
+    // the phone that did not ask hears nothing of it
+    put(&mut other, json!({"t":"ping","n":7}));
+    loop {
+        let v = recv(&mut other);
+        assert_ne!(v["t"], "ai_limits");
+        if v["t"] == "pong" {
+            break;
+        }
+    }
+    // no account is an answer; a computer that cannot say now is not
+    env.fake.0.lock().unwrap().ai = Some(Some(Vec::new()));
+    put(&mut asks, json!({"t":"ai_limits","id":"l2"}));
+    assert_eq!(recv_t(&mut asks, "ai_limits")["accounts"], json!([]));
+    env.fake.0.lock().unwrap().ai = Some(None);
+    put(&mut asks, json!({"t":"ai_limits","id":"l3"}));
+    let v = recv_t(&mut asks, "ack");
+    assert_eq!((&v["id"], &v["error"]), (&json!("l3"), &json!("busy")));
+}
+
+#[test]
+fn a_computer_without_ai_limits_lists_no_feature_and_refuses() {
+    let env = start(|_| {});
+    let (_k, mut ch, welcome) = env.pair(Permission::Operate);
+    let features = welcome["features"].as_array().unwrap();
+    assert!(!features.contains(&json!("ai-limits")));
+    put(&mut ch, json!({"t":"ai_limits","id":"l1"}));
+    let v = recv_t(&mut ch, "ack");
+    assert_eq!(
+        (&v["id"], &v["error"]),
+        (&json!("l1"), &json!("bad_request"))
+    );
+}
+
+#[test]
+fn ai_limits_are_bounded() {
+    let env = start(|_| {});
+    let row = |used, pace| AiLimit {
+        name: "n".repeat(500),
+        used,
+        pace,
+        percent: "p".repeat(500),
+        reset: Some("r".repeat(500)),
+        runs_out: Some("o".repeat(500)),
+        near: true,
+    };
+    let mut accounts: Vec<AiAccount> = (0..105).map(ai_account).collect();
+    accounts[0] = AiAccount {
+        name: "a\u{202e}b\n".into(),
+        who: "w".repeat(5_000),
+        age: Some("g".repeat(5_000)),
+        note: Some("t".repeat(5_000)),
+        rows: (0..25)
+            .map(|i| match i {
+                0 => row(f64::NAN, Some(f64::INFINITY)),
+                1 => row(7.0, Some(-1.0)),
+                _ => row(0.1, None),
+            })
+            .collect(),
+        sign_in: true,
+    };
+    env.fake.0.lock().unwrap().ai = Some(Some(accounts));
+    let (_k, mut ch, _) = env.pair(Permission::View);
+    put(&mut ch, json!({"t":"ai_limits","id":"l1"}));
+    let v = recv_t(&mut ch, "ai_limits");
+    let got = v["accounts"].as_array().unwrap();
+    assert_eq!(got.len(), rift_remote::MAX_AI_ACCOUNTS);
+    let a = &got[0];
+    assert_eq!(a["name"], "ab");
+    for k in ["who", "age", "note"] {
+        assert_eq!(a[k].as_str().unwrap().len(), rift_remote::MAX_AI_TEXT);
+    }
+    let rows = a["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), rift_remote::MAX_AI_ROWS);
+    for k in ["name", "percent", "reset", "runs_out"] {
+        let n = rows[0][k].as_str().unwrap().len();
+        assert_eq!(n, rift_remote::MAX_AI_ROW_TEXT, "{k}");
+    }
+    assert_eq!(rows[0]["used"], 0.0);
+    assert!(rows[0].get("pace").is_none());
+    assert_eq!(
+        (&rows[1]["used"], &rows[1]["pace"]),
+        (&json!(1.0), &json!(0.0))
+    );
+    // a phone that asks without pause is told to slow down
+    for i in 0..30 {
+        put(&mut ch, json!({"t":"ai_limits","id":format!("r{i}")}));
+    }
+    let refused = (0..200).map(|_| recv(&mut ch)).find(|v| v["t"] == "ack");
+    assert_eq!(refused.unwrap()["error"], json!("rate"));
+}
+
+#[test]
+fn an_ai_limit_alert_reaches_the_open_app_and_the_push_of_those_who_asked() {
+    let ntfy = PushSink::start(|_| "{}".to_string());
+    let to = ntfy.url.clone();
+    let env = start(move |c| c.ntfy_redirect = to_sink(&to));
+    let raise = |title: &str| {
+        env.fake
+            .0
+            .lock()
+            .unwrap()
+            .ai_alerts
+            .push(rift_remote::AiLimitAlert {
+                title: title.into(),
+                text: "user@example.com · resets at 11:20".into(),
+            })
+    };
+    // registered for every command, not for limits (an older app)
+    let push = json!({"t":"push","token":null,"ntfy":NTFY,"long_ms":0,"show_command":true});
+    register_then_close(&env, push.clone());
+    let (_k, mut ch, _) = env.pair(Permission::View);
+    raise("Claude: 90% of the 5-hour limit");
+    assert_eq!(
+        recv_t(&mut ch, "ai_limit_alert"),
+        json!({"t":"ai_limit_alert","title":"Claude: 90% of the 5-hour limit",
+               "text":"user@example.com · resets at 11:20"})
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(ntfy.count(), 0, "nobody asked for limit alerts");
+    ch.close();
+    let mut asks = push;
+    asks["ai_limits"] = json!(true);
+    register_then_close(&env, asks);
+    raise("ChatGPT: 90% of the 7-day limit");
+    let r = ntfy.raw(0);
+    assert_eq!(ntfy_title(&r), "ChatGPT: 90% of the 7-day limit");
+    assert_eq!(r.body, "user@example.com · resets at 11:20");
+    assert_eq!(r.header("Tags"), Some("warning"));
+    let host = registry::encode_key(&env.pinned);
+    assert_eq!(
+        r.header("Click"),
+        Some(format!("rift://ai-limits?key={host}").as_str())
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(ntfy.count(), 1, "once, and to that device alone");
 }
 
 #[test]

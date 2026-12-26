@@ -836,6 +836,7 @@ impl App {
         };
         // an open composer's draft is offered, never sent anywhere
         self.end_composer(pane, true);
+        self.ai_login_closed(pane);
         // closing a pane ends its shell even when the session service owns it
         // (declared first, so it is let go last: after the pane below)
         let mut _grid = FreeLater(None);
@@ -864,7 +865,7 @@ impl App {
             self.win.tabs.remove(tab_idx);
             if self.win.tabs.is_empty() {
                 // another window stays open: only this one closes
-                if self.close_window() {
+                if self.close_whole_window(event_loop) {
                     return;
                 }
                 // the drop-down window's shells end with the app (it is not

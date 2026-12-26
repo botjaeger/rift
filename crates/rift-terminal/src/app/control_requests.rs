@@ -682,6 +682,26 @@ impl App {
                 }
                 ok(Some(pane))
             }
+            Request::RemoteUsage => {
+                if !self.config.remote_access {
+                    return Response::error("remote access is off");
+                }
+                Response {
+                    ok: true,
+                    pid: Some(std::process::id()),
+                    shells: self.pane_shells(),
+                    ..Default::default()
+                }
+            }
+            Request::RemoteAiLimits => ai_limits_ui::remote_limits(
+                self.config.remote_access,
+                &self.ai_limits,
+                self.config.ai_limits,
+                ai_limits_ui::unix_now(),
+            ),
+            Request::RemoteAiAlerts { since } => {
+                ai_limits_ui::remote_alerts(self.config.remote_access, &self.ai_limits, since)
+            }
             Request::RemoteStatus => {
                 // the gateway's status changed: the chip follows at once
                 self.remote.notices += 1;

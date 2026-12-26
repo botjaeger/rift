@@ -384,6 +384,8 @@ impl App {
                 &["the left side", "the right side"],
                 &name,
             ))
+        } else if self.ai_dialog_shown() {
+            self.a11y_ai_dialog()
         } else if let Some(menu) = &self.win.chip_menu {
             let results = menu.results();
             let controls = self
@@ -430,6 +432,8 @@ impl App {
             self.a11y_whats_new()
         } else if self.win.notifications.open {
             self.a11y_notifications()
+        } else if self.win.ai_panel.open {
+            Some(self.a11y_ai_panel())
         } else if self.win.context_menu.open {
             Some(Overlay::Menu {
                 label: if self.accept_key_menu_open() {
@@ -568,6 +572,7 @@ impl App {
                 let (title, description, note) = delete_profile_text(name, *detected, *default);
                 (title, format!("{description} {note}"))
             }
+            ConfirmAction::RemoveAiAccount(a) => remove_account_text(a),
             ConfirmAction::Restart(_) => (
                 "Restart pane?".to_string(),
                 format!("Running: {}", c.commands.join(", ")),
@@ -606,6 +611,7 @@ impl App {
             ConfirmAction::RevokeDevice { .. } => "Revoke",
             ConfirmAction::AllowOperate { .. } => "Allow",
             ConfirmAction::DeleteProfile { .. } => "Delete",
+            ConfirmAction::RemoveAiAccount(_) => "Remove",
             ConfirmAction::Restart(_) | ConfirmAction::RestartHelper => "Restart",
             ConfirmAction::ClosePinned(_) => "Close tab",
             ConfirmAction::Overwrite { .. } => "Replace",
@@ -737,7 +743,11 @@ impl App {
 
     fn a11y_palette(&self) -> Option<Overlay> {
         Some(Overlay::Dialog {
-            label: "Command palette".into(),
+            label: match self.win.palette.mode {
+                crate::views::palette::PaletteMode::TabMemory => "Tabs by memory",
+                _ => "Command palette",
+            }
+            .into(),
             input: Some((
                 crate::views::palette::placeholder(self.win.palette.mode)
                     .trim_end_matches('…')
@@ -777,6 +787,10 @@ impl App {
                     let mut label = m.item.title.clone();
                     if !m.item.shortcut.is_empty() {
                         label.push_str(&format!(", {}", m.item.shortcut.join(" ")));
+                    }
+                    if self.win.palette.mode == crate::views::palette::PaletteMode::TabMemory {
+                        let n = crate::views::tab_memory::numbers(&self.win.palette, &m.item);
+                        label.push_str(&n.spoken());
                     }
                     Some(Control {
                         label,
@@ -884,6 +898,9 @@ impl App {
                     ),
                     ClickTarget::Profile(..)
                     | ClickTarget::ProfileAdd
+                    | ClickTarget::AiAccountRow(_)
+                    | ClickTarget::AiAccount(..)
+                    | ClickTarget::AiAccountAdd
                     | ClickTarget::Collection(..) => (Role::Button, None, false),
                     ClickTarget::RemotePermission(id, view) => (
                         Role::RadioButton,
@@ -1090,6 +1107,7 @@ impl App {
                         | ClickTarget::ToggleReview
                         | ClickTarget::ReviewUnavailable
                         | ClickTarget::ToggleNotifications
+                        | ClickTarget::ToggleAiLimits
                         | ClickTarget::TogglePalette
                         | ClickTarget::ToggleSettings
                         | ClickTarget::UpdateChip
@@ -1102,6 +1120,7 @@ impl App {
                     ClickTarget::ToggleExplorer => Some(self.win.explorer.open),
                     ClickTarget::ToggleReview => Some(self.win.review.open),
                     ClickTarget::ToggleNotifications => Some(self.win.notifications.open),
+                    ClickTarget::ToggleAiLimits => Some(self.win.ai_panel.open),
                     ClickTarget::TogglePalette => Some(self.win.palette.open),
                     ClickTarget::ToggleSettings => Some(self.win.settings.open),
                     _ => None,
