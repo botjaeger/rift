@@ -174,7 +174,7 @@ describe("a row slides left over Close", () => {
 
 // --- the page ------------------------------------------------------------------------------------
 
-const homePage = (o: { hosts?: HostView[]; query?: string; lastView?: object | null; loadError?: string; view?: "list" | "grid"; operate?: boolean; close?: boolean; open?: boolean; held?: TabRow; newTab?: boolean; stacked?: boolean } = {}) => {
+const homePage = (o: { hosts?: HostView[]; query?: string; lastView?: object | null; loadError?: string; view?: "list" | "grid"; operate?: boolean; close?: boolean; open?: boolean; held?: TabRow; from?: object; newTab?: boolean; stacked?: boolean } = {}) => {
   const router = { push: vi.fn() };
   const fleet = { retry: vi.fn(), retryInit: vi.fn(), waitingSince: () => null, updateSettings: vi.fn(), refreshTabs: vi.fn(async () => {}), moveShell: vi.fn(async () => ({ ok: true })) };
   const focusEffects: (() => unknown)[] = [];
@@ -222,7 +222,7 @@ const homePage = (o: { hosts?: HostView[]; query?: string; lastView?: object | n
   });
   deps["@/ui/useTabRefresh"] = load("ui/useTabRefresh.tsx", deps);
   const edit = (s: string) => s.replace('const [query, setQuery] = useState("");', `const [query, setQuery] = useState(${JSON.stringify(o.query ?? "")});`)
-    .replace("up: boolean } | null>(null)", () => `up: boolean } | null>(${JSON.stringify(o.held ? { r: o.held, up: true } : null)} as never)`);
+    .replace("from?: TileRect } | null>(null)", () => `from?: TileRect } | null>(${JSON.stringify(o.held ? { r: o.held, up: true, from: o.from } : null)} as never)`);
   const { Home } = load("ui/Home.tsx", deps, edit) as { Home: () => unknown };
   const tree = render({ type: Home, props: { children: [] } });
   const list = findAll(tree, (n) => n.type === "FlashList")[0];
@@ -305,6 +305,26 @@ describe("Home, the list", () => {
     expect(m.page.router.push).toHaveBeenCalledWith({ pathname: "/new", params: { key: "mbp", pane: String(m.row.pane), mode: "split", from: "home" } });
     m.items[4]!.onPress!();
     expect(m.page.closeShell.mock.calls).toEqual([[m.row.pane, "tab"]]);
+  });
+
+  it("the grid: the held tile is its own preview, and the moves follow its reading order", async () => {
+    const from = { x: 201, y: 190, width: 187, height: 160 };
+    const hosts = [host("mbp", "MacBook Pro", conn(), many(30))];
+    const idle = homePage({ hosts, view: "grid" }).props.data.filter((r) => r.kind === "idle" || r.kind === "working");
+    // the first of its state: nothing before it, one after it
+    const page = homePage({ hosts, view: "grid", held: idle[0], from });
+    const { tile, items: list } = findAll(page.tree, (n) => n.type === "TabMenu")[0]!.props as unknown as { tile: { from: object; face: unknown }; items: { icon: string; label: string; onPress?: () => void }[] };
+    expect(tile.from).toEqual(from);
+    expect(texts(render(tile.face))).toContain(idle[0]!.title);
+    expect(list.map((i) => i.label)).toEqual(["Open", "Split Pane", "Move Earlier", "Move Later", "Close Tab"]);
+    expect(list.slice(2, 4).map((i) => i.icon)).toEqual(["arrowLeft", "arrowRight"]);
+    expect(list[2]!.onPress).toBeUndefined();
+    list[3]!.onPress!();
+    await Promise.resolve();
+    expect(page.fleet.moveShell).toHaveBeenCalledWith("mbp", idle[0]!.pane, "tab", idle[1]!.tab.index);
+    expect(page.said.mock.calls.flat()).toContain(`${idle[0]!.title} moved later`);
+    // the list keeps its card
+    expect(findAll(homePage({ hosts, held: idle[0], from }).tree, (n) => n.type === "TabMenu")[0]!.props.tile).toBeUndefined();
   });
 
   it("the menu of a view-only device, and of a Rift without the close feature: what cannot be done is off", () => {

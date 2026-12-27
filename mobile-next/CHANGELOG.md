@@ -6,6 +6,17 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.19.0 · update 1 — 2026-12-27
+
+Hold a tab in the grid, and its menu opens beside it.
+
+### Fixed
+
+- **Hold a tab in the grid** — The tab stays in its place with the menu beside
+  it. Before, a large card that was almost empty covered the other tabs. The
+  menu says *Move Earlier* and *Move Later* there.
+- **Hold a tab in the list** — The preview is as tall as its text.
+
 ## 0.19.0 — 2026-12-27
 
 Your tabs show at once when you open Rift, and a closed tab has Undo.

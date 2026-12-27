@@ -1,6 +1,6 @@
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useFocusEffect, useRouter } from "expo-router";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, View, type StyleProp, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { homeHost, homeModel, homeMoves, knownWindows, peekLines, previewLines, rowDetail, type HomeFilter, type PreviewRun, type RowDetail } from "@/allTabs";
@@ -28,7 +28,7 @@ import type { Palette } from "@/ui/palette";
 import { ProgramMark, ProgramTile } from "@/ui/ProgramMark";
 import { headerTop, IconButton, useOnSide } from "@/ui/Screen";
 import { TitleMark } from "@/ui/Splash";
-import { TabMenu } from "@/ui/TabMenu";
+import { TabMenu, type TileRect } from "@/ui/TabMenu";
 import { KIND_COLOR, StatusMark } from "@/ui/StatusMark";
 import { SwipeRow, type SwipeHandle } from "@/ui/SwipeRow";
 import { TEXT_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors, useIconScale, useStacked } from "@/ui/theme";
@@ -136,7 +136,7 @@ export function Home() {
   const confirm = useConfirm();
   const closeShell = useClose(key, -1, setError, confirm.ask);
   // the tab held, and whether its menu is up (mounted until it has gone: Close Tab may ask then)
-  const [held, setHeld] = useState<{ r: TabRow; up: boolean } | null>(null);
+  const [held, setHeld] = useState<{ r: TabRow; up: boolean; from?: TileRect } | null>(null);
   const stacked = useStacked();
   const operate = !!host && canOperate(host);
   const closable = canClose(host ?? undefined);
@@ -150,7 +150,7 @@ export function Home() {
     router.push({ pathname: "/new", params: { key, from: "home", ...(run ? { run } : null) } });
   };
   const typed = query.trim();
-  const move = (r: TabRow, to: number | null, way: "up" | "down") =>
+  const move = (r: TabRow, to: number | null, way: "up" | "down" | "earlier" | "later") =>
     to === null || r.pane === null || !host || !canMove(host)
       ? undefined
       : () => {
@@ -171,11 +171,11 @@ export function Home() {
         setSwiped(null);
         if (r.pane !== null) closeShell(r.pane, "tab");
       },
-      hold: (r) => {
+      hold: (r, from) => {
         dismissKeyboard();
         setSwiped(null);
         dragLift();
-        setHeld({ r, up: true });
+        setHeld({ r, up: true, from });
       },
       swipe: (r, on) => setSwiped(on ? r.key : null),
     };
@@ -208,6 +208,7 @@ export function Home() {
   const known = host ? knownWindows(host).windows.length > 0 : false;
   const h = held?.r ?? null;
   const moves = h ? homeMoves(rows, h) : { up: null, down: null };
+  const grid = view === "grid";
   return (
     <View style={[styles.page, { paddingBottom: keyboard }]}>
       {titleBar(true)}
@@ -318,15 +319,24 @@ export function Home() {
       {h ? (
         <TabMenu
           visible={held!.up}
-          onDismiss={() => setHeld({ r: h, up: false })}
+          onDismiss={() => setHeld({ ...held!, up: false })}
           title={h.title}
           head={{ mark: <ProgramMark program={h.program} agent={h.agent} size={20} />, state: model.last || h.kind === "idle" ? null : <StatusMark kind={h.kind} size={18} /> }}
           preview={<Preview r={h} home={home} />}
+          tile={grid && held!.from ? { from: held!.from, face: <TileFace r={h} detail={rowDetail(h, rows, home)} last={model.last} home={home} lit /> } : undefined}
           items={[
             { icon: "terminal", label: "Open", onPress: h.pane === null ? undefined : () => open(h) },
             { icon: "newPane", label: "Split Pane", onPress: split(h) },
-            { icon: "arrowUp", label: "Move Up", onPress: move(h, moves.up, "up") },
-            { icon: "arrowDown", label: "Move Down", onPress: move(h, moves.down, "down") },
+            // the grid reads across, then down: the tab before is beside it or at the end of the row above
+            ...(grid
+              ? ([
+                  { icon: "arrowLeft", label: "Move Earlier", onPress: move(h, moves.up, "earlier") },
+                  { icon: "arrowRight", label: "Move Later", onPress: move(h, moves.down, "later") },
+                ] as const)
+              : ([
+                  { icon: "arrowUp", label: "Move Up", onPress: move(h, moves.up, "up") },
+                  { icon: "arrowDown", label: "Move Down", onPress: move(h, moves.down, "down") },
+                ] as const)),
             { icon: "close", label: "Close Tab", destructive: true, onPress: closable && h.pane !== null ? () => acts.current.close(h) : undefined },
           ]}
         />
@@ -463,8 +473,8 @@ export function Message({ title, text, action, onPress }: { title: string; text:
 interface RowActs {
   open: (r: TabRow) => void;
   close: (r: TabRow) => void;
-  /** A hold: the tab's preview and menu. */
-  hold: (r: TabRow) => void;
+  /** A hold: the tab's preview and menu; from the grid, where its tile stands. */
+  hold: (r: TabRow, from?: TileRect) => void;
   swipe: (r: TabRow, open: boolean) => void;
 }
 
@@ -624,22 +634,11 @@ const Row = memo(function Row({ r, detail, current, compact, roomy, closable, la
   );
 });
 
-/** A tab in the grid: its small screen, its mark and name, what runs in it. */
-const Tile = memo(function Tile({ r, detail, current, closable, last, acts, home }: RowProps) {
+/** A tile's face: its small screen, its mark and name, what runs in it. `lit`: over the dimmed page, held. */
+function TileFace({ r, detail, last, home, lit }: Pick<RowProps, "r" | "detail" | "last" | "home"> & { lit?: boolean }) {
   const styles = useStyles();
-  const closes = closable && r.pane !== null;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={spoken(r, detail, current)}
-      accessibilityHint="Opens it. Hold for more"
-      accessibilityActions={[...(closes ? [{ name: "close", label: `Close ${r.title}` }] : []), MORE_ACTION]}
-      onAccessibilityAction={(e) => (e.nativeEvent.actionName === "close" ? acts.current.close(r) : acts.current.hold(r))}
-      disabled={r.pane === null}
-      onPress={() => acts.current.open(r)}
-      onLongPress={() => acts.current.hold(r)}
-      style={({ pressed }) => [styles.cell, current && styles.cellCurrent, pressed && styles.dimmed]}
-    >
+    <View style={lit && styles.lit}>
       <View style={[styles.screen, styles.tileScreen]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <Lines lines={previewLines(r, 5, home)} />
       </View>
@@ -654,6 +653,33 @@ const Tile = memo(function Tile({ r, detail, current, closable, last, acts, home
         <ProgramMark program={r.program} agent={r.agent} size={14} />
         <Detail detail={detail} style={styles.shrink} />
       </View>
+    </View>
+  );
+}
+
+/** A tab in the grid. */
+const Tile = memo(function Tile({ r, detail, current, closable, last, acts, home }: RowProps) {
+  const styles = useStyles();
+  const closes = closable && r.pane !== null;
+  const cell = useRef<ComponentRef<typeof View>>(null);
+  const hold = () => {
+    if (!cell.current) return acts.current.hold(r);
+    cell.current.measureInWindow((x, y, width, height) => acts.current.hold(r, width > 0 ? { x, y, width, height } : undefined));
+  };
+  return (
+    <Pressable
+      ref={cell}
+      accessibilityRole="button"
+      accessibilityLabel={spoken(r, detail, current)}
+      accessibilityHint="Opens it. Hold for more"
+      accessibilityActions={[...(closes ? [{ name: "close", label: `Close ${r.title}` }] : []), MORE_ACTION]}
+      onAccessibilityAction={(e) => (e.nativeEvent.actionName === "close" ? acts.current.close(r) : hold())}
+      disabled={r.pane === null}
+      onPress={() => acts.current.open(r)}
+      onLongPress={hold}
+      style={({ pressed }) => [styles.cell, current && styles.cellCurrent, pressed && styles.dimmed]}
+    >
+      <TileFace r={r} detail={detail} last={last} home={home} />
     </Pressable>
   );
 });
@@ -701,6 +727,8 @@ const useStyles = makeStyles((colors) => ({
   // with a cell's own 6: 16 at the sides, 12 between the screens
   grid: { paddingHorizontal: space.lg - 6, paddingTop: 6, paddingBottom: space.lg - 6 },
   cell: { padding: 6, borderRadius: radius.small },
+  // a held tile: a cell's own 6
+  lit: { padding: 6 },
   // the tab open last, on the list's lighter ground
   cellCurrent: { backgroundColor: colors.sheet },
   // five small lines

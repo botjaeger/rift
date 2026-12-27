@@ -26,7 +26,9 @@ the desktop, and nothing in the desktop's
 - **Hold a tab** (Home, the grid, *Tabs*): the page dims under the tab's last
   lines and a menu: *Open*, *Split Pane*, *Move Up*, *Move Down*, then apart and
   in red *Close Tab*. What cannot be done now is dimmed, never left out. The same
-  menu everywhere (`src/ui/TabMenu.tsx`).
+  menu everywhere (`src/ui/TabMenu.tsx`). In the grid the tile is the preview:
+  it stays in its place, lit, with the menu under or over it at its outer edge,
+  and the moves are *Move Earlier* and *Move Later*.
 - **Undo** (`src/ui/UndoClose.tsx`): a close shows at once, with *Undo* in a line
   over the foot for 5 s. Only a running command asks first.
 - **Text size:** every page follows the system's text to 200%; from 160% a row

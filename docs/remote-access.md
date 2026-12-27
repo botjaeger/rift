@@ -494,7 +494,9 @@ on the desktop (also for shells a phone started while no window is open).
   row slides left over its *Close*, which asks first while a command runs. A
   hold, in both views and in *Tabs*, shows the tab's last lines over a menu:
   *Open*, *Split Pane*, *Move Up*, *Move Down* and, apart and in red, *Close
-  Tab*; a screen reader has the menu as an action. Docked at the foot, over the keyboard while it is up: *Search
+  Tab*; a screen reader has the menu as an action. In the grid the held tile
+  stays in its place with the menu beside it, and the moves are *Move Earlier*
+  and *Move Later*. Docked at the foot, over the keyboard while it is up: *Search
   Tabs* (names, commands, folders) and +, the *New tab* sheet.
   While something is typed the first row is *Run “…” in a New Tab*, which runs it
   at once in a new shell when it is tapped. Return only searches: it puts the
