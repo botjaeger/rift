@@ -71,7 +71,15 @@ impl App {
                     sticky: t.ttl().is_none(),
                 })
                 .collect();
-            let hits = toasts(scene.layer(6), engine, theme, &views, right, bottom, max_w);
+            let hits = toasts(
+                scene.surface(6),
+                engine,
+                theme,
+                &views,
+                right,
+                bottom,
+                max_w,
+            );
             self.win.toast_hits.extend(hits);
         }
     }
@@ -100,7 +108,7 @@ impl App {
             hits.clear();
             focus_hits.clear();
             self.win.whats_new_hits = crate::views::whats_new::render(
-                scene.layer(6),
+                scene.surface(6),
                 engine,
                 theme,
                 &mut self.win.whats_new,
@@ -116,7 +124,7 @@ impl App {
             hits.clear();
             focus_hits.clear();
             self.win.compare_hits = crate::views::compare::render(
-                scene.layer(3),
+                scene.surface(3),
                 engine,
                 theme,
                 &mut self.win.compare,
@@ -143,7 +151,7 @@ impl App {
         };
         out.hits.clear();
         self.win.ai_dialog_hits = crate::views::ai_dialog::render(
-            self.win.scene.layer(6),
+            self.win.scene.surface(6),
             engine,
             &f.theme,
             &view,
@@ -176,21 +184,14 @@ impl App {
         };
         let scene = &mut self.win.scene;
 
-        if let Some((action, commands, focus_cancel)) = confirm {
+        if let Some((action, commands, rings)) = confirm {
             hits.clear();
             use crate::views::confirm::Dialog;
             let update_title;
             let dialog = match action {
                 ConfirmAction::Close(scope) => {
                     let quit = quits;
-                    let (title, label) = match scope {
-                        _ if quit => (quit_title(*scope), "Quit"),
-                        CloseScope::Pane(_) => ("Close pane?", "Close pane"),
-                        CloseScope::Tab(_) => ("Close tab?", "Close tab"),
-                        CloseScope::OtherTabs(_) => ("Close other tabs?", "Close tabs"),
-                        CloseScope::Group(_) => ("Close group?", "Close group"),
-                        CloseScope::Window | CloseScope::App => ("Close window?", "Close window"),
-                    };
+                    let (title, label) = close_text(*scope, quit);
                     Dialog {
                         title,
                         description: close_description(
@@ -198,17 +199,17 @@ impl App {
                             if quit { phones } else { &[] },
                         ),
                         note: if quit {
-                            "Every tab and shell ends; Rift starts fresh next time. This cannot be undone."
+                            "Every tab and shell ends. Rift starts fresh next time."
                         } else {
-                            "This cannot be undone. Cancel to keep the session open."
+                            ""
                         },
                         lines: commands,
                         empty_line: "<running shell process>",
                         confirm_label: label,
                         cancel_label: "Cancel",
-                        destructive: true,
+                        destructive: action.destroys(),
                         processes: true,
-                        focus_cancel: *focus_cancel,
+                        rings: *rings,
                         extra_label: None,
                         confirm_disabled: false,
                     }
@@ -226,9 +227,9 @@ impl App {
                         empty_line: "<blank line>",
                         confirm_label: "Paste",
                         cancel_label: "Cancel",
-                        destructive: false,
+                        destructive: action.destroys(),
                         processes: false,
-                        focus_cancel: *focus_cancel,
+                        rings: *rings,
                         extra_label: None,
                         confirm_disabled: false,
                     }
@@ -241,9 +242,9 @@ impl App {
                     empty_line: "<blank line>",
                     confirm_label: "Paste",
                     cancel_label: "Cancel",
-                    destructive: false,
+                    destructive: action.destroys(),
                     processes: false,
-                    focus_cancel: *focus_cancel,
+                    rings: *rings,
                     extra_label: None,
                     confirm_disabled: false,
                 },
@@ -253,11 +254,11 @@ impl App {
                     note: "Links come from web pages and other apps: open only a layout you expect.",
                     lines: commands,
                     empty_line: "",
-                    confirm_label: "Open and run",
+                    confirm_label: "Open and Run",
                     cancel_label: "Cancel",
-                    destructive: false,
+                    destructive: action.destroys(),
                     processes: false,
-                    focus_cancel: *focus_cancel,
+                    rings: *rings,
                     extra_label: None,
                     confirm_disabled: false,
                 },
@@ -269,40 +270,34 @@ impl App {
                     empty_line: "",
                     confirm_label: "Install",
                     cancel_label: "Cancel",
-                    destructive: false,
+                    destructive: action.destroys(),
                     processes: false,
-                    focus_cancel: *focus_cancel,
+                    rings: *rings,
                     extra_label: None,
                     confirm_disabled: false,
                 },
-                ConfirmAction::Revert { hunk, paths, .. } => Dialog {
-                    title: if hunk.is_some() {
-                        "Revert this change?"
-                    } else if paths.len() > 1 {
-                        "Discard all changes?"
-                    } else {
-                        "Revert file?"
-                    },
-                    description: "Unstaged changes will be discarded:".into(),
-                    note: if paths.len() > 1 {
-                        "This cannot be undone. New files are deleted; staged changes are kept."
-                    } else {
-                        "This cannot be undone. Staged changes are kept."
-                    },
-                    lines: commands,
-                    empty_line: "",
-                    confirm_label: if paths.len() > 1 {
-                        "Discard all"
-                    } else {
-                        "Revert"
-                    },
-                    cancel_label: "Cancel",
-                    destructive: true,
-                    processes: false,
-                    focus_cancel: *focus_cancel,
-                    extra_label: None,
-                    confirm_disabled: false,
-                },
+                ConfirmAction::Revert { hunk, paths, .. } => {
+                    let (title, label) = revert_text(paths.len(), hunk.is_some());
+                    update_title = title;
+                    Dialog {
+                        title: &update_title,
+                        description: "You cannot undo this. Staged changes stay.".into(),
+                        note: if paths.len() > 1 {
+                            "New files are deleted."
+                        } else {
+                            ""
+                        },
+                        lines: commands,
+                        empty_line: "",
+                        confirm_label: label,
+                        cancel_label: "Cancel",
+                        destructive: action.destroys(),
+                        processes: false,
+                        rings: *rings,
+                        extra_label: None,
+                        confirm_disabled: false,
+                    }
+                }
                 ConfirmAction::RevokeDevice { name, .. } => {
                     update_title = format!("Revoke {name}?");
                     Dialog {
@@ -314,9 +309,9 @@ impl App {
                         empty_line: "",
                         confirm_label: "Revoke",
                         cancel_label: "Cancel",
-                        destructive: true,
+                        destructive: action.destroys(),
                         processes: false,
-                        focus_cancel: *focus_cancel,
+                        rings: *rings,
                         extra_label: None,
                         confirm_disabled: false,
                     }
@@ -332,24 +327,24 @@ impl App {
                         empty_line: "",
                         confirm_label: "Remove",
                         cancel_label: "Cancel",
-                        destructive: true,
+                        destructive: action.destroys(),
                         processes: false,
-                        focus_cancel: *focus_cancel,
+                        rings: *rings,
                         extra_label: None,
                         confirm_disabled: false,
                     }
                 }
                 ConfirmAction::Restart(_) => Dialog {
-                    title: "Restart pane?",
-                    description: "What runs in it ends, and its program starts again:".into(),
-                    note: "This cannot be undone. Cancel to keep it running.",
+                    title: "Restart this pane?",
+                    description: "The running command stops, and the pane starts again.".into(),
+                    note: "",
                     lines: commands,
                     empty_line: "<running shell process>",
                     confirm_label: "Restart",
                     cancel_label: "Cancel",
-                    destructive: true,
+                    destructive: action.destroys(),
                     processes: true,
-                    focus_cancel: *focus_cancel,
+                    rings: *rings,
                     extra_label: None,
                     confirm_disabled: false,
                 },
@@ -360,42 +355,42 @@ impl App {
                          Disk Access.{}",
                         if commands.is_empty() { "" } else { " Running:" }
                     ),
-                    note: "This cannot be undone. Cancel to keep them running.",
+                    note: "",
                     lines: commands,
                     empty_line: "<no command running>",
                     confirm_label: "Restart",
                     cancel_label: "Cancel",
-                    destructive: true,
+                    destructive: action.destroys(),
                     processes: true,
-                    focus_cancel: *focus_cancel,
+                    rings: *rings,
                     extra_label: None,
                     confirm_disabled: false,
                 },
                 ConfirmAction::ClosePinned(_) => Dialog {
-                    title: "Close pinned tab?",
+                    title: "Close this pinned tab?",
                     description: "This tab is pinned. Unpin it to close it without asking.".into(),
                     note: "",
                     lines: commands,
                     empty_line: "",
-                    confirm_label: "Close tab",
+                    confirm_label: "Close Tab",
                     cancel_label: "Cancel",
-                    destructive: true,
+                    destructive: action.destroys(),
                     processes: false,
-                    focus_cancel: *focus_cancel,
+                    rings: *rings,
                     extra_label: None,
                     confirm_disabled: false,
                 },
                 ConfirmAction::RunCode { .. } => Dialog {
                     title: "Run this code block?",
                     description: "It runs in the terminal pane as if you typed it:".into(),
-                    note: "Check what it does first. Cancel to leave it unrun.",
+                    note: "Check what it does first.",
                     lines: commands,
                     empty_line: "",
                     confirm_label: "Run",
                     cancel_label: "Cancel",
-                    destructive: false,
+                    destructive: action.destroys(),
                     processes: false,
-                    focus_cancel: *focus_cancel,
+                    rings: *rings,
                     extra_label: None,
                     confirm_disabled: false,
                 },
@@ -407,9 +402,9 @@ impl App {
                     empty_line: "",
                     confirm_label: "Replace",
                     cancel_label: "Cancel",
-                    destructive: true,
+                    destructive: action.destroys(),
                     processes: false,
-                    focus_cancel: *focus_cancel,
+                    rings: *rings,
                     extra_label: None,
                     confirm_disabled: false,
                 },
@@ -429,9 +424,9 @@ impl App {
                         empty_line: "",
                         confirm_label: "Delete",
                         cancel_label: "Cancel",
-                        destructive: true,
+                        destructive: action.destroys(),
                         processes: false,
-                        focus_cancel: *focus_cancel,
+                        rings: *rings,
                         extra_label: None,
                         confirm_disabled: false,
                     }
@@ -446,9 +441,9 @@ impl App {
                         empty_line: "",
                         confirm_label: "Allow",
                         cancel_label: "Cancel",
-                        destructive: false,
+                        destructive: action.destroys(),
                         processes: false,
-                        focus_cancel: *focus_cancel,
+                        rings: *rings,
                         extra_label: None,
                         confirm_disabled: false,
                     }
@@ -456,18 +451,14 @@ impl App {
                 ConfirmAction::ConfigUnsaved(_) => Dialog {
                     title: "Save changes to config.toml?",
                     description: "Your edits in the config.toml pane are not saved.".into(),
-                    note: if config_errors > 0 {
-                        config_note
-                    } else {
-                        "Discard drops them; Cancel keeps editing."
-                    },
+                    note: if config_errors > 0 { config_note } else { "" },
                     lines: commands,
                     empty_line: "",
                     confirm_label: "Save",
                     cancel_label: "Cancel",
-                    destructive: false,
+                    destructive: action.destroys(),
                     processes: false,
-                    focus_cancel: *focus_cancel,
+                    rings: *rings,
                     extra_label: Some("Discard"),
                     confirm_disabled: config_errors > 0,
                 },
@@ -480,21 +471,28 @@ impl App {
                         lines: commands,
                         empty_line: "",
                         confirm_label: if plan.open_page {
-                            "Open download page"
+                            "Open Download Page"
                         } else {
                             "Update"
                         },
                         cancel_label: "Later",
-                        destructive: false,
+                        destructive: action.destroys(),
                         processes: false,
-                        focus_cancel: *focus_cancel,
+                        rings: *rings,
                         extra_label: None,
                         confirm_disabled: false,
                     }
                 }
             };
-            self.win.confirm_rects =
-                crate::views::confirm::render(scene.layer(6), engine, theme, &dialog, w, h, scale);
+            self.win.confirm_rects = crate::views::confirm::render(
+                scene.surface(6),
+                engine,
+                theme,
+                &dialog,
+                w,
+                h,
+                scale,
+            );
         }
     }
 
@@ -522,7 +520,7 @@ impl App {
         let mut dragged = rift_renderer::Layer::default();
         self.win.prompt_editor_layout = match &self.win.prompt_editor {
             Some(ed) => crate::views::prompt_editor::render(
-                scene.layer(6),
+                scene.surface(6),
                 &mut dragged,
                 engine,
                 theme,
@@ -534,7 +532,7 @@ impl App {
         };
         self.win.toolbar_editor_layout = match &self.win.toolbar_editor {
             Some(ed) => crate::views::toolbar_editor::render(
-                scene.layer(6),
+                scene.surface(6),
                 &mut dragged,
                 engine,
                 theme,
@@ -544,9 +542,7 @@ impl App {
             ),
             None => Default::default(),
         };
-        let l7 = scene.layer(7);
-        l7.quads.extend(dragged.quads);
-        l7.texts.extend(dragged.texts);
+        scene.layer(7).append(dragged);
     }
 
     /// The pane being dragged: its drop zone and its title under the pointer.
@@ -627,7 +623,7 @@ impl App {
                     .unwrap_or_default()
             };
             crate::views::pane_header::drag_ghost(
-                scene.layer(6),
+                scene.surface(6),
                 engine,
                 theme,
                 &title,

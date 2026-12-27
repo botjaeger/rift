@@ -97,13 +97,9 @@ impl App {
             .edit
             .as_ref()
             .is_some_and(|e| e.errors() > 0);
-        self.win.confirm = Some(ConfirmClose {
-            opened: Instant::now(),
-            // the keyboard starts on Cancel while Save is shut
-            focus_cancel: shut,
-            action: ConfirmAction::ConfigUnsaved(leave),
-            commands: Vec::new(),
-        });
+        self.win.confirm = Some(
+            ConfirmClose::new(ConfirmAction::ConfigUnsaved(leave), Vec::new()).on_cancel_if(shut),
+        );
         if let Some(w) = &self.win.window {
             w.request_redraw();
         }

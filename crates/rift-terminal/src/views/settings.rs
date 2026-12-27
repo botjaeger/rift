@@ -14,7 +14,7 @@ pub mod collections;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Page {
-    /// Where Settings opens (and opens again once closed).
+    /// Where Settings opens the first time (then: the page shown last).
     #[default]
     General,
     Profiles,
@@ -80,12 +80,21 @@ impl Page {
             Page::Files => "Files",
             Page::AiLimits => "AI limits",
             Page::Notifications => "Notifications",
-            Page::Keybindings => "Keybindings",
+            Page::Keybindings => "Keyboard Shortcuts",
             Page::Themes => "Themes",
             Page::Remote => "Remote access",
             Page::Permissions => "Permissions",
             Page::About => "About",
         }
+    }
+
+    /// Its name in the file that remembers the last page.
+    pub fn key(self) -> String {
+        format!("{self:?}")
+    }
+
+    pub fn from_key(key: &str) -> Option<Page> {
+        Page::ALL.into_iter().find(|p| p.key() == key)
     }
 
     fn subtitle(self) -> &'static str {
@@ -96,7 +105,7 @@ impl Page {
                 // shown through words(): "Alt+↑ Alt+↓" off macOS
                 "The shells and programs tabs open with. Drag a row (or ⌥↑ ⌥↓) to reorder."
             }
-            Page::Appearance => "Layout, theme, fonts and window. Changes apply as you make them.",
+            Page::Appearance => "Theme, window, layout and fonts. Changes apply as you make them.",
             Page::Features => "The command line and blocks.",
             Page::Terminal => "Mouse, clipboard and keys inside the terminal.",
             Page::Files => "Where files open, and the file explorer.",
@@ -433,6 +442,8 @@ pub struct SettingsState {
     /// Settings has a tab in the strip.
     pub tab: bool,
     pub page: Page,
+    /// The system is in light mode (set by the app; which theme shows).
+    pub os_light: bool,
     /// Vertical scroll of the page body (logical px, ≥ 0).
     pub scroll: f32,
     /// Height of the last rendered page content (for scroll clamping).
@@ -705,7 +716,7 @@ const MOVE_HINT: &str = if cfg!(target_os = "macos") {
     "Drag, or Alt up and down arrows, to move it"
 };
 
-/// How long the "updated" check stays beside "Open config.toml".
+/// How long the "Updated" check stays at the page head's end.
 pub const SAVED_SHOWN: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl SettingsState {
@@ -730,12 +741,11 @@ impl SettingsState {
         self.tab = true;
     }
 
-    /// Remove the Settings tab. Opened again, it starts on General (only
-    /// leaving it for another tab keeps its page).
+    /// Remove the Settings tab. Opened again, it starts on the page shown
+    /// last, from its top.
     pub fn close_tab(&mut self) {
         self.open = false;
         self.tab = false;
-        self.page = Page::General;
         self.scroll = 0.0;
         self.query.clear();
         self.search_selected = false;
@@ -880,6 +890,18 @@ pub fn config_table(config: &Config) -> toml::Table {
     toml::Table::try_from(config).unwrap_or_default()
 }
 
+/// [`config_table`] as the rows show it: `theme` and `theme_light` are the
+/// "Dark theme" and "Light theme" rows' values, and the Appearance row, whose
+/// three choices are all in view, never counts as changed.
+fn rows_table(config: &Config) -> toml::Table {
+    let mut c = config.clone();
+    c.theme = config.dark_theme();
+    c.theme_light = config.light_theme().to_string();
+    c.theme_dark = None;
+    c.sync_os_theme = Config::default().sync_os_theme;
+    config_table(&c)
+}
+
 /// The value at a dotted setting id (`notifications.toasts`).
 fn lookup<'a>(table: &'a toml::Table, id: &str) -> Option<&'a toml::Value> {
     let mut parts = id.split('.');
@@ -931,9 +953,10 @@ pub const ROWS: &[&str] = &[
     "cursor_style",
     "cursor_hollow_unfocused",
     "cursor_blink",
-    "theme",
     "sync_os_theme",
     "theme_light",
+    "theme",
+    "theme_dark",
     "window_opacity",
     "window_blur",
     "window_padding",
@@ -1046,6 +1069,7 @@ pub const ROWS: &[&str] = &[
     "remote_relay",
     "remote_tunnel",
     "remote_clipboard",
+    "remote_menu_bar_icon",
 ];
 
 /// Settings the control of `id` also stands for (the "Window padding"
@@ -1071,8 +1095,20 @@ pub fn is_changed(current: &toml::Table, defaults: &toml::Table, id: &str) -> bo
 /// `config` with setting `id` back at its default (`None` if the id is not
 /// a config key or the result does not load).
 pub fn reset_setting(config: &Config, id: &str) -> Option<Config> {
+    let default = Config::default();
+    // the theme rows show the light and the dark theme, whichever key holds
+    // them
+    if id == "theme" || id == "theme_light" {
+        let mut c = config.clone();
+        if id == "theme" {
+            c.set_dark_theme(&default.theme);
+        } else {
+            c.set_light_theme(&default.theme_light);
+        }
+        return Some(c);
+    }
     let mut table = config_table(config);
-    let defaults = config_table(&Config::default());
+    let defaults = config_table(&default);
     let (path, key) = match id.rsplit_once('.') {
         Some((path, key)) => (Some(path), key),
         None => (None, id),
@@ -1104,8 +1140,6 @@ const HEAD_H: f32 = 32.0;
 const NAV_ROW_H: f32 = 32.0;
 /// The shortest page row, in a short window.
 const NAV_ROW_MIN_H: f32 = 20.0;
-/// The sidebar's foot (Open config.toml; spec: h-7).
-const FOOT_H: f32 = 28.0;
 /// How far a group's card reaches beyond its rows' text (spec: px-4).
 const CARD_PAD: f32 = 16.0;
 /// Icon-only sidebar used when the window is too narrow for labels.
@@ -1270,8 +1304,8 @@ pub fn render(
     // ── sidebar ──
     // head: "Settings" in the pane-title style over a hairline (icons only:
     // no room for it). A short window gives it up first, so every page row
-    // (`NAV_ROW_MIN_H` at least) and the foot still fit
-    let foot_room = 6.0 + 40.0;
+    // (`NAV_ROW_MIN_H` at least) still fits
+    let foot_room = 6.0;
     let rows_room = side_bottom - top - (6.0 + ui::INPUT_H + 6.0) - foot_room;
     let head = !compact && rows_room - HEAD_H >= NAV_ROW_MIN_H * Page::ALL.len() as f32;
     let mut ny = top;
@@ -1344,8 +1378,7 @@ pub fn render(
     }
 
     // the page rows: 32 px, 2 px apart (spec: space-y-0.5). A short
-    // window closes the gaps, then shortens the rows (to `NAV_ROW_MIN_H`),
-    // before the foot (Open config.toml) runs out of room
+    // window closes the gaps, then shortens the rows (to `NAV_ROW_MIN_H`)
     let fit = (side_bottom - foot_room - ny) / Page::ALL.len() as f32;
     let pitch = if fit >= NAV_ROW_H + 2.0 {
         NAV_ROW_H + 2.0
@@ -1401,59 +1434,10 @@ pub fn render(
         ny += pitch;
     }
 
-    // sidebar foot: open config.toml in the reading pane
-    let foot = [sx + 6.0, side_bottom - 6.0 - FOOT_H, sw - 12.0, FOOT_H];
-    if foot[1] + 0.5 >= ny + 6.0 {
-        ui::row(layer, theme, foot, false, hot(foot));
-        let icon_x = if compact {
-            foot[0] + foot[2] / 2.0
-        } else {
-            foot[0] + 17.0
-        };
-        icons::draw(
-            layer,
-            Icon::File,
-            [icon_x, foot[1] + FOOT_H / 2.0],
-            14.0,
-            theme.text_muted,
-        );
-        if !compact {
-            layer.text(
-                sans(engine, "Open config.toml", ui::UI_SM, Weight::NORMAL),
-                foot[0] + 32.0,
-                ui::text_top(foot[1], FOOT_H, ui::UI_SM),
-                theme.text_muted,
-            );
-        }
-        // config.toml just written or reloaded: a check at the row's end (a
-        // dot on the file icon when the sidebar is icons only)
-        let updated = state.saved_until().is_some();
-        if updated && compact {
-            layer.circle([icon_x + 6.0, foot[1] + 8.0], 6.0, theme.success);
-        } else if updated {
-            icons::draw(
-                layer,
-                Icon::Check,
-                [foot[0] + foot[2] - 14.0, foot[1] + FOOT_H / 2.0],
-                14.0,
-                theme.success,
-            );
-        }
-        hits.push(Hit {
-            rect: foot,
-            target: ClickTarget::SettingsOpenConfig,
-        });
-        let name = if updated {
-            "Open config.toml (updated)"
-        } else {
-            "Open config.toml"
-        };
-        names.push((foot, name.into()));
-    }
-
     // ── page head ──
-    // the page's name in the pane-title style, config.toml's path at its
-    // end (General), over a hairline; it does not scroll
+    // the page's name in the pane-title style over a hairline; it does not
+    // scroll. At its end, for a moment once config.toml was written or
+    // reloaded, a check
     let searching = !state.query.trim().is_empty();
     let (title, subtitle) = if searching {
         (
@@ -1469,20 +1453,29 @@ pub fn render(
         (main[0], main[2])
     };
     let mut title_room = mw - 24.0;
-    if !searching && state.page == Page::General {
-        static CONFIG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        let path =
-            CONFIG.get_or_init(|| shown_path(rift_core::config::config_path(), "config.toml"));
-        let pw = engine.measure(path, ui::UI_SM, mono_family(), Weight::NORMAL);
-        if pw + 120.0 < mw {
-            layer.text(
-                ui::mono(engine, path, ui::UI_SM, Weight::NORMAL),
-                mx + mw - 12.0 - pw,
-                ui::text_top(top, HEAD_H, ui::UI_SM),
-                theme.text_dim,
-            );
-            title_room -= pw + 16.0;
-        }
+    if state.saved_until().is_some() {
+        let text = "Updated";
+        let tw = engine.measure(text, ui::UI_SM, FONT_SANS, Weight::NORMAL);
+        let r = [mx + mw - 12.0 - tw - 20.0, top, tw + 20.0, HEAD_H];
+        icons::draw(
+            layer,
+            Icon::Check,
+            [r[0] + 7.0, top + HEAD_H / 2.0],
+            14.0,
+            theme.success,
+        );
+        layer.text(
+            sans(engine, text, ui::UI_SM, Weight::NORMAL),
+            r[0] + 20.0,
+            ui::text_top(top, HEAD_H, ui::UI_SM),
+            theme.text_dim,
+        );
+        hits.push(Hit {
+            rect: r,
+            target: ClickTarget::SettingsNoop,
+        });
+        names.push((r, "config.toml updated".into()));
+        title_room -= r[2] + 16.0;
     }
     let shown =
         super::palette::elide_to(engine, &title, ui::UI_SM, FONT_SANS, title_room.max(40.0));
@@ -1598,7 +1591,7 @@ pub fn render(
         ) + 24.0
             + state.scroll;
     }
-    let current = config_table(config);
+    let current = rows_table(config);
     let defaults = config_table(&Config::default());
     let mut form = Form {
         layer,
@@ -1660,7 +1653,7 @@ pub fn render(
             form.page = page.label();
             match page {
                 // by name: a match applies that theme
-                Page::Themes => themes_search(&mut form, config),
+                Page::Themes => themes_search(&mut form, config, state.os_light),
                 Page::General => general_page(&mut form, config, &state.update),
                 // its settings only: the list and its forms need the page
                 Page::Profiles => profile_settings(&mut form, config),
@@ -1687,9 +1680,10 @@ pub fn render(
             form.y += ROW_H;
         }
     } else {
-        // Appearance opens on its Layout group, its tab colour rules next
+        // Appearance opens on its theme, window and layout, its tab colour
+        // rules next
         if state.page == Page::Appearance {
-            appearance_layout(&mut form, config);
+            appearance_top(&mut form, config);
         }
         collections::page(&mut form, config, state, state.page);
         match state.page {
@@ -1703,7 +1697,7 @@ pub fn render(
             Page::AiLimits => ai_limits::page(&mut form, config, state),
             Page::Notifications => notifications_page(&mut form, config),
             Page::Keybindings => keybindings_page(&mut form, keymap, config, state, blink_on),
-            Page::Themes => themes_page(&mut form, config, state.theme_filter),
+            Page::Themes => themes_page(&mut form, config, state.theme_filter, state.os_light),
             Page::Remote => remote_page(
                 &mut form,
                 config,
@@ -3362,6 +3356,18 @@ impl Form<'_> {
     }
 
     fn slider(&mut self, y: f32, label: &str, t: f32, value: &str, id: &'static str) {
+        self.slider_desc(y, label, "", t, value, id);
+    }
+
+    fn slider_desc(
+        &mut self,
+        y: f32,
+        label: &str,
+        desc: &str,
+        t: f32,
+        value: &str,
+        id: &'static str,
+    ) {
         let slider_w = (self.card_w * 0.3).clamp(90.0, 160.0);
         let value_w = self
             .engine
@@ -3369,7 +3375,7 @@ impl Form<'_> {
             .max(28.0)
             + 16.0;
         self.reserve = slider_w + 12.0 + value_w + 40.0;
-        self.label(label, y);
+        self.label_desc(label, desc, y);
         let cy = y + ROW_H / 2.0;
         let sx = self.right() - value_w - 12.0 - slider_w;
         let t = t.clamp(0.0, 1.0);
@@ -3686,6 +3692,22 @@ fn remote_switch(form: &mut Form, config: &Config) {
         config.remote_access,
         "remote_access",
     );
+    if cfg!(target_os = "macos") {
+        menu_bar_icon_row(form, config);
+    }
+}
+
+/// "Show Rift in the menu bar" (macOS), under what a quit does: the icon is
+/// what stays then.
+fn menu_bar_icon_row(form: &mut Form, config: &Config) {
+    let y = form.y;
+    form.toggle_desc(
+        y,
+        "Show Rift in the menu bar",
+        "The icon shows while remote access is on",
+        config.remote_menu_bar_icon,
+        "remote_menu_bar_icon",
+    );
 }
 
 /// Settings › Remote access: one card with the switch and, while on, how
@@ -3801,6 +3823,11 @@ fn remote_page(
             "Rift quits",
             "Keep shells running through updates is off in General, so nothing stays behind.",
         )
+    } else if !config.remote_menu_bar_icon {
+        (
+            "Your shells end; remote access stays on",
+            "Phones that can run commands can still open tabs. To stop it, open Rift and turn it off here.",
+        )
     } else {
         (
             "Your shells end; the menu bar icon stays",
@@ -3808,6 +3835,9 @@ fn remote_page(
         )
     };
     form.note_row(title, line);
+    if cfg!(target_os = "macos") {
+        menu_bar_icon_row(form, config);
+    }
 
     form.y += 16.0;
     let n = view.history.len();
@@ -5472,11 +5502,112 @@ pub fn profile_icon_label(icon: Option<&str>) -> String {
 }
 
 fn appearance_page(form: &mut Form, config: &Config) {
-    appearance_layout(form, config);
+    appearance_top(form, config);
     appearance_settings(form, config);
 }
 
-/// Appearance's first group: Layout (Cards or Classic) and Tab position.
+/// Appearance's first groups: Theme, Window, Layout.
+fn appearance_top(form: &mut Form, config: &Config) {
+    form.group("Theme");
+    let y = form.y;
+    form.segment(
+        y,
+        "Appearance",
+        &[MATCH_OS, "Light", "Dark"],
+        match config.appearance() {
+            rift_core::Appearance::Match => 0,
+            rift_core::Appearance::Light => 1,
+            rift_core::Appearance::Dark => 2,
+        },
+        "sync_os_theme",
+    );
+    let y = form.y;
+    form.theme_select(y, "Light theme", config.light_theme(), "theme_light");
+    let y = form.y;
+    form.theme_select(y, "Dark theme", &config.dark_theme(), "theme");
+    appearance_window(form, config);
+    appearance_layout(form, config);
+}
+
+/// The Appearance choice that follows the system.
+const MATCH_OS: &str = if cfg!(target_os = "macos") {
+    "Match Mac"
+} else {
+    "Match system"
+};
+
+/// Appearance's Window group: opacity, blur, padding, the app icon.
+fn appearance_window(form: &mut Form, config: &Config) {
+    form.group("Window");
+    // blur exists on macOS and Windows (Warp: not supported on Linux); on
+    // Windows 11 any radius above 1 is the acrylic backdrop, 1 is none
+    let blur = cfg!(any(target_os = "macos", windows));
+    let y = form.y;
+    form.slider_desc(
+        y,
+        "Window opacity",
+        if cfg!(target_os = "macos") {
+            "Always 100% while Reduce Transparency is on in macOS"
+        } else {
+            ""
+        },
+        opacity_slider(config.opacity()),
+        &format!("{:.0}%", config.opacity() * 100.0),
+        "window_opacity",
+    );
+    if cfg!(windows) {
+        // Windows' acrylic has no radius: on or off
+        let y = form.y;
+        form.toggle(y, "Window blur", config.blur() > 1, "window_blur");
+    } else if blur {
+        let y = form.y;
+        form.slider(
+            y,
+            "Window blur radius",
+            blur_slider(config.blur()),
+            &format!("{} px", config.blur()),
+            "window_blur",
+        );
+    }
+    let y = form.y;
+    form.stepper(
+        y,
+        "Window padding",
+        // left and right, as in effect (`window_padding_left` wins)
+        &format!("{:.0}", config.paddings(false).left),
+        "px",
+        "window_padding",
+    );
+    let pad = config.paddings(false);
+    let y = form.y;
+    form.stepper(
+        y,
+        "Top padding",
+        &format!("{:.0}", pad.top),
+        "px",
+        "window_padding_top",
+    );
+    let y = form.y;
+    form.stepper(
+        y,
+        "Bottom padding",
+        &format!("{:.0}", pad.bottom),
+        "px",
+        "window_padding_bottom",
+    );
+    let y = form.y;
+    form.toggle_desc(
+        y,
+        "Pad full-screen programs",
+        "Off: vim, htop and the like fill the pane edge to edge",
+        config.alt_screen_padding,
+        "alt_screen_padding",
+    );
+    let y = form.y;
+    form.icon_select(y, config.app_icon);
+}
+
+/// Appearance's Layout group: Cards or Classic, and Tab position.
 fn appearance_layout(form: &mut Form, config: &Config) {
     // the layout tiles stand on the page; Tab position on a card under them
     form.group_plain("Layout");
@@ -5505,7 +5636,7 @@ fn appearance_layout(form: &mut Form, config: &Config) {
     );
 }
 
-/// Appearance below its Layout group: font, cursor, window, theme, tabs.
+/// Appearance below its Layout group: font, cursor, new windows, tabs, panes.
 fn appearance_settings(form: &mut Form, config: &Config) {
     form.group("Font");
     let y = form.y;
@@ -5567,6 +5698,14 @@ fn appearance_settings(form: &mut Form, config: &Config) {
         "minimum_contrast",
     );
     let y = form.y;
+    form.toggle_desc(
+        y,
+        "Font ligatures",
+        "Render -> >= != as combined glyphs",
+        config.ligatures,
+        "ligatures",
+    );
+    let y = form.y;
     let features = join_words(&config.font_features);
     form.text_row(
         y,
@@ -5620,93 +5759,6 @@ fn appearance_settings(form: &mut Form, config: &Config) {
         "Pulse the cursor when the editor is focused",
         config.cursor_blink,
         "cursor_blink",
-    );
-
-    form.group("Window & theme");
-    // blur exists on macOS and Windows (Warp: not supported on Linux); on
-    // Windows 11 any radius above 1 is the acrylic backdrop, 1 is none
-    let blur = cfg!(any(target_os = "macos", windows));
-    let y = form.y;
-    form.theme_select(y, "Active theme", &config.theme, "theme");
-    let y = form.y;
-    form.toggle(
-        y,
-        "Sync with OS appearance",
-        config.sync_os_theme,
-        "sync_os_theme",
-    );
-    let y = form.y;
-    form.theme_select(
-        y,
-        "Light theme (OS sync)",
-        &config.theme_light,
-        "theme_light",
-    );
-    let y = form.y;
-    form.slider(
-        y,
-        "Window opacity",
-        opacity_slider(config.opacity()),
-        &format!("{:.0}%", config.opacity() * 100.0),
-        "window_opacity",
-    );
-    if cfg!(windows) {
-        // Windows' acrylic has no radius: on or off
-        let y = form.y;
-        form.toggle(y, "Window blur", config.blur() > 1, "window_blur");
-    } else if blur {
-        let y = form.y;
-        form.slider(
-            y,
-            "Window blur radius",
-            blur_slider(config.blur()),
-            &format!("{} px", config.blur()),
-            "window_blur",
-        );
-    }
-    let y = form.y;
-    form.stepper(
-        y,
-        "Window padding",
-        // left and right, as in effect (`window_padding_left` wins)
-        &format!("{:.0}", config.paddings(false).left),
-        "px",
-        "window_padding",
-    );
-    let pad = config.paddings(false);
-    let y = form.y;
-    form.stepper(
-        y,
-        "Top padding",
-        &format!("{:.0}", pad.top),
-        "px",
-        "window_padding_top",
-    );
-    let y = form.y;
-    form.stepper(
-        y,
-        "Bottom padding",
-        &format!("{:.0}", pad.bottom),
-        "px",
-        "window_padding_bottom",
-    );
-    let y = form.y;
-    form.toggle_desc(
-        y,
-        "Pad full-screen programs",
-        "Off: vim, htop and the like fill the pane edge to edge",
-        config.alt_screen_padding,
-        "alt_screen_padding",
-    );
-    let y = form.y;
-    form.icon_select(y, config.app_icon);
-    let y = form.y;
-    form.toggle_desc(
-        y,
-        "Font ligatures",
-        "Render -> >= != as combined glyphs",
-        config.ligatures,
-        "ligatures",
     );
 
     form.group("New windows");
@@ -5887,6 +5939,25 @@ fn general_page(form: &mut Form, config: &Config, update: &UpdateLine) {
             "Launch at login",
             config.launch_at_login,
             "launch_at_login",
+        );
+    }
+
+    let y = form.y;
+    let label = "Open config.toml";
+    let bw = form.button_w(label);
+    form.reserve = bw + 40.0;
+    static CONFIG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let path = CONFIG.get_or_init(|| shown_path(rift_core::config::config_path(), "config.toml"));
+    form.label_desc("Settings file", path, y);
+    if !form.hidden {
+        let by = y + (ROW_H - CONTROL_H) / 2.0;
+        form.button(
+            form.right() - bw.round(),
+            by,
+            label,
+            ButtonKind::Secondary,
+            ClickTarget::SettingsOpenConfig,
+            label.into(),
         );
     }
 
@@ -7500,7 +7571,8 @@ pub fn keybinding_conflicts(
 /// passing and a failing block, the prompt and the cursor); the active one
 /// ringed in the accent with a check. A click applies it. Last, a card for
 /// adding your own (Open themes folder).
-fn themes_page(form: &mut Form, config: &Config, filter: ThemeFilter) {
+fn themes_page(form: &mut Form, config: &Config, filter: ThemeFilter, os_light: bool) {
+    let shown_theme = config.shown_theme(os_light);
     let names = rift_core::theme::available_themes();
     let labels = rift_core::theme::picker_labels(&names);
     let themes: Vec<(Result<Theme, String>, &String)> = names
@@ -7533,8 +7605,8 @@ fn themes_page(form: &mut Form, config: &Config, filter: ThemeFilter) {
     let active = labels
         .iter()
         .zip(&names)
-        .find(|(_, n)| **n == config.theme)
-        .map_or(config.theme.as_str(), |(l, _)| l.as_str());
+        .find(|(_, n)| **n == shown_theme)
+        .map_or(shown_theme, |(l, _)| l.as_str());
     let text = format!("Active: {active}");
     let tw = form.engine.measure(&text, 12.5, FONT_SANS, Weight::NORMAL);
     if form.visible(y, ROW_H) {
@@ -7570,15 +7642,11 @@ fn themes_page(form: &mut Form, config: &Config, filter: ThemeFilter) {
             continue;
         };
         let (loaded, name) = &themes[i];
-        let is_active = config.theme == **name;
-        let light_tag = config.sync_os_theme && config.theme_light == **name && !is_active;
-        let tag = if is_active {
-            Some("active")
-        } else if light_tag {
-            Some("light")
-        } else {
-            None
-        };
+        let is_active = shown_theme == **name;
+        // matching the system: the theme of its other appearance
+        let other = config.sync_os_theme && config.shown_theme(!os_light) == **name && !is_active;
+        let other = other.then_some(if os_light { "dark" } else { "light" });
+        let tag = if is_active { Some("active") } else { other };
         form.row_label = match tag {
             Some(tag) => format!("{}, {tag}", labels[i]),
             None => labels[i].clone(),
@@ -7597,7 +7665,7 @@ fn themes_page(form: &mut Form, config: &Config, filter: ThemeFilter) {
                 shown,
                 lights[i] == Some(true),
                 is_active,
-                light_tag,
+                other,
             );
         }
         form.push_hit(r, ClickTarget::SettingsTheme(i as u8));
@@ -7608,13 +7676,13 @@ fn themes_page(form: &mut Form, config: &Config, filter: ThemeFilter) {
 
 /// Settings search over the themes: a row per theme whose name matches,
 /// which applies it like its card.
-fn themes_search(form: &mut Form, config: &Config) {
+fn themes_search(form: &mut Form, config: &Config, os_light: bool) {
     form.group("Themes");
     let names = rift_core::theme::available_themes();
     let labels = rift_core::theme::picker_labels(&names);
     for (i, (name, label)) in names.iter().zip(&labels).enumerate() {
         let y = form.y;
-        let active = config.theme == *name;
+        let active = config.shown_theme(os_light) == name;
         form.reserve = if active { 90.0 } else { 0.0 };
         form.label_desc(label, "Theme", y);
         if form.hidden {
@@ -7656,7 +7724,7 @@ fn theme_card(
     label: &str,
     light: bool,
     active: bool,
-    light_tag: bool,
+    other: Option<&str>,
 ) {
     let ui = form.theme;
     let hot = form.hot(r);
@@ -7726,13 +7794,14 @@ fn theme_card(
         );
         end - kw
     };
-    if light_tag {
+    if let Some(other) = other {
+        let tag = format!("{other} mode");
         let w = form
             .engine
-            .measure("light mode", ui::UI_XS, FONT_SANS, Weight::MEDIUM);
+            .measure(&tag, ui::UI_XS, FONT_SANS, Weight::MEDIUM);
         x -= w + 10.0;
         form.layer.text(
-            sans(form.engine, "light mode", ui::UI_XS, Weight::MEDIUM),
+            sans(form.engine, &tag, ui::UI_XS, Weight::MEDIUM),
             x,
             ui::text_top(ny, 18.0, ui::UI_XS),
             ui.accent,
@@ -8024,8 +8093,8 @@ mod tests {
         const ELSEWHERE: &[(&str, &str)] = &[
             // the Profiles page lists, edits and orders them
             ("profiles", "Settings › Profiles"),
-            // the Keybindings page records and resets them
-            ("keybindings", "Settings › Keybindings"),
+            // the Keyboard Shortcuts page records and resets them
+            ("keybindings", "Settings › Keyboard Shortcuts"),
             // Structured lists have draft editors, rather than scalar rows.
             ("ssh_profiles", "Settings › Profiles › SSH profiles"),
             ("actions", "Settings › Actions"),

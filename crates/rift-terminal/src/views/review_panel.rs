@@ -118,7 +118,7 @@ pub struct ReviewPanelState {
     pub commit_focus: bool,
     /// A commit or push runs (off the UI thread): its button spins.
     pub busy: Option<GitBusy>,
-    /// Per frame: rows a right-click offers "Send to agent…" on (file
+    /// Per frame: rows a right-click offers "Send to Agent…" on (file
     /// headers, hunk bands and lines) with what they send.
     pub send_rows: Vec<([f32; 4], ReviewHit)>,
     /// The base asked for in this repository (the chip shows it while a
@@ -185,7 +185,7 @@ impl ReviewPanelState {
         })
     }
 
-    /// What "Send to agent…" pastes for a file (all its hunks) or one hunk.
+    /// What "Send to Agent…" pastes for a file (all its hunks) or one hunk.
     pub fn send_parts(
         &self,
         staged: bool,
@@ -631,6 +631,8 @@ pub enum ReviewHit {
     UnstageAll,
     /// Discard every unstaged change (asks first).
     RevertAll,
+    /// The unstaged section's ⋮ menu.
+    SectionMenu,
     /// Cover the panes / back beside them.
     Maximize,
     /// Copy a hunk as a unified diff.
@@ -643,7 +645,7 @@ pub enum ReviewHit {
     CommitField,
     Commit,
     Push,
-    /// "Send to agent…" for (staged, path, one hunk or the whole file).
+    /// "Send to Agent…" for (staged, path, one hunk or the whole file).
     Send(bool, String, Option<HunkId>),
 }
 
@@ -1732,10 +1734,20 @@ pub fn render(
                 let mut toggle_r = x + main_w - 150.0;
                 if fully(ry, rh) && !read_only {
                     let (label, hit) = if *staged {
-                        ("Unstage all", ReviewHit::UnstageAll)
+                        ("Unstage All", ReviewHit::UnstageAll)
                     } else {
-                        ("Stage all", ReviewHit::StageAll)
+                        ("Stage All", ReviewHit::StageAll)
                     };
+                    let mut right = x + main_w - 12.0;
+                    // unstaged changes can also be thrown away at once, in
+                    // the ⋮ menu: never beside a button people press often
+                    if !*staged {
+                        let c = [right - ui::ICON_BUTTON / 2.0, ry + rh / 2.0];
+                        let st = ui::State::default();
+                        let r = ui::icon_button(layer, theme, c, Icon::More, 14.0, st);
+                        hits.push((r, ReviewHit::SectionMenu));
+                        right = r[0] - 4.0;
+                    }
                     let r = button(
                         layer,
                         engine,
@@ -1743,28 +1755,12 @@ pub fn render(
                         label,
                         ButtonKind::Secondary,
                         false,
-                        x + main_w - 12.0,
+                        right,
                         ry,
                         rh,
                     );
                     hits.push((r, hit));
                     toggle_r = r[0] - 8.0;
-                    // unstaged changes can also be thrown away at once
-                    if !*staged {
-                        let d = button(
-                            layer,
-                            engine,
-                            theme,
-                            "Discard all",
-                            ButtonKind::QuietDestructive,
-                            false,
-                            r[0] - 8.0,
-                            ry,
-                            rh,
-                        );
-                        hits.push((d, ReviewHit::RevertAll));
-                        toggle_r = d[0] - 8.0;
-                    }
                 }
                 hits.push((
                     [x, ry, (toggle_r - x).max(0.0), rh],
@@ -2212,17 +2208,8 @@ fn commit_bar(
         bottom: (field[1] + field[3]) as i32,
     };
     if state.commit_msg.is_empty() {
-        // ⌘⏎, and Ctrl+Enter too (`handle_commit_key`): the one this
-        // platform's keyboard has
-        let commit_keys = rift_core::keybindings::primary_hint("enter");
         layer.text_clipped(
-            text(
-                engine,
-                &format!("Commit message…  {commit_keys}"),
-                12.0,
-                FONT_SANS,
-                Weight::NORMAL,
-            ),
+            text(engine, "Commit message", 12.0, FONT_SANS, Weight::NORMAL),
             field[0] + 8.0,
             field[1] + 5.5,
             theme.text_muted,

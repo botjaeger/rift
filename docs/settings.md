@@ -9,15 +9,15 @@ Settings opens as a tab after the shell tabs (settings icon); the shells keep
 running and the tab strip stays live. ⌘, again goes back to the shell tab;
 clicking any tab switches; the tab's ×, ⌘W or Esc closes it. Going back to
 the Settings tab (its tab, ⌘, or *Open Settings* in the palette) shows the
-page it showed; once closed, it opens again on General. Other app
+page it showed; once closed, it opens again on the page you used last, also
+after Rift starts again. Other app
 shortcuts (new tab, next tab, palette…) work from it and leave it.
 
 A 224 px sidebar: a search field, the thirteen pages (fourteen on macOS, with Permissions) with icons (arrow keys
 navigate pages; PageUp/PageDown scroll the body; in a short window the page
-rows close their 2 px gaps, then shorten to as little as 20 px, so the foot keeps its room) and *Open config.toml* at
-the foot (opens the file beside the page, in the Settings tab; ✕ closes it; for 3 s after config.toml is
-written or reloaded, a green check sits at its end, a green dot on its icon
-in the icon-only sidebar). When the settings area is
+rows close their 2 px gaps, then shorten to as little as 20 px). For 3 s after
+config.toml is written or reloaded, `✓ Updated` shows at the right of the
+page's title. When the settings area is
 under 700 px wide the sidebar shrinks to 56 px of icons, with no search
 field or labels. The body (at most 1024 px wide, centred right of the sidebar like Warp's)
 has the page title and description, group labels, and flat rows: label (and
@@ -25,10 +25,10 @@ description) left, control right; it runs to the bottom edge. A description
 too long beside its control wraps onto more lines, evened out (never cut
 with `…`); the row grows to fit.
 
-- **Search**: typing anywhere outside Keybindings fills the search field and
+- **Search**: typing anywhere outside Keyboard Shortcuts fills the search field and
   lists the matching settings of General, Profiles (its two settings, not
   the list), Appearance, Input, Terminal, Files, AI limits, Notifications, Remote
-  access's switch (by name or description; not Keybindings) and the themes
+  access's switch (by name or description; not Keyboard Shortcuts) and the themes
   by name (a theme's row applies it, `active` on the one in use), each
   with its `Page › Group`, under the title `Results for “q”` and the subtitle
   `Settings on every page whose name or description match.`; no match shows
@@ -60,7 +60,7 @@ with `…`); the row grows to fit.
   words separated by spaces, quoted as in a shell when one has spaces.
 - Scalar config.toml keys have rows; structured collections have dedicated
   editors: SSH profiles on Profiles, custom actions on Actions, secret patterns
-  on Terminal, and tab color rules on Appearance. Profiles and Keybindings have
+  on Terminal, and tab color rules on Appearance. Profiles and Keyboard Shortcuts have
   their own pages. `settings::ROWS` and the dedicated-editor coverage list guard
   new keys. Internal metadata and generated state follow the
   [Settings UI exposure policy](configuration.md#settings-ui-exposure-policy).
@@ -89,6 +89,8 @@ with `…`); the row grows to fit.
     removes Rift's login item; shows the login item as it is). There is no
     background-processes row: Remote access decides whether a quit keeps Rift
     running (see *Menu bar icon* above).
+  - Settings file: its path and *Open config.toml*, which opens the file beside
+    the page, in the Settings tab (✕ closes it).
   - Shell: `Shell path` text field (`shell`; empty shows the login shell
     as its placeholder; a bare name is looked up on PATH and saved as its
     path; not an executable: refused), then the `Scrollback` stepper (lines,
@@ -175,17 +177,23 @@ with `…`); the row grows to fit.
     100–900), `Bold text in bright colors` toggle (`bold_is_bright`),
     `Minimum contrast` stepper (±0.5 within 1–21, `Off` at 1;
     `minimum_contrast`), `Font features` text field (`font_features`, e.g.
-    `ss01 zero -calt`; an unknown feature is refused),
+    `ss01 zero -calt`; an unknown feature is refused), `Font ligatures` toggle
+    (*Render -> >= != as combined glyphs*),
     `Ambiguous-width characters` segmented `Narrow | Wide`
     (`ambiguous_width`).
   - Cursor: `Cursor style` segmented `Block | Bar | Underline | Hollow |
     Double`, `Hollow when unfocused` toggle (*Outline the cursor while its
     window or pane is not focused*; `cursor_hollow_unfocused`),
     `Cursor blink` toggle (*Pulse the cursor when the editor is focused*).
-  - Window & theme: `Active theme` select (background swatch ringed in the
-    theme's accent + display name), `Sync with OS appearance` toggle,
-    `Light theme (OS sync)` select (same swatch style), `Window opacity`
-    slider (1–100 %, value boxed right of the track), `Window blur radius`
+  - Theme (first on the page): `Appearance` segmented `Match Mac | Light |
+    Dark` (`Match system` on Linux and Windows; `sync_os_theme`), `Light
+    theme` and `Dark theme` selects (background swatch ringed in the theme's
+    accent + display name; each lists only the themes of its lightness;
+    `theme_light`, and `theme` or `theme_dark`; see
+    [configuration.md](configuration.md#light-and-dark)).
+  - Window: `Window opacity`
+    slider (1–100 %, value boxed right of the track; *Always 100% while
+    Reduce Transparency is on in macOS*), `Window blur radius`
     slider (1–64 px, macOS; on Windows 11 a `Window blur` toggle, since the
     acrylic backdrop has no radius (on is `window_blur` 20, off 1; it hides `Window opacity`),
     `Window padding` stepper (px, ±2: the left and right padding in
@@ -193,8 +201,7 @@ with `…`); the row grows to fit.
     `window_padding_left`/`_right`), `Top padding` and `Bottom padding`
     steppers (px, ±2 within 0–40; `window_padding_top` / `_bottom`), `Pad
     full-screen programs` toggle (`alt_screen_padding`), `App icon` select (a picture of
-    each colourway before its name; `app_icon`), `Font ligatures` toggle (*Render -> >=
-    != as combined glyphs*).
+    each colourway before its name; `app_icon`).
   - New windows: `Open new windows` segmented `As saved | Maximized | Full
     screen` (`launch_mode`), `Window width` / `Window height` steppers (px,
     ±20; *Without a saved size*), `Keep windows on top`
@@ -345,7 +352,7 @@ with `…`); the row grows to fit.
   - Terminal bell: `Bell` segmented `Visual | Audible | Both | None`
     (Visual flashes the whole window, Audible plays the system's Tink sound,
     whatever the sounds above say); `Try the bell` → `Ring` rings it as set.
-- **Keybindings** — *Click a shortcut to record a new one · type to filter*:
+- **Keyboard Shortcuts** — *Click a shortcut to record a new one · type to filter*:
   a filter row (placeholder `Type to filter actions or shortcuts`; `No matching
   actions` when nothing matches), then every bindable action (including ones that ship unbound),
   by the palette's name for it (an action the palette does not list reads as
@@ -374,13 +381,15 @@ with `…`); the row grows to fit.
   (no check or label); a file that does not load draws `This file
   does not load` in the error colour and an `Invalid` tag (its accessible
   name says `(invalid theme file)`); the `theme_light` theme carries a `light
-  mode` tag while `sync_os_theme` is on. Clicking a card sets `theme`; with
+  mode` tag and the dark one a `dark mode` tag while `sync_os_theme` is on.
+  Clicking a card then sets the light or the dark theme, by the card's own
+  lightness (a toast says when it shows); else it sets `theme`. With
   a card focused (Tab), ← → move to the previous / next card, ↑ ↓ to the
   nearest card in the row above / below, and Space or Enter applies it. The
   last card, dashed, is `Add your own`: *Drop a .toml or a Warp .yaml theme
   into the folder; it shows here at once.* and `Open themes folder`, which
   makes the folder when it is missing and opens it with the system opener.
-  The palette's *Theme picker (live preview)* (`theme_picker`) lists the
+  The palette's *Theme Picker…* (`theme_picker`) lists the
   same themes (the one in use tagged *in use*) and applies the selected row
   live; ⏎ keeps it, Esc puts the previous theme back.
 - **Remote access** (open icon) — *Watch and run commands from a paired phone, at home or away.*:
@@ -429,7 +438,9 @@ with `…`); the row grows to fit.
     Quit Rift completely from the menu bar icon.* (macOS), *Rift quits —
     Keep shells running through updates is off in General, so nothing stays
     behind.*, or *Rift quits — Phones can no longer reach it until you open
-    Rift again.* (Linux).
+    Rift again.* (Linux). On macOS `Show Rift in the menu bar`
+    (`remote_menu_bar_icon`) follows: off, the row above reads *Your shells
+    end; remote access stays on*.
   - `Recent connections (N)` (on; folded away, a click opens it): the newest
     20, each with the device (or `Unknown device`), `LAN` or `Relay`, the
     address, the start time, the duration or `connected`, and why it ended.

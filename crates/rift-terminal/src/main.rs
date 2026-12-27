@@ -13,6 +13,7 @@ mod capture;
 mod cli_agent;
 mod composer;
 mod control;
+mod display_options;
 mod dropdown;
 #[cfg(windows)]
 mod elevate;

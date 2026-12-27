@@ -11,7 +11,7 @@ export function basePane(host: HostView): number | null {
   return (tab?.panes.find((p) => p.active) ?? tab?.panes[0])?.id ?? null;
 }
 
-/** Whether "New tab" can work on `host` now: a shell while Rift is closed (`start`), else a tab beside a pane (`open`). */
+/** Whether "New Tab" can work on `host` now: a shell while Rift is closed (`start`), else a tab beside a pane (`open`). */
 export function canNewTab(host: HostView): boolean {
   if (host.conn.status !== "open" || !canOperate(host)) return false;
   return canStartTab(host) || (hasFeature(host, "open") && basePane(host) !== null);

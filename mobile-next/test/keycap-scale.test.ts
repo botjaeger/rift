@@ -25,6 +25,7 @@ describe("the class: text in a fixed-size key grows with the system's text size"
         .map((m) => ({ f, tag: m[0] })),
     );
     expect(caps.length).toBeGreaterThanOrEqual(3);
-    for (const c of caps) expect(c.tag, c.f).toMatch(/maxFontSizeMultiplier=\{CONTROL_FONT_SCALE\}/);
+    // the question card's and the selection bar's keys grow in height (minHeight), so their words reach 200% as the page's do
+    for (const c of caps) expect(c.tag, c.f).toMatch(/(AskCard|SelectionBar)\.tsx$/.test(c.f) ? /maxFontSizeMultiplier=\{TEXT_FONT_SCALE\}/ : /maxFontSizeMultiplier=\{CONTROL_FONT_SCALE\}/);
   });
 });

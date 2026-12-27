@@ -118,7 +118,8 @@ Read the [load-bearing invariants](#load-bearing-invariants) before changing
   about a row's characters is here too, as plain functions: box drawing, block
   elements, and which cells are a link (`links.rs`, wrapped addresses whole).
   `Scene` is a per-frame list of layers; within a layer quads draw first, then
-  text; later layers composite over earlier ones (0 chrome, 1 terminal +
+  text, so a surface that floats over others of its layer starts a new sheet
+  (`Scene::surface`, `Layer::raise`); later layers composite over earlier ones (0 chrome, 1 terminal +
   editor, 2 completion/sticky headers, 3 settings/find bar, 4 palette, 5 context menu/hints,
   6 toasts/dialogs, 7 tooltips).
 - **rift-terminal** — winit `ApplicationHandler` (`app/event_loop.rs`), views, input

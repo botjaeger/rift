@@ -277,7 +277,7 @@ export function PaneHeader({
   return (
     <View style={styles.top}>
       <View style={styles.row}>
-        <Round icon="back" label={need > 0 ? `Back to Home, ${needYou(need)}` : "Back to Home"} onPress={onBack} badge={need} />
+        <Round icon="back" label={need > 0 ? `Back to Tabs, ${needYou(need)}` : "Back to Tabs"} onPress={onBack} badge={need} />
         <View style={styles.middle}>{pill}</View>
         <Round icon="search" label="Find" onPress={onSearch} expanded={searching} />
         <Round icon="more" label="More" hint={MORE_HINT} onPress={onMore} expanded={moreExpanded} />
@@ -289,7 +289,7 @@ export function PaneHeader({
           </Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={refused ? "Connection" : connecting ? "Connecting…" : "Try again"}
+            accessibilityLabel={refused ? "Connection" : connecting ? "Connecting…" : "Try Again"}
             accessibilityHint={fixHint}
             accessibilityState={{ disabled: connecting && !refused }}
             disabled={connecting && !refused}
@@ -297,7 +297,7 @@ export function PaneHeader({
             style={({ pressed }) => [styles.fix, pressed && styles.pressed]}
           >
             <Text style={styles.fixText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-              {refused ? "Connection" : connecting ? "Connecting…" : "Try again"}
+              {refused ? "Connection" : connecting ? "Connecting…" : "Try Again"}
             </Text>
           </Pressable>
         </View>

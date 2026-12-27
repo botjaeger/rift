@@ -25,6 +25,9 @@ pub fn render(
     strip_h: f32,
 ) {
     let ink = ui::on_color(theme, theme.warning);
+    // every plate first, then the labels: a shadow after a text starts a new
+    // sheet (`Layer::raise`), and a page of links would make hundreds
+    let mut labels = Vec::new();
     for (label, rect, underline) in items {
         if !label.starts_with(typed) {
             continue;
@@ -71,7 +74,10 @@ pub fn render(
             None,
         );
         let tw = engine.measure(label, ui::UI_XS, mono_family(), Weight::SEMIBOLD);
-        layer.text(buf, (x + (bw - tw) / 2.0).round(), y, ink);
+        labels.push((buf, (x + (bw - tw) / 2.0).round(), y));
+    }
+    for (buf, x, y) in labels {
+        layer.text(buf, x, y, ink);
     }
 
     // the mode pill: what is on, and how to leave it

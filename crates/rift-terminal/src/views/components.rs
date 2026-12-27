@@ -185,6 +185,33 @@ impl State {
     }
 }
 
+thread_local! {
+    /// Where the left button went down and where the pointer is now, while
+    /// it is held ([`set_press`]).
+    static PRESS: std::cell::Cell<Option<Press>> = const { std::cell::Cell::new(None) };
+}
+
+type Press = ((f32, f32), (f32, f32));
+
+/// The held left button for the frame about to be drawn: every button of
+/// this module reads it, so no view passes a pressed state along.
+pub fn set_press(press: Option<Press>) {
+    PRESS.with(|p| p.set(press));
+}
+
+/// The left button went down on `r` and the pointer is still on it.
+pub fn is_pressed(r: [f32; 4]) -> bool {
+    PRESS
+        .with(|p| p.get())
+        .is_some_and(|(from, at)| contains(r, Some(from)) && contains(r, Some(at)))
+}
+
+/// The pressed fill of an icon button or a choice, a step past selected.
+fn press_fill(layer: &mut Layer, theme: &Theme, r: [f32; 4]) {
+    layer.rect([r[0], r[1]], [r[2], r[3]], theme.selected(), RADIUS);
+    layer.rect([r[0], r[1]], [r[2], r[3]], lift(theme, 0.10), RADIUS);
+}
+
 /// The keyboard focus ring (spec: 1 px accent), 2 px outside `rect`.
 pub fn focus_ring(layer: &mut Layer, theme: &Theme, rect: [f32; 4]) {
     layer.bordered(
@@ -328,11 +355,16 @@ fn button_colors(theme: &Theme, kind: ButtonKind, st: State) -> (Color, Color, C
         _ => fill,
     };
     let fill = if press {
-        fill.mix(theme.bg, 0.15)
+        fill.mix(theme.bg, 0.25)
     } else {
         fill
     };
     if st.disabled {
+        // a button that cannot act has no colour of its own: a pale accent
+        // still reads as the one to press
+        if !matches!(kind, ButtonKind::Secondary | ButtonKind::Ghost) {
+            return (theme.band(), theme.border, theme.text_dim.with_alpha(0.6));
+        }
         // spec: 50 % opacity
         (
             fill.with_alpha(fill.a * 0.5),
@@ -351,10 +383,11 @@ pub fn button(
     theme: &Theme,
     at: [f32; 2],
     b: &Button,
-    st: State,
+    mut st: State,
 ) -> [f32; 4] {
     let w = button_width(engine, b);
     let r = [at[0].round(), at[1].round(), w, BUTTON_H];
+    st.pressed |= is_pressed(r);
     let (fill, edge, ink) = button_colors(theme, b.kind, st);
     layer.bordered([r[0], r[1]], [r[2], r[3]], fill, edge, RADIUS, 1.0);
     let cy = r[1] + BUTTON_H / 2.0;
@@ -408,8 +441,11 @@ pub fn icon_button(
         ICON_BUTTON,
         ICON_BUTTON,
     ];
-    let hover = (st.hover || st.pressed) && !st.disabled;
-    if hover {
+    let press = (st.pressed || is_pressed(r)) && !st.disabled;
+    let hover = (st.hover || press) && !st.disabled;
+    if press {
+        press_fill(layer, theme, r);
+    } else if hover {
         layer.rect([r[0], r[1]], [r[2], r[3]], theme.selected(), RADIUS);
     }
     let ink = if st.disabled {
@@ -810,7 +846,10 @@ pub fn checkbox(layer: &mut Layer, theme: &Theme, at: [f32; 2], on: bool, hover:
 /// `r`: the picked one the selected fill with a 1 px border, radius 4; the
 /// hovered one the hover fill. Its ink: bright picked, dim otherwise.
 pub fn choice(layer: &mut Layer, theme: &Theme, r: [f32; 4], on: bool, hover: bool) -> Color {
-    if on {
+    if is_pressed(r) {
+        press_fill(layer, theme, r);
+        theme.text_bright
+    } else if on {
         layer.bordered(
             [r[0], r[1]],
             [r[2], r[3]],
@@ -1058,12 +1097,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disabled_buttons_are_half_opacity() {
+    fn a_disabled_button_has_no_colour_of_its_own() {
         let theme = Theme::default();
-        let on = button_colors(&theme, ButtonKind::Primary, State::default());
-        let off = button_colors(&theme, ButtonKind::Primary, State::default().disabled(true));
-        assert!((off.0.a - on.0.a * 0.5).abs() < 1e-6);
-        assert!((off.2.a - 0.5).abs() < 1e-6);
+        let off = |kind| button_colors(&theme, kind, State::default().disabled(true));
+        for kind in [
+            ButtonKind::Primary,
+            ButtonKind::Destructive,
+            ButtonKind::QuietDestructive,
+            ButtonKind::QuietAccent,
+        ] {
+            assert_eq!(off(kind).0, theme.band());
+        }
+        // the quiet kinds fade
+        let on = button_colors(&theme, ButtonKind::Secondary, State::default());
+        assert!((off(ButtonKind::Secondary).0.a - on.0.a * 0.5).abs() < 1e-6);
+        assert!((off(ButtonKind::Ghost).2.a - 0.5).abs() < 1e-6);
     }
 
     #[test]

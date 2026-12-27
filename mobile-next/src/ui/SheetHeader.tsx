@@ -3,7 +3,7 @@ import { useCallback, useEffect, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { Icon } from "./Icon";
 import { ChevronTitle, type TitleActions } from "./Screen";
-import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 
 /**
  * The one sheet header: the title on the left (Geist 600 16, a header for screen readers) with a
@@ -23,6 +23,7 @@ export function SheetHeader({
   titleActions,
   onClose,
   onBack,
+  backLabel = "Back",
   done = true,
 }: {
   title: string;
@@ -47,6 +48,8 @@ export function SheetHeader({
   onClose?: () => void;
   /** A drilled-down sheet's ‹: back to the sheet it came from (Diff to Changes). */
   onBack?: () => void;
+  /** Where ‹ leads ("Back to This Pane"). */
+  backLabel?: string;
   /** false: no ✕ (a confirmation sheet: its Cancel closes it). */
   done?: boolean;
 }) {
@@ -73,7 +76,7 @@ export function SheetHeader({
     <View>
       <View style={[styles.row, onBack && styles.rowBack, !done && styles.rowPlain]}>
         {onBack ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} style={({ pressed }) => [styles.button, styles.back, pressed && styles.pressed]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} style={({ pressed }) => [styles.button, styles.back, pressed && styles.pressed]}>
             <Icon name="back" size={20} color={colors.textBright} />
           </Pressable>
         ) : null}
@@ -85,7 +88,7 @@ export function SheetHeader({
               numberOfLines={subtitleLines}
               ellipsizeMode={subtitleMono ? "head" : "tail"}
               // beside ✕, as the title: past it the computer's name was cut to "On Alex's M…"
-              maxFontSizeMultiplier={CONTROL_FONT_SCALE}
+              maxFontSizeMultiplier={TEXT_FONT_SCALE}
             >
               {subtitle}
             </Text>

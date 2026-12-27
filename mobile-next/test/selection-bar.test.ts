@@ -35,7 +35,7 @@ describe("the selection bar", () => {
     expect(labels(tree)).toEqual(["Copy", "Insert", "Find", "All"]);
     expect(textOf(tree)).toBe("CopyInsertFindAll");
     for (const k of keys(tree)) {
-      expect(flat(k.props.style).height).toBe(44);
+      expect(flat(k.props.style).minHeight).toBe(44);
       expect(flat(k.props.style).backgroundColor).toBeUndefined();
       expect(flat(findAll(k, (n) => n.type === "Text")[0]!.props.style).color).toBe(stubColors.accent);
     }
@@ -67,10 +67,19 @@ describe("the terminal's selection", () => {
     const st = readFileSync(new URL("../src/ui/StreamTerminal.tsx", import.meta.url), "utf8");
     expect(st).toContain("onAll: () => void term.current?.selectAll(),");
     expect(st).toContain("void Clipboard.setStringAsync(text)");
+    // iOS: the system's own menu has the same four, and Share and Look Up; Insert and Find only where they can act
+    expect(st).toContain('["copy", ...(operate ? (["insert"] as const) : []), ...(canFind ? (["find"] as const) : []), "all"]');
+    expect(st).toContain("menuActions={menuActions}");
+    // the menu, Share and Look Up wear the theme's look, not the phone's
+    expect(st).toContain("dark={colors.dark}");
+    for (const [action, fn] of [["copy", "copySelection"], ["insert", "toPrompt"], ["find", "findSelection"]]) expect(st).toContain(`if (action === "${action}") ${fn}();`);
     // iOS: the system's loupe over a dragged end, the core's own off
     const swift = readFileSync(new URL("../modules/rift-term/ios/RiftTermView.swift", import.meta.url), "utf8");
     expect(swift).toContain("rift_view_set_system_loupe(core, true)");
     expect(swift).toContain("UITextLoupeSession.begin(at: p, fromSelectionWidgetView: nil, in: self)");
+    for (const t of ["Copy", "Insert", "Find", "Select All", "Share…", "Look Up"]) expect(swift).toContain(`"${t}"`);
+    // Share and Look Up stand over the app's lock screen: they close when the app leaves the screen
+    expect(swift).toMatch(/leftScreen\(\) \{\s*editMenu\.dismissMenu\(\)\s*presented\?\.dismiss\(animated: false\)/);
     expect(swift).not.toContain("UIPasteboard.general.string = text\n    onCopy([\"text\": text])\n  }\n\n  func clearSelection");
   });
 });
@@ -80,13 +89,15 @@ describe("where the bar sits", () => {
     const { readFileSync } = await import("node:fs");
     const pane = readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8");
     const footer = pane.slice(pane.indexOf("const footer = ("), pane.indexOf("// the one line under the screen"));
-    expect(footer.indexOf("{shownComposer}")).toBeLessThan(footer.indexOf("<SelectionBar {...selecting} />"));
+    expect(footer.indexOf("{shownComposer}")).toBeLessThan(footer.indexOf("<SelectionBar {...bar} />"));
     expect(pane).not.toMatch(/shownComposer = .*selecting/);
     expect(pane).toMatch(/selection: \{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0,/);
     expect(pane).toContain("footerSelecting: { minHeight: SELECTION_BAR_H }");
     expect(pane).toContain("gestureEnabled: selecting === null");
+    // never on iOS: its menu leaves the command line in sight
+    expect(pane).toContain('const bar = Platform.OS === "ios" ? null : selecting;');
     // while the finger is down the foot keeps its height, so no output moves under it
-    expect(pane).toContain("selecting && lifted && { height: selectionFoot(keyboard ? 0 : insets.bottom) }");
+    expect(pane).toContain("bar && lifted && { height: selectionFoot(keyboard ? 0 : insets.bottom) }");
     expect(pane).toContain("setLifted(!touching.current);");
     const { selectionFoot } = load("ui/SelectionBar.tsx", uiDeps("ios")) as { selectionFoot: (inset: number) => number };
     expect(selectionFoot(34)).toBe(78);

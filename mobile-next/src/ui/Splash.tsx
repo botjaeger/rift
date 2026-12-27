@@ -5,10 +5,11 @@ import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from "rea
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { handoffAt, SPLASH, splashFrame, splashReady, splashSteps, splashWait, waitingFor, type SplashApp } from "@/splash";
 import { fleet, useApp, useLock } from "@/runtime";
+import { knownWindows } from "@/allTabs";
 import { Button } from "./Button";
 import { REFUSALS } from "./connStatus";
 import { WaitCursor } from "./StatusMark";
-import { CONTROL_FONT_SCALE, font, monoMedium, radius, makeStyles } from "./theme";
+import { TEXT_FONT_SCALE, font, monoMedium, radius, makeStyles } from "./theme";
 
 /** A rectangle in window coordinates. */
 interface Rect {
@@ -89,6 +90,7 @@ function useWaitingFor() {
       status: h.conn.status as SplashApp["hosts"][number]["status"],
       topology: h.topology,
       refused: h.conn.status === "failed" && h.conn.failure !== null && REFUSALS.has(h.conn.failure),
+      known: knownWindows(h).windows.length > 0,
     })),
   };
   return waitingFor(app);
@@ -98,8 +100,8 @@ function useWaitingFor() {
  * The opening animation over the app's first screen (src/splash.ts has its timeline). The native
  * splash is the same ground with nothing on it, so it hands over without a jump: the mark `>▌`
  * waits at an empty prompt, "rift" is typed after it, then the mark glides into Home's title while
- * Home fades in (a reopened pane: a crossfade). While the computer it opens on still connects,
- * the typed prompt stays with "Connecting to …"; past 5 s, "Couldn't reach …" with Try again (the
+ * Home fades in (a reopened pane: a crossfade). Home shows the last tabs known at once; only for a
+ * computer with none kept, while it still connects, the typed prompt stays with "Connecting to …"; past 5 s, "Couldn't reach …" with Try again (the
  * primary) and Continue offline under it (neutral, R3/R4): Home, the computer shown offline.
  */
 export function Splash({ onDone }: { onDone: () => void }) {
@@ -243,8 +245,8 @@ export function Splash({ onDone }: { onDone: () => void }) {
         {stage === "connecting" && name ? (
           // the Stitch "slow connection" render: the wait under the prompt, as the app's one wait (WaitCursor), then the words
           <View style={styles.connecting} accessibilityLiveRegion="polite">
-            <WaitCursor size={14} maxScale={CONTROL_FONT_SCALE} />
-            <Text style={styles.connectingText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            <WaitCursor size={14} maxScale={TEXT_FONT_SCALE} />
+            <Text style={styles.connectingText} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
               Connecting to {name}…
             </Text>
           </View>
@@ -254,7 +256,7 @@ export function Splash({ onDone }: { onDone: () => void }) {
           <View style={styles.card} accessibilityLiveRegion="polite">
             <View style={styles.cardTitleRow}>
               <View style={styles.redDot} />
-              <Text style={styles.cardTitle} accessibilityRole="header" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+              <Text style={styles.cardTitle} accessibilityRole="header" maxFontSizeMultiplier={TEXT_FONT_SCALE}>
                 Couldn’t reach {name}
               </Text>
             </View>
@@ -264,8 +266,8 @@ export function Splash({ onDone }: { onDone: () => void }) {
       </View>
       {stage === "failed" && name ? (
         <View style={[styles.foot, { paddingBottom: Math.max(16, insets.bottom) }]}>
-          <Button label="Try again" variant="primary" maxFontSizeMultiplier={CONTROL_FONT_SCALE} onPress={retry} />
-          <Button label="Continue offline" maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityHint={`Opens your tabs without ${name}`} onPress={goOffline} />
+          <Button label="Try Again" variant="primary" maxFontSizeMultiplier={TEXT_FONT_SCALE} onPress={retry} />
+          <Button label="Continue Offline" maxFontSizeMultiplier={TEXT_FONT_SCALE} accessibilityHint={`Opens your tabs without ${name}`} onPress={goOffline} />
         </View>
       ) : null}
     </Animated.View>

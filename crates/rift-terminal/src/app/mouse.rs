@@ -57,6 +57,15 @@ impl App {
                             .iter()
                             .any(|x| x.target == ClickTarget::ToggleAiLimits && x.contains(mx, my)),
             ))
+        } else if self.win.context_menu.open {
+            Some(hand(
+                self.win
+                    .context_menu_hits
+                    .iter()
+                    .filter(|h| inside(&h.rect))
+                    .filter_map(|h| self.win.context_menu.item(h.item, h.child))
+                    .any(|item| item.enabled),
+            ))
         } else if self.win.note_toast_hits.iter().any(|t| inside(&t.rect)) {
             Some(CursorIcon::Pointer)
         } else if let Some(t) = self.win.toast_hits.iter().find(|t| inside(&t.rect)) {
@@ -100,14 +109,6 @@ impl App {
             })
         } else if self.win.chip_menu.is_some() {
             Some(hand(self.win.chip_menu_rows.iter().any(|(r, _)| inside(r))))
-        } else if self.win.context_menu.open {
-            Some(hand(
-                self.win
-                    .context_menu_rects
-                    .iter()
-                    .zip(&self.win.context_menu.items)
-                    .any(|(r, item)| item.enabled && inside(r)),
-            ))
         } else if self.win.palette.open {
             Some(hand(
                 self.win
@@ -193,6 +194,7 @@ impl App {
                     | ClickTarget::ToggleAiLimits
                     | ClickTarget::TogglePalette
                     | ClickTarget::ToggleSettings
+                    | ClickTarget::ToolbarMore(_)
                     | ClickTarget::JumpToBlock(..)
                     | ClickTarget::JumpToBlockEnd(..)
                     | ClickTarget::Subshell(..)
@@ -270,7 +272,7 @@ impl App {
     }
 
     pub(crate) fn on_cursor_moved(&mut self, pos: (f32, f32), window: &Window) {
-        self.win.mouse = pos;
+        let from = std::mem::replace(&mut self.win.mouse, pos);
         // a press in the config.toml pane's text selects as it drags, and
         // one on a source line selects the lines it passes
         if self.win.viewer.edit_drag(pos.0, pos.1) || self.win.viewer.line_drag_to(pos.1) {
@@ -380,13 +382,16 @@ impl App {
             window.request_redraw();
         }
         if self.win.context_menu.open {
-            let (mx2, my2) = self.win.mouse;
-            let hover =
-                self.win.context_menu_rects.iter().position(|r| {
-                    mx2 >= r[0] && mx2 < r[0] + r[2] && my2 >= r[1] && my2 < r[1] + r[3]
-                });
-            if hover != self.win.context_menu.selected {
-                self.win.context_menu.selected = hover;
+            let hits = &self.win.context_menu_hits;
+            let menu = &mut self.win.context_menu;
+            let over = context_menu::hit_at(hits, self.win.mouse);
+            let crossing = over.is_some_and(|h| h.child.is_none())
+                && menu
+                    .sub
+                    .is_some_and(|s| context_menu::heads_to_submenu(hits, s, from, self.win.mouse));
+            // at rest on another row, the pointer means that row
+            menu.settle = crossing.then(|| Instant::now() + context_menu::SETTLE);
+            if !crossing && menu.point(over) {
                 window.request_redraw();
             }
         }
@@ -532,7 +537,7 @@ impl App {
             window.request_redraw();
             return;
         }
-        // a review file header, hunk or line: "Send to agent…"
+        // a review file header, hunk or line: "Send to Agent…"
         if !self.win.context_menu.open && self.open_review_send_menu() {
             window.request_redraw();
             return;
@@ -581,7 +586,14 @@ impl App {
             return;
         }
         if let Some(i) = tab_hit {
-            self.open_tab_menu(i, self.win.mouse);
+            // below the tab, which stays in view
+            let at = self
+                .win
+                .hits
+                .iter()
+                .find(|h| h.target == ClickTarget::TabSelect(i))
+                .map_or(self.win.mouse, |h| (h.rect[0], h.rect[1] + h.rect[3] + 4.0));
+            self.open_tab_menu(i, at);
             window.request_redraw();
             return;
         }
@@ -612,21 +624,20 @@ impl App {
                             | ClickTarget::ToggleAiLimits
                             | ClickTarget::TogglePalette
                             | ClickTarget::ToggleSettings
+                            | ClickTarget::ToolbarMore(_)
                             | ClickTarget::WindowDrag
                     )
             })
         {
-            self.win.context_menu = ContextMenuState {
-                open: true,
-                pane: 0,
-                block: 0,
-                pos: self.win.mouse,
-                items: vec![MenuItem::new(
-                    "Rearrange toolbar items",
+            self.win.context_menu = ContextMenuState::new(
+                0,
+                0,
+                self.win.mouse,
+                vec![MenuItem::new(
+                    "Rearrange Toolbar Items",
                     MenuAction::RearrangeToolbar,
                 )],
-                selected: None,
-            };
+            );
             window.request_redraw();
             return;
         }

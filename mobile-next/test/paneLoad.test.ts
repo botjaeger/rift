@@ -68,7 +68,7 @@ describe("paneLoad: the one line under the last screen (the UxReconnect board)",
     const l = paneLoad(input({ conn: retry2, view: "screen", heldSince: T0 - 60_000 }));
     expect(l).toEqual({
       held: true,
-      banner: { title: "Reconnecting to Sam’s MacBook Pro", suffix: "try 2 of 5", detail: `${KEEP} ${from(T0 - 60_000)}`, tone: "busy", action: "Try again" },
+      banner: { title: "Reconnecting to Sam’s MacBook Pro", suffix: "try 2 of 5", detail: `${KEEP} ${from(T0 - 60_000)}`, tone: "busy", action: "Try Again" },
     });
     // the try being made counts the same way, never past 5
     expect(paneLoad(input({ conn: conn({ status: "connecting", attempt: 1 }), heldSince: T0 })).banner!.suffix).toBe("try 2 of 5");
@@ -82,13 +82,13 @@ describe("paneLoad: the one line under the last screen (the UxReconnect board)",
   });
 
   it("a first try says Connecting, with no count; with something shown it says Reconnecting", () => {
-    expect(paneLoad(input({ conn: reaching })).banner).toMatchObject({ title: "Connecting to Sam’s MacBook Pro", suffix: "", detail: KEEP, action: "Try again" });
+    expect(paneLoad(input({ conn: reaching })).banner).toMatchObject({ title: "Connecting to Sam’s MacBook Pro", suffix: "", detail: KEEP, action: "Try Again" });
     expect(paneLoad(input({ conn: reaching, view: "screen", heldSince: T0 })).banner).toMatchObject({ title: "Reconnecting to Sam’s MacBook Pro", suffix: "" });
   });
 
   it("failed: the line turns to Can’t reach, says why where it is known, and Try again stays the one action", () => {
     const gaveUp = paneLoad(input({ conn: conn({ status: "failed", failure: "gave_up", attempt: 5 }), view: "screen", heldSince: T0 }));
-    expect(gaveUp.banner).toEqual({ title: "Can’t reach Sam’s MacBook Pro", suffix: "", detail: `Rift stopped after 5 tries. ${KEEP} ${from(T0)}`, tone: "bad", action: "Try again" });
+    expect(gaveUp.banner).toEqual({ title: "Can’t reach Sam’s MacBook Pro", suffix: "", detail: `Rift stopped after 5 tries. ${KEEP} ${from(T0)}`, tone: "bad", action: "Try Again" });
     expect(paneLoad(input({ conn: conn({ status: "failed", failure: "gave_up", attempt: 1 }) })).banner!.detail).toBe(`Rift stopped trying. ${KEEP}`);
     // sweep C2, class "A refusal shown as unreachable": another key or version is a refusal, never "Can’t reach", no Try again
     const other = paneLoad(input({ conn: conn({ status: "failed", failure: "key_mismatch" }) }));
@@ -96,9 +96,9 @@ describe("paneLoad: the one line under the last screen (the UxReconnect board)",
     expect(other.banner!.detail).toBe("A different computer answered at this address (its key does not match). Not connected.");
     expect(paneLoad(input({ conn: conn({ status: "failed", failure: "version" }) })).banner).toMatchObject({ title: "Can’t connect to Sam’s MacBook Pro", action: null });
     const off = paneLoad(input({ conn: conn({ status: "failed", failure: "remote_off" }) }));
-    expect(off.banner).toMatchObject({ title: "Remote access is off on Sam’s MacBook Pro", detail: "Turn it on in Rift there (Settings › Remote access), then tap Try again.", tone: "quiet", action: "Try again" });
+    expect(off.banner).toMatchObject({ title: "Remote access is off on Sam’s MacBook Pro", detail: "Turn it on in Rift there (Settings › Remote access), then tap Try Again.", tone: "quiet", action: "Try Again" });
     const quit = paneLoad(input({ conn: conn({ status: "failed", failure: "host_quit" }) }));
-    expect(quit.banner).toMatchObject({ title: "Rift quit on Sam’s MacBook Pro", detail: "Open Rift there, then tap Try again.", tone: "quiet", action: "Try again" });
+    expect(quit.banner).toMatchObject({ title: "Rift quit on Sam’s MacBook Pro", detail: "Open Rift there, then tap Try Again.", tone: "quiet", action: "Try Again" });
   });
 
   it("no Try again where another try cannot help: refused, updating, no network", () => {
@@ -123,7 +123,7 @@ describe("paneLoad: the one line under the last screen (the UxReconnect board)",
     expect(paneLoad(input({ conn: connectedRelay, view: "screen", heldSince: T0 }))).toEqual({ banner: null, held: true });
     expect(paneLoad(input({ conn: connectedRelay }))).toEqual({ banner: null, held: false });
     const slow = paneLoad(input({ conn: connectedRelay, now: T0 + SLOW_MS, view: "screen", heldSince: T0 }));
-    expect(slow.banner).toMatchObject({ title: "Taking longer than usual", action: "Try again" });
+    expect(slow.banner).toMatchObject({ title: "Taking longer than usual", action: "Try Again" });
     expect(slow.banner!.detail).toBe(`Sam’s MacBook Pro is connected but has not sent this pane yet. ${from(T0)}`);
     // counted from the later of the page opening and the connection starting
     expect(paneLoad(input({ conn: { ...connectedRelay, since: T0 + 10_000 }, now: T0 + SLOW_MS })).banner).toBeNull();
@@ -135,7 +135,7 @@ describe("paneLoad: the one line under the last screen (the UxReconnect board)",
 
   it("an open, loaded pane shows nothing; a connection held in the background says Not connected with Try again", () => {
     expect(paneLoad(input({ conn: connectedRelay, loaded: true, heldSince: T0 }))).toEqual({ banner: null, held: false });
-    expect(paneLoad(input({ conn: conn({ status: "closed" }) })).banner).toMatchObject({ title: "Not connected to Sam’s MacBook Pro", action: "Try again" });
+    expect(paneLoad(input({ conn: conn({ status: "closed" }) })).banner).toMatchObject({ title: "Not connected to Sam’s MacBook Pro", action: "Try Again" });
   });
 
   it("states a reason as a sentence, whatever its shape", () => {
@@ -183,7 +183,7 @@ describe("paneSteps: the pane's steps, now in Connection", () => {
     ]);
     const quit = steps({ conn: conn({ status: "failed", failure: "host_quit" }) });
     expect(quit.steps).toHaveLength(1);
-    expect(quit.hint).toBe("Open Rift on the computer, then tap Try again.");
+    expect(quit.hint).toBe("Open Rift on the computer, then tap Try Again.");
   });
   it("offline: one step waiting for a network, nothing after it (the ConnectionOffline board)", () => {
     const off = steps({ conn: conn({ status: "offline" }) });

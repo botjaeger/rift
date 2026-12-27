@@ -34,6 +34,9 @@ export type ScreenInfo = { alt: boolean; wheel: boolean; text: string; /** The p
 /** The selection as the view tells it: whether there is one, and (iOS) its text and box. */
 export type SelectionInfo = { on: boolean; text?: string; left?: number; top?: number; right?: number; bottom?: number };
 
+/** An item of the menu iOS shows over a selection. "all" (Select All), Share and Look Up are the view's own. */
+export type MenuAction = "copy" | "insert" | "find" | "all";
+
 /** Find's matches as the view tells them: how many, and the current one (1-based; 0 with none). */
 export type FindResult = { count: number; current: number };
 
@@ -97,6 +100,13 @@ export type RiftTermViewProps = ViewProps & {
   longLinesAsked?: number;
   /** Settings › Haptics: false, a hold that selects a word gives no tick (default true). */
   haptics?: boolean;
+  /** What the system's menu over a selection offers, in its order; absent or empty: no menu. iOS only
+   *  (Android has the pane's SelectionBar). */
+  menuActions?: MenuAction[];
+  /** iOS: the theme is dark, so the menu, Share and Look Up are too. */
+  dark?: boolean;
+  /** "copy", "insert" or "find" was chosen there: the selection is the one last told. */
+  onMenu?: (e: { nativeEvent: { action: MenuAction } }) => void;
   /** Spike and benches: feed a busy document of this many rows. */
   demoRows?: number;
   /** Spike only: show (or leave) a full-screen program's screen. */
@@ -127,8 +137,7 @@ export type RiftTermViewProps = ViewProps & {
   /** A pinch ended or a double tap reset the zoom: the new one (0.6–2). */
   onZoom?: (e: { nativeEvent: { zoom: number } }) => void;
   /** A selection began (a hold, select all), changed, moved or ended (a tap, Back,
-   *  clearSelection). iOS also sends its text and its box in view points (the floating bar
-   *  goes above it, or under it near the top); Android sends `on` alone (and the text as onCopy). */
+   *  clearSelection). iOS also sends its text and its box in view points; Android sends `on` alone (and the text as onCopy). */
   onSelection?: (e: { nativeEvent: SelectionInfo }) => void;
   /** The view left the newest output (a finger scrolled it up: `away`) or came back to it. iOS only. */
   onFollow?: (e: { nativeEvent: { away: boolean } }) => void;

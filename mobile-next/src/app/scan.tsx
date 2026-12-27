@@ -7,7 +7,8 @@ import { parsePairLink } from "@/pairing";
 import { Button } from "@/ui/Button";
 import { Icon } from "@/ui/Icon";
 import { PageHeader } from "@/ui/Screen";
-import { CONTROL_FONT_SCALE, font, radius, makeStyles, PaletteProvider, paletteOf, useColors } from "@/ui/theme";
+import { TEXT_FONT_SCALE, font, radius, makeStyles, PaletteProvider, paletteOf, useColors } from "@/ui/theme";
+import { useAccess } from "@/ui/useAccess";
 import { PHONE_DARK } from "@/themes.phone";
 import { StatusBar } from "expo-status-bar";
 
@@ -25,15 +26,17 @@ function Corners() {
 }
 
 /**
- * "Add a computer" (before the camera is allowed, live, on a wrong code and while it is
+ * "Add a Computer" (before the camera is allowed, live, on a wrong code and while it is
  * blocked): a square viewfinder with four accent corners reads the code
- * Rift shows, the menu path under it; "Paste a pairing link" (neutral) at the foot, under
- * Allow camera (the one primary) until the camera may be used. The camera's black page keeps
+ * Rift shows, the menu path under it. Before iOS asks for the camera the page says what it is for and
+ * has one button, Continue (the HigCameraNew board: Apple's rule for a page before a permission); the
+ * pairing link is on the page before (FirstRun, AddComputerRow), and at the foot here once the camera
+ * is allowed or refused. The camera's black page keeps
  * the Dark theme's colours whatever the app's (palette.ts, CAMERA_TEXT).
  */
 export default function ScanScreen() {
   return (
-    <PaletteProvider palette={paletteOf(PHONE_DARK)}>
+    <PaletteProvider palette={paletteOf(PHONE_DARK, useAccess())}>
       <StatusBar style="light" />
       <ScanPage />
     </PaletteProvider>
@@ -72,9 +75,9 @@ function ScanPage() {
   const askOrBlocked = permission !== null && !granted;
   return (
     <View style={styles.fill}>
-      <PageHeader title="Add a computer" back={close} />
+      <PageHeader title="Add a Computer" back={close} />
       {/* the viewfinder, the heading and its line centred
-          under it, and at the foot Allow camera (or Open Settings) over the paste link */}
+          under it, and at the foot Continue, or Open Settings over the paste link */}
       <ScrollView style={styles.flex} contentContainerStyle={styles.body}>
         <View style={[styles.viewfinder, { width: frame, height: frame }]} accessible={!granted || noCamera} accessibilityLabel="Camera view with a frame for the code">
           {granted ? (
@@ -90,7 +93,7 @@ function ScanPage() {
           {!granted || noCamera ? (
             <View style={styles.cameraMark}>
               <Icon name="scan" size={36} color={colors.textMuted} />
-              <Text style={styles.markText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>Scan QR code</Text>
+              <Text style={styles.markText} maxFontSizeMultiplier={TEXT_FONT_SCALE}>Scan QR code</Text>
             </View>
           ) : null}
           <Corners />
@@ -98,7 +101,11 @@ function ScanPage() {
         <View style={styles.copy}>
           {askOrBlocked && blocked ? (
             <Text style={styles.title} accessibilityRole="header">
-              Camera access is off
+              Camera Access Is Off
+            </Text>
+          ) : askOrBlocked ? (
+            <Text style={styles.title} accessibilityRole="header">
+              Scan the code on your computer
             </Text>
           ) : granted && noCamera ? (
             <Text style={styles.title} accessibilityRole="header">
@@ -108,6 +115,8 @@ function ScanPage() {
           <Text style={[styles.text, wrongCode && granted && styles.wrong]} accessibilityLiveRegion="polite">
             {askOrBlocked && blocked
               ? "Rift may not use the camera. Turn it on in Settings, or paste the pairing link instead."
+              : askOrBlocked
+                ? "Rift uses the camera only to read the pairing code."
               : granted && noCamera
                 ? "This phone’s camera could not start. Paste the pairing link instead."
                 : granted && wrongCode
@@ -120,13 +129,13 @@ function ScanPage() {
       <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
         {askOrBlocked ? (
           blocked ? (
-            <Button label="Open Settings" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="primary" onPress={() => void Linking.openSettings()} />
+            <Button label="Open Settings" maxFontSizeMultiplier={TEXT_FONT_SCALE} variant="primary" onPress={() => void Linking.openSettings()} />
           ) : (
-            <Button label="Allow camera" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="primary" onPress={() => void requestPermission()} />
+            <Button label="Continue" maxFontSizeMultiplier={TEXT_FONT_SCALE} variant="primary" onPress={() => void requestPermission()} />
           )
         ) : null}
         {/* neutral, never a second accent button */}
-        <Button label="Paste a pairing link" maxFontSizeMultiplier={CONTROL_FONT_SCALE} onPress={() => router.replace("/add")} />
+        {askOrBlocked && !blocked ? null : <Button label="Paste a Pairing Link" maxFontSizeMultiplier={TEXT_FONT_SCALE} onPress={() => router.replace("/add")} />}
       </View>
     </View>
   );

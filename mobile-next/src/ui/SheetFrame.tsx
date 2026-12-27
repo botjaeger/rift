@@ -23,6 +23,7 @@ export function SheetFrame({
   subtitleLines,
   onClose,
   onBack,
+  backLabel,
   done,
   board,
   footer,
@@ -41,6 +42,7 @@ export function SheetFrame({
   onClose: () => void;
   /** SheetHeader's ‹ (a drilled-down sheet). */
   onBack?: () => void;
+  backLabel?: string;
   /** false: no ✕ (a confirmation sheet). */
   done?: boolean;
   board: SheetBoard;
@@ -84,7 +86,7 @@ export function SheetFrame({
       importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
     >
       <View onLayout={fit ? (e) => measure("head", e.nativeEvent.layout.height) : undefined}>
-        <SheetHeader title={title} subtitle={subtitle} subtitleColor={subtitleColor} titleMono={titleMono} subtitleMono={subtitleMono} subtitleLines={subtitleLines} onClose={onClose} onBack={onBack} done={done} />
+        <SheetHeader title={title} subtitle={subtitle} subtitleColor={subtitleColor} titleMono={titleMono} subtitleMono={subtitleMono} subtitleLines={subtitleLines} onClose={onClose} onBack={onBack} backLabel={backLabel} done={done} />
       </View>
       {fill ? (
         <View style={[styles.grow, styles.body, bodyStyle, { paddingBottom: footer ? 12 : foot }]}>{children}</View>

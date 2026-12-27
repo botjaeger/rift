@@ -16,7 +16,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "./Icon";
 import { PageHeader } from "./Screen";
-import { CONTROL_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors, useStacked } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors, useStacked } from "./theme";
 import { spokenLabel } from "./format";
 import { useReduceMotion } from "./useReduceMotion";
 
@@ -322,7 +322,8 @@ export function NavRow({
  * Nothing | Failures | Everything: a radio group of equal segments, the chosen one on the sheet's
  * ground with a hairline and the accent's words (the one control for views that exclude each other). A
  * segment may lead with a mark (`icon`: Home's state dots) and say more than it shows (`spoken`:
- * "Needs you, 1" for a segment drawn as a dot and "1").
+ * "Needs you, 1" for a segment drawn as a dot and "1"). At the accessibility text sizes they stand one
+ * under the other: side by side "Wrap" was cut to "Wr…".
  */
 export function Segmented<T extends string>({
   label,
@@ -339,8 +340,9 @@ export function Segmented<T extends string>({
   byLabel?: boolean;
 }) {
   const styles = useStyles();
+  const stacked = useStacked() && !byLabel;
   return (
-    <View style={styles.segments} accessibilityRole="radiogroup" accessibilityLabel={label}>
+    <View key={stacked ? "stacked" : "row"} style={[styles.segments, stacked && styles.segmentsStacked]} accessibilityRole="radiogroup" accessibilityLabel={label}>
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -351,10 +353,10 @@ export function Segmented<T extends string>({
             accessibilityState={{ checked: on }}
             aria-checked={on}
             onPress={() => onChange(o.value)}
-            style={[styles.segment, byLabel && styles.segmentByLabel, on && styles.segmentOn]}
+            style={[styles.segment, byLabel && styles.segmentByLabel, stacked && styles.segmentStacked, on && styles.segmentOn]}
           >
             {o.icon}
-            <Text style={[styles.segmentText, byLabel && styles.shrink, on && styles.segmentTextOn]} maxFontSizeMultiplier={CONTROL_FONT_SCALE} numberOfLines={1} adjustsFontSizeToFit={byLabel} minimumFontScale={0.6}>{o.label}</Text>
+            <Text style={[styles.segmentText, byLabel && styles.shrink, on && styles.segmentTextOn]} maxFontSizeMultiplier={TEXT_FONT_SCALE} numberOfLines={1} adjustsFontSizeToFit={byLabel} minimumFontScale={0.6}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -413,11 +415,11 @@ export function PageGroup({
     <View style={[styles.group, style]}>
       {title ? (
         <View style={styles.caption}>
-          <Text style={styles.captionText} accessibilityRole="header" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          <Text style={styles.captionText} accessibilityRole="header" maxFontSizeMultiplier={TEXT_FONT_SCALE}>
             {title}
           </Text>
           {aside ? (
-            <Text style={styles.aside} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            <Text style={styles.aside} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
               {aside}
             </Text>
           ) : null}
@@ -527,6 +529,8 @@ const useStyles = makeStyles((colors) => ({
   // under the label (the accessibility text sizes): from the label's edge, the row's whole width
   valueUnder: { flex: 0, maxWidth: "100%", textAlign: "left" },
   segments: { flexDirection: "row", gap: 4 },
+  segmentsStacked: { flexDirection: "column" },
+  segmentStacked: { flex: 0, paddingHorizontal: 8, justifyContent: "flex-start" },
   segment: { flex: 1, minHeight: TOUCH, paddingHorizontal: 4, borderRadius: radius.control, borderWidth: 1, borderColor: "transparent", flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center" },
   segmentByLabel: { flexGrow: 1, flexShrink: 1, flexBasis: "auto", minWidth: TOUCH },
   shrink: { flexShrink: 1 },

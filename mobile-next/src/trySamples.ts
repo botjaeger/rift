@@ -65,11 +65,11 @@ export function sampleAlerts(host: string, showCommand: boolean): SampleAlert[] 
       "asking",
       "Agent asking",
       "program",
-      askText({ program: "claude", kind: "choice", host, tab: "project2", pane: 2, prompt: SAMPLE_QUESTION.prompt }),
-      askCategory(SAMPLE_QUESTION),
+      askText({ program: "claude", kind: "choice", host, tab: "project2", pane: 2, prompt: SAMPLE_QUESTION.prompt, showCommand }),
+      askCategory(SAMPLE_QUESTION, showCommand),
     ),
-    alert("password", "Password", "lock", askText({ program: "sudo", kind: "password", host, tab: "api", pane: 1, prompt: "Password:" })),
-    alert("input", "Needs input", "keyboard", askText({ program: "npm", kind: "input", host, tab: "api", pane: 1, prompt: "Ok to proceed? (y)" })),
+    alert("password", "Password", "lock", askText({ program: "sudo", kind: "password", host, tab: "api", pane: 1, prompt: "Password:", showCommand })),
+    alert("input", "Needs input", "keyboard", askText({ program: "npm", kind: "input", host, tab: "api", pane: 1, prompt: "Ok to proceed? (y)", showCommand })),
   ];
 }
 

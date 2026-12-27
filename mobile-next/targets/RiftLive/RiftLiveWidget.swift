@@ -1,9 +1,8 @@
-// The lock screen's one Live Activity of what waits (the UxLock board): "2 need you · 1 working",
-// the newest question (else the newest working command), and Answer, which opens its pane
-// (boards LiveActivity, LiveActivityWorking, LiveActivityStale, IslandExpanded, IslandCompact,
-// IslandCompactWorking, IslandMinimal). The widget cannot read the computer's theme, so its
-// colours are the app's fallback theme, Dark Default (src/themes.data.ts, src/ui/palette.ts);
-// the mark keeps the app icon's own colours (assets/icon.png).
+// The lock screen's one Live Activity of what waits (the HigLockNew board): "2 questions waiting ·
+// 1 working", the tab (the question itself only with "Show the command"), and Answer, which opens
+// its pane. The widget cannot read the computer's theme, so its colours are the app's own dark
+// ones (src/ui/palette.ts, Paper at night); the mark keeps the app icon's own colours
+// (assets/icon.png).
 import ActivityKit
 import SwiftUI
 import WidgetKit
@@ -12,33 +11,25 @@ private func rgb(_ hex: UInt32) -> Color {
   Color(red: Double(hex >> 16 & 0xff) / 255, green: Double(hex >> 8 & 0xff) / 255, blue: Double(hex & 0xff) / 255)
 }
 
-// Dark Default's tokens
-private let bg = rgb(0x050505)
-private let textBright = rgb(0xffffff)
-private let text = rgb(0xe6e6e6)
-private let textDim = rgb(0x9b9b9b)
-private let warning = rgb(0xe5a01a)
-/// The theme's `border`, #ffffff1a (26 / 255).
-private let hairline = Color.white.opacity(26.0 / 255)
-/// The card's ground: bg at 92 %, as the board lays it over the wallpaper.
-private let ground = bg.opacity(0.92)
-/// The Answer button: bone (text_bright) with bg on it, as the app's bone/onBone.
-private let bone = textBright
-private let onBone = bg
+// Paper at night
+private let ground = rgb(0x1c1b18)
+private let text = rgb(0xede8dc)
+/// What waits for you, and the Answer button with the ground's colour on it.
+private let amber = rgb(0xe3b566)
 
 // The app icon's colours (assets/icon.png): the mark is the logo, whatever the theme.
 private let logoInk = rgb(0x0c0d10)
 private let logoBlue = rgb(0x5aa2e0)
 private let logoBone = rgb(0xebe6da)
 
-/// "1 needs you", "2 need you": as the app says it (src/ui/needYou.ts).
-private func needYou(_ n: Int) -> String {
-  n == 1 ? "1 needs you" : "\(n) need you"
+/// "1 question waiting", "2 questions waiting".
+private func questions(_ n: Int) -> String {
+  n == 1 ? "1 question waiting" : "\(n) questions waiting"
 }
 
-/// "2 need you · 1 working" with the need part bold and bright; "2 need you" / "1 working" alone.
+/// "2 questions waiting · 1 working" with the questions in amber; either part alone.
 private func counts(_ s: RiftLiveAttributes.ContentState) -> Text {
-  let need = Text(needYou(s.need)).fontWeight(.bold).foregroundColor(textBright)
+  let need = Text(questions(s.need)).fontWeight(.semibold).foregroundColor(amber)
   let working = Text("\(s.working) working")
   if s.need > 0 && s.working > 0 { return Text("\(need) · \(working)") }
   return s.need > 0 ? need : working
@@ -75,49 +66,47 @@ private struct Mark: View {
 /// The one button: opens the newest question's pane.
 private struct AnswerButton: View {
   let link: URL?
-  var height: CGFloat = 32
 
   var body: some View {
     let label = Text("Answer")
       .font(.system(size: 14, weight: .semibold))
-      .foregroundColor(onBone)
-      .padding(.horizontal, 14)
-      .frame(height: height)
-      .background(Capsule().fill(bone))
+      .foregroundColor(ground)
+      .lineLimit(1)
+      .fixedSize()
+      .padding(.horizontal, 16)
+      .frame(height: 44)
+      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(amber))
     if let link { Link(destination: link) { label } } else { label }
   }
 }
 
-/// The counts row: the warning dot when something needs you, then the counts.
+/// The counts, on one line: smaller before it is cut.
 private struct CountsRow: View {
   let state: RiftLiveAttributes.ContentState
-  var dot: CGFloat = 9
 
   var body: some View {
-    HStack(spacing: 7) {
-      // warning: something needs you (the app's needs-you dot)
-      if state.need > 0 {
-        Circle().fill(warning).frame(width: dot, height: dot)
-      }
-      counts(state)
-        .font(.system(size: 15))
-        .foregroundColor(text)
-        .lineLimit(1)
-    }
+    counts(state)
+      .font(.system(size: 14))
+      .foregroundColor(text)
+      .lineLimit(1)
+      .minimumScaleFactor(0.8)
   }
 }
 
-/// The line under the counts, dim.
+/// The line under the counts; none when there is nothing to say.
 private struct WaitLine: View {
   let state: RiftLiveAttributes.ContentState
   let stale: Bool
 
   var body: some View {
-    Text(line(state, stale: stale))
-      .font(.system(size: 13.5))
-      .foregroundColor(textDim)
-      .lineLimit(1)
-      .truncationMode(.tail)
+    let words = line(state, stale: stale)
+    if !words.isEmpty {
+      Text(words)
+        .font(.system(size: 14))
+        .foregroundColor(text)
+        .lineLimit(1)
+        .truncationMode(.tail)
+    }
   }
 }
 
@@ -137,7 +126,6 @@ private struct LockScreen: View {
     }
     .padding(.vertical, 14)
     .padding(.horizontal, 16)
-    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(hairline, lineWidth: 1))
   }
 }
 
@@ -153,10 +141,10 @@ struct RiftLiveActivity: Widget {
       DynamicIsland {
         DynamicIslandExpandedRegion(.leading) { Mark(size: 28, radius: 7) }
         DynamicIslandExpandedRegion(.trailing) {
-          if context.state.need > 0 { AnswerButton(link: URL(string: context.state.link), height: 30) }
+          if context.state.need > 0 { AnswerButton(link: URL(string: context.state.link)) }
         }
         DynamicIslandExpandedRegion(.center) {
-          CountsRow(state: context.state, dot: 8)
+          CountsRow(state: context.state)
         }
         DynamicIslandExpandedRegion(.bottom) {
           WaitLine(state: context.state, stale: context.isStale)
@@ -165,12 +153,21 @@ struct RiftLiveActivity: Widget {
       } compactLeading: {
         Mark(size: 20, radius: 5)
       } compactTrailing: {
-        // how many need you (warning), else how many work
+        // how many questions wait (amber), else how many work
         Text("\(context.state.need > 0 ? context.state.need : context.state.working)")
           .font(.system(size: 14, weight: .bold, design: .monospaced))
-          .foregroundColor(context.state.need > 0 ? warning : textBright)
+          .foregroundColor(context.state.need > 0 ? amber : text)
       } minimal: {
-        Mark(size: 20, radius: 5)
+        // beside another app's activity: the number of questions, else the mark
+        if context.state.need > 0 {
+          Text("\(context.state.need)")
+            .font(.system(size: 14, weight: .bold, design: .monospaced))
+            .foregroundColor(amber)
+            .minimumScaleFactor(0.6)
+            .accessibilityLabel(questions(context.state.need))
+        } else {
+          Mark(size: 20, radius: 5)
+        }
       }
       .widgetURL(URL(string: context.state.link))
     }

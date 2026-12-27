@@ -1,6 +1,6 @@
 import { Pressable, Text, View } from "react-native";
 import { spokenLabel } from "./format";
-import { CONTROL_FONT_SCALE, font, radius, makeStyles } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, makeStyles } from "./theme";
 
 /**
  * A computer that refused this phone (Pair again, Key mismatch, Update Rift: connStatus's
@@ -11,7 +11,7 @@ import { CONTROL_FONT_SCALE, font, radius, makeStyles } from "./theme";
 export function RefusedPill({ word, name, onPress }: { word: string; name: string; onPress?: () => void }) {
   const styles = useStyles();
   const text = (
-    <Text style={styles.text} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+    <Text style={styles.text} numberOfLines={1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
       {word}
     </Text>
   );

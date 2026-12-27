@@ -561,6 +561,53 @@ export async function savePaneTitles(kv: KeyValueStore, titles: PaneTitles): Pro
   await kv.set(PANE_TITLES_KEY, JSON.stringify(titles));
 }
 
+// --- the last tabs ---------------------------------------------------------------------------
+
+const LAST_TABS_KEY = "rift.lastTabs";
+/** Stored for each computer at most. */
+export const MAX_LAST_TABS = 200;
+
+/** A tab as the phone keeps it for the next start: what the list needs to name and open it, never a command or output. */
+export interface LastTab {
+  title: string;
+  panes: number[];
+  /** The pane it opens. */
+  active: number;
+  /** A coding agent runs in it (its mark). */
+  agent?: string;
+  pinned?: true;
+}
+
+/** Each computer's tabs in its order, by its key. */
+export type LastTabs = Record<string, LastTab[]>;
+
+const isPaneId = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+
+const isLastTab = (v: unknown): v is LastTab => {
+  if (typeof v !== "object" || v === null) return false;
+  const t = v as Record<string, unknown>;
+  return typeof t.title === "string" && t.title.length <= 256 && Array.isArray(t.panes) && t.panes.length > 0 && t.panes.length <= 64 && t.panes.every(isPaneId) && isPaneId(t.active) && (t.agent === undefined || (typeof t.agent === "string" && t.agent.length <= 32));
+};
+
+/** Empty when none is stored or it cannot be read; what is not a tab is dropped. */
+export async function loadLastTabs(kv: KeyValueStore): Promise<LastTabs> {
+  try {
+    const raw = await kv.get(LAST_TABS_KEY);
+    if (raw === null) return {};
+    const v: unknown = JSON.parse(raw);
+    if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
+    const out: LastTabs = {};
+    for (const [host, list] of Object.entries(v)) if (Array.isArray(list)) out[host] = list.filter(isLastTab).slice(0, MAX_LAST_TABS);
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveLastTabs(kv: KeyValueStore, tabs: LastTabs): Promise<void> {
+  await kv.set(LAST_TABS_KEY, JSON.stringify(tabs));
+}
+
 // --- recent folders --------------------------------------------------------------------------
 
 const RECENT_FOLDERS_KEY = "rift.recentFolders";

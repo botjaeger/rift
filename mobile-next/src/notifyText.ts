@@ -2,7 +2,7 @@
 // Pure. A computer that holds this device's push token words its alerts the same way
 // (crates/rift-remote/src/push.rs `alert_text`), except that it never sends output.
 
-import { askerName } from "./paneView";
+import { agentName, askerName } from "./paneView";
 
 /** Longest command in a title (characters, "…" included). */
 export const MAX_TITLE_COMMAND = 40;
@@ -10,7 +10,7 @@ export const MAX_TITLE_COMMAND = 40;
 /** Longest output line in a body. */
 export const MAX_BODY_LINE = 120;
 
-/** What stands for the command when "Show the command" is off. */
+/** What stands for a command that is empty. */
 export const HIDDEN_COMMAND = "A command";
 
 /** "113ms", "8.4s", "12s", "2m 5s", "1h 2m". */
@@ -34,9 +34,8 @@ export function oneLine(text: string, max: number): string {
   return `${chars.slice(0, max - 1).join("").trimEnd()}…`;
 }
 
-/** The command for a title: one line, at most 40 characters; "A command" when hidden or empty. */
-export function titleCommand(command: string, showCommand: boolean): string {
-  if (!showCommand) return HIDDEN_COMMAND;
+/** The command for a title: one line, at most 40 characters; "A command" when empty. */
+export function titleCommand(command: string): string {
   return oneLine(command, MAX_TITLE_COMMAND) || HIDDEN_COMMAND;
 }
 
@@ -62,6 +61,13 @@ export interface DoneFacts {
   showCommand: boolean;
 }
 
+/**
+ * Where a hidden alert comes from: "project2 · MacBook Pro". With "Show the command" off an alert
+ * says this and nothing of what ran, what a program asks, or an account's address (push.rs
+ * `place` says the same).
+ */
+const hiddenPlace = (host: string, tab: string | null) => [tab, host].filter(Boolean).join(" · ");
+
 export interface NotificationParts {
   title: string;
   subtitle: string;
@@ -72,17 +78,21 @@ export interface NotificationParts {
 /**
  * A finished command: "✓ 0 · cargo test" / "Finished in 8.4s · studio-mac · rift" and the last
  * output line; "✕ 101 · …" / "Failed after 8.4s · …" when it failed. With "Show the command"
- * off the command is "A command" and no output line is shown.
+ * off: "Command Failed" / "rift · studio-mac" / "Exit code 101 after 8.4s", and no output line.
  */
 export function doneText(f: DoneFacts): NotificationParts {
   const failed = f.exit !== null && f.exit !== 0;
   const took = f.durationMs === null ? null : durationText(f.durationMs);
+  if (!f.showCommand) {
+    const body = failed ? `Exit code ${f.exit}${took ? ` after ${took}` : ""}` : took ? `Took ${took}` : null;
+    return { title: failed ? "Command Failed" : "Command Finished", subtitle: hiddenPlace(f.host, f.tab), ...(body ? { body } : {}) };
+  }
   const how = failed ? (took ? `Failed after ${took}` : "Failed") : took ? `Finished in ${took}` : "Finished";
   const out: NotificationParts = {
-    title: `${exitMark(f.exit)} · ${titleCommand(f.command, f.showCommand)}`,
+    title: `${exitMark(f.exit)} · ${titleCommand(f.command)}`,
     subtitle: [how, f.host, f.tab].filter(Boolean).join(" · "),
   };
-  const line = f.showCommand && f.lastLine ? oneLine(f.lastLine, MAX_BODY_LINE) : "";
+  const line = f.lastLine ? oneLine(f.lastLine, MAX_BODY_LINE) : "";
   if (line) out.body = line;
   return out;
 }
@@ -97,14 +107,22 @@ export interface AskFacts {
   /** The pane's number in its tab, 1-based. */
   pane: number;
   prompt: string;
+  /** Settings › "Show the command". Off hides the question, and any program but a coding agent. */
+  showCommand: boolean;
 }
 
 /**
  * An agent's question: "Claude Code is asking" / "studio-mac · claude · pane 2" and the prompt (the
  * NotifyQuestion board); a question names the agent as the Answer page does (paneView
  * `askerName`), a password or input prompt the program as it runs ("sudo needs a password").
+ * With "Show the command" off: "Claude Code is asking" / "claude · studio-mac", without the question.
  */
 export function askText(f: AskFacts): NotificationParts {
+  if (!f.showCommand) {
+    const who = agentName(f.program) ?? "A program";
+    const does = f.kind === "password" ? "needs a password" : f.kind === "input" ? "needs your input" : "is asking";
+    return { title: `${who} ${does}`, subtitle: hiddenPlace(f.host, f.tab) };
+  }
   const who = f.kind === "choice" ? askerName(f.program) : f.program || "The command";
   const title =
     f.kind === "password" ? `${who} needs a password` : f.kind === "input" ? `${who} needs your input` : `${who} is asking`;
@@ -115,4 +133,15 @@ export function askText(f: AskFacts): NotificationParts {
   const prompt = oneLine(f.prompt, MAX_BODY_LINE * 2);
   if (prompt) out.body = prompt;
   return out;
+}
+
+/**
+ * An AI limit's alert, in the computer's words: "Claude: 90% of the 5-hour limit" and
+ * "user@example.com · resets at 11:20". With "Show the command" off its account goes: only the
+ * reset time stays ("Resets at 11:20"; push.rs `limit_text` cuts it the same way).
+ */
+export function limitText(text: string, showCommand: boolean): string {
+  if (showCommand) return text;
+  const last = text.split(" · ").at(-1) ?? "";
+  return /^resets /i.test(last) ? last.charAt(0).toUpperCase() + last.slice(1) : "";
 }

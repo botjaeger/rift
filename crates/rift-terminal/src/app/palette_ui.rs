@@ -348,14 +348,12 @@ impl App {
         match action {
             PaletteAction::App(a) => self.handle_action(a, event_loop),
             PaletteAction::OpenSettings => {
-                self.win.settings.open_page(self.win.settings.page);
+                self.open_settings();
             }
             PaletteAction::SwitchTheme(i) => {
                 let names = rift_core::theme::available_themes();
                 if let Some(name) = names.into_iter().nth(i) {
-                    self.config.theme = name;
-                    self.save_config();
-                    self.apply_config();
+                    self.pick_theme(&name);
                 }
             }
             PaletteAction::PaneTheme(i) => {
@@ -519,10 +517,9 @@ impl App {
             }
             PaletteAction::SshInstall(i) => {
                 if let Some(p) = self.ssh_profiles.get(i).cloned() {
-                    self.win.confirm = Some(ConfirmClose {
-                        opened: Instant::now(),
-                        focus_cancel: false,
-                        commands: vec![
+                    self.win.confirm = Some(ConfirmClose::new(
+                        ConfirmAction::InstallRemote(p),
+                        vec![
                             "~/.local/share/rift/rift.{bash,zsh,fish}".into(),
                             "~/.local/share/rift/complete.{bash,zsh,fish}".into(),
                             format!(
@@ -531,8 +528,7 @@ impl App {
                             ),
                             "~/.config/fish/conf.d/rift.fish".into(),
                         ],
-                        action: ConfirmAction::InstallRemote(p),
-                    });
+                    ));
                 }
             }
             PaletteAction::RunHistory(cmd) => {

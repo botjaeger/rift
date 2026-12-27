@@ -56,9 +56,9 @@ describe("First run (the FirstRun board)", () => {
   it("Scan the code over Paste a pairing link, stacked at full height under a hairline", () => {
     const all = buttons(tree);
     expect(all.map((n) => [n.props.label, n.props.variant])).toEqual([
-      ["Scan the code", "primary"],
+      ["Scan the Code", "primary"],
       // the same neutral button as Add a computer's (R4: one primary per screen)
-      ["Paste a pairing link", undefined],
+      ["Paste a Pairing Link", undefined],
     ]);
     const foot = parentOf(tree, all[0]!);
     expect(style(foot)).toMatchObject({ paddingTop: 12, gap: 8 });
@@ -78,6 +78,7 @@ describe("Add a computer (the Stitch Add a computer render; ScanAsk, ScanLive, S
       "react-native": rn({ Linking: { openSettings: vi.fn() } }),
       "@/pairing": { parsePairLink: () => null },
       "@/themes.phone": { PHONE_DARK: {} },
+      "@/ui/useAccess": { useAccess: () => ({ contrast: false, bold: false }) },
     });
     const edit = wrong ? (s: string) => s.replace("const [wrongCode, setWrongCode] = useState(false);", "const [wrongCode, setWrongCode] = useState(true);") : undefined;
     const { default: Scan } = load("app/scan.tsx", deps, edit) as { default: () => unknown };
@@ -91,7 +92,7 @@ describe("Add a computer (the Stitch Add a computer render; ScanAsk, ScanLive, S
 
   it("R1: goes Back with the round ‹ under Add a computer", () => {
     const header = findAll(asking, (n) => n.type === "PageHeader")[0]!;
-    expect(header.props.title).toBe("Add a computer");
+    expect(header.props.title).toBe("Add a Computer");
     expect(header.props.back).toBeTypeOf("function");
   });
   it("draws the frame (288 pt on a 402 pt phone) on the viewfinder's fill, four 24 pt accent corners 16 in, the QR mark until the camera is on", () => {
@@ -105,24 +106,27 @@ describe("Add a computer (the Stitch Add a computer render; ScanAsk, ScanLive, S
     expect(findAll(finder(live), (n) => n.type === "Icon")).toHaveLength(0);
     expect(findAll(finder(live), (n) => n.type === "CameraView")).toHaveLength(1);
   });
-  it("centres the menu path under the frame in the muted body; a heading only when the camera is off", () => {
-    expect(style(byText(asking, "On your computer: Rift › Settings › Remote access › Pair a phone"))).toMatchObject({ fontSize: 14, textAlign: "center", color: stubColors.textMuted });
-    expect(findAll(asking, (n) => n.props.accessibilityRole === "header" && n.type === "Text")).toHaveLength(0);
-    const heading = byText(blocked, "Camera access is off")!;
+  it("centres the menu path under the frame in the muted body; a heading before iOS asks and when the camera is off", () => {
+    expect(style(byText(live, "On your computer: Rift › Settings › Remote access › Pair a phone"))).toMatchObject({ fontSize: 14, textAlign: "center", color: stubColors.textMuted });
+    expect(findAll(live, (n) => n.props.accessibilityRole === "header" && n.type === "Text")).toHaveLength(0);
+    // before iOS asks (the HigCameraNew board): what the camera is for
+    expect(byText(asking, "Scan the code on your computer")!.props.accessibilityRole).toBe("header");
+    expect(byText(asking, "Rift uses the camera only to read the pairing code.")).toBeDefined();
+    const heading = byText(blocked, "Camera Access Is Off")!;
     expect(style(heading)).toMatchObject({ fontSize: 16, textAlign: "center", color: stubColors.textBright });
     expect(style(parentOf(blocked, heading))).toMatchObject({ paddingTop: 24, gap: 8 });
   });
   it("each state's words and buttons, stacked at full height with no hairline; the paste link neutral (R4)", () => {
     expect(buttons(asking).map((n) => [n.props.label, n.props.variant])).toEqual([
-      ["Allow camera", "primary"],
-      ["Paste a pairing link", undefined],
+      // one button that goes on to iOS's own question; the link is on the page before
+      ["Continue", "primary"],
     ]);
-    expect(byText(blocked, "Camera access is off")).toBeDefined();
+    expect(byText(blocked, "Camera Access Is Off")).toBeDefined();
     expect(byText(blocked, "Rift may not use the camera. Turn it on in Settings, or paste the pairing link instead.")).toBeDefined();
-    expect(buttons(blocked).map((n) => n.props.label)).toEqual(["Open Settings", "Paste a pairing link"]);
-    expect(buttons(live).map((n) => n.props.label)).toEqual(["Paste a pairing link"]);
+    expect(buttons(blocked).map((n) => n.props.label)).toEqual(["Open Settings", "Paste a Pairing Link"]);
+    expect(buttons(live).map((n) => n.props.label)).toEqual(["Paste a Pairing Link"]);
     expect(style(byText(wrong, "That QR code is not a Rift pairing code."))).toMatchObject({ color: stubColors.textBright });
-    const foot = parentOf(asking, button(asking, "Allow camera")!);
+    const foot = parentOf(asking, button(asking, "Continue")!);
     expect(style(foot)).toMatchObject({ paddingTop: 12, gap: 8 });
     expect(style(foot).borderTopWidth).toBeUndefined();
     for (const b of buttons(asking)) expect(style(b).flex).toBeUndefined();
@@ -166,7 +170,7 @@ describe("Paste a pairing link (AddEmpty, AddTyping, AddError)", () => {
   it("Continue (the one primary) over a neutral Scan the code instead, each its own full width, flat (no hairline)", () => {
     expect(buttons(empty).map((n) => [n.props.label, n.props.variant])).toEqual([
       ["Continue", "primary"],
-      ["Scan the code instead", undefined],
+      ["Scan the Code Instead", undefined],
     ]);
     const foot = parentOf(empty, button(empty, "Continue")!);
     expect(style(foot)).toMatchObject({ gap: 8, paddingTop: 12 });
@@ -227,12 +231,12 @@ describe("Pair (Pair, PairViewOnly, PairAlready, Pairing, PairFailed, PairInvali
     expect(textOf(findAll(pairWith(operate, { paired: true }), (n) => n.type === "WarningText")[0])).toBe("This computer is already paired. Pairing again replaces it.");
     const failed = pairWith(operate, { phase: '{ t: "failed", message: "Could not reach the computer.", rescan: false }' });
     expect(textOf(findAll(failed, (n) => n.type === "ErrorText")[0])).toBe("Could not reach the computer.");
-    expect(button(failed, "Try again")).toBeDefined();
+    expect(button(failed, "Try Again")).toBeDefined();
     // a spent or expired code: trying it again cannot work, so the one way on is a new code (sweep C2)
     const nav = router();
     const spent = pairWith(operate, { phase: '{ t: "failed", message: "This pairing code has expired or was already used.", rescan: true }', router: nav });
-    expect(button(spent, "Try again")).toBeUndefined();
-    (button(spent, "Scan again")!.props.onPress as () => void)();
+    expect(button(spent, "Try Again")).toBeUndefined();
+    (button(spent, "Scan Again")!.props.onPress as () => void)();
     expect(nav.replace).toHaveBeenCalledWith("/scan");
     expect([needsNewCode("auth"), needsNewCode("key_mismatch"), needsNewCode("invalid"), needsNewCode("unreachable"), needsNewCode("version")]).toEqual([true, true, true, false, false]);
     const pairing = pairWith(operate, { phase: '{ t: "pairing" }' });
@@ -254,7 +258,7 @@ describe("Pair (Pair, PairViewOnly, PairAlready, Pairing, PairFailed, PairInvali
     const bad = pairWith(null);
     expect(findAll(bad, (n) => n.type === "PageHeader")[0]!.props.title).toBe("Not a pairing code");
     expect(style(byText(bad, "This link is not a valid Rift pairing link. Create a new code on your computer and try again."))).toMatchObject({ fontSize: 16, color: stubColors.text, paddingHorizontal: 20 });
-    expect(buttons(bad).map((n) => [n.props.label, n.props.variant])).toEqual([["Scan again", "primary"]]);
+    expect(buttons(bad).map((n) => [n.props.label, n.props.variant])).toEqual([["Scan Again", "primary"]]);
   });
 });
 
@@ -374,21 +378,19 @@ describe("What's new (the WhatsNew sheet; the page shares the list)", () => {
   });
 });
 
-describe("Update ready (the UpdateReady alert)", () => {
-  it("asks once, Later then Restart, in the board's words", () => {
-    const l = src("app/_layout.tsx");
-    expect(l).toContain('Alert.alert("Update ready", "Restart Rift to use the new version.", [');
-    expect(l).toMatch(/\{ text: "Later", style: "cancel" \},\s*\{ text: "Restart", onPress: \(\) => void Updates\.reloadAsync\(\) \}/);
+describe("An update that waits", () => {
+  it("never asks over the work: no alert at the root (Settings has the row, settings-pages.test.ts)", () => {
+    expect(src("app/_layout.tsx")).not.toMatch(/Alert\.alert|reloadAsync/);
   });
 });
 
 describe("the start pages' foot buttons at the largest text sizes", () => {
-  it("cap their words at the control scale (Cancel broke mid-word at AX5)", () => {
+  it("cap their words at 200% (Cancel broke mid-word at AX5)", () => {
     for (const f of ["app/pair.tsx", "app/add.tsx", "app/scan.tsx", "ui/FirstRun.tsx", "ui/LockGate.tsx"]) {
       const s = src(f);
       const buttonsIn = s.match(/<Button\b[\s\S]*?\/>/g) ?? [];
       expect(buttonsIn.length, f).toBeGreaterThan(0);
-      for (const b of buttonsIn) expect(b, f).toContain("maxFontSizeMultiplier={CONTROL_FONT_SCALE}");
+      for (const b of buttonsIn) expect(b, f).toContain("maxFontSizeMultiplier={TEXT_FONT_SCALE}");
     }
   });
 });

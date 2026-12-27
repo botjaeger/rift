@@ -456,7 +456,7 @@ pub struct ViewerState {
     /// out (`rift://action/open_file?…&line=`).
     pub reveal_line: Option<usize>,
     /// Selected source lines (0-based): (anchor, cursor). A click picks a
-    /// line, ⇧-click and ⇧↑ ⇧↓ extend; "Send to agent…" sends them.
+    /// line, ⇧-click and ⇧↑ ⇧↓ extend; "Send to Agent…" sends them.
     pub sel: Option<(usize, usize)>,
     /// A press on a source line is held: moving the pointer extends `sel`.
     pub line_drag: bool,

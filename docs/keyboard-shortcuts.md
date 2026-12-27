@@ -62,13 +62,17 @@ Ctrl, Alt, Shift, Win (Super on Linux), Enter, Backspace.
 | — | `new_worktree_tab` | Palette *New worktree tab…*: name a branch, add its git worktree, open a tab there |
 | — | `toggle_tab_layout` | Tabs on top ↔ vertical rail |
 | — | `rename_tab` | Rename the current tab |
-| — | `pin_tab` | Pin or unpin the current tab (pinned tabs sit first; ⌘W asks first) |
+| — | `pin_tab` | Pin or unpin the current tab (pinned tabs sit first; ⌘W asks first while a command runs) |
 | — | `cycle_tab_color` | The current tab's colour: none → red … cyan → none |
 | — | `set_tab_color` | Ask for the current tab's colour: a name or any `#rrggbb` |
 | ⇧⌘F | `focus_rail_search` | Search the vertical rail's tabs (without the rail: the session switcher) |
 | — | `toggle_rail_panes` | Vertical rail: a row per pane of split tabs, or per tab |
 | — | `toggle_rail_fold` | Vertical rail: fold it to a column of tab tiles, or open it |
 | — | `close_other_tabs` | Close every tab except the current one |
+| — | `close_tabs_right` | Close the tabs to the right of the current one |
+| — | `duplicate_tab` | A new tab in the same folder with the same profile |
+| — | `group_tab` | Put the current tab (or the picked tabs) in a new group |
+| — | `move_tab_to_new_window` | Move the current tab to a window of its own |
 | — | `reset_tab_timer` | Zero the tab's "Time on this tab" chip (the card's Reset button) |
 | — | `save_launch_config` | Save the current tabs and panes as a launch configuration |
 
@@ -117,7 +121,7 @@ collapsed group); a tab that closes while it shows drops out of it. ⇧⌘} /
 | ⌘F / ⌃⇧F | `search` | Scrollback search |
 | ⌘, | `open_settings` | Settings tab (again: back to the shell tab) |
 | — | `theme_picker` | Theme picker: the selected theme previews live; ⏎ keeps it, Esc reverts |
-| ⌃⌘K | `open_keybindings` | Settings → Keybindings page |
+| ⌃⌘K | `open_keybindings` | Settings → Keyboard Shortcuts page |
 | ⌘L | `focus_input` | Scroll to bottom, deselect, focus the editor |
 | ⇧⌘A | `attention_center` | Notifications popover: finished commands, failures, notifications and bells |
 | ⌘E / ⌃⇧G | `rich_input` | Rich input: open (or close) the composer over the running program; ⏎ sends, ⇧⏎ new line, Esc closes keeping the draft (Warp's ⌃G is `add_next_occurrence` here) |
@@ -261,7 +265,7 @@ row of tabs.
 ## Vim mode
 
 Active in the owned editor when `vim_mode = true` (Settings → Input, or the
-palette's *Toggle vim keybindings*). The buffer is one command; when it holds
+palette's *Toggle Vim Mode*). The buffer is one command; when it holds
 several lines (⇧Enter), the line keys below work on lines and other motions
 run across them, while `dd` `cc` `yy` act on the whole buffer. Only the keys
 below are implemented.
@@ -344,7 +348,7 @@ Code review commit message (click the field at the panel's foot): typing and
 ⌘V go into the message · Enter adds a line · ⌘⏎ (or ⌃⏎) commits the staged
 changes · Esc leaves the field. Other ⌘ chords stay app shortcuts.
 
-Target picker ("Send to agent…"): type to filter · ↑ ↓ · Enter pastes into
+Target picker ("Send to Agent…"): type to filter · ↑ ↓ · Enter pastes into
 the chosen pane (no Enter is sent after it) · Esc cancels.
 
 ## Mouse
@@ -363,7 +367,7 @@ the chosen pane (no Enter is sent after it) · Esc cancels.
 | drag a tab | Reorder tabs (Esc while dragging puts it back) |
 | drag a pane title bar | Move the pane: a pane's half splits, its middle swaps, a tab joins (hold 600 ms to open it), the empty strip makes a new tab; Esc cancels |
 
-In the Settings tab, typing outside Keybindings searches every page (⌫
+In the Settings tab, typing outside Keyboard Shortcuts searches every page (⌫
 edits, Esc clears, a second Esc closes the tab); ⌘W or ⌘, leave it.
 
 ## Raw-mode keys
@@ -405,7 +409,7 @@ Esc (or the palette shortcut again) close · Enter run selected · ↑/↓ move 
 
 ## Settings keys
 
-Typing searches every page (Keybindings filters its own list) · ⇥ / ⇧⇥ move focus between controls · Space or Enter presses the focused control · ← / → adjust a focused slider · ↑ ↓ ← → switch pages (except ← / → on a focused slider) · Home / End go to the first / last page · PageUp / PageDown scroll · Esc drops control focus, then clears the search, then closes the tab.
+Typing searches every page (Keyboard Shortcuts filters its own list) · ⇥ / ⇧⇥ move focus between controls · Space or Enter presses the focused control · ← / → adjust a focused slider · ↑ ↓ ← → switch pages (except ← / → on a focused slider) · Home / End go to the first / last page · PageUp / PageDown scroll · Esc drops control focus, then clears the search, then closes the tab.
 
 ## Customization
 
@@ -431,7 +435,7 @@ the default. The fixed keys above share chords with actions only in context:
 filter bar, and while search is open ⇧⌘G (`toggle_review`) is the previous
 match and ⌘A (`select_all`) selects the query.
 
-Or record shortcuts in Settings → Keybindings (⌃⌘K): click a row, press the
+Or record shortcuts in Settings → Keyboard Shortcuts (⌃⌘K): click a row, press the
 chord (Ctrl+Shift+, on Windows and Linux). A recorded chord needs ⌘, ⌃ or ⌥
 (Ctrl or Alt), or a function or navigation key; a bare letter is refused with
 a toast. The macOS menu bar shows the resolved shortcuts. Where an action has

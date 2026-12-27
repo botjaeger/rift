@@ -1,20 +1,17 @@
 import { useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
-import { copied } from "@/haptics";
-import { fleet, postSampleAlert, useApp } from "@/runtime";
+import { useState } from "react";
+import { Linking, Text, View } from "react-native";
+import { fleet, postSampleAlert, useAlertsAllowed, useApp } from "@/runtime";
 import { NOTIFY_AFTER_CHOICES, type NotifyPolicy } from "@/stores";
 import { ChoiceRow, NavRow, PageGroup, RowCard, Segmented, SettingsPage, SwitchRow } from "@/ui/Rows";
-import { MESSAGE_SAMPLE_MS, sampleAlerts, sampleHost, sampleMessages, type SampleMessageId } from "@/trySamples";
-import { Message } from "@/ui/Home";
-import { Icon, type IconName } from "@/ui/Icon";
-import { ErrorText, Note } from "@/ui/Notice";
-import { ReconnectBanner } from "@/ui/PaneLoading";
+import { sampleAlerts, sampleHost } from "@/trySamples";
+import { Button } from "@/ui/Button";
+import { Icon } from "@/ui/Icon";
+import { ErrorText } from "@/ui/Notice";
 import { SaveError } from "@/ui/SaveError";
-import { notifyExample, shortAfter } from "@/ui/settingsText";
+import { NO_ALERTS, NOTIFY_OFF, notifyExample, shortAfter } from "@/ui/settingsText";
 import { Mark } from "@/ui/Splash";
-import { useNow } from "@/ui/useNow";
-import { CONTROL_FONT_SCALE, font, radius, space, makeStyles, useColors } from "@/ui/theme";
+import { font, radius, space, makeStyles, useColors } from "@/ui/theme";
 
 const POLICIES: readonly { value: NotifyPolicy; label: string }[] = [
   { value: "off", label: "Nothing" },
@@ -42,98 +39,43 @@ function Example({ title, sub }: { title: string; sub: string }) {
   );
 }
 
-const MESSAGES: readonly { id: SampleMessageId; label: string; icon: IconName }[] = [
-  { id: "sendFailed", label: "Send failed", icon: "warning" },
-  { id: "offline", label: "Offline", icon: "computer" },
-  { id: "reconnecting", label: "Reconnecting", icon: "rerun" },
-];
-
-/** A square tile: its icon over its words (the TileMenu's tile, two to a row across the page). */
-function Tile({ icon, label, hint, onPress }: { icon: IconName; label: string; hint: string; onPress: () => void }) {
-  const colors = useColors();
-  const styles = useStyles();
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} onPress={onPress} style={({ pressed }) => [styles.tile, pressed && styles.pressed]}>
-      <Icon name={icon} size={20} color={colors.textBright} />
-      <Text style={styles.tileText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-const noop = () => {};
-
-/**
- * Try it: a sample of each alert, posted on this phone as the real one (its words, its buttons),
- * and of each message the app shows, in place for a few seconds; and the haptic. None reaches a
- * computer, and an alert's tap or button answers nothing: they work with no computer paired.
- */
-function TryIt({ host, showCommand }: { host: string; showCommand: boolean }) {
-  const styles = useStyles();
-  const [shown, setShown] = useState<SampleMessageId | null>(null);
-  const now = useNow(60_000);
-  const [notice, setNotice] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
-  const show = (id: SampleMessageId) => {
-    if (timer.current) clearTimeout(timer.current);
-    setShown(id);
-    timer.current = setTimeout(() => setShown(null), MESSAGE_SAMPLE_MS);
-  };
-  const messages = sampleMessages(host, now);
-  return (
-    <>
-      <PageGroup title="Try an alert" bare footer="Shown as it comes from a computer. Its buttons answer nothing.">
-        <View style={styles.grid}>
-          {sampleAlerts(host, showCommand).map((a) => (
-            <Tile
-              key={a.id}
-              icon={a.icon}
-              label={a.label}
-              hint="Shows a sample alert"
-              onPress={() =>
-                void postSampleAlert(a).then(
-                  (r) => setNotice(r === "denied" ? "Notifications are off for Rift. Turn them on in the Settings app." : r === "unsupported" ? "This device shows no alerts." : null),
-                  () => setNotice("The alert could not be shown."),
-                )
-              }
-            />
-          ))}
-        </View>
-        {notice ? <ErrorText>{notice}</ErrorText> : null}
-      </PageGroup>
-      <PageGroup title="Try a message" bare>
-        <View style={styles.grid}>
-          {MESSAGES.map((m) => (
-            <Tile key={m.id} icon={m.icon} label={m.label} hint="Shows the message here for a few seconds" onPress={() => show(m.id)} />
-          ))}
-          <Tile icon="sparkle" label="Haptic" hint="A tap you feel, as when text is copied" onPress={copied} />
-        </View>
-        <View style={styles.preview}>
-          {shown === "sendFailed" ? <ErrorText>{messages.sendFailed}</ErrorText> : null}
-          {shown === "offline" ? <Message title={messages.offline.title} text={messages.offline.text} action="Try again" onPress={noop} /> : null}
-          {shown === "reconnecting" ? <ReconnectBanner banner={messages.reconnecting} onPress={noop} onTry={noop} /> : null}
-          {shown === null ? <Note>Tap a message to see it here.</Note> : null}
-        </View>
-      </PageGroup>
-    </>
-  );
-}
-
 /**
  * Settings › Notifications: the commands this phone ran, which of the others alert and after how
- * long, the AI limits, whether an alert names its command (with an example of it), and the alerts sent while Rift
- * is closed, and Try it: a sample of each.
+ * long, the AI limits, whether an alert names its command (with an example of it), the alerts sent
+ * while Rift is closed, and one test alert. While iOS shows none of Rift's alerts, a card says so first,
+ * with the way to its settings, and the rest is dimmed (the HigNotifyNew board). A sample of every alert
+ * and message is on Diagnostics (ui/TryIt.tsx).
  */
 export default function NotificationsScreen() {
   const styles = useStyles();
   const router = useRouter();
   const s = useApp();
   const st = s.settings;
+  const colors = useColors();
+  const off = useAlertsAllowed() === false;
+  const [notice, setNotice] = useState<string | null>(null);
+  const test = () =>
+    void postSampleAlert(sampleAlerts(sampleHost(s.hosts[0]?.record.name), st.showCommandInNotification)[0]!).then(
+      (r) => setNotice(r === "denied" ? NOTIFY_OFF : r === "unsupported" ? NO_ALERTS : null),
+      () => setNotice("The alert could not be shown."),
+    );
   const example = notifyExample(s.hosts[0]?.record.name ?? null, st.showCommandInNotification);
   return (
     <SettingsPage title="Notifications" notice={<SaveError />} flush>
+      {off ? (
+        <View style={styles.off}>
+          <View style={styles.offWords} accessible accessibilityRole="alert">
+            <Icon name="bell" size={20} color={colors.warning} />
+            <View style={styles.words}>
+              <Text style={styles.offTitle}>Notifications Are Off</Text>
+              <Text style={styles.sub}>iOS does not let Rift send alerts.</Text>
+            </View>
+          </View>
+          <Button label="Open Settings" variant="primary" accessibilityHint="Opens Rift in the phone’s Settings" onPress={() => void Linking.openSettings()} />
+        </View>
+      ) : null}
+      {/* dimmed, not disabled: a choice made now holds when alerts are back */}
+      <View style={[styles.groups, off && styles.dim]}>
       <PageGroup>
         <RowCard>
           <SwitchRow label="Commands I ran here" value={st.notifyMyCommands} onChange={(v) => void fleet.updateSettings({ notifyMyCommands: v })} />
@@ -169,10 +111,11 @@ export default function NotificationsScreen() {
         </RowCard>
       </PageGroup>
       <View style={styles.shown}>
-        <PageGroup>
+        <PageGroup title="Privacy">
           <RowCard>
             <SwitchRow
               label="Show the command"
+              detail="In alerts and on the Lock Screen"
               value={st.showCommandInNotification}
               onChange={(v) => void fleet.updateSettings({ showCommandInNotification: v })}
             />
@@ -185,20 +128,27 @@ export default function NotificationsScreen() {
           <NavRow label="Push alerts" detail="While Rift is closed" value={st.ntfyEnabled ? "On" : "Off"} onPress={() => router.push("/settings-ntfy")} />
         </RowCard>
       </PageGroup>
-      <TryIt host={sampleHost(s.hosts[0]?.record.name)} showCommand={st.showCommandInNotification} />
+      <PageGroup>
+        <RowCard>
+          <NavRow label="Send a Test Alert" accent chevron={false} hint="Shows a sample alert on this phone" disabled={off} onPress={test} />
+        </RowCard>
+        {notice ? <ErrorText style={styles.notice}>{notice}</ErrorText> : null}
+      </PageGroup>
+      </View>
     </SettingsPage>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
+  groups: { gap: 24 },
+  dim: { opacity: 0.5 },
+  off: { gap: 12, padding: space.lg, borderRadius: radius.control, backgroundColor: colors.sheet },
+  offWords: { flexDirection: "row", alignItems: "center", gap: 12 },
+  offTitle: { ...font.name, color: colors.textBright },
+  notice: { paddingHorizontal: space.lg },
   shown: { gap: space.lg },
   alert: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: radius.control, backgroundColor: colors.sheet },
   words: { flex: 1, minWidth: 0, gap: 2 },
   title: { ...font.labelSmall, color: colors.textBright },
   sub: { ...font.bodySmall, color: colors.textMuted },
-  grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: space.sm },
-  tile: { width: "48.5%", minHeight: 72, gap: 8, padding: 12, borderRadius: radius.control, backgroundColor: colors.surface, alignItems: "flex-start" },
-  tileText: { ...font.labelSmall, color: colors.textBright },
-  pressed: { opacity: 0.7 },
-  preview: { minHeight: 96, marginTop: space.sm, padding: space.md, borderRadius: radius.control, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.hairline, justifyContent: "center" },
 }));

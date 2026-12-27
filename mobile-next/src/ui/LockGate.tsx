@@ -6,7 +6,7 @@ import { appLock, authenticate, biometricSupport, useApp, useLock } from "@/runt
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { Mark } from "./Splash";
-import { CONTROL_FONT_SCALE, font, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, makeStyles, useColors } from "./theme";
 
 /**
  * The app lock over everything (Settings › Security). While locked, the screens stay mounted
@@ -112,7 +112,7 @@ function LockScreen({ covered }: { covered: boolean }) {
       </ScrollView>
       <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
         <Button
-          label={busy ? "Unlocking…" : bio ? `Unlock with ${bio}` : "Unlock"} maxFontSizeMultiplier={CONTROL_FONT_SCALE}
+          label={busy ? "Unlocking…" : bio ? `Unlock with ${bio}` : "Unlock"} maxFontSizeMultiplier={TEXT_FONT_SCALE}
           variant="primary"
           // the Face ID glyph, only when Face ID is what unlocks it
           icon={bio === "Face ID" && !busy ? <Icon name="faceId" size={16} color={colors.onAccent} /> : undefined}

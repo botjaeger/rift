@@ -72,7 +72,7 @@ describe("Connection page: a row per path, the one in use ticked, Run a speed te
   const tree = render({ type: ConnectionPage, props: { hostKey: "A", children: [] } });
 
   it("Run a speed test, the one primary, pinned at the foot: Speed test for this computer", () => {
-    const run = findAll(tree, (n) => n.props.accessibilityLabel === "Run a speed test" && typeof n.props.onPress === "function")[0]!;
+    const run = findAll(tree, (n) => n.props.accessibilityLabel === "Run a Speed Test" && typeof n.props.onPress === "function")[0]!;
     // the accent's fill: the primary
     expect(style(run).backgroundColor ?? flat(typeof run.props.style === "function" ? (run.props.style as (s: object) => unknown)({ pressed: false }) : undefined).backgroundColor).toBe(stubColors.accent);
     (run.props.onPress as () => void)();
@@ -86,7 +86,7 @@ describe("Connection page: a row per path, the one in use ticked, Run a speed te
     expect(textOf(tree)).toContain("Round trip2ms");
   });
   it("Test again: every path again, this network first", () => {
-    const test = findAll(tree, (n) => n.props.accessibilityLabel === "Test again" && typeof n.props.onPress === "function")[0]!;
+    const test = findAll(tree, (n) => n.props.accessibilityLabel === "Test Again" && typeof n.props.onPress === "function")[0]!;
     (test.props.onPress as () => void)();
     expect(retry).toHaveBeenCalledWith("A", { lanFirst: true });
   });
@@ -136,14 +136,14 @@ describe("Connection page: a row per path, the one in use ticked, Run a speed te
     };
     // a screen held but no blocks yet: still loading its blocks
     const waiting = sheet(followed({}), "blocks");
-    expect(findAll(waiting, (n) => n.props.accessibilityRole === "header").map(textOf)).toContain("This pane");
+    expect(findAll(waiting, (n) => n.props.accessibilityRole === "header").map(textOf)).toContain("This Pane");
     expect(seen).toEqual([false]);
     // a full-screen program whose stream the computer refused: the pane waits (Try again), so do the steps
     sheet(followed({ streamEnd: "denied" }), "screen");
     expect(seen).toEqual([false, false]);
     // the blocks came: no steps
     const live = sheet(followed({ state: { blocks: [] } }), "blocks");
-    expect(findAll(live, (n) => n.props.accessibilityRole === "header").map(textOf)).not.toContain("This pane");
+    expect(findAll(live, (n) => n.props.accessibilityRole === "header").map(textOf)).not.toContain("This Pane");
   });
   it("refused (ConnectionRefused): the red sentence alone, no steps saying it again from a pane", () => {
     const refused = conn({ status: "failed", failure: "key_mismatch", path: null, paths: [status(lan, { state: "failed", error: "key mismatch" })] });
@@ -153,7 +153,7 @@ describe("Connection page: a row per path, the one in use ticked, Run a speed te
     };
     const { ConnectionPage: Sheet } = load("ui/ConnectionPage.tsx", d) as { ConnectionPage: (p: object) => unknown };
     const t = render({ type: Sheet, props: { hostKey: "A", paneId: 10, view: "blocks", children: [] } });
-    expect(findAll(t, (n) => n.props.accessibilityRole === "header").map(textOf)).not.toContain("This pane");
+    expect(findAll(t, (n) => n.props.accessibilityRole === "header").map(textOf)).not.toContain("This Pane");
     expect(textOf(t).split("A different computer answered at this address").length - 1).toBe(1);
   });
   it("the pane opens the sheet with what it waits for (its terminal, else Search output's blocks), as This pane does", () => {
@@ -169,13 +169,13 @@ describe("Connection page: a row per path, the one in use ticked, Run a speed te
     // the pane, This pane, and the ones without a pane: a computer's page, and a refusal's red pill
     // on Settings, Computers, Home and a computer's tab list (sweep C2)
     expect(opens).toHaveLength(7);
-    expect(opens.filter((x) => !x.params.includes("pane:")).map((x) => x.f).sort()).toEqual(["app/computer.tsx", "app/computers.tsx", "ui/AllTabs.tsx", "ui/Home.tsx", "ui/HostRow.tsx"]);
-    const flag = (f: string) => (f === "app/this-pane.tsx" ? "fullScreen" : "screenShown");
-    for (const o of opens.filter((x) => x.params.includes("pane:"))) expect([o.f, o.params]).toEqual([o.f, expect.stringContaining(`view: ${flag(o.f)} ? "screen" : "blocks"`)]);
-    expect(opens.filter((x) => x.params.includes("pane:")).map((x) => x.f).sort()).toEqual(["app/host/[key]/pane/[id].tsx", "app/this-pane.tsx"]);
-    // This pane's flag is the one the pane sent it
+    expect(opens.filter((x) => !x.params.includes("pane:")).map((x) => x.f).sort()).toEqual(["app/computer.tsx", "app/computers.tsx", "ui/AllTabs.tsx", "ui/Home.tsx", "ui/Home.tsx", "ui/HostRow.tsx"]);
+    const withPane = opens.filter((x) => x.params.includes("pane:"));
+    for (const o of withPane) expect(o.params).toContain('view: screenShown ? "screen" : "blocks"');
+    expect(withPane.map((x) => x.f)).toEqual(["app/host/[key]/pane/[id].tsx"]);
+    // This Pane shows it as a page of its own sheet. Its flag is the one the pane sent it
     expect(read("app/host/[key]/pane/[id].tsx")).toContain('pathname: "/this-pane", params: { key, pane: String(paneId), screen: screenShown ? "1" : "0" }');
-    expect(read("app/this-pane.tsx")).toContain('const fullScreen = screen === "1";');
+    expect(read("app/this-pane.tsx")).toContain('<ConnectionPage hostKey={key} paneId={Number(pane)} view={screen === "1" ? "screen" : "blocks"} sheet=');
   });
   it("cannot reach it: Try again (R10: exactly) in the primary's place, no speed test", () => {
     const gaveUp = conn({ status: "failed", failure: "gave_up", path: null, paths: [status(lan, { state: "failed", error: "refused" })] });
@@ -183,8 +183,8 @@ describe("Connection page: a row per path, the one in use ticked, Run a speed te
     const d = { ...deps, "@/runtime": { fleet: { retry: again, speed: () => null }, useApp: () => ({ hosts: [host("A", "studio-mac", gaveUp)] }), useLock: () => ({ locked: false, covered: false }) } };
     const { ConnectionPage: Sheet } = load("ui/ConnectionPage.tsx", d) as { ConnectionPage: (p: object) => unknown };
     const t = render({ type: Sheet, props: { hostKey: "A", children: [] } });
-    expect(findAll(t, (n) => n.props.accessibilityLabel === "Run a speed test")).toHaveLength(0);
-    const tryNow = findAll(t, (n) => n.props.accessibilityLabel === "Try again" && typeof n.props.onPress === "function")[0]!;
+    expect(findAll(t, (n) => n.props.accessibilityLabel === "Run a Speed Test")).toHaveLength(0);
+    const tryNow = findAll(t, (n) => n.props.accessibilityLabel === "Try Again" && typeof n.props.onPress === "function")[0]!;
     (tryNow.props.onPress as () => void)();
     expect(again).toHaveBeenCalledWith("A");
   });
@@ -237,7 +237,7 @@ describe("Computer page: name, Connection, Speed test, alerts, Details, Key, Rem
   it("Connection and Speed test open their pages for this computer", () => {
     (nav("Connection").props.onPress as () => void)();
     expect(push).toHaveBeenCalledWith({ pathname: "/connection", params: { key: "A" } });
-    (nav("Speed test").props.onPress as () => void)();
+    (nav("Speed Test").props.onPress as () => void)();
     expect(push).toHaveBeenCalledWith({ pathname: "/speed", params: { key: "A" } });
   });
   it("Remove this computer is a red row; it asks first, then unpairs and goes back", async () => {

@@ -1,7 +1,8 @@
 {
   "platforms": ["apple", "android", "web"],
   "apple": {
-    "modules": ["RiftKeysModule", "RiftClipboardModule"]
+    "modules": ["RiftKeysModule", "RiftClipboardModule"],
+    "appDelegateSubscribers": ["RiftAppActions"]
   },
   "android": {
     "modules": ["dev.botjaeger.rift.keys.RiftKeysModule", "dev.botjaeger.rift.keys.RiftClipboardModule"]

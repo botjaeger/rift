@@ -20,7 +20,7 @@ describe("the class: one action worded two ways (R10)", () => {
     for (const { name, src } of screens)
       for (const m of src.matchAll(/\b(?:label=|action: |action=)(?:\{\s*)?["'`]([^"'`]*)["'`]/g)) {
         const label = m[1]!;
-        if ((/^Try again/.test(label) && label !== "Try again") || /^(Retry|Reconnect|Try now)\b/.test(label)) off.push(`${name}: ${label}`);
+        if ((/^Try again/.test(label) && label !== "Try Again") || /^(Retry|Reconnect|Try now)\b/.test(label)) off.push(`${name}: ${label}`);
       }
     expect(off).toEqual([]);
   });

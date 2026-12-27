@@ -25,7 +25,7 @@ describe("a chip's cd or checkout is held while a program runs in the pane", () 
     expect(chipBlocked("vim", false, "checkout")).toBe("Quit vim to switch branch");
   });
   it("the sheet browses but holds the action; Run this? holds it too", () => {
-    const chips = src("app/chips.tsx");
+    const chips = src("ui/ChipSheet.tsx");
     // the guard before anything is sent or the confirmation opens
     expect(chips).toMatch(/const held = blocked\(action\.kind\);\s+if \(held\) \{\s+setError\(held\);\s+return;\s+\}\s+const command = chipCommand\(action, loc\?\.pane\.shell\);\s+if \(command === null\) \{\s+setError\(UNQUOTABLE\);\s+return;\s+\}\s+if \(s\.settings\.askBeforeRun\)/);
     // browsing a folder is not held: only a pick that would cd (an old desktop without browsing)
@@ -196,6 +196,6 @@ describe("Diff keeps Back and Done in reach", () => {
   });
   it("a binary change says its status, not +0 −0", () => {
     expect(src("app/diff.tsx")).toContain("Number(p.added) + Number(p.removed ?? 0) > 0");
-    expect(src("app/chips.tsx")).toContain("{f.added > 0 ? <Text style={{ color: colors.success }}>+{f.added}</Text> : null}");
+    expect(src("ui/ChipSheet.tsx")).toContain("{f.added > 0 ? <Text style={{ color: colors.success }}>+{f.added}</Text> : null}");
   });
 });

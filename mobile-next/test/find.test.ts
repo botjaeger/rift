@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import * as find from "../src/find";
 import { findCountLabel, findCountSpoken, findQueryOf } from "../src/find";
-import { stubColors } from "./helpers/themeStub";
+import { stubColors, themeStub } from "./helpers/themeStub";
 import { findAll, flat, load, render, textOf, uiDeps, type Node } from "./helpers/render";
 
 describe("the Find bar (Stitch top-bar-find)", () => {
@@ -32,6 +32,26 @@ describe("the Find bar (Stitch top-bar-find)", () => {
     expect(t.onStep.mock.calls).toEqual([[-1], [1], [-1]]);
     (byLabel(t.tree, "Done").props.onPress as () => void)();
     expect(t.onDone).toHaveBeenCalledOnce();
+  });
+  it("a ✕ in the field clears it, 44 pt high; an empty field has none", () => {
+    const t = draw({});
+    const clear = byLabel(t.tree, "Clear");
+    expect(flat(clear.props.style).height).toBe(44);
+    (clear.props.onPress as () => void)();
+    expect(t.onChange).toHaveBeenCalledExactlyOnceWith("");
+    expect(t.onDone).not.toHaveBeenCalled();
+    expect(byLabel(draw({ query: "", found: null }).tree, "Clear")).toBeUndefined();
+  });
+  it("at the accessibility text sizes the field takes a line of its own", () => {
+    const field = (stacked: boolean) => {
+      const m = load("ui/FindBar.tsx", uiDeps("ios", { "@/find": find, "./theme": { ...themeStub, useStacked: () => stacked } })) as { FindBar: (p: object) => unknown };
+      const tree = render({ type: m.FindBar, props: { query: "build", found: null, children: [] } }) as Node;
+      const row = (tree.props.children as Node[])[0]!;
+      return [flat(row.props.style).flexWrap, flat((row.props.children as Node[])[0]!.props.style)] as const;
+    };
+    expect(field(false)).toMatchObject([undefined, { flex: 1 }]);
+    const [wrap, wide] = field(true);
+    expect([wrap, wide.width, wide.flex]).toEqual(["wrap", "100%", undefined]);
   });
   it("no match: 0/0, the arrows off", () => {
     const { tree, onStep } = draw({ query: "zzz", found: { count: 0, current: 0 } });

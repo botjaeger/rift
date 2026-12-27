@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Pressable, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
 import { Icon, type IconName } from "./Icon";
-import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 
 /** The field's height, with its 1 pt line. */
 export const FIELD_HEIGHT = TOUCH;
@@ -48,7 +48,7 @@ export function Field({
         keyboardAppearance={colors.dark ? "dark" : "light"}
         placeholderTextColor={colors.placeholder}
         // the 44 pt box: its text grows as far as a control's, or the placeholder was cut in half
-        maxFontSizeMultiplier={CONTROL_FONT_SCALE}
+        maxFontSizeMultiplier={TEXT_FONT_SCALE}
         // a search, a name, an address: no predictions over the results, nothing rewritten
         autoCorrect={false}
         spellCheck={false}

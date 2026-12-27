@@ -130,12 +130,7 @@ impl App {
     pub(super) fn request_restart(&mut self, pane: PaneId) {
         let commands = self.running_in(CloseScope::Pane(pane));
         if !commands.is_empty() {
-            self.win.confirm = Some(ConfirmClose {
-                opened: Instant::now(),
-                focus_cancel: false,
-                action: ConfirmAction::Restart(pane),
-                commands,
-            });
+            self.win.confirm = Some(ConfirmClose::new(ConfirmAction::Restart(pane), commands));
             return;
         }
         self.restart_pane(pane);

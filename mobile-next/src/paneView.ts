@@ -376,6 +376,9 @@ export const programTitle = (program: string): string => PROGRAM_NAMES[program] 
 /** The coding agents by their full names, for a sentence that says who asks. */
 const AGENT_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 
+/** A coding agent's full name, or null for any other program. */
+export const agentName = (program: string | null): string | null => (program ? (AGENT_NAMES[program] ?? null) : null);
+
 /** Who asks, by name: "Claude Code" for the program "claude", else the program capitalized; "The command" when unknown. */
 export function askerName(program: string | null): string {
   if (!program) return "The command";

@@ -80,6 +80,8 @@ pub enum ClickTarget {
     /// palette and Settings.
     TogglePalette,
     ToggleSettings,
+    /// The » button: a menu of the toolbar buttons without room.
+    ToolbarMore(Vec<rift_core::ToolbarItem>),
     /// Top-bar "Update Rift" chip: the update dialog.
     UpdateChip,
     /// Top-bar "Remote · …" chip (a phone is connected): Settings › Remote
@@ -149,7 +151,7 @@ pub enum ClickTarget {
     SettingsOption(usize),
     /// ↺ beside a setting changed from its default.
     SettingsReset(&'static str),
-    /// The sidebar's "Open config.toml".
+    /// General's "Open config.toml".
     SettingsOpenConfig,
     /// Reload on the banner config.toml's parse error raises.
     SettingsReloadConfig,

@@ -6,7 +6,7 @@
 //!   Each row shows a kind badge (or the agent's badge with a kind dot), the
 //!   agent and the pane's git branch, the title (wrapped, at most four
 //!   lines), its detail and a relative time. Chips filter to all, unread or
-//!   errors; "Mark all as read" clears the unread state. A click on a row
+//!   errors; "Mark All as Read" clears the unread state. A click on a row
 //!   jumps to its pane and block.
 //! - Toasts stack in the top-right corner while Rift is focused and the
 //!   source pane is out of view: at most two, hovering keeps them, a click
@@ -152,7 +152,7 @@ impl NotificationsState {
 pub struct NotificationsHits {
     pub card: [f32; 4],
     pub close: [f32; 4],
-    /// "Mark all as read" (zero-sized when nothing is unread).
+    /// "Mark All as Read" (zero-sized when nothing is unread).
     pub mark_read: [f32; 4],
     pub chips: Vec<([f32; 4], Filter)>,
     /// (rect, attention id), visible rows only.
@@ -637,7 +637,7 @@ pub fn render(
         1.0,
     );
 
-    // ── header: title, "Mark all as read", ✕ ──
+    // ── header: title, "Mark All as Read", ✕ ──
     layer.text(
         label(engine, "Notifications", ui::UI_MD, Weight::SEMIBOLD),
         x + PAD_X,
@@ -656,7 +656,7 @@ pub fn render(
     let unread = entries.iter().filter(|e| e.unread).count();
     let mut mark_read = [0.0; 4];
     if unread > 0 {
-        let text = "Mark all as read";
+        let text = "Mark All as Read";
         let tw = engine.measure(text, ui::UI_XS, FONT_SANS, Weight::NORMAL);
         mark_read = [close[0] - 8.0 - tw, y + 12.0, tw, 24.0];
         layer.text(

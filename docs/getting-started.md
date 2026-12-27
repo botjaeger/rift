@@ -46,14 +46,14 @@ If commands do not become blocks, the shell is not loading the hooks (see
 | Copy its command / output | ⇧⌘C / ⌥⇧⌘C (the newest block when none is selected) |
 | Put its command back in the editor | ⌘I |
 | Open the block menu | Right-click, or ⌃M |
-| Re-run it | Block menu → *Re-run command* |
+| Re-run it | Block menu → *Re-run Command* |
 | Collapse it | Click the chevron `▾` |
 | Bookmark it and jump between bookmarks | ⌘B, then ⇧⌘↑ / ⇧⌘↓ |
 | Show only matching output lines | ⌥⇧F and type (⌥C case, ⌥R regex, ⌥I invert, ⌥↑ / ⌥↓ context lines); ⌥⇧F again turns it off, Esc clears it |
 | Select several blocks | ⌘-click each, or ⇧-click a range; the block menu then acts on all of them |
-| Compare two outputs | Select two → block menu → *Compare outputs*, or block menu → *Compare with previous run* |
-| Copy it as HTML or Markdown, save its output | Block menu → *Copy as HTML* / *Copy as Markdown* / *Save output…* |
-| Feed its output to another command | Block menu → *Send output to command…* |
+| Compare two outputs | Select two → block menu → *Compare Outputs*, or block menu → *More* → *Compare with Previous Run* |
+| Copy it as HTML or Markdown, save its output | Block menu → *Copy Other* → *As HTML* / *As Markdown*, or *More* → *Save Output…* |
+| Feed its output to another command | Block menu → *More* → *Send Output to Command…* |
 | Find text anywhere | ⌘F; ⌥C toggles case, ⌥R regex. With a block selected, ⌘F searches only that block |
 | Clear the screen but keep history | `clear` |
 | Delete all blocks and scrollback | ⌘K |
@@ -74,7 +74,7 @@ If commands do not become blocks, the shell is not loading the hooks (see
 | Open a tab with a profile | Click the ⌄ beside +, or ⌃⇧1…⌃⇧9 (Settings › Profiles) |
 | Rename, color, pin, group or close tabs | Right-click the tab; ⌘-click tabs first to group several |
 | Tabs in a side rail | Settings → Appearance → *Tab position: Side*; ⇧⌘F searches it |
-| Lock a pane against typing, or restart it | Right-click the terminal → *Make read-only* / *Restart pane* |
+| Lock a pane against typing, or restart it | Right-click the terminal → *More* → *Make Read-Only* / *Restart Pane* |
 
 Quitting Rift (⌘Q, or closing its last window) ends every tab and shell:
 the next launch starts fresh with one tab where the first window was. On
@@ -110,7 +110,7 @@ Other keyboard-first tools:
   renders, and its shell blocks have a *Run…* button that asks first),
   right-click to copy its path, add a file or reveal it.
 - **Code review** ⇧⌘G: the diff of your changes; stage, revert, commit and
-  push, or *Send to agent…* a hunk to a coding agent in another pane.
+  push, or *Send to Agent…* a hunk to a coding agent in another pane.
 - **Notifications** ⇧⌘A or the inbox button at the top right: commands that
   finished or failed while you were elsewhere, coding-agent and program
   notifications, password prompts and bells. A blue dot on the button means
@@ -126,15 +126,15 @@ Other keyboard-first tools:
 `~/.config/rift/config.toml` and applies at once; editing the file by hand
 applies the same way. Reference: [configuration](configuration.md).
 
-- **Themes**: Settings → Themes, or palette → *Theme picker (live preview)*:
+- **Themes**: Settings → Themes, or palette → *Theme Picker…*:
   13 built in, each previewed as you move, Esc goes back. Put your own TOML
-  or Warp YAML theme in `~/.config/rift/themes/`. *Sync with OS appearance*
-  follows light and dark mode. Palette → *Pane theme: name* gives one pane
+  or Warp YAML theme in `~/.config/rift/themes/`. Settings → Appearance
+  → *Match Mac* follows light and dark mode. Palette → *Pane Theme: name* gives one pane
   its own colours.
-- **Hide secrets**: palette → *Toggle secret masking* (`mask_secrets`) hides
+- **Hide secrets**: palette → *Toggle Secret Masking* (`mask_secrets`) hides
   keys and tokens on screen and in copies, before you share your screen.
 - **Font and size**: Settings → Appearance; ⌘= / ⌘- / ⌘0 change the size.
-- **Shortcuts**: Settings → Keybindings (⌃⌘K): click a row and press the new
+- **Shortcuts**: Settings → Keyboard Shortcuts (⌃⌘K): click a row and press the new
   chord. Or add a `[keybindings]` table to config.toml.
 - **New tabs start in**: Settings → General; the previous directory, home or
   a path.

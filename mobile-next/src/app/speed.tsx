@@ -50,7 +50,7 @@ function Meter({ label, sum, slow, empty }: { label: string; sum: Summary | null
 }
 
 /**
- * "Speed test": what the
+ * "Speed Test": what the
  * connection to one computer measures, live (opened from Connection and a computer's page).
  * While it is open the app pings every second; the delays from typing and scrolling to the next
  * screen update are timed as you use the pane. The headline measures with their bars (round
@@ -138,9 +138,9 @@ export default function SpeedScreen() {
 
   return (
     <SettingsPage
-      title="Speed test"
+      title="Speed Test"
       subtitle={host ? `${host.record.name} · ${status === "open" ? via : "not connected"}` : undefined}
-      footer={<Button label="Run again" variant="primary" disabled={!live} accessibilityHint="Starts the counts over" onPress={again} />}
+      footer={<Button label="Run Again" variant="primary" disabled={!live} accessibilityHint="Starts the counts over" onPress={again} />}
     >
       {!live ? (
         <Note>Not connected to this computer. The numbers start when it connects.</Note>

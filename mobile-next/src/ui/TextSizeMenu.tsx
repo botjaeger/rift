@@ -3,7 +3,7 @@ import { Text, View, type AccessibilityActionEvent } from "react-native";
 import { keptZoom, onKeptZoom, setKeptZoom, ZOOM_MAX, ZOOM_MIN, zoomPercent, zoomStep } from "@/paneView";
 import { Button } from "./Button";
 import { NavRow } from "./Rows";
-import { CONTROL_FONT_SCALE, font, space, makeStyles } from "./theme";
+import { TEXT_FONT_SCALE, font, space, makeStyles } from "./theme";
 
 /**
  * This pane's Text size over a full-screen program (a pinch does it too): tapping the row shows a row under it, − the
@@ -50,7 +50,7 @@ export function TextSizeMenu() {
             style={styles.stepper}
           >
             <Button size="small" label="−" accessibilityLabel="Smaller text" disabled={zoom <= ZOOM_MIN} onPress={() => change(zoomStep(zoom, -1))} style={styles.step} />
-            <Text style={styles.size} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            <Text style={styles.size} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
               {percent}
             </Text>
             <Button size="small" label="+" accessibilityLabel="Larger text" disabled={zoom >= ZOOM_MAX} onPress={() => change(zoomStep(zoom, 1))} style={styles.step} />

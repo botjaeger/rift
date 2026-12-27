@@ -28,8 +28,21 @@ impl App {
             }
             AppAction::CloseWindow => self.request_close(CloseScope::Window, event_loop),
             AppAction::Quit => self.request_close(CloseScope::App, event_loop),
+            AppAction::CloseTabsRight => {
+                self.run_menu_action(MenuAction::CloseTabsRight(self.win.active), event_loop);
+            }
+            AppAction::DuplicateTab => {
+                self.run_menu_action(MenuAction::DuplicateTab(self.win.active), event_loop);
+            }
+            AppAction::GroupTab => self.group_tabs(self.win.active),
+            AppAction::MoveTabToNewWindow => {
+                self.run_menu_action(MenuAction::MoveTabToNewWindow(self.win.active), event_loop);
+            }
             AppAction::CloseOtherTabs => {
-                self.request_close(CloseScope::OtherTabs(self.win.active), event_loop);
+                self.request_close(
+                    CloseScope::OtherTabs(self.tab_uid(self.win.active)),
+                    event_loop,
+                );
             }
             AppAction::NewWindow => self.open_new_window(event_loop),
             AppAction::Minimize => {
@@ -234,9 +247,7 @@ impl App {
                 if self.win.settings.open {
                     self.win.settings.open = false;
                 } else {
-                    // back to the Settings tab as it was; a closed one
-                    // starts again on General (`close_tab`)
-                    self.win.settings.open_page(self.win.settings.page);
+                    self.open_settings();
                 }
             }
             AppAction::BookmarkToggle => {
@@ -761,6 +772,52 @@ impl App {
         self.save_session();
     }
 
+    /// Make the menu bar say what the window in front shows: Show or Hide,
+    /// and dimmed items that can do nothing.
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_menu_bar(&mut self) {
+        if self.menubar.is_none() || !self.win.focused {
+            return;
+        }
+        let win = &self.win;
+        let tab = win.tabs.get(win.active);
+        let state = crate::menubar::MenuState {
+            files: win.explorer.open,
+            changes: win.review.open,
+            notifications: win.notifications.open,
+            ai_limits: win.ai_panel.open,
+            full_screen: (win.window.as_ref()).is_some_and(|w| w.fullscreen().is_some()),
+            on_top: win.on_top,
+            finding: win.search.open || win.viewer.find.is_some(),
+            tabs: win.tabs.len(),
+            tab: win.active,
+            pinned: tab.is_some_and(|t| t.pinned),
+            split: tab.is_some_and(|t| t.is_split()),
+            panes: tab.is_some_and(|t| t.root.is_split()),
+            settings: win.settings.open,
+            maximized: tab.is_some_and(|t| t.zoomed.is_some()),
+            sync: tab.is_some_and(|t| t.sync_inputs),
+            movable: self.can_move_tab(win.active, true, false),
+            color: tab.and_then(|t| match t.color {
+                None => Some(None),
+                Some(rift_core::tab_color::TabColor::Named(k)) => Some(Some(k)),
+                Some(_) => None,
+            }),
+            groups: (win.groups.list.iter())
+                .filter(|g| tab.is_some_and(|t| t.group != Some(g.id)))
+                .map(|g| (g.id, g.name.clone()))
+                .collect(),
+            closed_tabs: !win.closed_tabs.is_empty(),
+            blocks: tab
+                .and_then(|t| t.active())
+                .is_some_and(|p| p.session.blocks.lock().unwrap().last().is_some()),
+            clears: tab.and_then(|t| t.active()).is_some_and(|p| !p.alt_screen),
+        };
+        if let Some((bar, _)) = self.menubar.as_mut() {
+            bar.show(state);
+        }
+    }
+
     /// A menu bar item: replay its chord through `on_key` (identical to the
     /// shortcut); an action with no binding runs directly.
     #[cfg(target_os = "macos")]
@@ -790,8 +847,23 @@ impl App {
         let chord = match &cmd {
             MenuCommand::Action(a) => chord_for(&self.keymap, a),
             MenuCommand::Chord(c) => Some(c.clone()),
+            MenuCommand::TabColor(_) | MenuCommand::JoinGroup(_) => None,
         };
-        if let Some((press, mods)) = chord.as_deref().and_then(crate::script::key_press) {
+        if let Some((bar, _)) = self.menubar.as_mut() {
+            bar.stale();
+        }
+        let tab = self.win.active;
+        // a question on screen takes every command, as it takes every key
+        // (`on_key` sees to the ones with a shortcut; the palette closes)
+        let asked = self.modal_open() && !self.win.palette.open;
+        if asked && chord.is_none() {
+            return;
+        }
+        if let MenuCommand::TabColor(c) = cmd {
+            self.run_menu_action(MenuAction::SetTabColor(tab, c), event_loop);
+        } else if let MenuCommand::JoinGroup(id) = cmd {
+            self.join_group(tab, id);
+        } else if let Some((press, mods)) = chord.as_deref().and_then(crate::script::key_press) {
             let saved = self.win.modifiers;
             self.win.modifiers = mods;
             self.on_key(&press, event_loop, &window);

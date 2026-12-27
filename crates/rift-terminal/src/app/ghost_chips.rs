@@ -45,12 +45,8 @@ impl App {
         };
         let selected = AcceptKey::ALL.iter().position(|&k| k == current);
         self.win.context_menu = ContextMenuState {
-            open: true,
-            pane,
-            block: 0,
-            pos: (chip[0], y),
-            items,
             selected,
+            ..ContextMenuState::new(pane, 0, (chip[0], y), items)
         };
     }
 

@@ -155,7 +155,7 @@ describe("what is drawn", () => {
     const scaled = (n: Node) => findAll(n, (t) => t.type === "Text").map((t) => t.props.allowFontScaling !== false);
     expect(scaled(line(ready))).toEqual([false, false, false]);
     for (const tree of [line(starting), line(with_({ shell: "zsh", state: "starting", seconds: 8 }))]) expect(scaled(tree)).not.toContain(false);
-    const failed = render({ type: ui.ShellFailed, props: { failed: topo.failed![0], close: { label: "Close tab", onPress: () => {} }, busy: false, bottom: 0, children: [] } }) as Node;
+    const failed = render({ type: ui.ShellFailed, props: { failed: topo.failed![0], close: { label: "Close Tab", onPress: () => {} }, busy: false, bottom: 0, children: [] } }) as Node;
     expect(scaled(failed)).not.toContain(false);
   });
   it("starting: the ring and the words; its spoken name does not count the seconds", () => {
@@ -168,17 +168,17 @@ describe("what is drawn", () => {
   });
   it("failed: why, its code, its last lines; Try again only where a tab may be opened", () => {
     const press = vi.fn();
-    const draw = (failed: object, onTry?: () => void) => render({ type: ui.ShellFailed, props: { failed, onTry, close: { label: "Close tab", onPress: press }, busy: false, bottom: 0, children: [] } });
+    const draw = (failed: object, onTry?: () => void) => render({ type: ui.ShellFailed, props: { failed, onTry, close: { label: "Close Tab", onPress: press }, busy: false, bottom: 0, children: [] } });
     const [zsh, fish] = topo.failed!;
     const tree = draw(zsh!, press);
     expect(textOf(tree)).toContain("zsh did not start.It ended with code 3 before the first prompt:/Users/me/.zshrc:12: command not found: nvm");
     expect(textOf(tree)).toContain("npm run devdid not run");
     const buttons = (t: unknown) => findAll(t, (n) => n.type === "Button").map((b) => [b.props.label, b.props.variant]);
-    expect(buttons(tree)).toEqual([["Try again", "primary"], ["Close tab", undefined]]);
+    expect(buttons(tree)).toEqual([["Try Again", "primary"], ["Close Tab", undefined]]);
     expect(findAll(tree, (n) => n.type === "Button").every((b) => typeof b.props.maxFontSizeMultiplier === "number"), "docked: their words are capped").toBe(true);
     const other = draw(fish!);
     expect(textOf(other)).toBe("fish did not start.It ended before the first prompt.");
-    expect(buttons(other)).toEqual([["Close tab", undefined]]);
+    expect(buttons(other)).toEqual([["Close Tab", undefined]]);
   });
   it("the pane: the line is under the terminal and over the message box; a failed shell has neither", () => {
     const page = readFileSync(new URL("../src/app/host/[key]/pane/[id].tsx", import.meta.url), "utf8");

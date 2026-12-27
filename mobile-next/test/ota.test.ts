@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OtaChecks, otaChecker, shouldOfferRestart, type OtaUpdates } from "../src/ota";
+import { OtaChecks, otaChecker, type OtaUpdates } from "../src/ota";
 
 const updates = (available: boolean | (() => Promise<{ isAvailable: boolean }>)): OtaUpdates & { fetched: number } => {
   const u = {
@@ -88,22 +88,5 @@ describe("OtaChecks", () => {
     expect(checks.enabled).toBe(false);
     expect(await checks.run()).toBeNull();
     expect(checks.getSnapshot().state).toBe("idle");
-  });
-});
-
-describe("shouldOfferRestart", () => {
-  it("offers each downloaded update once", () => {
-    const offered = new Set<string>();
-    expect(shouldOfferRestart(true, "u1", false, offered)).toBe(true);
-    expect(shouldOfferRestart(true, "u1", false, offered)).toBe(false);
-    expect(shouldOfferRestart(true, "u2", false, offered)).toBe(true);
-  });
-
-  it("waits for the unlock, and for a downloaded update", () => {
-    const offered = new Set<string>();
-    expect(shouldOfferRestart(true, "u1", true, offered)).toBe(false);
-    expect(shouldOfferRestart(false, "u1", false, offered)).toBe(false);
-    expect(shouldOfferRestart(true, undefined, false, offered)).toBe(false);
-    expect(shouldOfferRestart(true, "u1", false, offered)).toBe(true);
   });
 });

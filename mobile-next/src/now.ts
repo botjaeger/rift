@@ -118,6 +118,8 @@ export function focusPane(tab: Tab): Pane | undefined {
 
 /** Coding agents get a logo tile, everything else the `>_` one. */
 export const isAgentProgram = (program: string | null) => program === "claude" || program === "codex" || program === "opencode";
+/** The agent an agent's pane is drawn as: its own name, else Claude (a wrapper's name can be a command). */
+export const agentName = (program: string | null) => (isAgentPane({ job: null, last_command: null }, program) ? program! : "claude");
 
 /**
  * The one test of whether a pane runs a coding agent: what the desktop says (`running.agent`, or

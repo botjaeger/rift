@@ -720,9 +720,9 @@ impl View {
         drop(pane);
         let mut all = Vec::new();
         let mut ranges = Vec::new();
-        for layer in &self.scene.layers {
+        for sheet in self.scene.sheets() {
             let s = all.len() as u32;
-            all.extend_from_slice(&layer.quads);
+            all.extend_from_slice(sheet.quads);
             ranges.push(s..all.len() as u32);
         }
         let (pw, ph) = (self.gpu.config.width, self.gpu.config.height);
@@ -731,10 +731,9 @@ impl View {
         let scale = self.scale * k;
         let layers: Vec<Vec<TextArea<'_>>> = self
             .scene
-            .layers
-            .iter()
-            .map(|layer| {
-                layer
+            .sheets()
+            .map(|sheet| {
+                sheet
                     .texts
                     .iter()
                     .map(|t| TextArea {
@@ -754,12 +753,8 @@ impl View {
                     .collect()
             })
             .collect();
-        let sprite_layers: Vec<&[rift_renderer::Sprite]> = self
-            .scene
-            .layers
-            .iter()
-            .map(|l| l.sprites.as_slice())
-            .collect();
+        let sprite_layers: Vec<&[rift_renderer::Sprite]> =
+            self.scene.sheets().map(|s| s.sprites).collect();
         self.sprites.prepare(
             &self.gpu.device,
             &self.gpu.queue,

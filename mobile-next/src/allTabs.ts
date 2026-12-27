@@ -152,15 +152,43 @@ export interface HomeModel {
   compact: boolean;
   /** Room for each tab's last output. */
   roomy: boolean;
+  /** The computer does not answer: the last tabs known, without their states (they can have changed). */
+  last: boolean;
+}
+
+/** What a tab says while its computer does not answer: its name and its mark, no state. */
+const stale = (r: TabRow): TabRow => ({ ...r, kind: "idle", state: "", age: "", when: "", ask: null });
+
+/** `host`'s tabs as the phone can show them now: the computer's own, else the last ones it had. */
+export function knownWindows(host: Pick<HostView, "conn" | "quiet" | "topology" | "windows" | "remembered">): { windows: HostView["windows"]; last: boolean } {
+  const live = host.quiet || (host.conn.status === "open" && (host.topology || host.windows.length > 0));
+  if (live) return { windows: host.windows, last: false };
+  return { windows: host.windows.length > 0 ? host.windows : (host.remembered ?? []), last: true };
 }
 
 const RANK: Record<TabKind, number> = { needs: 0, failed: 1, working: 2, idle: 2 };
 
 /** Home: one computer's tabs, narrowed by the filter and the search. */
 export function homeModel(host: HostView | null, ctx: RowContext, o: { filter: HomeFilter; query: string }): HomeModel {
-  const all = host && (host.conn.status === "open" || host.quiet) ? host.windows.flatMap((w) => w.tabs.map((t) => tabRow(host, t, ctx))) : [];
-  const rows = all.filter((r) => (o.filter === "all" || r.kind === o.filter) && matchesSearch(r, o.query)).sort((a, b) => RANK[a.kind] - RANK[b.kind]);
-  return { counts: sheetCounts(all), rows, compact: all.length >= HOME_COMPACT_FROM, roomy: all.length <= HOME_PEEK_TO };
+  const known = host ? knownWindows(host) : { windows: [], last: false };
+  const made = host ? known.windows.flatMap((w) => w.tabs.map((t) => tabRow(host, t, ctx))) : [];
+  const all = known.last ? made.map(stale) : made;
+  const rows = all.filter((r) => (known.last || o.filter === "all" || r.kind === o.filter) && matchesSearch(r, o.query)).sort((a, b) => RANK[a.kind] - RANK[b.kind]);
+  return { counts: sheetCounts(all), rows, compact: all.length >= HOME_COMPACT_FROM, roomy: all.length <= HOME_PEEK_TO && !known.last, last: known.last };
+}
+
+/**
+ * Where Move Up and Move Down take a row of Home: the place (the computer's own index) of the row
+ * above or below it. Null where the list would not change by it: another state stands there (Home
+ * sorts by state first), or a pinned tab beside one that is not.
+ */
+export function homeMoves(rows: readonly TabRow[], r: TabRow): { up: number | null; down: number | null } {
+  const at = rows.findIndex((x) => x.key === r.key);
+  const to = (n: number) => {
+    const o = rows[n];
+    return at === -1 || !o || RANK[o.kind] !== RANK[r.kind] || !!o.tab.pinned !== !!r.tab.pinned ? null : o.tab.index;
+  };
+  return { up: to(at - 1), down: to(at + 1) };
 }
 
 const speaker = (r: Pick<TabRow, "tab" | "pane">) => r.tab.panes.find((q) => q.id === r.pane) ?? focusPane(r.tab);
@@ -187,7 +215,8 @@ export function rowDetail(r: TabRow, rows: readonly TabRow[], home: string | nul
   if (r.kind === "needs" && p?.waiting) return { place, text: question(p.waiting), words: true };
   if (failed) return { place, text: `${firstLine(failed.last_command ?? "shell")} · exit ${failed.last_exit ?? 1}`, words: false };
   if (r.agent) return { place, text: firstLine(p?.running?.title ?? "") || programTitle(r.program ?? "claude"), words: true };
-  return { place, text: firstLine(p?.last_command ?? "") || p?.job || "shell", words: false };
+  // a tab remembered from the last start has no folder and no command
+  return { place, text: firstLine(p?.last_command ?? "") || p?.job || (p?.cwd === null && p.last_command === null ? "" : "shell"), words: false };
 }
 
 const question = (w: Waiting) => firstLine(w.prompt) || (w.kind === "password" ? "Password:" : "Waiting for you");

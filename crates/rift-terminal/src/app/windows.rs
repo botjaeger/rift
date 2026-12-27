@@ -10,6 +10,9 @@ use super::*;
 /// Offset of a new window from the one it was opened from (cascade).
 const CASCADE: f64 = 24.0;
 
+/// The smallest a person can make a window, in points.
+pub(super) const MIN_WINDOW: (f64, f64) = (320.0, 200.0);
+
 impl App {
     /// The id of the window being served.
     pub(super) fn win_id(&self) -> Option<WindowId> {
@@ -145,6 +148,8 @@ impl App {
     ) {
         let mut attrs = WindowAttributes::default()
             .with_title("Rift")
+            // below this the dialogs and the toolbar no longer fit
+            .with_min_inner_size(LogicalSize::new(MIN_WINDOW.0, MIN_WINDOW.1))
             .with_window_icon(crate::icon::window_icon(self.config.app_icon))
             // always transparent so `window_opacity` can change live
             .with_transparent(true);

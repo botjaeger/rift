@@ -3,12 +3,12 @@ import * as SplashScreen from "expo-splash-screen";
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRootNavigationState, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
-import * as Updates from "expo-updates";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Alert, LogBox, Platform, View } from "react-native";
+import { LogBox, Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { watchLinkTaps } from "../../modules/rift-keys";
+import { takeAppAction, watchAppAction, watchLinkTaps } from "../../modules/rift-keys";
+import { isAppAction, noteAppAction, runAppAction } from "@/appActions";
 import { alertAuth, answerReason } from "@/lock";
 import { programName } from "@/now";
 import { findPane } from "@/topology";
@@ -16,10 +16,9 @@ import { tapTarget } from "@/notify";
 import Constants from "expo-constants";
 import { parseChangelog, releaseKey, releasesSince } from "@/changelog";
 import { CHANGELOG } from "@/changelog.data";
-import { shouldOfferRestart } from "@/ota";
 import { APP_UPDATE } from "@/release";
 import { appLock, authenticate, fleet, kv, startPlatformWatchers, useApp, useLock } from "@/runtime";
-import { loadSeenRelease, saveSeenRelease } from "@/stores";
+import { loadSeenRelease, replacedPairing, saveSeenRelease } from "@/stores";
 import { paneAnimation } from "@/paneAnimation";
 import { openLink, setLinkHandler } from "@/links";
 import { openLink as openLinkThroughTunnel } from "@/tunnel/open";
@@ -29,8 +28,7 @@ import { openOnTop } from "@/ui/openOnTop";
 import { Splash } from "@/ui/Splash";
 import { watchHostPanes } from "@/ui/hostPanes";
 import { pagePresentation, rootStack } from "@/pagePresentation";
-import { PHONE_DARK } from "@/themes.phone";
-import { PaletteProvider, paletteOf, radius, type Palette } from "@/ui/theme";
+import { PaletteProvider, radius, type Palette } from "@/ui/theme";
 import { useAppPalette } from "@/ui/useAppPalette";
 
 // expo-router builds its links from the first scheme ("rift"); "rift-remote" is the pairing
@@ -138,20 +136,33 @@ function useNotificationTaps() {
   }, [router]);
 }
 
-/** Updates already offered in this app run (Later keeps Settings › About's Restart now). */
-const offeredUpdates = new Set<string>();
-
-/** Offers a restart once an over-the-air update has downloaded (ota.ts), after any unlock. */
-function useUpdatePrompt() {
-  const { isUpdatePending, downloadedUpdate } = Updates.useUpdates();
-  const { locked } = useLock();
+/**
+ * An item chosen in the app icon's menu: once the settings are read and the app is unlocked (its sheets
+ * would stand over the lock screen). Waiting Questions also waits a moment for a computer to answer.
+ */
+function useAppActions() {
+  const router = useRouter();
   useEffect(() => {
-    if (!shouldOfferRestart(isUpdatePending, downloadedUpdate?.updateId, locked, offeredUpdates)) return;
-    Alert.alert("Update ready", "Restart Rift to use the new version.", [
-      { text: "Later", style: "cancel" },
-      { text: "Restart", onPress: () => void Updates.reloadAsync() },
-    ]);
-  }, [isUpdatePending, downloadedUpdate?.updateId, locked]);
+    const take = () => {
+      const action = takeAppAction();
+      if (!isAppAction(action)) return;
+      noteAppAction();
+      void (async () => {
+        if (!(await until(() => fleet.state.ready, 10_000))) return;
+        if (!(await until(() => !appLock.getSnapshot().locked, 60_000))) return;
+        const app = () => {
+          const { hosts, lastView } = fleet.state;
+          const records = hosts.map((h) => h.record);
+          return { hosts: hosts.filter((h) => !replacedPairing(h.record, records)), lastView };
+        };
+        if (action === "questions") await until(() => app().hosts.some((h) => h.topology), 3000);
+        runAppAction(action, app(), router, (v) => void fleet.setLastView(v));
+      })();
+    };
+    const stop = watchAppAction(take);
+    take();
+    return stop;
+  }, [router]);
 }
 
 /**
@@ -211,7 +222,7 @@ export default function RootLayout() {
   // the pane last shown on each computer: where Computers' switch lands (src/computers.ts)
   useEffect(() => watchHostPanes(), []);
   useNotificationTaps();
-  useUpdatePrompt();
+  useAppActions();
   useWhatsNew();
   // with Reduce Motion every page fades instead of sliding (paneAnimation, the Stack's options)
   const reduceMotion = useReduceMotion();
@@ -220,8 +231,7 @@ export default function RootLayout() {
     splashPlayed = true;
     setSplash(false);
   }, []);
-  // light on the splash too, whose ground is dark in every theme
-  const barStyle = colors.dark || splash ? ("light" as const) : ("dark" as const);
+  const barStyle = colors.dark ? ("light" as const) : ("dark" as const);
 
   return (
     // the gesture handler's root: the Keys lists drag their rows with its pan (ui/ReorderRow.tsx),
@@ -265,7 +275,7 @@ export default function RootLayout() {
                 title: "Tabs",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -277,7 +287,7 @@ export default function RootLayout() {
                 title: "Tabs",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -290,7 +300,7 @@ export default function RootLayout() {
                 title: "New",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -302,7 +312,7 @@ export default function RootLayout() {
                 title: "New",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -311,10 +321,10 @@ export default function RootLayout() {
             <Stack.Screen
               name="local-page"
               options={{
-                title: "Open a local page",
+                title: "Open a Local Page",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -326,14 +336,14 @@ export default function RootLayout() {
                 title: "New",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
               }}
             />
-            <Stack.Screen name="add" options={page("Paste a pairing link")} />
-            <Stack.Screen name="scan" options={page("Add a computer", { contentStyle: { backgroundColor: colors.camera }, statusBarStyle: "light" })} />
+            <Stack.Screen name="add" options={page("Paste a Pairing Link")} />
+            <Stack.Screen name="scan" options={page("Add a Computer", { contentStyle: { backgroundColor: colors.camera }, statusBarStyle: "light" })} />
             <Stack.Screen name="pair" options={page("Pair")} />
             <Stack.Screen name="host/[key]/index" options={{ headerShown: false, title: "Tabs" }} />
             {/* Back by the edge swipe only: iOS 26 takes a swipe anywhere as Back, which the dock's
@@ -357,7 +367,7 @@ export default function RootLayout() {
             <Stack.Screen name="diagnostics" options={{ headerShown: false, title: "Diagnostics" }} />
             {/* the Debug board draws its own page header */}
             <Stack.Screen name="debug" options={{ headerShown: false, title: "Debug" }} />
-            <Stack.Screen name="speed" options={page("Speed test")} />
+            <Stack.Screen name="speed" options={page("Speed Test")} />
             <Stack.Screen name="changelog" options={{ headerShown: false, title: "What's New" }} />
             <Stack.Screen
               name="whats-new"
@@ -365,7 +375,7 @@ export default function RootLayout() {
                 title: "What's New",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -379,7 +389,7 @@ export default function RootLayout() {
                 // every menu fits what it holds (a long list stops at the screen and scrolls);
                 // Change folder has its board's height (chips.tsx)
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -390,10 +400,10 @@ export default function RootLayout() {
             <Stack.Screen
               name="this-pane"
               options={{
-                title: "This pane",
+                title: "This Pane",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -402,10 +412,10 @@ export default function RootLayout() {
             <Stack.Screen
               name="pane-chips"
               options={{
-                title: "This pane",
+                title: "This Pane",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -418,7 +428,7 @@ export default function RootLayout() {
                 title: "Memory and CPU",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -428,10 +438,10 @@ export default function RootLayout() {
             <Stack.Screen
               name="ai-limits"
               options={{
-                title: "AI limits",
+                title: "AI Limits",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -443,7 +453,7 @@ export default function RootLayout() {
                 title: "Diff",
                 presentation: "formSheet",
                 sheetAllowedDetents: [1],
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -452,10 +462,10 @@ export default function RootLayout() {
             <Stack.Screen
               name="confirm"
               options={{
-                title: "Run command",
+                title: "Run Command",
                 presentation: "formSheet",
                 sheetAllowedDetents: "fitToContents",
-                sheetGrabberVisible: false,
+                sheetGrabberVisible: true,
                 sheetCornerRadius: radius.control,
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.sheet },
@@ -465,12 +475,8 @@ export default function RootLayout() {
           </SideSafe>
         </LockGate>
       </ThemeProvider>
-      {/* the splash continues the native one (app.json's ground, Dark's page): Dark always */}
-      {splash ? (
-        <PaletteProvider palette={paletteOf(PHONE_DARK)}>
-          <Splash onDone={splashDone} />
-        </PaletteProvider>
-      ) : null}
+      {/* the splash continues the native one: light or dark as the phone is, then the app's theme */}
+      {splash ? <Splash onDone={splashDone} /> : null}
     </PaletteProvider>
     </SafeAreaProvider>
     </GestureHandlerRootView>

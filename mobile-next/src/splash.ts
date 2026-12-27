@@ -84,19 +84,22 @@ export interface SplashApp {
     topology: boolean;
     /** It refused this phone (a changed key, another version): waiting changes nothing. */
     refused: boolean;
+    /** Tabs to show now: its last ones, kept on the phone (lastTabs.ts), or a connection's. */
+    known: boolean;
   }[];
 }
 
 /**
  * Whom the splash waits for: the computer a cold start opens (the pane open last), else the first
  * paired one, while it is not connected with its tabs known; null when there is nothing to wait
- * for (no computer, the pairings could not be read, the app is locked, a refusal). `name` is
+ * for (no computer, the pairings could not be read, the app is locked, a refusal, its last tabs are
+ * known: they show at once, with the connection in a row over them). `name` is
  * null while the pairings are still being read.
  */
 export function waitingFor(app: SplashApp): { key: string | null; name: string | null } | null {
   if (app.locked || app.loadError !== null) return null;
   if (!app.ready) return { key: null, name: null };
   const host = app.hosts.find((h) => h.key === app.lastView?.host) ?? app.hosts[0];
-  if (!host || host.refused) return null;
+  if (!host || host.refused || host.known) return null;
   return host.status === "open" && host.topology ? null : { key: host.key, name: host.name };
 }

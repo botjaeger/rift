@@ -15,12 +15,14 @@ describe("Try it samples", () => {
 
   it("hides the command and the last line with Show the command off", () => {
     const a = byId("MacBook Pro", false);
-    expect(a.failed!.parts.title).toBe("✕ 1 · A command");
-    expect(a.failed!.parts.body).toBeUndefined();
+    expect(a.failed!.parts.title).toBe("Command Failed");
+    expect(a.failed!.parts.body).toBe("Exit code 1 after 8.4s");
+    expect(a.asking!.parts).toEqual({ title: "Claude Code is asking", subtitle: "project2 · MacBook Pro" });
+    expect(a.asking!.category).toBeNull();
   });
 
   it("gives the agent's question its own buttons and a typed reply", () => {
-    const ask = byId("MacBook Pro", false).asking!;
+    const ask = byId("MacBook Pro", true).asking!;
     expect(ask.parts).toEqual({ title: "Claude Code is asking", subtitle: "MacBook Pro · project2 · pane 2", body: "Do you want to run npm test?" });
     expect(ask.urgent).toBe(true);
     const acts = ask.category!.actions;
@@ -30,7 +32,7 @@ describe("Try it samples", () => {
   });
 
   it("words password and input prompts", () => {
-    const a = byId("MacBook Pro", false);
+    const a = byId("MacBook Pro", true);
     expect(a.password!.parts.title).toBe("sudo needs a password");
     expect(a.input!.parts.title).toBe("npm needs your input");
   });
@@ -66,7 +68,7 @@ describe("Try it samples", () => {
     expect(m.offline.text).toMatch(/^Last seen 2 min ago\. /);
     expect(m.reconnecting.title).toBe("Reconnecting to MacBook Pro");
     expect(m.reconnecting.suffix).toBe("try 3 of 5");
-    expect(m.reconnecting.action).toBe("Try again");
+    expect(m.reconnecting.action).toBe("Try Again");
   });
 
   it("names the first computer, else a stand-in", () => {

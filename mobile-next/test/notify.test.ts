@@ -189,9 +189,10 @@ describe("ntfy", () => {
       "ntfy.sh sees the computer’s name, the exit status and a link to the tab, and the command. Never output.",
     );
     expect(ntfyFooter("https://n.example.com")).toContain("n.example.com sees");
-    // an AI limit's alert carries the account's address through the service
-    expect(ntfyFooter(NTFY_SERVER, false, true)).toBe(
-      "ntfy.sh sees the computer’s name, the exit status and a link to the tab. An AI limit’s alert names its account. Never output.",
+    // an AI limit's alert carries the account's address only with the command
+    expect(ntfyFooter(NTFY_SERVER, false, true)).not.toContain("account");
+    expect(ntfyFooter(NTFY_SERVER, true, true)).toBe(
+      "ntfy.sh sees the computer’s name, the exit status and a link to the tab, and the command. An AI limit’s alert names its account. Never output.",
     );
     expect(pushFooter({ state: "on" }, false, true)).toContain("the command line. An AI limit’s alert names its account. Never output.");
     expect(pushFooter({ state: "on" })).not.toContain("AI limit");

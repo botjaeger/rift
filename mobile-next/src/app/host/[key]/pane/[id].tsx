@@ -49,6 +49,7 @@ import { canNewTab } from "@/ui/newTab";
 import { useRetryTab } from "@/ui/useRetryTab";
 import { ShellFailed, ShellStartLine } from "@/ui/ShellStart";
 import { shellLine } from "@/shellStart";
+import { UndoClose } from "@/ui/UndoClose";
 import { Toast } from "@/ui/useToast";
 import { SelectionBar, SELECTION_BAR_H, selectionFoot, type SelectionActions } from "@/ui/SelectionBar";
 import { inUseNote } from "@/deskWide";
@@ -58,7 +59,7 @@ import { useBlockHold } from "@/ui/useBlockHold";
 import { useNow } from "@/ui/useNow";
 import { Icon, type IconName } from "@/ui/Icon";
 import { statusBand } from "@/ui/Screen";
-import { CONTROL_FONT_SCALE, font, radius, makeStyles, useColors } from "@/ui/theme";
+import { TEXT_FONT_SCALE, font, radius, makeStyles, useColors } from "@/ui/theme";
 
 /** In the top bar while the pane shows at the desktop's width (its window is in use): why the screen shows zoomed out. Only a computer without feature `owner`; the others: deskWide.ts `inUseNote`. */
 const DESK_WIDE_NOTE = "Desktop is active";
@@ -83,11 +84,10 @@ const noStep = () => false;
 export default function PaneScreen() {
   const styles = useStyles();
   const colors = useColors();
-  const { key, id, restored, toast: toastParam } = useLocalSearchParams<{
+  const { key, id, restored } = useLocalSearchParams<{
     key: string;
     id: string;
     restored?: string;
-    toast?: string;
   }>();
   const paneId = Number(id);
   const s = useApp();
@@ -105,7 +105,7 @@ export default function PaneScreen() {
   const [keyboardAsk, setKeyboardAsk] = useState(0);
   // All tabs is up (from the switcher's card): its ⌄ points up until this screen has focus again
   const [tabsUp, setTabsUp] = useState(false);
-  // text is selected on the terminal (its bar is over the command line): no Back swipe meanwhile
+  // text is selected on the terminal (Android: its bar is over the command line): no Back swipe meanwhile
   const [selecting, setSelecting] = useState<SelectionActions | null>(null);
   // the finger that selected has lifted: the foot goes down to the selection bar's own height. Not
   // before, as the output moves with it and would slide away under the finger
@@ -128,14 +128,10 @@ export default function PaneScreen() {
     setKeyPanel(false);
     closeArrowPads();
   }, []);
-  // a close that brought us here says so (useClose), then the toast goes as any other
-  const [toast, setToast] = useState(toastParam ?? "");
+  const [toast, setToast] = useState("");
   const [toastIcon, setToastIcon] = useState<IconName | undefined>(undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => {
-    if (toastParam) toastTimer.current = setTimeout(() => setToast(""), 1600);
-    return () => clearTimeout(toastTimer.current);
-  }, [toastParam]);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
   // a line at the top that goes after a moment (and is announced), as the board's toasts
   const say = useCallback((text: string, icon?: IconName) => {
     clearTimeout(toastTimer.current);
@@ -453,7 +449,7 @@ export default function PaneScreen() {
   const ownCount = rowChips(allChips).length;
   const rowWords = rowOrder.map((c) => ({ id: c.id, words: chipWords(c).map((t) => t.text).join(" ") }));
   const pillPane = rowLoc ? paneMark(rowLoc.tab.panes.findIndex((p) => p.id === paneId), rowLoc.tab.panes.length) : null;
-  const textScale = Math.min(fontScale, CONTROL_FONT_SCALE);
+  const textScale = Math.min(fontScale, TEXT_FONT_SCALE);
   // a computer that says who has the program (feature `owner`): the note is that, and a tap or a scroll takes it
   const owners = hasFeature(host, "owner");
   const inUse = owners && operate && status === "open" && ownsScreen(agentView) && s.pane?.host === key && s.pane.paneId === paneId && s.pane.owner === "theirs";
@@ -537,7 +533,7 @@ export default function PaneScreen() {
   const topChips = rowChipsShown ? <TopChips chips={chips} more={rowFit.more} onOpen={openChip} onMore={openThisPane} /> : null;
   const confirm = useConfirm();
   // the ⋯ menu's actions (Top bar · ⋯ menu): each one where this computer and pane allow it
-  const onClose = useClose(key, paneId, setError, say, undefined, confirm.ask);
+  const onClose = useClose(key, paneId, setError, confirm.ask);
   const closeable = canClose(host) && !!loc;
   const menuNewTab = canOpenTab ? openNewTab : undefined;
   const menuSplit = !!host && !!loc && canNewPane(host, paneId) ? () => router.push({ pathname: "/new", params: { key, pane: String(paneId), mode: "split" } }) : undefined;
@@ -623,23 +619,24 @@ export default function PaneScreen() {
   // reply option's field, open under it, stands in for the command line (R8)
   const shownComposer = findBar ?? (asking && replying ? null : composer);
   // the toast (R11): centred 12 pt over the command line, or over the bottom of the screen without one
-  const toastShown = toast ? <Toast text={toast} icon={toastIcon} /> : null;
+  // a tab closed here a moment ago says so in its place, with Undo
+  const toastShown = <UndoClose replace>{toast ? <Toast text={toast} icon={toastIcon} /> : null}</UndoClose>;
+  // iOS has its own menu over a selection (StreamTerminal's `menuActions`): the command line stays
+  const bar = Platform.OS === "ios" ? null : selecting;
   const footer = (
-    <View style={[styles.footer, selecting && styles.footerSelecting, selecting && lifted && { height: selectionFoot(keyboard ? 0 : insets.bottom) }]}>
-      {toastShown ? (
-        <View pointerEvents="none" style={styles.toastOver}>
-          {toastShown}
-        </View>
-      ) : null}
+    <View style={[styles.footer, bar && styles.footerSelecting, bar && lifted && { height: selectionFoot(keyboard ? 0 : insets.bottom) }]}>
+      <View pointerEvents="box-none" style={styles.toastOver}>
+        {toastShown}
+      </View>
       {asking && waiting && !askStepsAside({ onSide, keyboard: keyboard || keyPanel, replying }) ? (
         <AskCard key={questionKey(waiting)} hostKey={key} paneId={paneId} waiting={waiting} program={program} onSay={sayAnswer} onReplying={setReplying} />
       ) : null}
       {nextRow}
       {shownComposer}
-      {selecting ? (
+      {bar ? (
         // over the foot: the command line under it stays mounted, past the screen's end while the foot is short
         <View style={styles.selection} accessibilityViewIsModal>
-          <SelectionBar {...selecting} />
+          <SelectionBar {...bar} />
         </View>
       ) : null}
     </View>
@@ -653,10 +650,10 @@ export default function PaneScreen() {
   });
   const tab = useRetryTab(key, paneId, goPane, setError);
   const closeFailed = closeable
-    ? { label: "Close tab", onPress: () => onClose(paneId, "tab") }
+    ? { label: "Close Tab", onPress: () => onClose(paneId, "tab") }
     : closedLoc
-      ? { label: "Close pane", onPress: () => goPane(closedLoc.pane.id) }
-      : { label: "Close tab", onPress: goBack };
+      ? { label: "Close Pane", onPress: () => goPane(closedLoc.pane.id) }
+      : { label: "Close Tab", onPress: goBack };
   // the one line under the screen while it is not live (the UxReconnect board): a tap, Connection
   // the card says only what the header cannot: a connected computer that is slow to send the pane. Not
   // connected, row 2 says so beside its Try again (Top bar · Offline)
@@ -830,7 +827,7 @@ export default function PaneScreen() {
             </Text>
             <Button
               // the Computers page's action, its words and mark (one label per action)
-              label="Add a computer"
+              label="Add a Computer"
               variant="primary"
               size="small"
               icon={<Icon name="add" size={16} color={colors.onAccent} />}
@@ -844,8 +841,8 @@ export default function PaneScreen() {
       ) : null}
       </View>
       {/* no command line (a closed pane): over the bottom of the screen */}
-      {toastShown && !(host && screenShown) ? (
-        <View pointerEvents="none" style={[styles.toastWrap, { bottom: insets.bottom + 12 }]}>
+      {!(host && screenShown) ? (
+        <View pointerEvents="box-none" style={[styles.toastWrap, { bottom: insets.bottom + 12 }]}>
           {toastShown}
         </View>
       ) : null}
@@ -864,8 +861,8 @@ const useStyles = makeStyles((colors) => ({
   // the last screen while the pane reconnects
   held: { opacity: 0.55 },
   heldGround: { backgroundColor: colors.terminal.ground },
-  toastWrap: { position: "absolute", left: 0, right: 0, alignItems: "center" },
-  toastOver: { position: "absolute", left: 0, right: 0, bottom: "100%", marginBottom: 12, alignItems: "center", zIndex: 1 },
+  toastWrap: { position: "absolute", left: 20, right: 20, alignItems: "center" },
+  toastOver: { position: "absolute", left: 20, right: 20, bottom: "100%", marginBottom: 12, alignItems: "center", zIndex: 1 },
   footer: { backgroundColor: colors.bg },
   footerSelecting: { minHeight: SELECTION_BAR_H },
   selection: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, zIndex: 5, elevation: 5, backgroundColor: colors.bg },

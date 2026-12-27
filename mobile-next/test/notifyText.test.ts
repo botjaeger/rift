@@ -67,10 +67,10 @@ describe("doneText", () => {
     const long = doneText({ ...base, command: "x".repeat(60) }).title;
     expect(long).toBe(`✓ 0 · ${"x".repeat(39)}…`);
     expect(Array.from(long.slice("✓ 0 · ".length))).toHaveLength(40);
-    expect(titleCommand("x".repeat(40), true)).toBe("x".repeat(40));
-    expect(titleCommand("git commit -m 'a\n  b'", true)).toBe("git commit -m 'a b'");
+    expect(titleCommand("x".repeat(40))).toBe("x".repeat(40));
+    expect(titleCommand("git commit -m 'a\n  b'")).toBe("git commit -m 'a b'");
     // astral characters count once and are never split
-    expect(Array.from(titleCommand("😀".repeat(50), true))).toHaveLength(40);
+    expect(Array.from(titleCommand("😀".repeat(50)))).toHaveLength(40);
   });
 
   it("an empty command reads as A command", () => {
@@ -79,9 +79,11 @@ describe("doneText", () => {
 
   it("Show the command off: no command and no output line", () => {
     expect(doneText({ ...base, exit: 2, showCommand: false })).toEqual({
-      title: "✕ 2 · A command",
-      subtitle: "Failed after 113ms · studio-mac · rift",
+      title: "Command Failed",
+      subtitle: "rift · studio-mac",
+      body: "Exit code 2 after 113ms",
     });
+    expect(doneText({ ...base, showCommand: false })).toEqual({ title: "Command Finished", subtitle: "rift · studio-mac", body: "Took 113ms" });
   });
 
   it("no last line: no body", () => {
@@ -97,7 +99,7 @@ describe("doneText", () => {
 });
 
 describe("askText", () => {
-  const ask = { program: "claude", kind: "choice" as const, host: "studio-mac", tab: "rift", pane: 2, prompt: "Allow edit to src/a.ts?" };
+  const ask = { program: "claude", kind: "choice" as const, host: "studio-mac", tab: "rift", pane: 2, prompt: "Allow edit to src/a.ts?", showCommand: true };
 
   it("an agent's question, by the agent's name (NotifyQuestion)", () => {
     expect(askText(ask)).toEqual({

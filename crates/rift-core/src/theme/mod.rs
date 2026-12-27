@@ -367,8 +367,10 @@ impl Theme {
     /// Text and marks kept readable on every surface they are drawn on
     /// ([`Theme::text_surfaces`]): text (`text_bright`, `text_ui`,
     /// `text_dim`) and the colours of a result (`success`, `error`: words
-    /// too, "exit 1") at 4.5:1, muted text and `warning` (glyphs, icons,
-    /// dots; its few words lift themselves) at 3:1. A scheme's own
+    /// too, "exit 1") at 4.5:1; `warning` (glyphs, icons, dots; its few
+    /// words lift themselves) at 3:1. Muted text is at 4.5:1 in a light
+    /// theme, where a selected row is the darker ground and grey text faded
+    /// into it, and at 3:1 in a dark one. A scheme's own
     /// colours may sit below that on the card or the selected lift it never
     /// had. Colours that already reach it are unchanged. The accent is the
     /// scheme's identity (cursor, gradient, fills) and is left as it is.
@@ -380,13 +382,14 @@ impl Theme {
                 self.error = self.error.with_min_contrast(s, 4.5);
             }
         }
+        let muted = self.muted_floor();
         for _ in 0..2 {
             for s in self.text_surfaces() {
                 for (c, floor) in [
                     (&mut self.text_bright, 4.5),
                     (&mut self.text_ui, 4.5),
                     (&mut self.text_dim, 4.5),
-                    (&mut self.text_muted, 3.0),
+                    (&mut self.text_muted, muted),
                     (&mut self.success, 4.5),
                     (&mut self.warning, 3.0),
                 ] {
@@ -394,6 +397,48 @@ impl Theme {
                 }
             }
         }
+    }
+
+    /// The least contrast of muted text on the surfaces it is drawn on.
+    fn muted_floor(&self) -> f32 {
+        if self.is_light() { 4.5 } else { 3.0 }
+    }
+
+    /// This theme while the system asks for more contrast (macOS: Increase
+    /// Contrast): grey text at 7:1 and the lines between and around things
+    /// at 3:1, on every surface they are drawn on. The other colours stay.
+    pub fn high_contrast(mut self) -> Theme {
+        for _ in 0..2 {
+            for s in self.text_surfaces() {
+                for c in [&mut self.text_dim, &mut self.text_muted] {
+                    *c = c.with_min_contrast(s, 7.0);
+                }
+            }
+        }
+        let grounds = [
+            self.bg,
+            self.bg_chrome,
+            self.surface,
+            self.card(),
+            self.selected(),
+        ];
+        // a line may be translucent: its colour as it shows over the ground
+        let line = |c: Color| {
+            let mut c = self.bg.with_alpha(1.0).mix(c.with_alpha(1.0), c.a);
+            for g in grounds {
+                c = c.with_min_contrast(g.with_alpha(1.0), 3.0);
+            }
+            c
+        };
+        let (border, inactive, hairline) = (
+            line(self.border),
+            line(self.pane_border_inactive),
+            line(self.hairline()),
+        );
+        self.border = border;
+        self.pane_border_inactive = inactive;
+        self.tokens.hairline = Some(hairline);
+        self
     }
 
     /// A theme worked out from a short-form file, then its `[colors]`
@@ -1103,7 +1148,8 @@ mod tests {
             ("border", p.border, "#e0ded9"),
             ("band", p.band(), "#f1f0ec"),
             ("text_strong", p.text_bright, "#17171a"),
-            ("muted", p.text_muted, "#6e6e76"),
+            // (the board's #6e6e76 read 3.95:1 on a selected row)
+            ("muted", p.text_muted, "#666667"),
             ("accent", p.accent, "#3f5a80"),
             ("focus", p.focus(), "#7d8ea8"),
         ] {
@@ -1227,7 +1273,8 @@ mod tests {
             ("text_bright", "#09090b"),
             ("text_ui", "#18181b"),
             ("text_dim", "#52525b"),
-            ("text_muted", "#71717a"),
+            // darker than the spec's #71717a: 4.5:1 on a selected row
+            ("text_muted", "#66666e"),
             ("accent", "#0369a1"),
             ("success", "#166534"),
             ("error", "#991b1b"),
@@ -1293,15 +1340,16 @@ mod tests {
         "error_wash",
     ];
 
-    /// Text, `success` and `error` (words too) at 4.5:1, muted text and the
-    /// other marks at 3:1, on every surface they are drawn on.
+    /// Text, `success` and `error` (words too) at 4.5:1, muted text (4.5:1
+    /// in a light theme) and the other marks at 3:1, on every surface they
+    /// are drawn on.
     fn assert_readable_everywhere(name: &str, t: &Theme) {
         for (surface, s) in SURFACE_NAMES.iter().zip(t.text_surfaces()) {
             for (role, c, floor) in [
                 ("text_bright", t.text_bright, 4.5),
                 ("text_ui", t.text_ui, 4.5),
                 ("text_dim", t.text_dim, 4.5),
-                ("text_muted", t.text_muted, 3.0),
+                ("text_muted", t.text_muted, t.muted_floor()),
                 ("accent", t.accent, 3.0),
                 ("success", t.success, 4.5),
                 ("error", t.error, 4.5),
@@ -1310,6 +1358,45 @@ mod tests {
                 let r = c.contrast(s);
                 assert!(r >= floor, "{name} {role} on {surface}: {r:.2}:1");
             }
+        }
+    }
+
+    /// Increase Contrast: grey text reaches 7:1 and every line 3:1, on each
+    /// ground, in each built-in theme; the rest of the theme is untouched.
+    #[test]
+    fn high_contrast_darkens_grey_text_and_lines() {
+        for name in available_themes() {
+            let plain = load_by_name(&name);
+            let t = plain.clone().high_contrast();
+            for (surface, s) in SURFACE_NAMES.iter().zip(t.text_surfaces()) {
+                for (role, c) in [("text_dim", t.text_dim), ("text_muted", t.text_muted)] {
+                    let r = c.contrast(s);
+                    // (white or black where no colour reaches 7:1)
+                    let best = Color::WHITE.contrast(s).max(Color::BLACK.contrast(s));
+                    assert!(
+                        r >= 6.99_f32.min(best - 0.01),
+                        "{name} {role} on {surface}: {r:.2}"
+                    );
+                }
+            }
+            for (ground, g) in [
+                ("bg", t.bg),
+                ("chrome", t.bg_chrome),
+                ("card", t.card()),
+                ("selected", t.selected()),
+            ] {
+                for (role, c) in [
+                    ("border", t.border),
+                    ("hairline", t.hairline()),
+                    ("pane border", t.pane_border_inactive),
+                ] {
+                    assert_eq!(c.a, 1.0, "{name} {role}");
+                    let r = c.contrast(g);
+                    assert!(r >= 2.99, "{name} {role} on {ground}: {r:.2}");
+                }
+            }
+            assert_eq!((t.bg, t.fg, t.ansi), (plain.bg, plain.fg, plain.ansi));
+            assert_eq!((t.accent, t.error), (plain.accent, plain.error));
         }
     }
 

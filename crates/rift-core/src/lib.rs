@@ -65,11 +65,11 @@ pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(()
 
 pub use block::{AbsLine, Block, BlockId, BlockState, BlockStore, Restored};
 pub use config::{
-    AmbiguousWidth, AppIcon, Bell, BlockSpacing, BlocksStart, CloseOnExit, Config, CursorStyle,
-    ElapsedCounts, HotkeyEdge, InputPosition, LaunchMode, Layout, NewTabPlacement, Padding,
-    PromptChip, PromptMode, RichInputSubmit, ScrollbarMode, ShellWidgets, TabBarVisibility,
-    TabBehavior, TabCloseButton, TabCloseSide, TabLayout, TabStyle, TabSwitchOrder, ToolbarItem,
-    TypingEcho,
+    AmbiguousWidth, AppIcon, Appearance, Bell, BlockSpacing, BlocksStart, CloseOnExit, Config,
+    CursorStyle, ElapsedCounts, HotkeyEdge, InputPosition, LaunchMode, Layout, NewTabPlacement,
+    Padding, PromptChip, PromptMode, RichInputSubmit, ScrollbarMode, ShellWidgets,
+    TabBarVisibility, TabBehavior, TabCloseButton, TabCloseSide, TabLayout, TabStyle,
+    TabSwitchOrder, ToolbarItem, TypingEcho,
 };
 pub use keybindings::{Binding, Keymap};
 pub use osc::{Marker, OscScanner, Progress, ProgressState, host_is_local};

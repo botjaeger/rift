@@ -127,15 +127,16 @@ impl App {
                     if fresh_window {
                         self.spawn_profile_tab(None, self.start_dir());
                     }
-                    self.win.confirm = Some(ConfirmClose {
-                        opened: Instant::now(),
-                        focus_cancel: true,
-                        action: ConfirmAction::LaunchLink {
-                            config: Box::new(cfg),
-                            new_window: new_window && !fresh_window,
-                        },
-                        commands,
-                    });
+                    self.win.confirm = Some(
+                        ConfirmClose::new(
+                            ConfirmAction::LaunchLink {
+                                config: Box::new(cfg),
+                                new_window: new_window && !fresh_window,
+                            },
+                            commands,
+                        )
+                        .on_cancel(),
+                    );
                 }
             }
             UriAction::OpenFile { path, line, col } => {
@@ -149,7 +150,7 @@ impl App {
                 if fresh_window {
                     self.spawn_profile_tab(None, self.start_dir());
                 }
-                self.win.settings.open_page(self.win.settings.page);
+                self.open_settings();
                 if let Some(q) = query {
                     self.win.settings.query =
                         q.chars().filter(|c| !c.is_control()).take(200).collect();

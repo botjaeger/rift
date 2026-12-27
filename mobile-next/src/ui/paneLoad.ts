@@ -28,7 +28,7 @@ export interface PaneBanner {
   detail: string;
   tone: "busy" | "quiet" | "bad";
   /** The one action; null when another try cannot help (the computer refused this device, an update, no network). */
-  action: "Try again" | null;
+  action: "Try Again" | null;
 }
 
 /** The card in the command line's place while the pane's program has ended (the Reconnect boards). */
@@ -152,7 +152,7 @@ export function paneLoad(i: PaneLoadInput): PaneLoad {
     // connected and opening: silent, the last screen shows, until it takes too long
     const wait = Math.max(0, i.now - Math.max(i.waitingSince, conn.since ?? 0));
     if (wait < SLOW_MS) return { banner: null, held };
-    return banner({ title: "Taking longer than usual", detail: detail(`${i.hostName} is connected but has not sent this pane yet.`, since), tone: "busy", action: "Try again" });
+    return banner({ title: "Taking longer than usual", detail: detail(`${i.hostName} is connected but has not sent this pane yet.`, since), tone: "busy", action: "Try Again" });
   }
   if (updating(conn) && conn.closing) {
     // Rift restarts on the computer: expected, so no try counter and no "Can’t reach"
@@ -161,35 +161,35 @@ export function paneLoad(i: PaneLoadInput): PaneLoad {
   }
   switch (conn.status) {
     case "connecting":
-      return banner({ title: `${held ? "Reconnecting" : "Connecting"} to ${i.hostName}`, suffix: tryText(conn), detail: detail(KEEP, since), tone: "busy", action: "Try again" });
+      return banner({ title: `${held ? "Reconnecting" : "Connecting"} to ${i.hostName}`, suffix: tryText(conn), detail: detail(KEEP, since), tone: "busy", action: "Try Again" });
     case "closed":
     case "failed": {
       if (conn.status === "closed" && conn.retryAt === null && conn.retryInMs === null) break;
       if (conn.status === "closed") {
         // retrying stays quiet: what failed is in Connection
-        return banner({ title: `Reconnecting to ${i.hostName}`, suffix: tryText(conn), detail: detail(KEEP, since), tone: "busy", action: "Try again" });
+        return banner({ title: `Reconnecting to ${i.hostName}`, suffix: tryText(conn), detail: detail(KEEP, since), tone: "busy", action: "Try Again" });
       }
-      if (conn.failure === "host_quit") return banner({ title: `Rift quit on ${i.hostName}`, detail: detail("Open Rift there, then tap Try again.", since), tone: "quiet", action: "Try again" });
+      if (conn.failure === "host_quit") return banner({ title: `Rift quit on ${i.hostName}`, detail: detail("Open Rift there, then tap Try Again.", since), tone: "quiet", action: "Try Again" });
       if (conn.failure === "remote_off")
-        return banner({ title: `Remote access is off on ${i.hostName}`, detail: detail("Turn it on in Rift there (Settings › Remote access), then tap Try again.", since), tone: "quiet", action: "Try again" });
+        return banner({ title: `Remote access is off on ${i.hostName}`, detail: detail("Turn it on in Rift there (Settings › Remote access), then tap Try Again.", since), tone: "quiet", action: "Try Again" });
       if (conn.failure === "gave_up")
         return banner({
           title: `Can’t reach ${i.hostName}`,
           detail: detail(conn.attempt >= MAX_RETRIES ? `Rift stopped after ${MAX_RETRIES} tries.` : "Rift stopped trying.", KEEP, since),
           tone: "bad",
-          action: "Try again",
+          action: "Try Again",
         });
       if (conn.failure === "auth") return banner({ title: "Can’t open this pane", detail: detail(asSentence(reachFailure(conn)), since), tone: "bad", action: null });
       // another key or another version answered: it was reached and refused, and trying again never answers it
       if (conn.failure === "key_mismatch" || conn.failure === "version")
         return banner({ title: `Can’t connect to ${i.hostName}`, detail: detail(asSentence(reachFailure(conn)), since), tone: "bad", action: null });
-      return banner({ title: `Can’t reach ${i.hostName}`, detail: detail(asSentence(reachFailure(conn)), KEEP, since), tone: "bad", action: "Try again" });
+      return banner({ title: `Can’t reach ${i.hostName}`, detail: detail(asSentence(reachFailure(conn)), KEEP, since), tone: "bad", action: "Try Again" });
     }
     case "offline":
       return banner({ title: "Offline · this phone has no network", detail: detail("Rift reconnects as soon as it is back.", since), tone: "quiet", action: null });
   }
   // idle, or closed with nothing scheduled (the app was in the background): not trying right now
-  return banner({ title: `Not connected to ${i.hostName}`, detail: detail(KEEP, since), tone: "quiet", action: "Try again" });
+  return banner({ title: `Not connected to ${i.hostName}`, detail: detail(KEEP, since), tone: "quiet", action: "Try Again" });
 }
 
 const step = (tone: PaneStep["tone"], label: string, note = ""): PaneStep => ({

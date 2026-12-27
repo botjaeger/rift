@@ -419,6 +419,15 @@ impl ToolbarItem {
             ToolbarItem::Settings => "Settings",
         }
     }
+
+    /// Its name in a menu (Title Case).
+    pub fn menu_label(self) -> &'static str {
+        match self {
+            ToolbarItem::AiLimits => "AI Limits",
+            ToolbarItem::Palette => "Command Palette",
+            other => other.label(),
+        }
+    }
 }
 
 /// The app's Dock and window icon (Warp `app_icon`): the "Prompt" design in
@@ -828,6 +837,9 @@ pub struct Config {
     /// and registers there instead of at `remote_relay`. The tunnel's
     /// address changes on every start, so phones pair again after one.
     pub remote_tunnel: bool,
+    /// The menu bar icon while remote access is on (macOS). Off: Rift and
+    /// its gateway run without one.
+    pub remote_menu_bar_icon: bool,
     pub shell: Option<String>,
     /// The `[[profiles]]` entry new tabs and panes open with; unset: `shell`
     /// as before profiles.
@@ -837,8 +849,14 @@ pub struct Config {
     /// `source = "shells"`), once: a deleted one stays deleted. See
     /// `generated.rs`.
     pub discover_shells: bool,
-    /// Theme used while the OS is in light mode when `sync_os_theme` is on.
+    /// The light theme: in use while the OS is in light mode when
+    /// `sync_os_theme` is on, and the one Settings › Appearance › Light
+    /// turns to.
     pub theme_light: String,
+    /// The dark theme kept while a light `theme` is in use without
+    /// `sync_os_theme`, so Settings › Appearance › Dark returns to it. Unset
+    /// otherwise: `theme` is the dark theme then.
+    pub theme_dark: Option<String>,
     /// Follow the OS light/dark appearance (`theme` = dark, `theme_light` = light).
     pub sync_os_theme: bool,
     /// Window background opacity, 0.01–1.0 (Warp: 1–100 %).
@@ -1156,10 +1174,12 @@ impl Default for Config {
             remote_listen: "0.0.0.0:7878".into(),
             remote_relay: DEFAULT_RELAY.into(),
             remote_tunnel: false,
+            remote_menu_bar_icon: true,
             shell: None,
             default_profile: None,
             discover_shells: true,
             theme_light: if classic { "light-default" } else { "paper" }.into(),
+            theme_dark: None,
             sync_os_theme: false,
             window_opacity: 0.5,
             window_blur: 20,
@@ -1355,6 +1375,7 @@ fn relay_of(setting: &str, no_default: bool) -> Option<&str> {
 /// `merge_table` cannot tell them from unknown keys without this list.
 pub const OPTIONAL_KEYS: &[&str] = &[
     "shell",
+    "theme_dark",
     "default_profile",
     "right_option_as_meta",
     "window_padding_left",
@@ -1362,6 +1383,20 @@ pub const OPTIONAL_KEYS: &[&str] = &[
     "window_padding_top",
     "window_padding_bottom",
 ];
+
+/// Settings › Appearance › Appearance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Appearance {
+    /// Follow the system's light and dark appearance (`sync_os_theme`).
+    Match,
+    Light,
+    Dark,
+}
+
+/// The theme `name` is a light one (one that does not load is not).
+pub fn theme_is_light(name: &str) -> bool {
+    crate::theme::try_load_by_name(name).is_ok_and(|t| t.is_light())
+}
 
 /// Make `doc` hold `new` (see `Config::edit_toml`). `default` is the same
 /// table for a default config; an empty `default` marks a map such as
@@ -1840,11 +1875,144 @@ impl Config {
     /// Theme for the current OS appearance: `theme_light` while the OS is
     /// light and `sync_os_theme` is on, else `theme`.
     pub fn resolve_theme_for(&self, os_light: bool) -> crate::Theme {
-        if self.sync_os_theme && os_light {
-            crate::theme::load_by_name(&self.theme_light)
+        crate::theme::load_by_name(self.shown_theme(os_light))
+    }
+
+    /// Settings › Appearance › Appearance as this config has it.
+    pub fn appearance(&self) -> Appearance {
+        if self.sync_os_theme {
+            Appearance::Match
+        } else if theme_is_light(&self.theme) {
+            Appearance::Light
         } else {
-            self.resolve_theme()
+            Appearance::Dark
         }
+    }
+
+    /// The light theme (the "Light theme" row): the one in use, or the one
+    /// Light turns to.
+    pub fn light_theme(&self) -> &str {
+        if self.appearance() == Appearance::Light {
+            &self.theme
+        } else {
+            &self.theme_light
+        }
+    }
+
+    /// The dark theme (the "Dark theme" row): the one in use, or the one
+    /// Dark turns back to.
+    pub fn dark_theme(&self) -> String {
+        if self.appearance() == Appearance::Light {
+            self.theme_dark
+                .clone()
+                .unwrap_or_else(|| Config::default().theme)
+        } else {
+            self.theme.clone()
+        }
+    }
+
+    /// Turn to `to`, keeping the light and the dark theme picked. Light and
+    /// Dark always show a theme of that kind: a `theme_light` that names a
+    /// dark theme (or the other way round) gives way to the default one.
+    pub fn set_appearance(&mut self, to: Appearance) {
+        let (light, dark) = (self.light_theme().to_string(), self.dark_theme());
+        let default = Config::default();
+        self.sync_os_theme = to == Appearance::Match;
+        self.theme_dark = None;
+        match to {
+            Appearance::Match => {
+                self.theme = dark;
+                self.theme_light = light;
+            }
+            Appearance::Dark => {
+                self.theme = if theme_is_light(&dark) {
+                    default.theme
+                } else {
+                    dark
+                };
+                self.theme_light = light;
+            }
+            Appearance::Light => {
+                let light = if theme_is_light(&light) {
+                    light
+                } else {
+                    default.theme_light
+                };
+                self.theme.clone_from(&light);
+                self.theme_light = light;
+                self.theme_dark = Some(dark);
+            }
+        }
+    }
+
+    /// Pick the light theme (the "Light theme" row).
+    pub fn set_light_theme(&mut self, name: &str) {
+        if self.appearance() == Appearance::Light {
+            self.theme = name.to_string();
+        }
+        self.theme_light = name.to_string();
+    }
+
+    /// Pick the dark theme (the "Dark theme" row).
+    pub fn set_dark_theme(&mut self, name: &str) {
+        if self.appearance() == Appearance::Light {
+            self.theme_dark = Some(name.to_string());
+        } else {
+            self.theme = name.to_string();
+        }
+    }
+
+    /// Use the theme `name` (Settings › Themes, "Theme: NAME"). Matching the
+    /// OS, it becomes the light or the dark theme, whichever it is; else it
+    /// is the one in use, and the theme it replaces is kept for the choice
+    /// of the other kind.
+    pub fn pick_theme(&mut self, name: &str) {
+        let light = theme_is_light(name);
+        if self.sync_os_theme {
+            if light {
+                self.theme_light = name.to_string();
+            } else {
+                self.theme = name.to_string();
+            }
+            return;
+        }
+        if light {
+            if self.appearance() == Appearance::Dark {
+                self.theme_dark = Some(std::mem::take(&mut self.theme));
+            }
+            self.theme_light = name.to_string();
+        } else {
+            if self.appearance() == Appearance::Light {
+                self.theme_light = std::mem::take(&mut self.theme);
+            }
+            self.theme_dark = None;
+        }
+        self.theme = name.to_string();
+    }
+
+    /// The name of the theme on screen for the current OS appearance.
+    pub fn shown_theme(&self, os_light: bool) -> &str {
+        if self.sync_os_theme && os_light {
+            &self.theme_light
+        } else {
+            &self.theme
+        }
+    }
+
+    /// First run: no `config.toml` yet, so Rift follows the system's light
+    /// and dark appearance. Written to the file, not made the default: a
+    /// config from before this keeps the look it has. True when written.
+    pub fn first_run(path: &Path) -> std::io::Result<bool> {
+        // (a broken link is a file the user has, not a first run)
+        if path.symlink_metadata().is_ok() {
+            return Ok(false);
+        }
+        let config = Config {
+            sync_os_theme: true,
+            ..Config::default()
+        };
+        config.save_to(path)?;
+        Ok(true)
     }
 
     /// Start directory for a new tab or pane. `previous` is the directory of
@@ -2740,6 +2908,117 @@ mod tests {
         };
         assert!(c.resolve_theme_for(true).is_light());
         assert!(!c.resolve_theme_for(false).is_light());
+    }
+
+    #[test]
+    fn appearance_keeps_both_themes() {
+        let start = Config {
+            theme: "nord".into(),
+            theme_light: "solarized-light".into(),
+            ..Default::default()
+        };
+        assert_eq!(start.appearance(), Appearance::Dark);
+        let mut c = start.clone();
+        // Light and back: the dark theme returns, nothing else is left over
+        c.set_appearance(Appearance::Light);
+        assert_eq!(c.appearance(), Appearance::Light);
+        assert_eq!(c.theme, "solarized-light");
+        assert_eq!(
+            (c.light_theme(), c.dark_theme().as_str()),
+            ("solarized-light", "nord")
+        );
+        // the choice survives the file
+        let text = c.edit_toml(Some("theme = \"nord\" # mine\n")).unwrap();
+        assert!(text.contains("theme_dark = \"nord\""), "{text}");
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), c);
+        // the rows still pick each one
+        c.set_dark_theme("dracula");
+        assert_eq!(c.theme, "solarized-light", "the light one stays on screen");
+        c.set_light_theme("gruvbox-light");
+        assert_eq!(c.theme, "gruvbox-light");
+        c.set_appearance(Appearance::Dark);
+        assert_eq!((c.theme.as_str(), c.theme_dark.as_ref()), ("dracula", None));
+        assert_eq!(c.theme_light, "gruvbox-light");
+        // Match and back
+        let mut c = start.clone();
+        c.set_appearance(Appearance::Match);
+        assert_eq!(c.shown_theme(true), "solarized-light");
+        assert_eq!(c.shown_theme(false), "nord");
+        c.set_appearance(Appearance::Dark);
+        assert_eq!(c, start);
+        // a light theme never picked: the default one; a `theme_light` that
+        // is dark gives way to it
+        for light in ["paper", "nord"] {
+            let mut c = Config {
+                theme_light: light.into(),
+                ..Default::default()
+            };
+            c.set_appearance(Appearance::Light);
+            assert_eq!(c.theme, "paper");
+            assert_eq!(c.appearance(), Appearance::Light);
+        }
+        // a light `theme` from before `theme_dark`: Dark is the default one
+        let mut c = Config {
+            theme: "paper".into(),
+            ..Default::default()
+        };
+        c.set_appearance(Appearance::Dark);
+        assert_eq!(c.theme, "graphite");
+    }
+
+    #[test]
+    fn picking_a_theme_fills_its_side() {
+        let mut c = Config::default();
+        c.pick_theme("nord");
+        assert_eq!(c.theme, "nord");
+        c.pick_theme("paper");
+        assert_eq!(c.appearance(), Appearance::Light);
+        assert_eq!(c.dark_theme(), "nord");
+        // light over light: the dark one is still nord
+        c.pick_theme("solarized-light");
+        assert_eq!(
+            (c.dark_theme().as_str(), c.light_theme()),
+            ("nord", "solarized-light")
+        );
+        c.pick_theme("dracula");
+        assert_eq!((c.theme.as_str(), c.theme_dark.as_ref()), ("dracula", None));
+        // a light theme written as `theme` alone is kept too
+        let mut own = Config {
+            theme: "solarized-light".into(),
+            ..Config::default()
+        };
+        own.pick_theme("nord");
+        assert_eq!(
+            (own.theme.as_str(), own.light_theme()),
+            ("nord", "solarized-light")
+        );
+        c.sync_os_theme = true;
+        c.pick_theme("paper");
+        c.pick_theme("nord");
+        assert_eq!(
+            (c.theme.as_str(), c.theme_light.as_str()),
+            ("nord", "paper")
+        );
+        assert!(c.sync_os_theme);
+    }
+
+    #[test]
+    fn a_first_run_matches_the_os_and_an_existing_file_is_left() {
+        let d = std::env::temp_dir().join(format!("rift-first-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let path = d.join("rift/config.toml");
+        assert!(Config::first_run(&path).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap().trim(),
+            "sync_os_theme = true"
+        );
+        let c = Config::try_load_from(&path).unwrap().unwrap();
+        assert_eq!(c.appearance(), Appearance::Match);
+        // a file that is there, even an empty one, is not a first run
+        std::fs::write(&path, "").unwrap();
+        assert!(!Config::first_run(&path).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

@@ -101,9 +101,9 @@ describe("the agent view's decisions", () => {
   it("the menu names what it changes to", () => {
     expect(viewRow(feed, PANE)).toBe("Screen");
     expect(viewRow(asking, PANE)).toBe("Screen");
-    expect(viewRow(off, PANE)).toBe("Agent view");
-    expect(viewRow(none, PANE)).toBe("Agent view");
-    expect(viewRow(askView(none), PANE)).toBe("Agent view");
+    expect(viewRow(off, PANE)).toBe("Agent View");
+    expect(viewRow(none, PANE)).toBe("Agent View");
+    expect(viewRow(askView(none), PANE)).toBe("Agent View");
   });
   it("a message is said to an agent, and typed where it answers a menu, goes with an attachment, or into a program", () => {
     const way = (o: Partial<Parameters<typeof messageWay>[0]>) => messageWay({ views: true, agent: true, phase: "feed", asks: null, attachment: false, enter: true, ...o });

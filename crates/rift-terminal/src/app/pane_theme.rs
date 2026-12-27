@@ -8,12 +8,16 @@
 use super::*;
 use rift_core::profiles::{DEFAULT_PANE_THEME, PaneLaunch};
 
-/// `name` loaded for a pane, with the window opacity applied.
-pub(super) fn load(name: &str, opacity: f32) -> Result<(String, Box<Theme>), String> {
-    let mut theme = rift_core::theme::try_load_by_name(name)
+/// `name` loaded for a pane, with the window opacity and the system's display
+/// options applied.
+pub(super) fn load(
+    name: &str,
+    opacity: f32,
+    display: crate::display_options::DisplayOptions,
+) -> Result<(String, Box<Theme>), String> {
+    let theme = rift_core::theme::try_load_by_name(name)
         .map_err(|e| format!("Pane theme {name:?}: {e}"))?;
-    theme.ground_alpha = opacity;
-    Ok((name.to_string(), Box::new(theme)))
+    Ok((name.to_string(), Box::new(display.apply(theme, opacity))))
 }
 
 /// The pane's colour queries (OSC 10/11/12, OSC 4) answer with its own
@@ -31,7 +35,7 @@ impl App {
     /// pane keeps the window theme.
     pub(super) fn launch_theme(&self, launch: &PaneLaunch) -> Option<(String, Box<Theme>)> {
         let name = self.resolve_launch(launch).ok()?.theme?;
-        load(&name, self.config.opacity())
+        load(&name, self.config.opacity(), self.display)
             .inspect_err(|e| log::warn!("{e}; using the window theme"))
             .ok()
     }
@@ -48,7 +52,10 @@ impl App {
         else {
             return;
         };
-        let loaded = match name.as_deref().map(|n| load(n, self.config.opacity())) {
+        let loaded = match name
+            .as_deref()
+            .map(|n| load(n, self.config.opacity(), self.display))
+        {
             Some(Err(e)) => {
                 self.toast_error(e);
                 return;
@@ -92,7 +99,7 @@ impl App {
     /// Load every pane's theme again (`apply_config`): the window opacity,
     /// an edited theme file. A theme that no longer loads stays as it was.
     pub(super) fn reload_pane_themes(&mut self) {
-        let opacity = self.config.opacity();
+        let (opacity, display) = (self.config.opacity(), self.display);
         let tabs = self
             .win
             .tabs
@@ -102,7 +109,7 @@ impl App {
             let Some((name, _)) = &pane.theme else {
                 continue;
             };
-            match load(name, opacity) {
+            match load(name, opacity, display) {
                 Ok(t) => pane.theme = Some(t),
                 Err(e) => log::warn!("{e}; keeping the last one loaded"),
             }

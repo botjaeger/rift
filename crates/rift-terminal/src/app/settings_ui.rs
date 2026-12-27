@@ -67,15 +67,25 @@ impl App {
                 (options, current)
             }
             "theme" | "theme_light" => {
-                let current = if id == "theme" {
-                    &self.config.theme
+                // each row lists its own kind, and the one it has now
+                let light = id == "theme_light";
+                let current = if light {
+                    self.config.light_theme().to_string()
                 } else {
-                    &self.config.theme_light
+                    self.config.dark_theme()
                 };
                 let names = rift_core::theme::available_themes();
                 let labels = rift_core::theme::picker_labels(&names);
-                let options = names.into_iter().zip(labels).collect();
-                (options, current.clone())
+                let options = names
+                    .into_iter()
+                    .zip(labels)
+                    .filter(|(n, _)| {
+                        *n == current
+                            || rift_core::theme::try_load_by_name(n)
+                                .is_ok_and(|t| t.is_light() == light)
+                    })
+                    .collect();
+                (options, current)
             }
             "font_family" => (
                 self.text
@@ -180,8 +190,8 @@ impl App {
             "default_profile" => {
                 self.config.default_profile = (!value.is_empty()).then_some(value);
             }
-            "theme" => self.config.theme = value,
-            "theme_light" => self.config.theme_light = value,
+            "theme" => self.config.set_dark_theme(&value),
+            "theme_light" => self.config.set_light_theme(&value),
             "font_family" => self.config.font_family = value,
             "app_icon" => match rift_core::AppIcon::from_name(&value) {
                 Some(icon) => self.config.app_icon = icon,
@@ -352,7 +362,7 @@ impl App {
             Key::Named(NamedKey::End) => {
                 self.win
                     .settings
-                    .open_page(crate::views::settings::Page::Themes);
+                    .open_page(crate::views::settings::Page::About);
                 true
             }
             Key::Named(NamedKey::PageUp | NamedKey::PageDown) => {
@@ -396,7 +406,7 @@ impl App {
                 })
                 .collect::<Vec<_>>(),
         );
-        // fixed controls outside the scrolled body (Open config.toml) last
+        // controls outside the scrolled body last
         let fixed: Vec<_> = order
             .iter()
             .filter(|(t, _)| !stops.iter().any(|(s, _)| s == t))

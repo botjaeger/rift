@@ -6,7 +6,7 @@
       "rift",
       "rift-remote"
     ],
-    "version": "0.18.0",
+    "version": "0.19.0",
     "runtimeVersion": {
       "policy": "fingerprint"
     },
@@ -31,6 +31,28 @@
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
+        "UIApplicationShortcutItems": [
+          {
+            "UIApplicationShortcutItemType": "new-tab",
+            "UIApplicationShortcutItemTitle": "New Tab",
+            "UIApplicationShortcutItemIconSymbolName": "plus"
+          },
+          {
+            "UIApplicationShortcutItemType": "last-tab",
+            "UIApplicationShortcutItemTitle": "Last Tab",
+            "UIApplicationShortcutItemIconSymbolName": "terminal"
+          },
+          {
+            "UIApplicationShortcutItemType": "questions",
+            "UIApplicationShortcutItemTitle": "Waiting Questions",
+            "UIApplicationShortcutItemIconSymbolName": "questionmark.bubble"
+          },
+          {
+            "UIApplicationShortcutItemType": "scan",
+            "UIApplicationShortcutItemTitle": "Scan Code",
+            "UIApplicationShortcutItemIconSymbolName": "qrcode.viewfinder"
+          }
+        ],
         "NSLocalNetworkUsageDescription": "Rift connects to the Rift gateway on your computer over the local network to show your terminal sessions."
       }
     },
@@ -100,9 +122,13 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#1c1b18",
+          "backgroundColor": "#f6f3ec",
           "image": "./assets/splash-blank.png",
-          "imageWidth": 1
+          "imageWidth": 1,
+          "dark": {
+            "backgroundColor": "#1c1b18",
+            "image": "./assets/splash-blank.png"
+          }
         }
       ]
     ],

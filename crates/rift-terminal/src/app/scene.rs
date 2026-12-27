@@ -183,6 +183,11 @@ impl App {
     pub(super) fn redraw(&mut self, window: &Window) {
         // the active tab's side panels
         self.sync_tab_panels();
+        // a question or a menu about tabs that went closes with them
+        self.drop_stale_question();
+        if self.menu_is_stale() {
+            self.win.context_menu.close();
+        }
         // the theme picker's live preview (or its revert once it closed)
         self.sync_theme_preview();
         self.win.last_frame = Instant::now();
@@ -249,9 +254,9 @@ impl App {
 
         let mut all_quads = Vec::new();
         let mut ranges = Vec::new();
-        for layer in &self.win.scene.layers {
+        for sheet in self.win.scene.sheets() {
             let start = all_quads.len() as u32;
-            all_quads.extend_from_slice(&layer.quads);
+            all_quads.extend_from_slice(sheet.quads);
             ranges.push(start..all_quads.len() as u32);
         }
 
@@ -263,13 +268,8 @@ impl App {
         ) else {
             return;
         };
-        let sprite_layers: Vec<&[rift_renderer::Sprite]> = self
-            .win
-            .scene
-            .layers
-            .iter()
-            .map(|l| l.sprites.as_slice())
-            .collect();
+        let sprite_layers: Vec<&[rift_renderer::Sprite]> =
+            self.win.scene.sheets().map(|s| s.sprites).collect();
         sprites.prepare(&gpu.device, &gpu.queue, [lw, lh], &sprite_layers);
         // prepared once; drawn first in every pass (main + capture)
         if let Some(img) = self.win.bg_image.as_mut()
@@ -291,10 +291,9 @@ impl App {
         let text_layers: Vec<Vec<TextArea<'_>>> = self
             .win
             .scene
-            .layers
-            .iter()
-            .map(|layer| {
-                layer
+            .sheets()
+            .map(|sheet| {
+                sheet
                     .texts
                     .iter()
                     .map(|t| TextArea {

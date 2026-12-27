@@ -68,7 +68,7 @@ describe("the class: a tile menu on its side", () => {
     const menu = (at: object, window: object, insets: object, items = 0) => {
       const deps = uiDeps("ios");
       const { TileMenu } = load("ui/TileMenu.tsx", { ...deps, react: { ...(deps.react as object), useState: () => [items, () => {}] }, "react-native": { ...(deps["react-native"] as object), Modal: "Modal", ScrollView: "ScrollView", useWindowDimensions: () => window }, "react-native-safe-area-context": { useSafeAreaInsets: () => insets } }) as { TileMenu: (p: object) => unknown };
-      const tree = render({ type: TileMenu, props: { label: "Pane actions", at, tiles: [{ icon: "add", label: "New tab" }], onDismiss: () => {}, children: [] } }) as Node;
+      const tree = render({ type: TileMenu, props: { label: "Pane actions", at, tiles: [{ icon: "add", label: "New Tab" }], onDismiss: () => {}, children: [] } }) as Node;
       const box = findAll(tree, (n) => n.props.accessibilityRole === "menu")[0]!;
       expect(findAll(box, (n) => n.type === "ScrollView")).toHaveLength(1);
       return Object.assign({}, ...([box.props.style].flat(3).filter(Boolean) as object[])) as Record<string, number>;

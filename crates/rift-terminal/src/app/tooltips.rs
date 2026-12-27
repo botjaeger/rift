@@ -53,6 +53,7 @@ impl App {
                 self.tip_keys("toggle_rail_fold"),
             ),
             ClickTarget::ToggleExplorer => ("Files".into(), self.tip_keys("toggle_explorer")),
+            ClickTarget::ToolbarMore(_) => ("More".into(), None),
             ClickTarget::ToggleReview => ("Changes".into(), self.tip_keys("toggle_review")),
             ClickTarget::ReviewUnavailable => ("No repository on the Settings tab".into(), None),
             ClickTarget::ToggleNotifications => {
@@ -131,6 +132,20 @@ impl App {
                 .into(),
                 None,
             ),
+            _ => return None,
+        })
+    }
+
+    /// Whether the panel of a toolbar button is open; `None` for a target
+    /// that is no such button.
+    pub(super) fn panel_button_on(&self, target: &ClickTarget) -> Option<bool> {
+        Some(match target {
+            ClickTarget::ToggleExplorer => self.win.explorer.open,
+            ClickTarget::ToggleReview => self.win.review.open,
+            ClickTarget::ToggleNotifications => self.win.notifications.open,
+            ClickTarget::ToggleAiLimits => self.win.ai_panel.open,
+            ClickTarget::TogglePalette => self.win.palette.open,
+            ClickTarget::ToggleSettings => self.win.settings.open,
             _ => return None,
         })
     }
@@ -235,9 +250,9 @@ impl App {
                 ReviewHit::Unstage(_, Some(_)) => "Unstage hunk",
                 ReviewHit::Revert(_, None) => "Discard changes to the file",
                 ReviewHit::Revert(_, Some(_)) => "Discard the hunk",
-                ReviewHit::StageAll => "Stage all",
-                ReviewHit::UnstageAll => "Unstage all",
-                ReviewHit::RevertAll => "Discard all unstaged changes",
+                ReviewHit::StageAll => "Stage All",
+                ReviewHit::UnstageAll => "Unstage All",
+                ReviewHit::SectionMenu => "More",
                 ReviewHit::Open(_) => "Open file",
                 ReviewHit::Copy(..) => "Copy hunk",
                 ReviewHit::Maximize if self.win.review.maximized => "Restore",
@@ -245,9 +260,13 @@ impl App {
                 ReviewHit::Jump(_, path) => path,
                 ReviewHit::Base => "Compare against: uncommitted changes or a branch",
                 ReviewHit::Push => "Push the current branch",
+                ReviewHit::Commit => "Commit",
                 _ => "",
             };
-            tips.push(Tip::new(*rect, text, None));
+            // the field's own key, and Ctrl+Enter too (`handle_commit_key`)
+            let keys = matches!(hit, ReviewHit::Commit)
+                .then(|| rift_core::keybindings::primary_hint("enter"));
+            tips.push(Tip::new(*rect, text, keys));
         }
         if self.review_maximized() {
             // the panes' controls under the panel show no tooltip
@@ -294,6 +313,11 @@ impl App {
         }
         let titles = self.tab_titles();
         for hit in &self.win.hits {
+            // an open panel says what its button is
+            if self.panel_button_on(&hit.target) == Some(true) {
+                tips.push(Tip::new(hit.rect, "", None));
+                continue;
+            }
             // a prompt chip's card: what it shows and what a click does
             if let ClickTarget::Chip(_, chip) = hit.target {
                 tips.push(Tip::card(hit.rect, chip.label(), chip.about()));
@@ -449,7 +473,7 @@ impl App {
         self.win.tip_drawn = None;
         if let (Some(tip), Some(engine)) = (&shown, self.text.as_mut()) {
             self.win.tip_drawn = Some(crate::views::tooltip::render(
-                self.win.scene.layer(7),
+                self.win.scene.surface(7),
                 engine,
                 &self.theme,
                 tip,

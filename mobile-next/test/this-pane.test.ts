@@ -36,6 +36,7 @@ function sheet({
   usage = null,
   accounts = null,
   status = "open",
+  page = null,
 }: {
   chips?: unknown[];
   features?: string[];
@@ -46,6 +47,8 @@ function sheet({
   usage?: usageText.UsageMap | null;
   accounts?: object[] | null;
   status?: string;
+  /** The page of the sheet on screen (null: its list). */
+  page?: object | null;
 } = {}) {
   const useUsage = vi.fn((_host: string, _on: boolean) => ({ now: usage, first: usage }));
   const useAiLimits = vi.fn((_host: string, _on: boolean) => ({ accounts, silent: false }));
@@ -59,7 +62,9 @@ function sheet({
   const router = { back: vi.fn(), replace: vi.fn(), push: vi.fn() };
   const fleet = {};
   const change = vi.fn();
+  const opened = vi.fn();
   const deps = uiDeps("ios", {
+    "@/open": { OPEN: opened },
     "expo-router": { useRouter: () => router, useLocalSearchParams: () => ({ key: "mbp", pane: "7", screen }) },
     "@/fleet": {
       hasFeature: (h: typeof host | undefined, f: string) => !!h?.welcome.features.includes(f),
@@ -75,6 +80,9 @@ function sheet({
     "@/aiLimits": aiLimits,
     "@/ui/useAiLimits": { useAiLimits },
     "@/ui/format": { spokenLabel },
+    "@/ui/AiLimitsSheet": { AiLimitsSheet: "AiLimitsSheet" },
+    "@/ui/ChipSheet": { ChipSheet: "ChipSheet" },
+    "@/ui/ConnectionPage": { ConnectionPage: "ConnectionPage" },
     "@/ui/useUsage": { useUsage },
     "@/ui/hostDot": { hostDot: (h: typeof host) => (h.conn.status === "open" ? "success" : "textDim") },
     "@/ui/Notice": { ErrorText: "ErrorText" },
@@ -85,20 +93,20 @@ function sheet({
     "@/ui/theme": themeStub,
   });
   deps["react-native"] = { ...(deps["react-native"] as object), AccessibilityInfo: { announceForAccessibility: vi.fn() } };
-  const { default: ThisPane } = load("app/this-pane.tsx", deps) as { default: () => unknown };
+  const { default: ThisPane } = load("app/this-pane.tsx", deps, (src) => src.replace("useState<Page | null>(null)", `[${JSON.stringify(page)} as never, SET_PAGE] as const`).replace("export default", "const { OPEN: SET_PAGE } = require(\"@/open\");\nexport default")) as { default: () => unknown };
   const tree = render({ type: ThisPane, props: { children: [] } }) as Node;
   const rows = findAll(tree, (n) => n.type === "NavRow");
   const nav = (label: string) => rows.find((n) => n.props.label === label);
   const switches = findAll(tree, (n) => n.type === "SwitchRow");
   const buttons = findAll(tree, (n) => n.type === "Button");
-  return { tree, rows, nav, switches, buttons, router, fleet, change, useUsage, useAiLimits };
+  return { tree, opened, rows, nav, switches, buttons, router, fleet, change, useUsage, useAiLimits };
 }
 
 describe("This pane: the header and the pane's context on top", () => {
   it("titled This pane, the tab · program · computer under it, a SheetFrame of its board's height", () => {
     const { tree } = sheet();
     expect(tree.type).toBe("SheetFrame");
-    expect(tree.props).toMatchObject({ title: "This pane", subtitle: "project1 · claude · MacBook Pro", board: "thisPane", fit: true });
+    expect(tree.props).toMatchObject({ title: "This Pane", subtitle: "project1 · claude · MacBook Pro", board: "thisPane", fit: true });
   });
 
   it("Folder, Branch and Changes: the chip's name, its value at the end in mono (R9), each opening its sheet over This pane", () => {
@@ -114,13 +122,16 @@ describe("This pane: the header and the pane's context on top", () => {
     expect(t.rows.slice(0, 3).map((n) => !!n.props.monoValue)).toEqual([true, true, true]);
     // each row its own card (R13)
     expect(findAll(t.tree, (n) => n.type === "RowCard").length).toBe(t.rows.length + t.switches.length);
-    // the computer's row: its state's dot before the ›
-    const dot = t.nav("MacBook Pro")!.props.trailing as Node;
+    // the computer's row: its state's dot and word before the ›
+    const state = render(t.nav("MacBook Pro")!.props.trailing) as Node;
+    expect(textOf(state)).toBe("Connected");
+    const dot = findAll(state, (n) => n.type === "View")[1]!;
     expect(flat(dot.props.style)).toMatchObject({ width: 8, height: 8, borderRadius: 4, backgroundColor: stubColors.success });
     for (const [i, menu] of ["dirs", "branches", "changes"].entries()) {
       (t.rows[i]!.props.onPress as () => void)();
-      // over This pane (pushed, as New): closing the menu leads back to it, not to the pane
-      expect(t.router.push).toHaveBeenLastCalledWith({ pathname: "/chips", params: { key: "mbp", pane: "7", menu } });
+      // a page of this same sheet: no second sheet over it
+      expect(t.opened).toHaveBeenLastCalledWith({ at: "chip", menu });
+      expect(t.router.push).not.toHaveBeenCalled();
     }
   });
 
@@ -130,7 +141,7 @@ describe("This pane: the header and the pane's context on top", () => {
     expect(noGit.nav("Changes")).toBeUndefined();
     expect(noGit.rows[0]!.props.label).toBe("Folder");
     const none = sheet({ chips: [] });
-    expect(none.rows.map((n) => n.props.label)).toEqual(["MacBook Pro", "Open a local page", "Tabs", "Find"]);
+    expect(none.rows.map((n) => n.props.label)).toEqual(["MacBook Pro", "Open a Local Page", "Tabs", "Find"]);
   });
 
   it("a chip with no menu (the computer has no chip menus) only shows: no onPress, so no chevron", () => {
@@ -169,25 +180,25 @@ describe("This pane: Memory and CPU", () => {
 describe("This pane: AI limits", () => {
   const features = ["git", "chips", "prompt_chips", "tunnel", "usage", "ai-limits"];
   const accounts = (n: number) => Array.from({ length: n }, () => ({ name: "Claude", who: "user@example.com", rows: [] }));
-  it("under Memory and CPU, with the gauge and how many accounts; it opens over This pane", () => {
+  it("under Memory and CPU, with the gauge and how many accounts; it opens in the same sheet", () => {
     const t = sheet({ features, usage: new Map([[7, { pane: 7, memory: 9437184, cpu: 0 }]]), accounts: accounts(4) });
-    expect(t.rows.slice(3, 5).map((r) => r.props.label)).toEqual(["Memory and CPU", "AI limits"]);
-    const row = t.nav("AI limits")!;
-    expect(row.props).toMatchObject({ value: "4 accounts", monoValue: true, accessibilityLabel: "AI limits, 4 accounts" });
+    expect(t.rows.slice(3, 5).map((r) => r.props.label)).toEqual(["Memory and CPU", "AI Limits"]);
+    const row = t.nav("AI Limits")!;
+    expect(row.props).toMatchObject({ value: "4 accounts", monoValue: true, accessibilityLabel: "AI Limits, 4 accounts" });
     expect((row.props.leading as Node).props.name).toBe("gauge");
     (row.props.onPress as () => void)();
-    expect(t.router.push).toHaveBeenLastCalledWith({ pathname: "/ai-limits", params: { key: "mbp" } });
+    expect(t.opened).toHaveBeenLastCalledWith({ at: "limits" });
     expect(t.useAiLimits).toHaveBeenLastCalledWith("mbp", true);
   });
   it("0, 1, 20 and 100 accounts, and before the first answer", () => {
-    const value = (a: object[] | null) => sheet({ features, chips: [], accounts: a }).nav("AI limits")!.props;
+    const value = (a: object[] | null) => sheet({ features, chips: [], accounts: a }).nav("AI Limits")!.props;
     expect([0, 1, 20, 100].map((n) => value(accounts(n)).value)).toEqual(["None", "1 account", "20 accounts", "100 accounts"]);
-    expect(value([]).accessibilityLabel).toBe("AI limits, no accounts");
-    expect(value(null)).toMatchObject({ value: "…", accessibilityLabel: "AI limits" });
+    expect(value([]).accessibilityLabel).toBe("AI Limits, no accounts");
+    expect(value(null)).toMatchObject({ value: "…", accessibilityLabel: "AI Limits" });
   });
   it("an older computer, or one that is not connected: no row, nothing asked", () => {
     for (const t of [sheet({ accounts: accounts(4) }), sheet({ features, accounts: accounts(4), status: "closed" })]) {
-      expect(t.nav("AI limits")).toBeUndefined();
+      expect(t.nav("AI Limits")).toBeUndefined();
       expect(t.useAiLimits).toHaveBeenLastCalledWith("mbp", false);
     }
   });
@@ -236,28 +247,28 @@ describe("This pane keeps its rows reachable", () => {
     const reach = {
       find: blocks.rows.filter((n) => n.props.label === "Find").length,
       connection: blocks.nav("MacBook Pro")?.props.detail,
-      localPage: !!blocks.nav("Open a local page"),
+      localPage: !!blocks.nav("Open a Local Page"),
       allTabs: !!blocks.nav("Tabs"),
       wrap: [...blocks.switches, ...screen.switches].some((n) => n.props.label === "Wrap long lines"),
       notify: blocks.switches.some((n) => n.props.label === "Notifications"),
       textSize: findAll(screen.tree, (n) => n.type === "TextSizeMenu").length,
       timeOnTab: blocks.nav("Time on tab")?.props.value,
     };
-    expect(reach).toEqual({ find: 1, connection: "Connection · how it is reached", localPage: true, allTabs: true, wrap: false, notify: true, textSize: 1, timeOnTab: "12m" });
+    expect(reach).toEqual({ find: 1, connection: "Connection", localPage: true, allTabs: true, wrap: false, notify: true, textSize: 1, timeOnTab: "12m" });
     (blocks.nav("MacBook Pro")!.props.onPress as () => void)();
-    expect(blocks.router.push).toHaveBeenLastCalledWith({ pathname: "/connection", params: { key: "mbp", pane: "7", view: "blocks" } });
-    (blocks.nav("Open a local page")!.props.onPress as () => void)();
+    expect(blocks.opened).toHaveBeenLastCalledWith({ at: "connection" });
+    (blocks.nav("Open a Local Page")!.props.onPress as () => void)();
     expect(blocks.router.push).toHaveBeenLastCalledWith({ pathname: "/local-page", params: { key: "mbp" } });
     (blocks.nav("Tabs")!.props.onPress as () => void)();
     expect(blocks.router.replace).toHaveBeenLastCalledWith({ pathname: "/tabs", params: { key: "mbp", pane: "7" } });
     (blocks.nav("Time on tab")!.props.onPress as () => void)();
-    expect(blocks.router.push).toHaveBeenLastCalledWith({ pathname: "/chips", params: { key: "mbp", pane: "7", menu: "elapsed" } });
+    expect(blocks.opened).toHaveBeenLastCalledWith({ at: "chip", menu: "elapsed" });
   });
 
   it("a closed pane: the computer's rows and Notify; nothing of the pane", () => {
     const t = sheet({ closed: true });
     expect(t.tree.props.subtitle).toBe("Closed · MacBook Pro");
-    expect(t.rows.map((n) => n.props.label)).toEqual(["MacBook Pro", "Open a local page", "Tabs"]);
+    expect(t.rows.map((n) => n.props.label)).toEqual(["MacBook Pro", "Open a Local Page", "Tabs"]);
     expect(t.switches.map((n) => n.props.label)).toEqual(["Notifications"]);
     expect(t.nav("Find")).toBeUndefined();
   });
@@ -266,7 +277,35 @@ describe("This pane keeps its rows reachable", () => {
     const pane = read("app/host/[key]/pane/[id].tsx");
     for (const gone of ["MenuItem", "MenuSwitch", "MenuAction", "ComputerMenu", "TextSizeMenu", 'accessibilityRole="menu"', "setComputers", "setMenu"]) expect(pane, gone).not.toContain(gone);
     expect(read("app/pane-chips.tsx")).toContain("return <ThisPaneScreen />;");
-    expect(read("app/_layout.tsx")).toMatch(/name="this-pane"\s+options=\{\{\s+title: "This pane",\s+presentation: "formSheet",\s+sheetAllowedDetents: "fitToContents"/);
+    expect(read("app/_layout.tsx")).toMatch(/name="this-pane"\s+options=\{\{\s+title: "This Pane",\s+presentation: "formSheet",\s+sheetAllowedDetents: "fitToContents"/);
+  });
+});
+
+describe("This pane: Folder, AI Limits and Connection in the same sheet, with a way back", () => {
+  it("each page has ‹ to the list and the pane's own values", () => {
+    for (const [page, type, props] of [
+      [{ at: "chip", menu: "dirs" }, "ChipSheet", { hostKey: "mbp", paneId: 7, menu: "dirs" }],
+      [{ at: "limits" }, "AiLimitsSheet", { hostKey: "mbp" }],
+      [{ at: "connection" }, "ConnectionPage", { hostKey: "mbp", paneId: 7, view: "screen" }],
+    ] as const) {
+      const t = sheet({ page, screen: "1" });
+      expect(t.tree.type).toBe(type);
+      expect(t.tree.props).toMatchObject(props);
+      const at = t.tree.props as { onBack?: () => void; sheet?: { onBack: () => void; onClose: () => void } };
+      (at.onBack ?? at.sheet!.onBack)();
+      expect(t.opened).toHaveBeenLastCalledWith(null);
+      expect(t.router.back).not.toHaveBeenCalled();
+      at.sheet?.onClose();
+      if (at.sheet) expect(t.router.back).toHaveBeenCalledOnce();
+    }
+  });
+  it("the pages draw that way back in the sheet's header, by its name", () => {
+    for (const f of ["ChipSheet", "AiLimitsSheet", "ConnectionPage"]) expect(read(`ui/${f}.tsx`), f).toMatch(/onBack=\{(sheet\.)?onBack\}\s+backLabel="Back to This Pane"/);
+    expect(read("ui/SheetHeader.tsx")).toContain("accessibilityLabel={backLabel} onPress={onBack}");
+  });
+  it("the computer's state is a word beside its dot in every state", () => {
+    const word = (status: string) => textOf(render(sheet({ status }).nav("MacBook Pro")!.props.trailing));
+    expect(["open", "connecting", "closed", "offline", "failed"].map(word)).toEqual(["Connected", "Connecting", "Offline", "Offline", "Offline"]);
   });
 });
 
@@ -319,22 +358,25 @@ describe("paneRow: a chip as This pane reads it", () => {
 describe("useClose (the ⋯ menu's Close pane and Close tab)", () => {
   const flush = () => new Promise<void>((r) => setTimeout(r, 0));
   it("asks before closing a pane that runs something; a No keeps it", async () => {
-    const confirmDestructive = vi.fn(() => Promise.resolve(false));
-    const closeShell = vi.fn(() => Promise.resolve({ ok: true }));
+    const confirm = vi.fn(() => Promise.resolve(false));
+    const holdClose = vi.fn(() => ({ ok: true }));
     const windows = [{ pid: 1, background: false, tabs: [{ index: 0, title: "project1", active: true, panes: [pane(7, { job: "vim" })] }] }];
     const deps = uiDeps("ios", {
       "@/ui/useActionScope": { useActionScope: () => ({ capture: () => () => true }) },
-      "expo-router": { useRouter: () => ({}) },
+      "expo-router": { useRouter: () => ({ dismissTo: vi.fn() }) },
       "@/closing": await import("../src/closing"),
-      "@/runtime": { fleet: { state: { hosts: [{ record: { key: "mbp" }, windows }] }, closeShell } },
+      "@/runtime": { fleet: { state: { hosts: [{ record: { key: "mbp" }, windows }] }, holdClose } },
       "@/topology": topology,
-      "./confirm": { confirmDestructive },
     });
-    deps["react-native"] = { ...(deps["react-native"] as object), AccessibilityInfo: { announceForAccessibility: vi.fn() } };
     const { useClose } = load("ui/useClose.ts", deps) as { useClose: (...a: unknown[]) => (p: number, k: string) => void };
-    useClose("mbp", 7, vi.fn())(7, "tab");
+    useClose("mbp", 7, vi.fn(), confirm)(7, "tab");
     await flush();
-    expect(confirmDestructive).toHaveBeenCalledOnce();
-    expect(closeShell).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith("Close “project1”?", "1 running command ends on your computer.", "Close Tab");
+    expect(holdClose).not.toHaveBeenCalled();
+    // Yes: closed as any other, with Undo
+    confirm.mockResolvedValue(true);
+    useClose("mbp", 7, vi.fn(), confirm)(7, "tab");
+    await flush();
+    expect(holdClose).toHaveBeenCalledExactlyOnceWith({ host: "mbp", pane: 7, kind: "tab", title: "project1", shown: true });
   });
 });

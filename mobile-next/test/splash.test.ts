@@ -56,7 +56,7 @@ describe("splash timeline", () => {
 });
 
 describe("whom the splash waits for", () => {
-  const host = (key: string, status: SplashApp["hosts"][number]["status"], topology = false, refused = false) => ({ key, name: `Mac ${key}`, status, topology, refused });
+  const host = (key: string, status: SplashApp["hosts"][number]["status"], topology = false, refused = false, known = false) => ({ key, name: `Mac ${key}`, status, topology, refused, known });
   const app = (over: Partial<SplashApp>): SplashApp => ({ ready: true, loadError: null, locked: false, lastView: null, hosts: [], ...over });
 
   it("the computer a cold start opens, else the first, until it is connected with its tabs", () => {
@@ -74,6 +74,15 @@ describe("whom the splash waits for", () => {
     expect(waitingFor(app({ hosts: [host("A", "failed", false, true)] }))).toBeNull();
   });
 
+  it("its last tabs are known: nothing to wait for, connected or not; the lock and the read still come first", () => {
+    expect(waitingFor(app({ hosts: [host("A", "connecting", false, false, true)] }))).toBeNull();
+    expect(waitingFor(app({ hosts: [host("A", "closed", false, false, true)] }))).toBeNull();
+    // the prompt is typed and gone in under a second, whatever the computer does
+    expect(splashReady(waitingFor(app({ hosts: [host("A", "closed", false, false, true)] })), 0, 0, false)).toBe(true);
+    expect(splashDuration(false, 0)).toBeLessThan(1000);
+    expect(waitingFor(app({ ready: false, hosts: [host("A", "closed", false, false, true)] }))).toEqual({ key: null, name: null });
+  });
+
   it("the pairings still being read: waits, with no name yet", () => {
     expect(waitingFor(app({ ready: false }))).toEqual({ key: null, name: null });
   });
@@ -81,7 +90,7 @@ describe("whom the splash waits for", () => {
 
 // the dead end (the Stitch "reconnect failed" render): Try again was the only way on while the
 // computer stayed away. Continue offline, neutral under the primary (R3/R4), hands over to Home.
-describe("Continue offline", () => {
+describe("Continue Offline", () => {
   it("hands over at once once chosen, whatever the wait says", () => {
     const at = 1_000;
     const mbp = { name: "MacBook Pro" };
@@ -93,10 +102,10 @@ describe("Continue offline", () => {
 
   it("sits under Try again, full width and neutral; it closes what a cold start reopened and lands on Home", () => {
     const src = readFileSync(new URL("../src/ui/Splash.tsx", import.meta.url), "utf8");
-    const foot = src.slice(src.indexOf('<Button label="Try again"'), src.indexOf("</View>", src.indexOf('<Button label="Try again"')));
-    expect(foot).toContain('<Button label="Try again" variant="primary"');
-    expect(foot).toMatch(/<Button label="Continue offline" (?![^>]*variant)[^>]*onPress=\{goOffline\} \/>/);
-    expect(foot.indexOf("Try again")).toBeLessThan(foot.indexOf("Continue offline"));
+    const foot = src.slice(src.indexOf('<Button label="Try Again"'), src.indexOf("</View>", src.indexOf('<Button label="Try Again"')));
+    expect(foot).toContain('<Button label="Try Again" variant="primary"');
+    expect(foot).toMatch(/<Button label="Continue Offline" (?![^>]*variant)[^>]*onPress=\{goOffline\} \/>/);
+    expect(foot.indexOf("Try Again")).toBeLessThan(foot.indexOf("Continue Offline"));
     expect(src).toMatch(/const goOffline = \(\) => \{\s*if \(router\.canDismiss\(\)\) router\.dismissAll\(\);[\s\S]*?setOffline\(true\);/);
     expect(src).toContain("const ready = splashReady(waiting, now, since, offline);");
   });

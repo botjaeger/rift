@@ -17,7 +17,7 @@ import { AddComputerRow, HostRow } from "@/ui/HostRow";
 import { Note } from "@/ui/Notice";
 import { CHEVRON, PageGroup, RowCard, RowGlyph, SettingsPage } from "@/ui/Rows";
 import { onlineFirst } from "@/ui/settingsText";
-import { CONTROL_FONT_SCALE, font, makeStyles, useColors, useStacked } from "@/ui/theme";
+import { TEXT_FONT_SCALE, font, makeStyles, useColors, useStacked } from "@/ui/theme";
 import { useNow } from "@/ui/useNow";
 
 /**
@@ -131,7 +131,7 @@ function ComputerRow({
                 {h.record.name}
               </Text>
               {needs > 0 ? (
-                <Text style={styles.needs} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                <Text style={styles.needs} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
                   {needYou(needs)}
                 </Text>
               ) : null}
@@ -144,7 +144,7 @@ function ComputerRow({
         </Pressable>
         {retry ? (
           <Button
-            label="Try again"
+            label="Try Again"
             size="small"
             variant="text"
             accessibilityLabel={`Try again to reach ${h.record.name}`}

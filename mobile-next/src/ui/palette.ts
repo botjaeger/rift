@@ -118,8 +118,8 @@ export const TEXT_ON: Readonly<Record<Exclude<Ground, "camera">, readonly ColorN
   chrome: ["textBright", "text", "textMuted", "textDim", "accent", "success", "warning", "error", "magenta", "indigo"],
   // a field's placeholder too
   surface: ["textBright", "text", "textMuted", "textDim", "placeholder", "accent", "success", "warning", "error"],
-  // menus and key tips (Close pane and Close tab in the destructive red)
-  menu: ["textBright", "textMuted", "warning", "error"],
+  // menus, key tips and toasts (Close Pane and Close Tab in the destructive red, Undo in the accent)
+  menu: ["textBright", "textMuted", "accent", "success", "warning", "error"],
   // the pane's loading card, a chosen segment, a list's current row
   raised: ["textBright", "text", "textMuted", "accent", "error"],
   // a sheet's ground (the boards' --sheet)
@@ -407,6 +407,21 @@ export function paletteFrom(theme: AppTheme): Palette {
     ansi: ansiOf(screen).map(read),
   };
   return { ...colors, tints, ansi, terminal, dark: theme.dark, name: theme.name, term: terminalPalette(screen) };
+}
+
+/** The least contrast of a line, and of quiet text, with the phone's Increase Contrast on. */
+export const STRONG_LINE = 3;
+export const STRONG_TEXT = 7;
+
+/**
+ * `p` with Increase Contrast (iOS) or High contrast text (Android) on: lines at 3:1 on every ground
+ * they are drawn on, and the quiet text at 7:1. The terminal keeps its theme's colours.
+ */
+export function strongerContrast(p: Palette): Palette {
+  const grounds = [p.bg, p.surface, p.sheet, p.menu];
+  const quiet = (c: string) => lift(c, grounds, p.textBright, STRONG_TEXT);
+  const hairline = lift(p.hairline, grounds, p.textBright, STRONG_LINE);
+  return { ...p, hairline, menuRim: hairline, textMuted: quiet(p.textMuted), textDim: quiet(p.textDim), placeholder: quiet(p.placeholder) };
 }
 
 const builtin = (name: string): Theme => {

@@ -13,6 +13,7 @@ import { Note } from "./Notice";
 import { pageLoaded, paneSteps } from "./paneLoad";
 import { PaneSteps } from "./PaneLoading";
 import { NavRow, PageGroup, RowCard, SettingsPage } from "./Rows";
+import { SheetFrame } from "./SheetFrame";
 import { font, fromPalette, makeStyles, useColors, useStacked } from "./theme";
 import { useNow } from "./useNow";
 
@@ -39,9 +40,9 @@ const why = (r: PathRow) => (r.note ? r.note.replace(/^In use\b/, "in use") : ""
  * the one in use ticked green; the round trip and typing delay while connected; Test again (this
  * network first); what the encryption means. The one primary at the foot: Run a speed test while
  * connected, Try again when it cannot be reached. Opened from the pane's top bar, This pane,
- * a computer's page and Home's computer card.
+ * a computer's page and Home's computer card. `sheet`: a page of This Pane's sheet, with ‹ and ✕.
  */
-export function ConnectionPage({ hostKey, paneId = null, view = "screen" }: { hostKey: string; paneId?: number | null; view?: "blocks" | "screen" }) {
+export function ConnectionPage({ hostKey, paneId = null, view = "screen", sheet }: { hostKey: string; paneId?: number | null; view?: "blocks" | "screen"; sheet?: { onBack: () => void; onClose: () => void } }) {
   const colors = useColors();
   const styles = useStyles();
   const router = useRouter();
@@ -53,7 +54,7 @@ export function ConnectionPage({ hostKey, paneId = null, view = "screen" }: { ho
   // a second's tick while waiting for a retry, or for the round trip and typing delay while connected
   const now = useNow(1000, host?.conn.status === "closed" || open);
   const gone = !host;
-  const close = () => (router.canGoBack() ? router.back() : router.replace("/"));
+  const close = () => (sheet ? sheet.onClose() : router.canGoBack() ? router.back() : router.replace("/"));
   // the computer was unpaired while its page was open: nothing left to show
   useEffect(() => {
     if (gone) close();
@@ -87,24 +88,19 @@ export function ConnectionPage({ hostKey, paneId = null, view = "screen" }: { ho
   const relay = host.conn.paths.some((p) => p.path.kind === "relay");
   const rtt = open ? roundTrip(host.conn) : null;
   const echo = open ? summarize(fleet.speed(hostKey, now)?.echo ?? []) : null;
-  return (
-    <SettingsPage
-      title="Connection"
-      // the context under the title; its state in the line's own colour below
-      subtitle={host.record.name}
-      footer={
+  const footer =
         open ? (
-          <Button label="Run a speed test" variant="primary" accessibilityHint="Round trip, traffic and typing delay" onPress={() => router.push({ pathname: "/speed", params: { key: hostKey } })} />
+          <Button label="Run a Speed Test" variant="primary" accessibilityHint="Round trip, traffic and typing delay" onPress={() => router.push({ pathname: "/speed", params: { key: hostKey } })} />
         ) : host.conn.status === "failed" && host.conn.failure === "auth" ? (
           // revoked: the fix every refused pill leads here for (the one primary action)
-          <Button label="Pair again" variant="primary" accessibilityHint="Opens the camera to scan a new code from Rift on the computer" onPress={() => router.push("/scan")} />
+          <Button label="Pair Again" variant="primary" accessibilityHint="Opens the camera to scan a new code from Rift on the computer" onPress={() => router.push("/scan")} />
         ) : line.retry ? (
-          <Button label="Try again" variant="primary" onPress={() => fleet.retry(hostKey)} />
-        ) : undefined
-      }
-    >
+          <Button label="Try Again" variant="primary" onPress={() => fleet.retry(hostKey)} />
+        ) : undefined;
+  const body = (
+    <>
       {steps ? (
-        <PageGroup title="This pane" footer={steps.hint ?? undefined}>
+        <PageGroup title="This Pane" footer={steps.hint ?? undefined}>
           <RowCard>
             <PaneSteps steps={steps.steps} hint={null} />
           </RowCard>
@@ -143,10 +139,10 @@ export function ConnectionPage({ hostKey, paneId = null, view = "screen" }: { ho
             <RowCard>
               {/* Test again: every path again, this network first (a phone back home leaves the relay) */}
               <NavRow
-                label="Test again"
+                label="Test Again"
                 detail="Connects again, trying this network first"
                 chevron={false}
-                accessibilityLabel="Test again"
+                accessibilityLabel="Test Again"
                 hint="Connects again, trying this network first"
                 onPress={() => fleet.retry(hostKey, { lanFirst: true })}
               />
@@ -160,11 +156,22 @@ export function ConnectionPage({ hostKey, paneId = null, view = "screen" }: { ho
           ? "End-to-end encrypted. On this network the phone connects directly; away from it, through the relay, which passes bytes it cannot read."
           : "End-to-end encrypted. Only this phone and your computer can read it."}
       </Text>
+    </>
+  );
+  // the context under the title; its state in the line's own colour in the page
+  return sheet ? (
+    <SheetFrame board="allTabs" fit title="Connection" subtitle={host.record.name} onClose={sheet.onClose} onBack={sheet.onBack} backLabel="Back to This Pane" footer={footer} bodyStyle={styles.sheet}>
+      {body}
+    </SheetFrame>
+  ) : (
+    <SettingsPage title="Connection" subtitle={host.record.name} footer={footer}>
+      {body}
     </SettingsPage>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
+  sheet: { gap: 20, paddingTop: 16 },
   row: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20, paddingVertical: 8 },
   rowText: { flex: 1, minWidth: 0, gap: 2 },
   rowTitle: { ...font.label, color: colors.textBright },

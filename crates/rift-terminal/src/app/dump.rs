@@ -213,9 +213,15 @@ impl App {
         // the viewer's Run buttons
         let _ = writeln!(
             out,
-            "theme_preview={} theme_light={:?} bg_gradient={} accent_gradient={} tab_tints={:?} sticky_minimized={:?} sticky_tab={:?} viewer_runs={:?} explorer_rows={:?}",
+            "theme_preview={} theme_light={:?} appearance={:?} shown_theme={:?} display={:?} ground_alpha={} text_muted={} hairline={} bg_gradient={} accent_gradient={} tab_tints={:?} sticky_minimized={:?} sticky_tab={:?} viewer_runs={:?} explorer_rows={:?}",
             self.win.theme_preview.is_some(),
             self.config.theme_light,
+            self.config.appearance(),
+            self.config.shown_theme(self.os_light),
+            self.display,
+            self.theme.ground_alpha,
+            self.theme.text_muted.to_hex(),
+            self.theme.hairline().to_hex(),
             self.theme.bg_gradient.is_some(),
             self.theme.accent_gradient.is_some(),
             self.win
@@ -466,7 +472,7 @@ impl App {
 
     /// The Changes panel.
     fn dump_review(&mut self, out: &mut String) {
-        // the base chip, the commit bar, "Send to agent…" and its picker
+        // the base chip, the commit bar, "Send to Agent…" and its picker
         let _ = writeln!(
             out,
             "review_git=base:{:?} vs:{:?} merge_base:{:?} read_only:{} commit_msg:{:?} commit_focus:{} busy:{:?} commit_reason:{:?} send_rows:{} hits:{:?}",
@@ -498,6 +504,7 @@ impl App {
                         ReviewHit::Unstage(..) | ReviewHit::UnstageAll => "unstage",
                         ReviewHit::Revert(..) => "revert",
                         ReviewHit::RevertAll => "revert-all",
+                        ReviewHit::SectionMenu => "section-menu",
                         _ => return None,
                     };
                     Some(format!(
@@ -742,7 +749,7 @@ impl App {
         let _ = writeln!(out, "{}", self.win.compare.dump());
         let _ = writeln!(
             out,
-            "note_toasts={:?} notifications={} filter={:?} selected={:?} rows={} unread={} scroll={:.0}/{:.0}",
+            "note_toasts={:?} notifications={} filter={:?} selected={:?} rows={} unread={} scroll={:.0}/{:.0} note_rects={:?}",
             self.win
                 .note_toasts
                 .iter()
@@ -754,7 +761,12 @@ impl App {
             self.win.notifications_hits.rows.len(),
             self.unread_attention(),
             self.win.notifications.scroll,
-            (self.win.notifications.content_h - self.win.notifications.view_h).max(0.0)
+            (self.win.notifications.content_h - self.win.notifications.view_h).max(0.0),
+            self.win
+                .note_toast_hits
+                .iter()
+                .map(|h| h.rect)
+                .collect::<Vec<_>>()
         );
         self.dump_ai_limits(out);
         self.dump_ai_accounts(out);
@@ -807,9 +819,10 @@ impl App {
         let _ = writeln!(
             out,
             "confirm_focus={}",
-            match self.win.confirm.as_ref().map(|c| c.focus_cancel) {
-                Some(true) => "cancel",
-                Some(false) => "confirm",
+            match self.win.confirm.as_ref().map(|c| c.focus) {
+                Some(ConfirmFocus::Cancel) => "cancel",
+                Some(ConfirmFocus::Confirm) => "confirm",
+                Some(ConfirmFocus::Nothing) => "nothing",
                 None => "none",
             }
         );
@@ -855,10 +868,19 @@ impl App {
                 .iter()
                 .map(|i| i.label.as_ref())
                 .collect();
+            let menu = &self.win.context_menu;
+            let children = |i: usize| -> Vec<&str> {
+                menu.items
+                    .get(i)
+                    .map(|i| i.children.iter().map(|c| c.label.as_ref()).collect())
+                    .unwrap_or_default()
+            };
             let _ = writeln!(
                 out,
-                "menu_items={labels:?} menu_selected={:?}",
-                self.win.context_menu.selected
+                "menu_items={labels:?} menu_selected={:?} menu_child={:?} submenu={:?}",
+                menu.selected,
+                menu.child,
+                menu.sub.map(children),
             );
         }
         let _ = writeln!(

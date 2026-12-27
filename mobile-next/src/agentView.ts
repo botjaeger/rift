@@ -82,7 +82,7 @@ export function inputPane(v: AgentView | undefined, pane: number, what: "type" |
 }
 
 /** The ⋯ menu's row: *Screen* in the agent view (also while it is on its way), *Agent view* on the pane's own screen. */
-export const viewRow = (v: AgentView, pane: number): "Screen" | "Agent view" => (v.stream !== pane && v.phase !== "off" ? "Screen" : "Agent view");
+export const viewRow = (v: AgentView, pane: number): "Screen" | "Agent View" => (v.stream !== pane && v.phase !== "off" ? "Screen" : "Agent View");
 
 // --- a message to the agent ---------------------------------------------------------------------
 

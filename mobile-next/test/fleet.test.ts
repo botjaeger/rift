@@ -692,7 +692,7 @@ describe("Fleet done → activity and notifications", () => {
     t.last().recv(done({ exit: 2 }));
     await Promise.resolve();
     expect(t.notified).toEqual([
-      { title: "✕ 2 · A command", subtitle: "Failed after 30s · studio-mac · rift", body: "", data: { host: GW_KEY, pane: 12 } },
+      { title: "Command Failed", subtitle: "rift · studio-mac", body: "Exit code 2 after 30s", data: { host: GW_KEY, pane: 12 } },
     ]);
 
     await t.fleet.updateSettings({ showCommandInNotification: true });
@@ -773,7 +773,11 @@ describe("Fleet done → activity and notifications", () => {
     };
     t.fleet.setPushToken(TOKEN);
     expect(pushed()).not.toHaveProperty("ai_limits"); // an older computer
-    expect(await tell()).toEqual([{ title: alert.title, body: alert.text, data: { host: GW_KEY, limits: true } }]);
+    expect(await tell()).toEqual([{ title: alert.title, body: "Resets at 11:20", data: { host: GW_KEY, limits: true } }]);
+    // the account only with "Show the command"
+    await t.fleet.updateSettings({ showCommandInNotification: true });
+    expect(await tell()).toMatchObject([{ body: alert.text }]);
+    await t.fleet.updateSettings({ showCommandInNotification: false });
 
     t.last().drop();
     vi.advanceTimersByTime(1_000);
@@ -984,7 +988,7 @@ describe("Fleet connectivity hooks", () => {
     const t = await withHost();
     t.last().recv({ t: "topology", windows: [{ id: "w", pid: 1, tabs: [{ index: 0, title: "api", active: true, focus: 12, panes: [{ id: 12, title: "api", cwd: null, branch: null, running: null, job: null, last_command: null, last_exit: null }] }] }] } as never);
     const quiet = () => !!t.fleet.host(GW_KEY)!.quiet;
-    // Home and the Tabs sheet keep the tabs meanwhile
+    // Home and the Tabs sheet keep the tabs meanwhile; after it Home alone does, without states
     const listed = () => {
       const host = t.fleet.host(GW_KEY)!;
       const ctx = { now: 0, multi: false, waitingSince: () => null, asked: [] } as never;
@@ -1004,7 +1008,7 @@ describe("Fleet connectivity hooks", () => {
     expect(listed()).toEqual([1, 1]);
     vi.advanceTimersByTime(1);
     expect(quiet()).toBe(false);
-    expect(listed()).toEqual([0, 0]);
+    expect(listed()).toEqual([1, 0]);
     // still away: leaving and coming back does not hide it again
     t.fleet.setVisible(false);
     t.fleet.setVisible(true);
@@ -1771,7 +1775,7 @@ describe("Fleet Phase 3", () => {
     t.last().recv(done(2, 30_000)); // failed, but shorter than a minute
     t.last().recv(done(2, 60_000)); // failed and long: notifies
     await Promise.resolve();
-    expect(t.notified.map((n) => n.title)).toEqual(["✕ 2 · A command"]);
+    expect(t.notified.map((n) => n.title)).toEqual(["Command Failed"]);
     await t.fleet.setHostNotifications(GW_KEY, false);
     t.last().recv(done(3, 600_000));
     await Promise.resolve();
@@ -1959,7 +1963,7 @@ describe("Fleet: push coverage, pending Notify me, stale screens, input pacing",
       t.fleet.setAppActive(false);
       t.last().recv(done({ pane: 13 }));
       await Promise.resolve();
-      expect(t.notified.map((n) => n.title)).toEqual(["✕ 2 · A command"]);
+      expect(t.notified.map((n) => n.title)).toEqual(["Command Failed"]);
       // on again: the same topic, so the ntfy app needs no new subscription
       await t.fleet.setNtfy(true);
       expect(t.fleet.state.settings.ntfyTopic).toBe(topic);
@@ -1982,7 +1986,7 @@ describe("Fleet: push coverage, pending Notify me, stale screens, input pacing",
       t.fleet.setAppActive(false);
       t.last().recv(done());
       await Promise.resolve();
-      expect(t.notified.map((n) => n.title)).toEqual(["✕ 2 · A command"]);
+      expect(t.notified.map((n) => n.title)).toEqual(["Command Failed"]);
     });
   });
 
@@ -1994,7 +1998,7 @@ describe("Fleet: push coverage, pending Notify me, stale screens, input pacing",
     expect(t.last().sent.filter((m) => m.t === "push").at(-1)).toMatchObject({ token: TOKEN, long_ms: null });
     t.last().recv(done());
     await Promise.resolve();
-    expect(t.notified.map((n) => n.title)).toEqual(["✕ 2 · A command"]);
+    expect(t.notified.map((n) => n.title)).toEqual(["Command Failed"]);
   });
 
   it("a push host whose registration covers the done alerts alone; one it does not cover leaves it to the app", async () => {
@@ -2101,7 +2105,7 @@ describe("Fleet: push coverage, pending Notify me, stale screens, input pacing",
     // the done arrives on a connection that has not had its welcome resend yet: not covered
     t.fleet["onDone"](GW_KEY, done({ exit: 0, duration_ms: 1_000 }) as never);
     await Promise.resolve();
-    expect(t.notified.map((n) => n.title)).toEqual(["✓ 0 · A command"]);
+    expect(t.notified.map((n) => n.title)).toEqual(["Command Finished"]);
   });
 
   it("a 15-line paste in the Terminal view never exceeds 20 sends in any second, loses nothing, keeps the order", async () => {
@@ -2160,7 +2164,7 @@ describe("Fleet: the redesign's run and last view", () => {
     await p;
     t.last().recv(doneMsg("make"));
     await Promise.resolve();
-    expect(t.notified.map((n) => n.title)).toEqual(["✓ 0 · A command"]);
+    expect(t.notified.map((n) => n.title)).toEqual(["Command Finished"]);
     expect(t.fleet.state.asked.some((a) => a.host === GW_KEY && a.pane === 12 && a.command === "make")).toBe(false);
   });
 
@@ -2196,7 +2200,13 @@ describe("Fleet: the redesign's run and last view", () => {
     t.fleet.store.flush();
     expect(t.fleet.state.hosts[0]!.lastSeen).toBe(1_000_000);
     t.advanceNow(5_000);
+    // leaving the screen stores it, and so does a connection that drops: iOS can end the app after either
+    const stored = async () => (await new HostsStore(t.kv).load())[0]!.seenAt;
+    t.fleet.setVisible(false);
+    await vi.waitFor(async () => expect(await stored()).toBe(1_005_000));
+    t.fleet.setVisible(true);
     t.last().drop();
+    await vi.waitFor(async () => expect(await stored()).toBe(1_005_000));
     t.fleet.store.flush();
     expect(t.fleet.state.hosts[0]!.lastSeen).toBe(1_005_000);
   });
@@ -2400,6 +2410,7 @@ describe("Fleet answering a pane that waits (phone-first)", () => {
     await t.fleet.init();
     t.last().connect();
     t.last().recv(welcome("operate", ["waiting"]));
+    await t.fleet.updateSettings({ showCommandInNotification: true });
     // waiting when it connected: on Now, not an alert
     t.last().recv(asking({ ...menu, prompt: "Old question?" }));
     expect(t.notified).toHaveLength(0);
@@ -2412,7 +2423,7 @@ describe("Fleet answering a pane that waits (phone-first)", () => {
         subtitle: "studio-mac · rift · pane 2",
         body: menu.prompt,
         data: { host: GW_KEY, pane: 13, ask: questionKey(menu) },
-        category: askCategory(menu),
+        category: askCategory(menu, true),
         urgent: true,
         delayMs: ASK_QUIET_MS,
       },
@@ -2428,6 +2439,14 @@ describe("Fleet answering a pane that waits (phone-first)", () => {
     t.last().recv(asking({ ...menu, prompt: "On screen?" }));
     await vi.advanceTimersByTimeAsync(0);
     expect(t.notified).toHaveLength(2);
+    // with "Show the command" off: who asks and where, no question and no answers to pick
+    await t.fleet.updateSettings({ showCommandInNotification: false });
+    t.fleet.setViewing(null);
+    t.last().recv(asking({ ...menu, prompt: "Run rm -rf build?" }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.notified).toHaveLength(3);
+    expect(t.notified.at(-1)).toMatchObject({ title: "Claude Code is asking", subtitle: "rift · studio-mac", body: "", urgent: true });
+    expect(t.notified.at(-1)).not.toHaveProperty("category");
   });
 
   it("a question answered here and asked again word for word alerts again, though the topology never changed", async () => {

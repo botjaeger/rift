@@ -46,20 +46,31 @@ export function HostRow({ host }: { host: HostView }) {
   );
 }
 
-/** Add a computer, the same row wherever computers are listed. */
+/** Add a computer by its code or by its link: the same rows wherever computers are listed. */
 export function AddComputerRow() {
   const colors = useColors();
   const router = useRouter();
   return (
-    <RowCard>
-      <NavRow
-        label="Add a computer"
-        leading={<RowGlyph name="add" tint={colors.accent} />}
-        chevron={false}
-        hint="Opens the camera to scan the code on your computer"
-        onPress={() => router.push("/scan")}
-      />
-    </RowCard>
+    <>
+      <RowCard>
+        <NavRow
+          label="Add a Computer"
+          leading={<RowGlyph name="add" tint={colors.accent} />}
+          chevron={false}
+          hint="Opens the camera to scan the code on your computer"
+          onPress={() => router.push("/scan")}
+        />
+      </RowCard>
+      <RowCard>
+        <NavRow
+          label="Paste a Pairing Link"
+          leading={<RowGlyph name="paste" tint={colors.accent} />}
+          chevron={false}
+          hint="Adds a computer by the link under its code"
+          onPress={() => router.push("/add")}
+        />
+      </RowCard>
+    </>
   );
 }
 

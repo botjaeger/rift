@@ -54,7 +54,7 @@ pub enum PaletteAction {
     NameWindow,
     /// Code review: compare against this base.
     ReviewBase(rift_core::review::Base),
-    /// "Send to agent…": paste the pending code into this pane.
+    /// "Send to Agent…": paste the pending code into this pane.
     SendToPane(rift_pty::PaneId),
     /// Theme picker: keep this theme (config name).
     PickTheme(String),
@@ -161,7 +161,7 @@ pub enum PaletteMode {
     /// Code review: what the changes are compared against (Uncommitted,
     /// the default branch, any branch).
     ReviewBase,
-    /// "Send to agent…": the pane that gets the code, agents first.
+    /// "Send to Agent…": the pane that gets the code, agents first.
     SendTarget,
     /// "Save output…" / "Export buffer…": the query is the file's path.
     SavePath,
@@ -221,6 +221,38 @@ pub struct Item {
     pub section: Section,
     pub action: PaletteAction,
     pub mono_title: bool,
+}
+
+impl Item {
+    /// `id` is the name the action has in config.toml (`[keybindings]`),
+    /// not words about the row.
+    fn has_code(&self) -> bool {
+        matches!(
+            self.action,
+            PaletteAction::App(_)
+                | PaletteAction::Search
+                | PaletteAction::OpenHistory
+                | PaletteAction::OpenSettings
+                | PaletteAction::ToggleVim
+                | PaletteAction::ToggleMaskSecrets
+                | PaletteAction::Launch(_)
+                | PaletteAction::SwitchTheme(_)
+                | PaletteAction::PaneTheme(_)
+        )
+    }
+
+    /// The muted text after the title: `id`, unless it is an action's name.
+    /// Those are not shown, but a search finds them ([`rank`]).
+    fn detail(&self) -> &str {
+        if self.has_code() { "" } else { &self.id }
+    }
+
+    /// `query` (three letters or more) is part of the action's name, with
+    /// spaces or underscores.
+    fn code_matches(&self, query: &str) -> bool {
+        let q = query.trim().to_lowercase().replace(' ', "_");
+        q.chars().count() >= 3 && self.has_code() && self.id.contains(&q)
+    }
 }
 
 pub struct MatchedItem {
@@ -361,360 +393,380 @@ pub fn base_items(
     };
 
     let mut items = vec![
-        item("Search in terminal", "search", PaletteAction::Search),
+        item("Find in Terminal", "search", PaletteAction::Search),
         Item {
             shortcut: history_shortcut(),
-            ..item("Command history", "history", PaletteAction::OpenHistory)
+            ..item("Command History", "history", PaletteAction::OpenHistory)
         },
         item(
-            "Go to tab, pane or block",
+            "Go to Tab, Pane or Block",
             "session_switcher",
             PaletteAction::App(AppAction::SessionSwitcher),
         ),
         item(
-            "Tabs by memory",
+            "Tabs by Memory",
             "tabs_by_memory",
             PaletteAction::App(AppAction::TabsByMemory),
         ),
         item(
-            "AI limits",
+            "AI Limits",
             "ai_limits",
             PaletteAction::App(AppAction::AiLimits),
         ),
         item(
-            "Notifications: finished commands and alerts",
+            "Notifications",
             "attention_center",
             PaletteAction::App(AppAction::AttentionCenter),
         ),
         item(
-            "Rich input: compose for the running program",
+            "Rich Input",
             "rich_input",
             PaletteAction::App(AppAction::RichInput),
         ),
         item(
-            "Show link and path hints",
+            "Show Link and Path Hints",
             "hint_mode",
             PaletteAction::App(AppAction::HintMode),
         ),
         item(
-            "Send block output to a command",
+            "Send Output to a Command…",
             "pipe_block_output",
             PaletteAction::App(AppAction::PipeBlockOutput),
         ),
         item(
-            "Toggle vertical tabs",
+            "Toggle Vertical Tabs",
             "toggle_tab_layout",
             PaletteAction::App(AppAction::ToggleTabLayout),
         ),
         item(
-            "Clear saved block transcripts",
+            "Clear Saved Block Transcripts",
             "clear_transcripts",
             PaletteAction::App(AppAction::ClearTranscripts),
         ),
         item(
-            "Clear ignored suggestions",
+            "Clear Ignored Suggestions",
             "clear_ignored_suggestions",
             PaletteAction::App(AppAction::ClearIgnoredSuggestions),
         ),
-        item("New tab", "new_tab", PaletteAction::App(AppAction::NewTab)),
+        item("New Tab", "new_tab", PaletteAction::App(AppAction::NewTab)),
         item(
-            "New worktree tab…",
+            "New Worktree Tab…",
             "new_worktree_tab",
             PaletteAction::App(AppAction::NewWorktreeTab),
         ),
         item(
-            "Reopen closed tab",
+            "Reopen Closed Tab",
             "reopen_closed_tab",
             PaletteAction::App(AppAction::ReopenClosedTab),
         ),
         item(
-            "Close pane",
+            "Close Pane",
             "close_pane",
             PaletteAction::App(AppAction::ClosePane),
         ),
         item(
-            "Next tab",
+            "Next Tab",
             "tab_next",
             PaletteAction::App(AppAction::TabNext),
         ),
         item(
-            "Previous tab",
+            "Previous Tab",
             "tab_prev",
             PaletteAction::App(AppAction::TabPrev),
         ),
         item(
-            "Move tab left",
+            "Move Tab Left",
             "move_tab_left",
             PaletteAction::App(AppAction::MoveTabLeft),
         ),
         item(
-            "Move tab right",
+            "Move Tab Right",
             "move_tab_right",
             PaletteAction::App(AppAction::MoveTabRight),
         ),
         item(
-            "Split pane right",
+            "Split Pane Right",
             "split_vertical",
             PaletteAction::App(AppAction::SplitRight),
         ),
         item(
-            "Split pane down",
+            "Split Pane Down",
             "split_horizontal",
             PaletteAction::App(AppAction::SplitDown),
         ),
         item(
-            "Focus pane left",
+            "Focus Pane Left",
             "navigate_left",
             PaletteAction::App(AppAction::FocusLeft),
         ),
         item(
-            "Focus pane right",
+            "Focus Pane Right",
             "navigate_right",
             PaletteAction::App(AppAction::FocusRight),
         ),
         item(
-            "Focus pane above",
+            "Focus Pane Above",
             "navigate_up",
             PaletteAction::App(AppAction::FocusUp),
         ),
         item(
-            "Focus pane below",
+            "Focus Pane Below",
             "navigate_down",
             PaletteAction::App(AppAction::FocusDown),
         ),
         item(
-            "Maximize active pane",
+            "Maximize Active Pane",
             "maximize_pane",
             PaletteAction::App(AppAction::MaximizePane),
         ),
         item(
-            "Resize pane left",
+            "Resize Pane Left",
             "resize_pane_left",
             PaletteAction::App(AppAction::ResizePaneLeft),
         ),
         item(
-            "Resize pane right",
+            "Resize Pane Right",
             "resize_pane_right",
             PaletteAction::App(AppAction::ResizePaneRight),
         ),
         item(
-            "Resize pane up",
+            "Resize Pane Up",
             "resize_pane_up",
             PaletteAction::App(AppAction::ResizePaneUp),
         ),
         item(
-            "Resize pane down",
+            "Resize Pane Down",
             "resize_pane_down",
             PaletteAction::App(AppAction::ResizePaneDown),
         ),
         item(
-            "Equalize pane sizes",
+            "Equalize Pane Sizes",
             "equalize_panes",
             PaletteAction::App(AppAction::EqualizePanes),
         ),
         item(
-            "Focus terminal input",
+            "Focus Terminal Input",
             "focus_input",
             PaletteAction::App(AppAction::FocusInput),
         ),
         item(
-            "Select previous block",
+            "Select Previous Block",
             "select_block_prev",
             PaletteAction::App(AppAction::SelectBlockPrev),
         ),
         item(
-            "Select next block",
+            "Select Next Block",
             "select_block_next",
             PaletteAction::App(AppAction::SelectBlockNext),
         ),
         item(
-            "Toggle block bookmark",
+            "Toggle Block Bookmark",
             "bookmark_toggle",
             PaletteAction::App(AppAction::BookmarkToggle),
         ),
         item(
-            "Previous bookmark",
+            "Previous Bookmark",
             "bookmark_prev",
             PaletteAction::App(AppAction::BookmarkPrev),
         ),
         item(
-            "Next bookmark",
+            "Next Bookmark",
             "bookmark_next",
             PaletteAction::App(AppAction::BookmarkNext),
         ),
         item(
-            "Copy block command",
+            "Copy Block Command",
             "copy_block_command",
             PaletteAction::App(AppAction::CopyBlockCommand),
         ),
         item(
-            "Copy block output",
+            "Copy Block Output",
             "copy_block_output",
             PaletteAction::App(AppAction::CopyBlockOutput),
         ),
         item(
-            "Reinput selected command",
+            "Reinput Selected Command",
             "reinput",
             PaletteAction::App(AppAction::Reinput),
         ),
         item(
-            "Open block actions",
+            "Open Block Actions",
             "block_menu",
             PaletteAction::App(AppAction::BlockMenu),
         ),
         item(
-            "Clear all blocks",
+            "Clear All Blocks",
             "clear_blocks",
             PaletteAction::App(AppAction::ClearBlocks),
         ),
         item(
-            "Scroll one page up",
+            "Scroll One Page Up",
             "scroll_page_up",
             PaletteAction::App(AppAction::ScrollPageUp),
         ),
         item(
-            "Scroll one page down",
+            "Scroll One Page Down",
             "scroll_page_down",
             PaletteAction::App(AppAction::ScrollPageDown),
         ),
         item(
-            "Scroll to top",
+            "Scroll to Top",
             "scroll_top",
             PaletteAction::App(AppAction::ScrollTop),
         ),
         item(
-            "Scroll to bottom",
+            "Scroll to Bottom",
             "scroll_bottom",
             PaletteAction::App(AppAction::ScrollBottom),
         ),
         item(
-            "Increase font size",
+            "Increase Font Size",
             "font_increase",
             PaletteAction::App(AppAction::FontIncrease),
         ),
         item(
-            "Decrease font size",
+            "Decrease Font Size",
             "font_decrease",
             PaletteAction::App(AppAction::FontDecrease),
         ),
         item(
-            "Reset font size",
+            "Reset Font Size",
             "font_reset",
             PaletteAction::App(AppAction::FontReset),
         ),
         item(
-            "Increase window opacity",
+            "Increase Window Opacity",
             "opacity_increase",
             PaletteAction::App(AppAction::OpacityIncrease),
         ),
         item(
-            "Decrease window opacity",
+            "Decrease Window Opacity",
             "opacity_decrease",
             PaletteAction::App(AppAction::OpacityDecrease),
         ),
         item(
-            "Reset window opacity",
+            "Reset Window Opacity",
             "opacity_reset",
             PaletteAction::App(AppAction::OpacityReset),
         ),
         item(
-            "Filter block output",
+            "Filter Block Output",
             "filter_block",
             PaletteAction::App(AppAction::FilterBlock),
         ),
         item(
-            "Select all",
+            "Select All",
             "select_all",
             PaletteAction::App(AppAction::SelectAll),
         ),
         item(
-            "Rename tab",
+            "Rename Tab",
             "rename_tab",
             PaletteAction::App(AppAction::RenameTab),
         ),
         item(
-            "Close other tabs",
+            "Close Other Tabs",
             "close_other_tabs",
             PaletteAction::App(AppAction::CloseOtherTabs),
         ),
         item(
-            "Reset time on this tab",
+            "Close Tabs to the Right",
+            "close_tabs_right",
+            PaletteAction::App(AppAction::CloseTabsRight),
+        ),
+        item(
+            "Duplicate Tab",
+            "duplicate_tab",
+            PaletteAction::App(AppAction::DuplicateTab),
+        ),
+        item(
+            "Group Tab",
+            "group_tab",
+            PaletteAction::App(AppAction::GroupTab),
+        ),
+        item(
+            "Move Tab to New Window",
+            "move_tab_to_new_window",
+            PaletteAction::App(AppAction::MoveTabToNewWindow),
+        ),
+        item(
+            "Reset Time on This Tab",
             "reset_tab_timer",
             PaletteAction::App(AppAction::ResetTabTimer),
         ),
         item(
-            "Toggle synchronized inputs in tab",
+            "Toggle Synchronized Inputs in Tab",
             "toggle_sync_inputs",
             PaletteAction::App(AppAction::ToggleSyncInputs),
         ),
         item(
-            "Toggle read-only pane",
+            "Toggle Read-Only Pane",
             "toggle_read_only",
             PaletteAction::App(AppAction::ToggleReadOnly),
         ),
         item(
-            "Restart pane",
+            "Restart Pane",
             "restart_pane",
             PaletteAction::App(AppAction::RestartPane),
         ),
         item(
-            "Pin or unpin tab",
+            "Pin or Unpin Tab",
             "pin_tab",
             PaletteAction::App(AppAction::PinTab),
         ),
         item(
-            "Search tabs in the rail",
+            "Search Tabs in the Rail",
             "focus_rail_search",
             PaletteAction::App(AppAction::FocusRailSearch),
         ),
         item(
-            "Toggle rail rows per pane",
+            "Toggle Rail Rows per Pane",
             "toggle_rail_panes",
             PaletteAction::App(AppAction::ToggleRailPanes),
         ),
         item(
-            "Fold or unfold the tab rail",
+            "Fold or Unfold the Tab Rail",
             "toggle_rail_fold",
             PaletteAction::App(AppAction::ToggleRailFold),
         ),
         item(
-            "Save current layout as launch configuration",
+            "Save Current Layout as Launch Configuration",
             "save_launch_config",
             PaletteAction::App(AppAction::SaveLaunchConfig),
         ),
         item(
-            "New window",
+            "New Window",
             "new_window",
             PaletteAction::App(AppAction::NewWindow),
         ),
         item(
-            "Toggle fullscreen",
+            "Toggle Full Screen",
             "toggle_fullscreen",
             PaletteAction::App(AppAction::ToggleFullscreen),
         ),
         item(
-            "Toggle always on top",
+            "Toggle Always on Top",
             "toggle_always_on_top",
             PaletteAction::App(AppAction::ToggleAlwaysOnTop),
         ),
         item(
-            "Rename window",
+            "Rename Window",
             "rename_window",
             PaletteAction::App(AppAction::RenameWindow),
         ),
         item(
-            "Minimize window",
+            "Minimize Window",
             "minimize",
             PaletteAction::App(AppAction::Minimize),
         ),
         item("Quit Rift", "quit", PaletteAction::App(AppAction::Quit)),
         item(
-            "Open settings",
+            "Open Settings",
             "open_settings",
             PaletteAction::OpenSettings,
         ),
         item(
-            "Open keyboard shortcuts",
+            "Open Keyboard Shortcuts",
             "open_keybindings",
             PaletteAction::App(AppAction::OpenKeybindings),
         ),
@@ -724,12 +776,12 @@ pub fn base_items(
             PaletteAction::App(AppAction::OpenAbout),
         ),
         item(
-            "Check for updates",
+            "Check for Updates",
             "check_for_updates",
             PaletteAction::App(AppAction::CheckForUpdates),
         ),
         item(
-            "Install 'rift' command",
+            "Install 'rift' Command",
             "install_cli",
             PaletteAction::App(AppAction::InstallCli),
         ),
@@ -739,48 +791,48 @@ pub fn base_items(
             PaletteAction::App(AppAction::UpdateRift),
         ),
         item(
-            "What's new",
+            "What's New",
             "whats_new",
             PaletteAction::App(AppAction::WhatsNew),
         ),
         item(
-            "Theme picker (live preview)",
+            "Theme Picker…",
             "theme_picker",
             PaletteAction::App(AppAction::ThemePicker),
         ),
         item(
-            "Cycle tab color",
+            "Cycle Tab Color",
             "cycle_tab_color",
             PaletteAction::App(AppAction::CycleTabColor),
         ),
         item(
-            "Set tab color…",
+            "Set Tab Color…",
             "set_tab_color",
             PaletteAction::App(AppAction::SetTabColor),
         ),
         item(
-            "Toggle sticky command header in pane",
+            "Toggle Sticky Command Header in Pane",
             "toggle_sticky_header",
             PaletteAction::App(AppAction::ToggleStickyHeader),
         ),
         item(
-            "Toggle file explorer",
+            "Toggle Files",
             "toggle_explorer",
             PaletteAction::App(AppAction::ToggleExplorer),
         ),
         item(
-            "Toggle code review",
+            "Toggle Changes",
             "toggle_review",
             PaletteAction::App(AppAction::ToggleReview),
         ),
         item(
-            "Focus code review",
+            "Focus Changes",
             "focus_review",
             PaletteAction::App(AppAction::FocusReview),
         ),
     ];
     items.push(Item {
-        title: "Toggle vim keybindings".into(),
+        title: "Toggle Vim Mode".into(),
         id: "toggle_vim".into(),
         shortcut: Vec::new(),
         section: Section::Settings,
@@ -788,7 +840,7 @@ pub fn base_items(
         mono_title: false,
     });
     items.push(Item {
-        title: "Toggle secret masking".into(),
+        title: "Toggle Secret Masking".into(),
         id: "toggle_mask_secrets".into(),
         shortcut: Vec::new(),
         section: Section::Settings,
@@ -797,7 +849,7 @@ pub fn base_items(
     });
     for (i, name) in launch_names.iter().enumerate() {
         items.push(Item {
-            title: format!("Launch configuration: {name}"),
+            title: format!("Launch Configuration: {name}"),
             id: "launch".into(),
             shortcut: Vec::new(),
             section: Section::Actions,
@@ -823,7 +875,7 @@ pub fn base_items(
     );
     for (i, name) in pane_themes {
         items.push(Item {
-            title: format!("Pane theme: {name}"),
+            title: format!("Pane Theme: {name}"),
             id: "set_pane_theme".into(),
             shortcut: Vec::new(),
             section: Section::Settings,
@@ -1143,13 +1195,18 @@ pub fn rank(items: &[Item], history: &[String], query: &str) -> Vec<MatchedItem>
             let mut buf = Vec::new();
             let hay = Utf32Str::new(&item.title, &mut buf);
             let mut indices = Vec::new();
-            pattern
+            // an action found by its name in config.toml only comes last
+            let score = pattern
                 .indices(hay, &mut matcher, &mut indices)
-                .map(|score| MatchedItem {
-                    item,
-                    indices,
-                    score,
-                })
+                .or_else(|| {
+                    indices.clear();
+                    item.code_matches(query).then_some(0)
+                })?;
+            Some(MatchedItem {
+                item,
+                indices,
+                score,
+            })
         })
         .collect();
     out.sort_by_key(|a| std::cmp::Reverse(a.score));
@@ -1173,7 +1230,7 @@ const SKELETON_ROWS: usize = 2;
 pub const MODES: [(PaletteMode, &str, char); 3] = [
     (PaletteMode::Commands, "Actions", '>'),
     (PaletteMode::History, "History", '#'),
-    (PaletteMode::Sessions, "Sessions", '@'),
+    (PaletteMode::Sessions, "Tabs", '@'),
 ];
 
 /// The mode a typed prefix switches to (`#` history, `@` sessions, `>`
@@ -1204,11 +1261,11 @@ fn empty_copy(state: &PaletteState) -> (&'static str, &'static str) {
         ),
         PaletteMode::History => (
             "No matches",
-            "Try fewer letters, or type > for actions or @ for sessions.",
+            "Try fewer letters, or type > for actions or @ for tabs.",
         ),
         PaletteMode::Commands => (
             "No matches",
-            "Try a shorter action name, or type # for history or @ for sessions.",
+            "Try a shorter action name, or type # for history or @ for tabs.",
         ),
         _ => ("No matches", "Try fewer letters."),
     }
@@ -1293,11 +1350,15 @@ pub fn render(
         Section::Panes if switcher => Section::Tabs,
         s => s,
     };
+    // the Actions chip already names a list that starts with actions
+    let named = |s: Section, first: bool| {
+        !(first && !loading && s == Section::Actions && state.mode == PaletteMode::Commands)
+    };
     let mut list_h = 6.0 * 2.0;
     let mut last_section = None;
     for m in visible {
         let s = section_of(m.item.section);
-        if last_section != Some(s) {
+        if last_section != Some(s) && named(s, last_section.is_none()) {
             list_h += SECTION_H;
         }
         last_section = Some(s);
@@ -1425,23 +1486,16 @@ pub fn render(
     if modes_h > 0.0 {
         let ccy = my + search_h + MODES_H / 2.0;
         let mut cx = mx + 12.0;
-        for (i, (mode, label, prefix)) in MODES.iter().enumerate() {
+        for (i, (mode, label, _)) in MODES.iter().enumerate() {
             let on = state.mode == *mode;
             let lw = engine.measure(label, 12.0, FONT_SANS, Weight::MEDIUM);
-            let pw = engine.measure(&prefix.to_string(), 11.0, mono_family(), Weight::NORMAL);
-            let r = [cx, ccy - 12.0, 10.0 + lw + 6.0 + pw + 10.0, 24.0];
+            let r = [cx, ccy - 12.0, 10.0 + lw + 10.0, 24.0];
             let ink = ui::choice(layer, theme, r, on, false);
             layer.text(
                 sans(engine, label, 12.0, Weight::MEDIUM),
                 r[0] + 10.0,
                 ccy - 8.1,
                 ink,
-            );
-            layer.text(
-                mono(engine, &prefix.to_string(), 11.0, Weight::NORMAL),
-                r[0] + 10.0 + lw + 6.0,
-                ccy - 7.4,
-                theme.text_dim,
             );
             hits.push(Hit {
                 rect: r,
@@ -1475,7 +1529,7 @@ pub fn render(
     for (visible_i, m) in visible.iter().enumerate() {
         let i = start + visible_i;
         let section = section_of(m.item.section);
-        if last_section != Some(section) {
+        if last_section != Some(section) && named(section, last_section.is_none()) {
             let label = match section {
                 Section::Actions => match state.mode {
                     PaletteMode::History => "HISTORY",
@@ -1553,10 +1607,11 @@ pub fn render(
         let max_right = mx + modal_w - 16.0 - caps_w - 8.0;
         // a long title keeps at least 55% of the row; the detail gets the rest
         let avail = max_right - tx;
-        let id_w = if m.item.id.is_empty() {
+        let detail = m.item.detail();
+        let id_w = if detail.is_empty() {
             0.0
         } else {
-            engine.measure(&m.item.id, 11.0, mono_family(), Weight::NORMAL) + 12.0
+            engine.measure(detail, 11.0, mono_family(), Weight::NORMAL) + 12.0
         };
         let full_w = engine.measure(&m.item.title, size, family, Weight::NORMAL);
         let budget = if full_w + id_w <= avail {
@@ -1569,10 +1624,10 @@ pub fn render(
         let title_w = engine.measure(&title, size, family, Weight::NORMAL);
         layer.text(tbuf, tx, y + (ROW_H - size * 1.35) / 2.0, title_color);
 
-        // action id / detail, in whatever room is left
+        // the detail, in whatever room is left
         let id_x = tx + title_w + 12.0;
-        if !m.item.id.is_empty() && max_right - id_x > 30.0 {
-            let id = elide_to(engine, &m.item.id, 11.0, mono_family(), max_right - id_x);
+        if !detail.is_empty() && max_right - id_x > 30.0 {
+            let id = elide_to(engine, detail, 11.0, mono_family(), max_right - id_x);
             layer.text(
                 mono(engine, &id, 11.0, Weight::NORMAL),
                 id_x,
@@ -2319,7 +2374,7 @@ pub(crate) fn placeholder(mode: PaletteMode) -> &'static str {
         PaletteMode::PipeOutput => "Command that reads the output on stdin…",
         PaletteMode::NewWorktree => "Name of the new branch…",
         PaletteMode::History => "Search command history…",
-        PaletteMode::Commands => "Search actions, or type # @ to switch…",
+        PaletteMode::Commands => "Search actions",
         PaletteMode::ReviewBase => "Compare changes against…",
         PaletteMode::SendTarget => "Send to which pane…",
         PaletteMode::SavePath => "Path of the file to write…",
@@ -2375,6 +2430,8 @@ fn item_icon(item: &Item) -> Icon {
         PaletteAction::Profile(ProfileOpen::SplitRight, _) => Icon::SplitRight,
         PaletteAction::Profile(ProfileOpen::SplitDown, _) => Icon::SplitDown,
         PaletteAction::App(AppAction::ClosePane) => Icon::Close,
+        PaletteAction::App(AppAction::AiLimits) => Icon::Gauge,
+        PaletteAction::App(AppAction::AttentionCenter) => Icon::Inbox,
         PaletteAction::App(AppAction::ToggleExplorer) => Icon::Sidebar,
         PaletteAction::OpenSettings => Icon::Settings,
         PaletteAction::SwitchTheme(_) | PaletteAction::PaneTheme(_) => Icon::Themes,
@@ -2403,6 +2460,43 @@ fn item_icon(item: &Item) -> Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The names config.toml uses are not shown, and still found.
+    #[test]
+    fn a_code_name_is_hidden_and_searchable() {
+        let items = base_items(
+            &[],
+            &[],
+            &rift_core::Keymap::from_overrides(&Default::default()),
+        );
+        let find = |q: &str| {
+            rank(&items, &[], q)
+                .into_iter()
+                .map(|m| m.item.title)
+                .collect::<Vec<_>>()
+        };
+        for item in &items {
+            assert_eq!(item.detail(), "", "{}", item.title);
+        }
+        assert_eq!(find("attention_center"), ["Notifications"]);
+        assert_eq!(find("attention center"), ["Notifications"]);
+        assert!(find("pipe_block").contains(&"Send Output to a Command…".into()));
+        // a title that matches comes before a name that does
+        assert_eq!(find("find in")[0], "Find in Terminal");
+        assert!(find("search").contains(&"Find in Terminal".to_string()));
+        // two letters are not a name
+        assert!(!find("nt_").contains(&"Notifications".to_string()));
+        // a row's words stay
+        let row = Item {
+            title: "server".into(),
+            id: "ssh".into(),
+            shortcut: Vec::new(),
+            section: Section::Actions,
+            action: PaletteAction::Ssh(0),
+            mono_title: false,
+        };
+        assert_eq!(row.detail(), "ssh");
+    }
 
     #[test]
     fn a_selected_prefill_is_replaced_by_typing() {
@@ -2434,11 +2528,11 @@ mod tests {
         assert!(items.len() >= 42);
         // ⌃R is fixed, not in the keymap: the row still shows it, as the
         // welcome list does
-        let history = items.iter().find(|i| i.title == "Command history").unwrap();
+        let history = items.iter().find(|i| i.title == "Command History").unwrap();
         assert_eq!(history.shortcut, history_shortcut());
         assert!(!history.shortcut.is_empty());
-        assert!(items.iter().any(|i| i.title == "Maximize active pane"));
-        assert!(items.iter().any(|i| i.title == "Copy block output"));
+        assert!(items.iter().any(|i| i.title == "Maximize Active Pane"));
+        assert!(items.iter().any(|i| i.title == "Copy Block Output"));
 
         let settings = items
             .iter()
@@ -2476,7 +2570,7 @@ mod tests {
             &rift_core::Keymap::from_overrides(&Default::default()),
         );
         let item = items.iter().find(|i| i.id == "new_worktree_tab").unwrap();
-        assert_eq!(item.title, "New worktree tab…");
+        assert_eq!(item.title, "New Worktree Tab…");
     }
 
     #[test]

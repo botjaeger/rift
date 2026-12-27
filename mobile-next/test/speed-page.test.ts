@@ -29,14 +29,14 @@ function page(s: ReturnType<typeof snap> | null, status: string = s ? "open" : "
 const stats = (tree: unknown) => findAll(tree, (n) => n.props.accessible === true && flat(n.props.style).minHeight === 52);
 const meters = (tree: unknown) => findAll(tree, (n) => n.props.accessible === true && /^(Round trip|Typing echo|Scroll frame time), /.test(String(n.props.accessibilityLabel)));
 
-describe("Speed test", () => {
+describe("Speed Test", () => {
   it("connected: the verdict in green, the round trip's bar, the board's rows in mono", () => {
     const tree = page(snap([4, 4, 3, 5]));
     const hero = findAll(tree, (n) => String(n.props.accessibilityLabel ?? "").startsWith("Round trip 4ms"))[0]!;
     expect(textOf(hero)).toBe("Fast · median round trip 4ms");
     expect(flat(findAll(hero, (n) => n.type === "Text")[0]!.props.style).color).toBe(stubColors.success);
     const pageNode = findAll(tree, (n) => n.type === "SettingsPage")[0]!;
-    expect(pageNode.props).toMatchObject({ title: "Speed test", subtitle: "MacBook Pro · This network" });
+    expect(pageNode.props).toMatchObject({ title: "Speed Test", subtitle: "MacBook Pro · This network" });
     expect(meters(tree).map((m) => m.props.accessibilityLabel)).toEqual(["Round trip, median 4ms", "Typing echo, Type or send in a pane", "Scroll frame time, Scroll a full-screen program"]);
     // the round trip's bar: full when fast, in the accent
     const bar = findAll(meters(tree)[0]!, (n) => flat(n.props.style).height === 4 && flat(n.props.style).width !== undefined)[0]!;
@@ -52,7 +52,7 @@ describe("Speed test", () => {
     const resetSpeed = vi.fn();
     const tree = page(snap([4]), "open", resetSpeed);
     const run = findAll(tree, (n) => n.type === "SettingsPage")[0]!.props.footer as Node;
-    expect(run.props).toMatchObject({ label: "Run again", variant: "primary", disabled: false });
+    expect(run.props).toMatchObject({ label: "Run Again", variant: "primary", disabled: false });
     (run.props.onPress as () => void)();
     expect(resetSpeed).toHaveBeenCalledWith("A");
     expect(((findAll(page(null), (n) => n.type === "SettingsPage")[0]!.props.footer as Node).props as unknown as { disabled: boolean }).disabled).toBe(true);

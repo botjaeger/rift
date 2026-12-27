@@ -1,4 +1,4 @@
-//! The review panel's base picker, commit and push, and "Send to agent…"
+//! The review panel's base picker, commit and push, and "Send to Agent…"
 //! (from the review panel or the file viewer to another pane). The panel
 //! draws in `views/review_panel.rs`; git runs in `rift_core::review` and
 //! `rift_core::git_write`; the text sent is built in `views/send_agent.rs`.
@@ -202,7 +202,7 @@ impl App {
         true
     }
 
-    /// "Send to agent…" on a review file or hunk.
+    /// "Send to Agent…" on a review file or hunk.
     pub(super) fn send_review_to_agent(
         &mut self,
         staged: bool,
@@ -373,22 +373,22 @@ impl App {
             self.toast_done(format!("Sent {what} to {label}"));
         } else {
             let commands = text.lines().map(str::to_string).collect();
-            self.win.confirm = Some(ConfirmClose {
-                opened: Instant::now(),
-                focus_cancel: true,
-                // the chosen pane only, never its synchronized siblings
-                action: ConfirmAction::Paste {
-                    pane,
-                    text,
-                    synced: false,
-                },
-                commands,
-            });
+            self.win.confirm = Some(
+                ConfirmClose::new(
+                    ConfirmAction::Paste {
+                        pane,
+                        text,
+                        synced: false,
+                    },
+                    commands,
+                )
+                .on_cancel(),
+            );
         }
     }
 
     /// A right-click on a review file header, hunk or line: a menu with
-    /// "Send to agent…". False when the pointer is on none.
+    /// "Send to Agent…". False when the pointer is on none.
     pub(super) fn open_review_send_menu(&mut self) -> bool {
         if !self.review_visible() {
             return false;
@@ -424,18 +424,11 @@ impl App {
         if !staged && hunk.is_none() && editable {
             items = Self::review_file_items();
             self.win.review_menu = Some(path);
-            items.push(MenuItem::new("Send to agent…", MenuAction::SendToAgent).sep());
+            items.push(MenuItem::new("Send to Agent…", MenuAction::SendToAgent).sep());
         } else {
-            items.push(MenuItem::new("Send to agent…", MenuAction::SendToAgent));
+            items.push(MenuItem::new("Send to Agent…", MenuAction::SendToAgent));
         }
-        self.win.context_menu = ContextMenuState {
-            open: true,
-            pane: 0,
-            block: 0,
-            pos: self.win.mouse,
-            items,
-            selected: None,
-        };
+        self.win.context_menu = ContextMenuState::new(0, 0, self.win.mouse, items);
         true
     }
 
@@ -443,9 +436,9 @@ impl App {
     /// open, stage, and discard, which asks first.
     pub(super) fn review_file_items() -> Vec<MenuItem> {
         vec![
-            MenuItem::new("Open file", MenuAction::ReviewOpen),
-            MenuItem::new("Stage file", MenuAction::ReviewStage),
-            MenuItem::new("Revert changes…", MenuAction::ReviewDiscard).sep(),
+            MenuItem::new("Open File", MenuAction::ReviewOpen),
+            MenuItem::new("Stage File", MenuAction::ReviewStage),
+            MenuItem::new("Discard Changes…", MenuAction::ReviewDiscard).sep(),
         ]
     }
 }

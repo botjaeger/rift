@@ -15,6 +15,10 @@ pub struct TextItem {
 
 /// Draw list layer: quads render first, then text on top. Later layers
 /// composite over earlier ones (chrome → terminal → overlays).
+///
+/// A surface that floats over others of its layer must start a new sheet
+/// ([`Layer::raise`]): without one its box covers their boxes, but their text
+/// draws over it. [`Layer::shadow`] and [`Scene::surface`] do it.
 #[derive(Default)]
 pub struct Layer {
     pub quads: Vec<Quad>,
@@ -24,6 +28,16 @@ pub struct Layer {
     /// Rounded clip `([x, y, w, h], radius)` applied to quads pushed while
     /// set (see [`Layer::set_clip`]).
     pub clip: Option<([f32; 4], f32)>,
+    /// Where each sheet after the first starts in `quads`, `texts` and
+    /// `sprites`.
+    sheets: Vec<[usize; 3]>,
+}
+
+/// A part of a layer that draws whole, text included, before the next one.
+pub struct Sheet<'a> {
+    pub quads: &'a [Quad],
+    pub texts: &'a [TextItem],
+    pub sprites: &'a [crate::sprite::Sprite],
 }
 
 /// Per-frame draw list.
@@ -49,6 +63,20 @@ impl Scene {
         }
         &mut self.layers[i]
     }
+
+    /// Layer `i` for a surface that floats: what the layer holds already,
+    /// its text included, stays under what is drawn next.
+    pub fn surface(&mut self, i: usize) -> &mut Layer {
+        let layer = self.layer(i);
+        layer.raise();
+        layer
+    }
+
+    /// Everything to draw, in drawing order: both apps render these, one
+    /// after the other.
+    pub fn sheets(&self) -> impl Iterator<Item = Sheet<'_>> {
+        self.layers.iter().flat_map(Layer::sheets)
+    }
 }
 
 impl Layer {
@@ -56,6 +84,45 @@ impl Layer {
     /// edge), so rows and highlights follow its corners. `None` ends it.
     pub fn set_clip(&mut self, clip: Option<([f32; 4], f32)>) {
         self.clip = clip;
+    }
+
+    /// Start a new sheet: what is drawn from now on covers all that is in the
+    /// layer, its text and images too. Costs nothing while there is no text
+    /// or image to cover.
+    pub fn raise(&mut self) {
+        let from = self.sheets.last().copied().unwrap_or_default();
+        if self.texts.len() > from[1] || self.sprites.len() > from[2] {
+            self.sheets
+                .push([self.quads.len(), self.texts.len(), self.sprites.len()]);
+        }
+    }
+
+    /// Put another draw list on top of this one, as a surface of its own.
+    pub fn append(&mut self, other: Layer) {
+        self.raise();
+        let at = [self.quads.len(), self.texts.len(), self.sprites.len()];
+        self.sheets.extend(
+            other
+                .sheets
+                .iter()
+                .map(|s| [s[0] + at[0], s[1] + at[1], s[2] + at[2]]),
+        );
+        self.quads.extend(other.quads);
+        self.texts.extend(other.texts);
+        self.sprites.extend(other.sprites);
+    }
+
+    pub fn sheets(&self) -> impl Iterator<Item = Sheet<'_>> {
+        let end = [self.quads.len(), self.texts.len(), self.sprites.len()];
+        (0..=self.sheets.len()).map(move |i| {
+            let from = if i == 0 { [0; 3] } else { self.sheets[i - 1] };
+            let to = self.sheets.get(i).copied().unwrap_or(end);
+            Sheet {
+                quads: &self.quads[from[0]..to[0]],
+                texts: &self.texts[from[1]..to[1]],
+                sprites: &self.sprites[from[2]..to[2]],
+            }
+        })
     }
 
     fn push(&mut self, mut q: Quad) {
@@ -123,7 +190,10 @@ impl Layer {
         self.rect([x, y], [w, thickness], color, 0.0);
     }
 
+    /// A soft shadow. Only what floats has one, so it starts a new sheet
+    /// ([`Layer::raise`]).
     pub fn shadow(&mut self, pos: [f32; 2], size: [f32; 2], color: Color, radius: f32, sigma: f32) {
+        self.raise();
         self.push(Quad::shadow(pos, size, to_vec4(color), radius, sigma));
     }
 
@@ -178,6 +248,44 @@ mod tests {
         assert_eq!(clips[1], ([1.0, 2.0, 30.0, 40.0], 9.0));
         assert_eq!(clips[2], ([1.0, 2.0, 30.0, 40.0], 9.0));
         assert_eq!(clips[3], ([0.0; 4], 0.0));
+    }
+
+    /// A layer's sheets as (quads, texts).
+    fn sizes(layer: &Layer) -> Vec<(usize, usize)> {
+        layer
+            .sheets()
+            .map(|s| (s.quads.len(), s.texts.len()))
+            .collect()
+    }
+
+    fn words() -> Buffer {
+        Buffer::new_empty(glyphon::Metrics::new(10.0, 14.0))
+    }
+
+    #[test]
+    fn a_floating_card_covers_the_text_drawn_before_it() {
+        let c = Color::rgba(1.0, 1.0, 1.0, 1.0);
+        let mut card = Layer::default();
+        for _ in 0..2 {
+            card.shadow([0.0; 2], [9.0; 2], c, 0.0, 4.0);
+            card.rect([0.0; 2], [9.0; 2], c, 0.0);
+            card.text(words(), 0.0, 0.0, c);
+        }
+        assert_eq!(sizes(&card), [(2, 1), (2, 1)], "each card is whole");
+
+        let mut scene = Scene::default();
+        scene.surface(1).text(words(), 0.0, 0.0, c);
+        scene.surface(1).rect([0.0; 2], [9.0; 2], c, 0.0);
+        scene.surface(1).rect([0.0; 2], [9.0; 2], c, 0.0);
+        assert_eq!(
+            sizes(scene.layer(1)),
+            [(0, 1), (2, 0)],
+            "no text to cover, no new sheet"
+        );
+
+        scene.layer(1).append(card);
+        assert_eq!(sizes(scene.layer(1)), [(0, 1), (4, 1), (2, 1)]);
+        assert_eq!(scene.sheets().count(), 4, "layer 0 is one empty sheet");
     }
 
     #[test]

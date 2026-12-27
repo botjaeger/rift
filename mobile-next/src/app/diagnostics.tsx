@@ -1,16 +1,19 @@
 import { useState } from "react";
 import { runCryptoBench, type BenchResult } from "@/bench";
-import { randomBytes } from "@/runtime";
+import { randomBytes, useApp } from "@/runtime";
+import { sampleHost } from "@/trySamples";
 import { Button } from "@/ui/Button";
 import { ErrorText } from "@/ui/Notice";
 import { NavRow, PageGroup, RowCard, SettingsPage } from "@/ui/Rows";
+import { TryIt } from "@/ui/TryIt";
 
 /**
  * Hidden diagnostics (rift://diagnostics): how fast this device's JavaScript engine runs the
- * web tunnel's cipher (src/bench.ts). The session and its panes use the native one. The
+ * web tunnel's cipher (src/bench.ts), and a sample of every alert and message (ui/TryIt.tsx). The session and its panes use the native one. The
  * app's own page header: the system bar it had named Back after the page under it.
  */
 export default function DiagnosticsScreen() {
+  const s = useApp();
   const [runs, setRuns] = useState<BenchResult[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -57,6 +60,7 @@ export default function DiagnosticsScreen() {
           </RowCard>
         </PageGroup>
       ))}
+      <TryIt host={sampleHost(s.hosts[0]?.record.name)} showCommand={s.settings.showCommandInNotification} />
     </SettingsPage>
   );
 }

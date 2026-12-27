@@ -68,16 +68,16 @@ describe("Connection page: R1's header and Test again", () => {
   });
   it("offers Test again while connected, which tries this network first", () => {
     const tree = sheet(conn({}));
-    expect(buttons(tree)).toContain("Test again");
-    expect(buttons(tree)).not.toContain("Try again");
-    const test = findAll(tree, (n) => n.props.accessibilityLabel === "Test again")[0]!;
+    expect(buttons(tree)).toContain("Test Again");
+    expect(buttons(tree)).not.toContain("Try Again");
+    const test = findAll(tree, (n) => n.props.accessibilityLabel === "Test Again")[0]!;
     (test.props.onPress as () => void)();
     expect(retry).toHaveBeenCalledWith("A", { lanFirst: true });
   });
   it("offers Try again (R10: exactly) when it cannot reach it", () => {
     const tree = sheet(conn({ status: "failed", failure: "gave_up", attempt: 5, path: null }));
-    expect(buttons(tree)).toContain("Try again");
-    expect(buttons(tree)).not.toContain("Test again");
+    expect(buttons(tree)).toContain("Try Again");
+    expect(buttons(tree)).not.toContain("Test Again");
   });
 });
 

@@ -112,7 +112,7 @@ export default function NtfyScreen() {
   return (
     <View style={styles.fill}>
       <SettingsPage title="Push alerts" notice={<SaveError />} flush>
-        <PageGroup footer={on ? undefined : pushFooter(s.push, false, st.notifyAiLimit)}>
+        <PageGroup footer={on ? undefined : pushFooter(s.push, false, st.notifyAiLimit && st.showCommandInNotification)}>
           <RowCard>
             <SwitchRow
               label="Alerts through ntfy"

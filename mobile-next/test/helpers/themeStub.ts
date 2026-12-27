@@ -26,8 +26,10 @@ export const themeStub = {
   font: typeScale((weight) => `ui${weight}`, "mono", "monoMedium"),
   TOUCH: 44,
   CONTROL_FONT_SCALE: 1.35,
+  TEXT_FONT_SCALE: 2,
   STACK_FONT_SCALE: 1.6,
   DOCKED_FONT_SCALE: 2,
   // the default text size: rows keep their buttons beside the text
   useStacked: () => false,
+  useIconScale: () => 1,
 };

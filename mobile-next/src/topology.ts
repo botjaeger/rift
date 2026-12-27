@@ -28,6 +28,16 @@ const STATUS_MARK = /^(?:[\u2733\u25d0-\u25d3\u2800-\u28ff\u2022\u00b7\s]|\ufe0e
 /** The tab's title without an agent's status mark ("✳ review" → "review"), else "Tab N". */
 export const tabTitle = (tab: Tab) => tab.title.replace(STATUS_MARK, "") || `Tab ${tab.index + 1}`;
 
+/**
+ * The tab's name for an alert that hides the command: its given name or its focused pane's folder.
+ * When that pane has no known folder the computer names the tab by the title its program set, which
+ * can be the command line itself (a shell over ssh), so such a tab is "Tab N" (push.rs `tab_names`).
+ */
+export const hiddenTabTitle = (tab: Tab) => (tab.panes.some((p) => p.active && p.cwd) ? tabTitle(tab) : `Tab ${tab.index + 1}`);
+
+/** The tab's name for an alert, by Settings › "Show the command". */
+export const alertTabTitle = (tab: Tab, showCommand: boolean) => (showCommand ? tabTitle(tab) : hiddenTabTitle(tab));
+
 /** "rift · pane 2" (the pane boards: the pane number always). */
 export function paneTitle(loc: PaneLocation): string {
   return `${tabTitle(loc.tab)} · pane ${loc.paneIndex + 1}`;

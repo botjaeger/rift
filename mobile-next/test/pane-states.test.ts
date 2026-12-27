@@ -34,7 +34,7 @@ describe("Find (phone plan §5, the Stitch Find render)", () => {
 
 describe("a pane whose computer is not paired (PaneNotPaired)", () => {
   it("says so in the page's middle with Add a computer (the Computers page's words), the switcher holding no tab", () => {
-    expect(pane).toMatch(/This computer is not paired\.\s*<\/Text>\s*<Button\s*\/\/[^\n]*\n\s*label="Add a computer"\s*variant="primary"\s*size="small"/);
+    expect(pane).toMatch(/This computer is not paired\.\s*<\/Text>\s*<Button\s*\/\/[^\n]*\n\s*label="Add a Computer"\s*variant="primary"\s*size="small"/);
     expect(pane).toContain('onPress={() => router.push("/scan")}');
     expect(pane).toContain('title="—"');
   });

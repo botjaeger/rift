@@ -69,3 +69,30 @@ fn code_after_a_test_only_item_is_kept() {
         "the last line is blank"
     );
 }
+
+/// A view that floats is drawn on `Scene::surface`, never on `Scene::layer`:
+/// on a shared layer the text of what is under it draws over it (the toast
+/// in the AI limits panel, v0.52.0). Merged layers keep their sheets only
+/// through `Layer::append`.
+#[test]
+fn what_floats_covers_the_text_under_it() {
+    // the Settings page and the file beside it are pages next to each other
+    let pages = ["crate::views::viewer::render(", "settings::render("];
+    for (file, text) in app_files() {
+        let code = without_tests(&text);
+        let lines: Vec<&str> = code.lines().map(str::trim).collect();
+        for (i, line) in lines.iter().enumerate() {
+            let floats = (3..=7).any(|n| line.ends_with(&format!("scene.layer({n}),")));
+            assert!(
+                !floats || pages.iter().any(|p| lines[i - 1].ends_with(p)),
+                "{file}:{}: a floating view needs `scene.surface(…)`",
+                i + 1
+            );
+            assert!(
+                !line.contains(".quads.extend(") && !line.contains(".texts.extend("),
+                "{file}:{}: merge layers with `Layer::append`",
+                i + 1
+            );
+        }
+    }
+}

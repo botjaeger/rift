@@ -468,15 +468,15 @@ describe("the agent view on the pane screen", () => {
     return findAll(tree, (n: Node) => n.type === "Pressable" && n.props.accessibilityRole === "menuitem");
   };
   it("the menu's first row is Screen or Agent view with the terminal icon, and is absent without one", () => {
-    for (const label of ["Screen", "Agent view"]) {
+    for (const label of ["Screen", "Agent View"]) {
       const onPress = vi.fn();
       const list = rows({ view: { label, onPress } });
-      expect(list.map((n) => n.props.accessibilityLabel).slice(3, 6)).toEqual(["Close tab", label, "Find"]);
-      expect(findAll(list[4], (n) => n.type === "Icon")[0]!.props.name).toBe("terminal");
-      (list[4]!.props.onPress as () => void)();
+      expect(list.map((n) => n.props.accessibilityLabel).slice(1, 4)).toEqual(["Split Pane", label, "Find"]);
+      expect(findAll(list[2], (n) => n.type === "Icon")[0]!.props.name).toBe("terminal");
+      (list[2]!.props.onPress as () => void)();
       expect(onPress).toHaveBeenCalledOnce();
     }
-    expect(rows({}).map((n) => n.props.accessibilityLabel).slice(3, 5)).toEqual(["Close tab", "Find"]);
+    expect(rows({}).map((n) => n.props.accessibilityLabel).slice(1, 3)).toEqual(["Split Pane", "Find"]);
   });
   const pane = src("app/host/[key]/pane/[id].tsx");
   it("the row is there only for an agent on a computer with views, and a missing view is said in one line", () => {

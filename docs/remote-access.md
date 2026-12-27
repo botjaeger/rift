@@ -257,17 +257,26 @@ on the desktop (also for shells a phone started while no window is open).
   Code, Codex, OpenCode; Lobe Icons, MIT), the prompt for a shell, a window for
   anything else. Text colours are held to 4.5:1 on the ground they are drawn on.
 - **Phone-first app.** A cold start reopens the pane shown last (a
-  `rift://` link or a tapped alert opens its pane); with none, the root is
-  *Home*, and with no computer paired the first-run page. The opening
+  `rift://` link or a tapped alert opens its pane) when the computer answers
+  during the opening animation; else, and with no such pane, the root is
+  *Home*, and with no computer paired the first-run page. Home then shows the
+  tabs the phone saw last, without their states, with a row over them that says
+  that it connects, or that the computer does not answer and when it was last
+  seen, with *Try Again*. For this the phone stores each tab's name, its panes'
+  numbers, its agent's name and its pin: no command, no folder, no output (a
+  name that can be a command is stored as *Tab 2*). It is removed when the
+  computer is unpaired, and *App lock* covers it. The opening
   animation types "rift" after the mark `>▌` by 0.65 s, then the mark glides
   into Home's title by 0.9 s (a reopened pane: a crossfade; with Reduce Motion,
-  the finished prompt, then a crossfade). While the computer it opens on is
-  still connecting, the prompt stays with *Connecting to <name>…*; after five
-  seconds, *Couldn’t reach <name>* with *Try again* and, under it,
-  *Continue offline* (Home, the computer shown offline). A pane is, top
+  the finished prompt, then a crossfade). Only with no tabs known does the
+  prompt stay, with *Connecting to <name>…*; after five
+  seconds, *Couldn’t reach <name>* with *Try Again* and, under it,
+  *Continue Offline* (Home, the computer shown offline).
+  A long press on the app's icon has *New Tab*, *Last Tab*, *Waiting Questions*
+  and *Scan Code* (iPhone). A pane is, top
   to bottom: the top bar, the pane's terminal, then the message box
   with what goes over and under it (a question, the key row).
-- **The top bar.** Row 1 always shows, also while you type: ‹ (*Home*, with an
+- **The top bar.** Row 1 always shows, also while you type: ‹ (*Tabs*, with an
   amber count of the tabs that need you on every computer over its corner), the
   tab switcher, *Find* and ⋯ (the pane's menu). The switcher is solid accent:
   the program's logo, the tab's name (cut in the middle), `1/2` on a tab of
@@ -305,18 +314,25 @@ on the desktop (also for shells a phone started while no window is open).
   shell again, or "Process exited with code 3" with *Restart*. The pane
   comes back when either side presses it. A view-only phone gets
   the words without the button.
-- **The ⋯ menu.** A menu under ⋯: four tiles, *New tab*, *Split pane*, *Close
-  pane* and *Close tab* (red words and icon on the same neutral tile), then the
-  rows *Find* (opens the Find bar), *Select all output* (selects the pane's
-  whole output, with the selection's bar), *Text size* with its value (a tap
+- **The ⋯ menu.** A menu under ⋯: two tiles, *New Tab* and *Split Pane*, then the
+  rows *Find* (opens the Find bar), *Select All Output* (selects the pane's
+  whole output, with the selection's menu), *Text Size* with its value (a tap
   puts A−, the size and A+ in its row: 60 to 200 %, the zoom a pinch changes),
-  *Long lines* (*Auto*, *Wrap* or *Scroll*, see *Long lines*; not over a
+  *Long Lines* (*Auto*, *Wrap* or *Scroll*, see *Long lines*; not over a
   full-screen program or in an agent view),
-  *This pane* and *Settings*. *New tab* and *Split pane* open the *New tab*
-  sheet; *Close pane* and *Close tab* ask once when a command still runs there.
-  *Close pane* is off for a tab of one pane, and an item that cannot work (a
+  *This Pane* and *Settings*; apart at the end, in red words, *Close Pane* and
+  *Close Tab*. *New Tab* and *Split Pane* open the *New tab*
+  sheet; the closes ask once when a command still runs there (see *Undo*).
+  A tab of one pane has no *Close Pane*, and an item that cannot work (a
   view-only phone, Rift closed on the computer) is dimmed. A tap outside it or
   a screen reader's escape closes it; on a short screen it scrolls.
+- **Undo.** A closed tab or pane goes from the phone at once, and a line says
+  *Closed “api”* with *Undo* for 5 seconds. The computer closes it only when
+  the time ends, so *Undo* loses nothing. The phone sends the close at once when
+  the app leaves the screen, and when a second tab is closed. When the
+  computer is lost in that time or refuses, the tab comes back and the line says
+  that it did not close. A close of the pane on screen goes to the tab's next
+  pane, else to the next tab, else to Home; *Undo* comes back to it.
 - **Long lines.** A command's output that is wider than the screen either wraps
   or goes on past the edge. *Auto* (the default) looks at the first 20 lines:
   output with columns that line up (`docker ps`, `ls -l`, `kubectl get`, `df`,
@@ -333,10 +349,11 @@ on the desktop (also for shells a phone started while no window is open).
   *Find* moves a block sideways to a match.
 - **The bottom of a pane.** Top to bottom: an agent's question (see *Needs
   you*) and *Next waiting*; the message box; the key row when it shows.
-- **Find.** *Find* (the top bar's glyph, the ⋯ menu, *This pane*, or *Find*
-  on a selection's bar, which starts with the selection's first line) puts the
+- **Find.** *Find* (the top bar's glyph, the ⋯ menu, *This Pane*, or *Find*
+  in a selection's menu, which starts with the selection's first line) puts the
   Find bar in the message box's place and hides the key row: a field with the
-  count of matches at its end (`2/12`, `0/0` when nothing matches), ↑ and ↓
+  count of matches at its end (`2/12`, `0/0` when nothing matches) and a ✕ that
+  clears it, ↑ and ↓
   to the previous and the next match (Return takes the previous: from the
   newest up the output; both wrap) and *Done*. It finds in the whole output the
   phone holds, scrollback included, ignoring case. Every match is tinted with
@@ -474,13 +491,17 @@ on the desktop (also for shells a phone started while no window is open).
   running program's last line. From nine tabs on a row is one line. In the grid, two columns, every tab is a small screen of
   its pane, its lines at the bottom as in the terminal, with its name under it. The tab open last is on a lighter ground
   in both views. A tap opens a tab; a question is answered there. A
-  row slides left over its *Close*, which asks first while a command runs; a
-  hold closes too, in both views, and always asks. Docked at the foot, over the keyboard while it is up: *Find a tab
-  or run a command* (names, commands, folders) and +, the *New tab* sheet.
-  While something is typed the first row is *Run in a new tab*, which runs it
-  at once in a new shell; Return opens the first match, or runs it when there
-  is none. A computer that cannot be reached has its reason in the tabs' place
-  with *Try again* (*Open Connection* when it refused this phone). Only the
+  row slides left over its *Close*, which asks first while a command runs. A
+  hold, in both views and in *Tabs*, shows the tab's last lines over a menu:
+  *Open*, *Split Pane*, *Move Up*, *Move Down* and, apart and in red, *Close
+  Tab*; a screen reader has the menu as an action. Docked at the foot, over the keyboard while it is up: *Search
+  Tabs* (names, commands, folders) and +, the *New tab* sheet.
+  While something is typed the first row is *Run “…” in a New Tab*, which runs it
+  at once in a new shell when it is tapped. Return only searches: it puts the
+  keyboard away and leaves the matches. With no match, *Clear Search* shows all
+  tabs again. A computer that cannot be reached keeps its last tabs under a row
+  with its reason and *Try Again* (with no tabs known, the reason stands in
+  their place; *Open Connection* when it refused this phone). Only the
   rows in view are drawn, so a hundred tabs open as fast as ten.
 - **Tabs** (a sheet over the pane: a tap on the tab switcher, a hold on it,
   *This pane › Tabs*). Its header has + (the *New tab* sheet) and ✕; under it
@@ -496,7 +517,7 @@ on the desktop (also for shells a phone started while no window is open).
   goes to its pane (the one on screen only closes the sheet), a tap on a pane's
   button to that pane. A tab slides left over its own *Close*; a hold on a
   pane's button closes that pane. From six tabs, *Filter tabs* sits under the
-  title. Hold a tab and drag it among the computer's tabs, pinned or not, to
+  title. Hold a tab for its menu (see *Home*), or hold it and drag it among the computer's tabs, pinned or not, to
   reorder the desktop window's tabs (the tab bar follows, ⌃⇧← / ⌃⇧→ order; a
   pinned tab stays among the pinned and a grouped one in its group, other
   windows' places are refused), with a small vibration when it lifts. The whole
@@ -575,10 +596,11 @@ on the desktop (also for shells a phone started while no window is open).
   of the computer, the heaviest first, with the total under the title. A tap
   goes to the tab. The order stays while the list is open. The computer
   measures only while one of the two is on screen; an older computer shows no
-  row. *Find* closes the sheet and opens the pane's Find bar. Toasts
+  row. Each of these pages opens in the same sheet, with ‹ back to *This Pane*;
+  the same page from the top bar's chips has no ‹. *Find* closes the sheet and opens the pane's Find bar. Toasts
   are one neutral line, centred 12 pt over the message box (or over the bottom
   of the screen where there is none).
-  *AI limits* opens a sheet over this one: each AI account of the computer with
+  *AI Limits* shows each AI account of the computer with
   its address, when it was read, and a bar for each limit (what is used, the
   reset, a mark where an even use would be now, and *Runs out …* when it ends
   before the reset). A limit from 90% is amber. The computer's own settings
@@ -604,10 +626,12 @@ on the desktop (also for shells a phone started while no window is open).
   under the finger, with an accent knob at each end, taken within 44 pt;
   dragging the hold or a knob widens the selection with the system's
   magnifier over the finger (iOS 17 and later), gone when the finger lifts.
-  While text is selected a bar at the foot, in place of the message box and
-  its keys (once the finger lifts, the output takes the room they leave), has *Copy* (the selection to the clipboard), *Insert* (into the command line, its lines joined by spaces;
+  On iPhone the system's own menu then stands at the selection, with *Copy* (the selection to the clipboard), *Insert* (into the command line, its lines joined by spaces;
   only where something can be typed), *Find* (the Find bar with the
-  selection's first line) and *All* (the whole scrollback). A tap elsewhere,
+  selection's first line), *Select All* (the whole scrollback), *Share…* and,
+  for a few words, *Look Up*. It goes while the output scrolls or a knob moves and
+  comes back after. On Android a bar at the foot, in place of the message box and
+  its keys, has *Copy*, *Insert*, *Find* and *All*. A tap elsewhere,
   or Android's Back, ends the selection; while text is selected a sideways
   drag never goes Back. On the screen, http(s) addresses are found as the
   desktop finds them (a long one the program wrapped onto the next rows
@@ -621,7 +645,7 @@ on the desktop (also for shells a phone started while no window is open).
   to the folder shown), local branches (`git checkout`) and the code review
   panel's changed files, each with its diff; the names are shell-quoted; it
   shows the folder and branch the desktop computes for its own chips (feature
-  `git`).
+  `git`). A `cd` or a `git checkout` from these pages closes the sheet and lands on the pane.
 - **The computer's local pages on the phone** (feature `tunnel`). A tap on a
   `localhost` link in a pane (`http://localhost:5173`, `127.0.0.1`, `0.0.0.0`,
   `[::1]`, any port) opens that page of the computer in the phone's browser
@@ -694,8 +718,12 @@ on the desktop (also for shells a phone started while no window is open).
   The phone alerts when a question starts: the alert is shown 5 seconds later
   (the system's own timer, so it fires even while the app is suspended) and
   cancelled when the question goes, so a question answered at the desk
-  within those seconds never alerts.
-  The alert's buttons are the program's own choices in its own words, as the card shows
+  within those seconds never alerts. With *Show the command* off (Settings ›
+  Notifications, the default) no alert and no *Live Activity* says a command, a
+  question, an answer or an account's address: *Claude Code is asking* / *api ·
+  MacBook Pro*, *Command Failed* / *api · MacBook Pro* / *Exit code 101 after
+  8.4s*. A question's alert then has no buttons, because they quote the program: a tap opens the question.
+  With it on, the alert's buttons are the program's own choices in its own words, as the card shows
   them, each on one line: past 36 characters cut in the middle so its start and end
   stay (*Yes, and don't ask…nds in ~/code/api*); at most 4: with five or more, the first
   three and the entry that asks for a reply. That entry (*No, and tell Claude…to do
@@ -707,8 +735,8 @@ on the desktop (also for shells a phone started while no window is open).
   `RIFT_NO_APNS=1`) posts ordinary alerts. The lock screen's one *Live
   Activity* counts *N need you · N working*: the questions on computers whose
   notifications are on, and the commands run from the phone still working whose pane is not asking; its
-  line is the newest question (*api: Create file docs/json.md?*), else the
-  newest working command, with *Answer* (opens that pane) in amber while
+  line is the tab of the newest question, else of the newest working command (with
+  *Show the command* on also the question or the command: *api: Create file docs/json.md?*), with *Answer* (opens that pane) in amber while
   something needs you; with nothing waiting it ends at once, and one left
   without an update for an hour (the app closed) reads *Open Rift to see what
   waits now*.
@@ -825,12 +853,14 @@ on the desktop (also for shells a phone started while no window is open).
   min); each computer's page (Settings › Computers) and *This pane* have a *Notifications* switch that turns its notifications off; a command run from the phone still notifies
   while *Commands I ran here* is on. *AI limits* › *A limit reaches 90%* (on by
   default) alerts once for each limit of the computer's AI accounts, until it
-  resets; a tap opens the *AI limits* sheet. A computer's notification preference changes only
+  resets (the account's address only with *Show the command* on); a tap opens the *AI limits* sheet. A computer's notification preference changes only
   after the phone saves it; a failed save shows an error and leaves the
   control available to retry. A failed Unpair also leaves a retry path.
   Settings keeps an unsaved phone name available after a failed save, and a
   completed save never replaces a newer edit still being typed.
-  Settings › Notifications › *Try it* shows a sample of each, made on the phone
+  When iOS does not let Rift send alerts, *Notifications* starts with
+  *Notifications Are Off* and *Open Settings*, and its choices are dimmed.
+  The hidden *Diagnostics* page (`rift://diagnostics`) shows a sample of each, made on the phone
   and needing no computer: tiles post the alerts (*Finished*, *Failed* with its
   last line, *Agent asking* with the agent's own buttons and typed reply,
   *Password*, *Needs input*) worded and drawn as the real ones, after the same

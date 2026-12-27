@@ -15,6 +15,9 @@ import {
   luminance,
   over,
   paletteFrom,
+  STRONG_LINE,
+  STRONG_TEXT,
+  strongerContrast,
   withAlpha,
   type Ground,
 } from "../src/ui/palette";
@@ -129,6 +132,20 @@ describe.each(APP_THEMES.map((t) => [t.name, t] as const))("text contrast in %s 
   it("is dark or light as its ground is", () => {
     expect(colors.dark).toBe(theme.dark);
     expect(colors.bg).toBe(over(`#${theme.bg}`, "#000000"));
+  });
+});
+
+describe.each(APP_THEMES.map((t) => [t.name, t] as const))("Increase Contrast in %s", (_name, theme) => {
+  const plain = paletteFrom(theme);
+  const strong = strongerContrast(plain);
+  it("lines at 3:1 and quiet text at 7:1 on every ground, as near as the theme's own text gets; the rest is the theme's", () => {
+    for (const ground of [strong.bg, strong.surface, strong.sheet, strong.menu]) {
+      const most = contrast(plain.textBright, ground);
+      for (const line of [strong.hairline, strong.menuRim]) expect(contrast(line, ground)).toBeGreaterThanOrEqual(Math.min(STRONG_LINE, most) - 0.01);
+      for (const quiet of [strong.textMuted, strong.textDim, strong.placeholder]) expect(contrast(quiet, ground)).toBeGreaterThanOrEqual(Math.min(STRONG_TEXT, most) - 0.01);
+    }
+    const { hairline: _h, menuRim: _r, textMuted: _m, textDim: _d, placeholder: _p, ...rest } = strong;
+    expect(plain).toMatchObject(rest);
   });
 });
 

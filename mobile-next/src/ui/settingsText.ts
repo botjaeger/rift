@@ -68,8 +68,12 @@ export function notifySummary(s: { notifyPolicy: NotifyPolicy; notifyMyCommands:
 /** The Notifications page's example alert, worded as the app posts it. */
 export function notifyExample(hostName: string | null, showCommand: boolean): { title: string; sub: string } {
   const t = doneText({ host: hostName ?? "your computer", tab: "api", command: "npm test", exit: 1, durationMs: 42_000, showCommand });
-  return { title: t.title, sub: t.subtitle };
+  return { title: t.title, sub: [t.subtitle, t.body].filter(Boolean).join(" · ") };
 }
+
+/** Why a test alert did not show. */
+export const NOTIFY_OFF = "Notifications are off for Rift. Turn them on in the Settings app.";
+export const NO_ALERTS = "This device shows no alerts.";
 
 /** Under Confirm with Face ID while it cannot apply: what it still needs. */
 export function confirmNeeds(lock: boolean, ask: boolean): string | undefined {

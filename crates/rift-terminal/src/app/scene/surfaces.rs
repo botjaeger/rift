@@ -119,8 +119,7 @@ impl App {
             );
             // opaque under a translucent window: the panes never show through
             l4.rect([0.0, 0.0], [w, tabbar::bar_h()], theme.bg_chrome, 0.0);
-            l4.quads.extend(bar_layer.quads);
-            l4.texts.extend(bar_layer.texts);
+            l4.append(bar_layer);
         } else if bar > 0.0 {
             tabbar::render(
                 scene.layer(0),
@@ -141,9 +140,7 @@ impl App {
             );
         }
         // the lifted tab floats over everything below the menus
-        let l5 = scene.layer(5);
-        l5.quads.extend(over.quads);
-        l5.texts.extend(over.texts);
+        scene.layer(5).append(over);
     }
 
     /// Layer 1: the side panels beside the panes (a maximized review: layer 3).
@@ -204,12 +201,12 @@ impl App {
             if self.win.review.open && self.win.review.maximized && !settings_open {
                 // over the panes and their overlays (layer 2), under the palette
                 let rect = if cards {
-                    panel_card(scene.layer(3), rv_rect, theme.card())
+                    panel_card(scene.surface(3), rv_rect, theme.card())
                 } else {
                     rv_rect
                 };
                 crate::views::review_panel::render(
-                    scene.layer(3),
+                    scene.surface(3),
                     engine,
                     theme,
                     &mut self.win.review,
@@ -328,7 +325,7 @@ impl App {
             // list) whose hits would otherwise take its clicks
             let mut panel_hits = Vec::new();
             crate::views::history::render(
-                scene.layer(2),
+                scene.surface(2),
                 engine,
                 theme,
                 &self.win.history,
@@ -343,7 +340,7 @@ impl App {
         if editor_active && completion.open && !palette.open && !self.win.history.open {
             let mut panel_hits = Vec::new();
             completion_view::render(
-                scene.layer(2),
+                scene.surface(2),
                 engine,
                 theme,
                 completion,
@@ -370,7 +367,7 @@ impl App {
                 rift_renderer::mono_family(),
                 rift_renderer::glyphon::Weight::NORMAL,
             );
-            let layer2 = scene.layer(2);
+            let layer2 = scene.surface(2);
             layer2.rect(
                 [px - 1.0, py - 1.0],
                 [tw + 2.0, line_h.max(20.0)],
@@ -439,7 +436,7 @@ impl App {
                     // matching lines (kept lines with context or invert)
                     let counter = f.counter(shown);
                     search::render(
-                        scene.layer(search_layer),
+                        scene.surface(search_layer),
                         engine,
                         theme,
                         &f.query,
@@ -462,7 +459,7 @@ impl App {
                     )
                 }
                 _ => search::render(
-                    scene.layer(search_layer),
+                    scene.surface(search_layer),
                     engine,
                     theme,
                     &search_state.query,
@@ -497,6 +494,8 @@ impl App {
     pub(super) fn draw_settings(&mut self, f: &FrameCtx, out: &mut FrameOut) {
         if f.settings_open {
             self.sync_ai_accounts();
+            self.remember_settings_page();
+            self.win.settings.os_light = self.os_light;
         }
         let &FrameCtx {
             w,
@@ -570,9 +569,7 @@ impl App {
                 settings_names,
                 settings_stops,
             );
-            let l4 = scene.layer(4);
-            l4.quads.extend(list.quads);
-            l4.texts.extend(list.texts);
+            scene.layer(4).append(list);
             // keyboard focus ring around the focused control
             if let Some(focus) = &settings_state.focus
                 && let Some(hit) = hits.iter().find(|h| h.target == *focus)
@@ -613,7 +610,7 @@ impl App {
         palette_row_hits.clear();
         if palette.open {
             palette::render(
-                scene.layer(4),
+                scene.surface(4),
                 engine,
                 theme,
                 palette,
@@ -655,7 +652,7 @@ impl App {
         {
             let bar_h = crate::views::hints::MARK_BAR_H;
             crate::views::hints::mark_bar(
-                scene.layer(2),
+                scene.surface(2),
                 engine,
                 theme,
                 [
@@ -670,7 +667,7 @@ impl App {
         // ⌃Tab's most-recently-used switcher
         self.win.tab_switcher_rows = match &switcher {
             Some((rows, highlight)) => crate::views::tab_switcher::render(
-                scene.layer(4),
+                scene.surface(4),
                 engine,
                 theme,
                 rows,
@@ -700,38 +697,18 @@ impl App {
         };
         let keymap_ref = &self.keymap;
         let scene = &mut self.win.scene;
-        // ── layer 5: context menu ──
-        if self.win.context_menu.open {
-            self.win.context_menu_rects = context_menu::render(
-                scene.layer(5),
-                engine,
-                theme,
-                &self.win.context_menu,
-                keymap_ref,
-                w,
-                h,
-            );
-        } else {
-            self.win.context_menu_rects.clear();
-        }
-        (self.win.chip_menu_card, self.win.chip_menu_rows) = match &self.win.chip_menu {
-            Some(menu) => crate::views::chip_menu::render(
-                scene.layer(5),
-                engine,
-                theme,
-                menu,
-                [w, h],
-                bar + 4.0,
-                self.win.mouse,
-                blink,
-            ),
-            None => ([0.0; 4], Vec::new()),
-        };
         // notifications popover, dropped from the inbox button; toasts stack
-        // in the same corner while it is closed
+        // in the same corner while it is closed; menus open over both
+        // a popover drops from its button, or from the » that holds it
+        let anchors = |h: &&Hit, item: rift_core::ToolbarItem| match &h.target {
+            ClickTarget::ToggleNotifications => item == rift_core::ToolbarItem::Notifications,
+            ClickTarget::ToggleAiLimits => item == rift_core::ToolbarItem::AiLimits,
+            ClickTarget::ToolbarMore(more) => more.contains(&item),
+            _ => false,
+        };
         let anchor = hits
             .iter()
-            .find(|h| matches!(h.target, ClickTarget::ToggleNotifications))
+            .find(|h| anchors(h, rift_core::ToolbarItem::Notifications))
             .map(|h| h.rect)
             .unwrap_or([w - 80.0, 7.0, 28.0, 28.0]);
         // badges rasterize brand marks at device resolution
@@ -740,18 +717,9 @@ impl App {
             .window
             .as_ref()
             .map_or(1.0, |w| w.scale_factor() as f32);
-        self.win.note_toast_hits = crate::views::notifications::render_toasts(
-            scene.layer(5),
-            engine,
-            theme,
-            toast_entries,
-            anchor[1] + anchor[3] + 10.0,
-            w,
-            scale,
-        );
         if self.win.notifications.open {
             self.win.notifications_hits = crate::views::notifications::render(
-                scene.layer(5),
+                scene.surface(5),
                 engine,
                 theme,
                 &mut self.win.notifications,
@@ -769,11 +737,11 @@ impl App {
         if self.win.ai_panel.open {
             let anchor = hits
                 .iter()
-                .find(|h| h.target == ClickTarget::ToggleAiLimits)
+                .find(|h| anchors(h, rift_core::ToolbarItem::AiLimits))
                 .map(|h| h.rect)
                 .unwrap_or([w - 80.0, 7.0, 28.0, 28.0]);
             self.win.ai_panel_hits = crate::views::ai_limits::render(
-                scene.layer(5),
+                scene.surface(5),
                 engine,
                 theme,
                 &mut self.win.ai_panel,
@@ -790,13 +758,56 @@ impl App {
         } else {
             self.win.ai_panel_hits = Default::default();
         }
+        // under the open AI limits panel, so that neither covers the other
+        let toast_top = if self.win.ai_panel.open {
+            let c = self.win.ai_panel_hits.card;
+            c[1] + c[3] + 10.0
+        } else {
+            anchor[1] + anchor[3] + 10.0
+        };
+        self.win.note_toast_hits = crate::views::notifications::render_toasts(
+            scene.surface(5),
+            engine,
+            theme,
+            toast_entries,
+            toast_top,
+            w,
+            scale,
+        );
+        // ── layer 6: context menu (over a toast) ──
+        if self.win.context_menu.open {
+            self.win.context_menu_hits = context_menu::render(
+                scene.surface(6),
+                engine,
+                theme,
+                &self.win.context_menu,
+                keymap_ref,
+                w,
+                h,
+            );
+        } else {
+            self.win.context_menu_hits.clear();
+        }
+        (self.win.chip_menu_card, self.win.chip_menu_rows) = match &self.win.chip_menu {
+            Some(menu) => crate::views::chip_menu::render(
+                scene.surface(5),
+                engine,
+                theme,
+                menu,
+                [w, h],
+                bar + 4.0,
+                self.win.mouse,
+                blink,
+            ),
+            None => ([0.0; 4], Vec::new()),
+        };
         if let Some(hs) = &self.win.hints {
             let items: Vec<(&str, [f32; 4], bool)> = hs
                 .items
                 .iter()
                 .map(|(l, r, t)| (l.as_str(), *r, matches!(t, HintTarget::Open(_))))
                 .collect();
-            crate::views::hints::render(scene.layer(5), engine, theme, &items, &hs.typed, w, bar);
+            crate::views::hints::render(scene.surface(5), engine, theme, &items, &hs.typed, w, bar);
         }
     }
 }

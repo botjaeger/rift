@@ -3,14 +3,16 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, View, type StyleProp, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { homeHost, homeModel, peekLines, previewLines, rowDetail, type HomeFilter, type PreviewRun, type RowDetail } from "@/allTabs";
+import { homeHost, homeModel, homeMoves, knownWindows, peekLines, previewLines, rowDetail, type HomeFilter, type PreviewRun, type RowDetail } from "@/allTabs";
+import { onHomeFilter } from "@/appActions";
 import { hostHome } from "@/chips";
 import { roundTrip } from "@/computers";
-import { canClose, canOperate, hasFeature, type HostView } from "@/fleet";
+import { canClose, canMove, canOperate, hasFeature, type HostView } from "@/fleet";
 import { idleSince, seenIdle, seenWorking, tabKey, tabKind, trackIdle, workingSince, type RowContext, type TabRow } from "@/now";
 import { programTitle } from "@/paneView";
 import { fleet, useApp } from "@/runtime";
 import { replacedPairing } from "@/stores";
+import { dragLift } from "@/haptics";
 import { dismissKeyboard } from "../../modules/rift-keys";
 import { Button } from "@/ui/Button";
 import { useConfirm } from "@/ui/ConfirmSheet";
@@ -20,32 +22,38 @@ import { FilterMenu } from "@/ui/FilterMenu";
 import { spokenLabel } from "@/ui/format";
 import { hostDot } from "@/ui/hostDot";
 import { Icon } from "@/ui/Icon";
-import { canNewTab } from "@/ui/newTab";
+import { canNewPane, canNewTab } from "@/ui/newTab";
 import { ErrorText } from "@/ui/Notice";
 import type { Palette } from "@/ui/palette";
 import { ProgramMark, ProgramTile } from "@/ui/ProgramMark";
 import { headerTop, IconButton, useOnSide } from "@/ui/Screen";
 import { TitleMark } from "@/ui/Splash";
+import { TabMenu } from "@/ui/TabMenu";
 import { KIND_COLOR, StatusMark } from "@/ui/StatusMark";
 import { SwipeRow, type SwipeHandle } from "@/ui/SwipeRow";
-import { CONTROL_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors, useStacked } from "@/ui/theme";
+import { TEXT_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors, useIconScale, useStacked } from "@/ui/theme";
 import { useClose } from "@/ui/useClose";
 import { useNow } from "@/ui/useNow";
 import { useTabRefresh } from "@/ui/useTabRefresh";
+import { UndoClose } from "@/ui/UndoClose";
 import { Toast, TOAST_MS } from "@/ui/useToast";
 
 const paneRoute = (key: string, id: number) => ({ pathname: "/host/[key]/pane/[id]", params: { key, id: String(id) } }) as const;
 
 /** The bottom bar over its safe area: the search and + (44 pt), 8 over and under, its hairline. */
 const BAR = TOUCH + 2 * 8 + 1;
+/** The search and + at the large text sizes. */
+const TALL = 60;
 
 /**
  * Home: Rift's mark (the splash glides into it, ui/Splash.tsx TitleMark), "Tabs", the computer with
  * its round trip (a tap opens Computers) and Settings; the state filter and the list or grid; then
  * the tabs, what waits for you and what failed first, each with what it is doing. A row
- * slides left to Close; a long press asks to close too. The search ("Find a tab or run a command":
- * Return opens the first match, else runs it in a new tab) and + stay at the foot, over the
- * keyboard while it is up.
+ * slides left to Close; a hold shows its preview and its menu (TabMenu.tsx). While the computer does
+ * not answer, a row under the header says so with Try Again, and the last tabs it had show without
+ * their states. The search only searches (Return too): its first row runs what is typed in a new tab.
+ * The search and + stay at the foot, over the keyboard while it is up. At the large text sizes the
+ * computer has a row of its own and each state is in words under its tab.
  */
 export function Home() {
   const styles = useStyles();
@@ -62,6 +70,8 @@ export function Home() {
   const name = host?.record.name ?? "";
 
   const [filter, setFilter] = useState<HomeFilter>("all");
+  // the app icon's Waiting Questions (appActions.ts)
+  useEffect(() => onHomeFilter(setFilter), []);
   const [query, setQuery] = useState("");
   // the one row showing Close
   const [swiped, setSwiped] = useState<string | null>(null);
@@ -124,7 +134,10 @@ export function Home() {
   const refresh = useTabRefresh(host ? [key] : []);
   const [error, setError] = useState<string | null>(null);
   const confirm = useConfirm();
-  const closeShell = useClose(key, -1, setError, say, undefined, confirm.ask);
+  const closeShell = useClose(key, -1, setError, confirm.ask);
+  // the tab held, and whether its menu is up (mounted until it has gone: Close Tab may ask then)
+  const [held, setHeld] = useState<{ r: TabRow; up: boolean } | null>(null);
+  const stacked = useStacked();
   const operate = !!host && canOperate(host);
   const closable = canClose(host ?? undefined);
   const canNew = online && operate && canNewTab(host);
@@ -136,24 +149,33 @@ export function Home() {
     if (!canNew) return say(hasFeature(host, "open") ? `${name} has no tab to open one beside` : `Update Rift on ${name} to open tabs`, false);
     router.push({ pathname: "/new", params: { key, from: "home", ...(run ? { run } : null) } });
   };
-  // a view-only phone runs nothing
-  const finds = host && !operate ? "Find a tab" : "Find a tab or run a command";
   const typed = query.trim();
-  const submit = () => {
-    if (!typed) return;
-    const first = rows[0];
-    if (first) return void open(first);
-    newTab(typed);
-  };
+  const move = (r: TabRow, to: number | null, way: "up" | "down") =>
+    to === null || r.pane === null || !host || !canMove(host)
+      ? undefined
+      : () => {
+          setError(null);
+          void fleet.moveShell(r.host, r.pane!, "tab", to).then((x) => {
+            if (!x.ok) setError(x.message);
+            else AccessibilityInfo.announceForAccessibility(`${r.title} moved ${way}`);
+          });
+        };
+  const split = (r: TabRow) => (host && r.pane !== null && canNewPane(host, r.pane) ? () => router.push({ pathname: "/new", params: { key, pane: String(r.pane), mode: "split", from: "home" } }) : undefined);
 
   // the rows' actions, read when used (the memoized rows keep their first callbacks)
   const acts = useRef<RowActs>(null!);
   useEffect(() => {
     acts.current = {
       open,
-      close: (r, held) => {
+      close: (r) => {
         setSwiped(null);
-        if (r.pane !== null) closeShell(r.pane, "tab", held);
+        if (r.pane !== null) closeShell(r.pane, "tab");
+      },
+      hold: (r) => {
+        dismissKeyboard();
+        setSwiped(null);
+        dragLift();
+        setHeld({ r, up: true });
       },
       swipe: (r, on) => setSwiped(on ? r.key : null),
     };
@@ -161,12 +183,12 @@ export function Home() {
 
   const titleBar = (actions: boolean) => (
     <View style={[styles.header, { paddingTop: headerTop(insets.top, onSide) }]}>
-      <TitleMark />
-      <Text style={styles.title} accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE} {...refresh.actions}>
+      {stacked ? null : <TitleMark />}
+      <Text style={styles.title} accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={TEXT_FONT_SCALE} {...refresh.actions}>
         Tabs
       </Text>
       <View style={styles.actions}>
-        {actions && host ? <Computer host={host} others={paired.length - 1} /> : null}
+        {actions && host && !stacked ? <Computer host={host} others={paired.length - 1} /> : null}
         {actions ? <IconButton icon="settings" label="Settings" onPress={() => router.push("/settings")} /> : null}
       </View>
     </View>
@@ -177,18 +199,23 @@ export function Home() {
     return (
       <View style={styles.page}>
         {titleBar(false)}
-        <Message title="Could not read this device’s keys" text={`${s.loadError}. Unlock the device, then try again.`} action="Try again" onPress={() => void fleet.retryInit()} />
+        <Message title="Could not read this device’s keys" text={`${s.loadError}. Unlock the device, then try again.`} action="Try Again" onPress={() => void fleet.retryInit()} />
       </View>
     );
   }
 
   const foot = keyboard > 0 ? 0 : insets.bottom;
+  const known = host ? knownWindows(host).windows.length > 0 : false;
+  const h = held?.r ?? null;
+  const moves = h ? homeMoves(rows, h) : { up: null, down: null };
   return (
     <View style={[styles.page, { paddingBottom: keyboard }]}>
       {titleBar(true)}
+      {stacked && host ? <Computer host={host} others={paired.length - 1} own /> : null}
+      {host && model.last && known ? <AwayRow host={host} now={now} /> : null}
       {model.counts.all > 0 ? (
         <View style={styles.tools}>
-          <FilterMenu value={filter} counts={model.counts} onChange={setFilter} />
+          <FilterMenu value={model.last ? "all" : filter} counts={model.last ? { ...model.counts, needs: 0, working: 0, failed: 0, idle: 0 } : model.counts} onChange={model.last ? undefined : setFilter} />
           <View style={styles.views} accessibilityRole="radiogroup" accessibilityLabel="View">
             {(["list", "grid"] as const).map((v) => (
               <Pressable
@@ -210,7 +237,7 @@ export function Home() {
       ) : null}
       {host?.notice ? <ErrorText style={styles.notice}>{host.notice}</ErrorText> : null}
       {error ? <ErrorText style={styles.notice}>{error}</ErrorText> : null}
-      {host && !online && !host.quiet ? (
+      {host && model.last && !known && !online ? (
         <ScrollView refreshControl={refresh.control} contentContainerStyle={styles.away} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled">
           <Away host={host} now={now} />
         </ScrollView>
@@ -228,30 +255,30 @@ export function Home() {
             const current = currentPane !== null && item.tab.panes.some((p) => p.id === currentPane);
             const detail = rowDetail(item, rows, home);
             return view === "grid" ? (
-              <Tile r={item} detail={detail} current={current} closable={closable} acts={acts} home={home} />
+              <Tile r={item} detail={detail} current={current} closable={closable} last={model.last} acts={acts} home={home} />
             ) : (
-              <Row r={item} detail={detail} current={current} compact={compact} roomy={roomy} closable={closable} open={swiped === item.key} acts={acts} home={home} />
+              <Row r={item} detail={detail} current={current} compact={compact} roomy={roomy} closable={closable} last={model.last} open={swiped === item.key} acts={acts} home={home} />
             );
           }}
-          extraData={[now, currentPane, closable, home, swiped, compact, roomy]}
+          extraData={[now, currentPane, closable, home, swiped, compact, roomy, model.last]}
           ListHeaderComponent={
             typed && canNew ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Run ${typed} in a new tab`} onPress={() => newTab(typed)} style={({ pressed }) => [styles.run, pressed && styles.pressed]}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Run ${typed} in a New Tab`} onPress={() => newTab(typed)} style={({ pressed }) => [styles.run, pressed && styles.pressed]}>
                 <Icon name="shell" size={20} color={colors.textBright} />
-                <View style={styles.grow}>
-                  <Text style={styles.runText} numberOfLines={1}>
-                    {typed}
-                  </Text>
-                  <Text style={styles.quiet}>Run in a new tab</Text>
-                </View>
+                <Text style={[styles.runText, styles.grow]} numberOfLines={3}>
+                  Run “{typed}” in a New Tab
+                </Text>
               </Pressable>
             ) : null
           }
           ListEmptyComponent={
             !host ? null : model.counts.all === 0 ? (
-              typed ? null : <Message title="No tabs open" text={canNew ? `Type a command below to run it on ${name}, or tap + for a new tab.` : "Tabs opened on the computer show here."} />
+              typed ? null : <Message title="No tabs open" text={canNew ? `Tap + for a new tab on ${name}, or type a command below and tap Run.` : "Tabs opened on the computer show here."} />
             ) : (
-              <Text style={styles.none}>{typed ? "No open tab matches." : "No tabs here now."}</Text>
+              <View style={styles.none}>
+                <Text style={styles.quiet}>{typed ? `No tab matches “${typed}”.` : "No tabs here now."}</Text>
+                {typed ? <Button label="Clear Search" variant="secondaryAccent" onPress={() => setQuery("")} style={styles.messageAction} /> : null}
+              </View>
             )
           }
           onScrollBeginDrag={() => setSwiped(null)}
@@ -262,41 +289,108 @@ export function Home() {
           maintainVisibleContentPosition={{ disabled: true }}
         />
       )}
-      {toast ? (
-        <View style={[styles.toast, { bottom: keyboard + foot + BAR + 12 }]} pointerEvents="none">
-          <Toast text={toast.text} icon={toast.done ? "check" : undefined} />
-        </View>
-      ) : null}
+      <View style={[styles.toast, { bottom: keyboard + foot + (stacked ? BAR + TALL - TOUCH : BAR) + 12 }]} pointerEvents="box-none">
+        <UndoClose>{toast ? <Toast text={toast.text} icon={toast.done ? "check" : undefined} /> : null}</UndoClose>
+      </View>
       <View style={[styles.bar, { paddingBottom: 8 + foot }]}>
         <Field
           icon="search"
-          label={finds}
-          placeholder={finds}
+          label="Search Tabs"
+          placeholder="Search Tabs"
           value={query}
           onChangeText={setQuery}
-          onSubmitEditing={submit}
+          onSubmitEditing={() => dismissKeyboard()}
           autoCapitalize="none"
           autoCorrect={false}
-          returnKeyType="go"
-          style={styles.grow}
+          returnKeyType="search"
+          style={[styles.grow, stacked && styles.tall]}
         />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="New tab"
+          accessibilityLabel="New Tab"
           accessibilityState={{ disabled: !canNew }}
           onPress={() => newTab()}
-          style={({ pressed }) => [styles.plus, pressed && styles.plusPressed, !canNew && styles.plusOff]}
+          style={({ pressed }) => [styles.plus, stacked && styles.tall, stacked && styles.wide, pressed && styles.plusPressed, !canNew && styles.plusOff]}
         >
-          <Icon name="add" size={20} color={colors.onAccent} />
+          <Icon name="add" size={stacked ? 28 : 20} color={colors.onAccent} />
         </Pressable>
       </View>
+      {h ? (
+        <TabMenu
+          visible={held!.up}
+          onDismiss={() => setHeld({ r: h, up: false })}
+          title={h.title}
+          head={{ mark: <ProgramMark program={h.program} agent={h.agent} size={20} />, state: model.last || h.kind === "idle" ? null : <StatusMark kind={h.kind} size={18} /> }}
+          preview={<Preview r={h} home={home} />}
+          items={[
+            { icon: "terminal", label: "Open", onPress: h.pane === null ? undefined : () => open(h) },
+            { icon: "newPane", label: "Split Pane", onPress: split(h) },
+            { icon: "arrowUp", label: "Move Up", onPress: move(h, moves.up, "up") },
+            { icon: "arrowDown", label: "Move Down", onPress: move(h, moves.down, "down") },
+            { icon: "close", label: "Close Tab", destructive: true, onPress: closable && h.pane !== null ? () => acts.current.close(h) : undefined },
+          ]}
+        />
+      ) : null}
       {confirm.sheet}
     </View>
   );
 }
 
-/** The computer in the header: its state's colour on its icon, its name, its round trip or what it is doing. A tap opens Computers. */
-function Computer({ host, others }: { host: HostView; others: number }) {
+/** The held tab's last lines. */
+function Preview({ r, home }: { r: TabRow; home: string | null }) {
+  const lines = previewLines(r, 8, home);
+  return lines.length > 0 ? <Lines lines={lines} /> : null;
+}
+
+/** The connection row while the computer does not answer (the HigLaunchNew board): who, since when, and the way back. Its last tabs are under it. */
+function AwayRow({ host, now }: { host: HostView; now: number }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const router = useRouter();
+  const { key, name } = host.record;
+  const { conn } = host;
+  const line = hostLine(conn, now, null, lastSeenAt(host), false);
+  const refused = refusal(conn) !== null;
+  const stacked = useStacked();
+  // a try after one that failed is no news: the row would change its words and its height at each
+  const trying = (conn.status === "connecting" && conn.attempt === 0) || conn.status === "open" || conn.status === "idle";
+  const again = conn.status === "connecting" && !trying;
+  const gone = conn.status === "failed" && (conn.failure === "host_quit" || conn.failure === "remote_off");
+  const seen = lastSeenAt(host);
+  // the large text sizes: the row over it has the computer's mark and name
+  const title = trying ? (stacked ? "Connecting" : `Connecting to ${name}`) : conn.status === "offline" ? "This phone has no network" : refused || gone ? awayTitle(conn, name) : stacked ? "Does not answer" : `${name} does not answer`;
+  const under = trying ? "Your last tabs, until it answers" : refused || gone ? line.hint : seen !== null ? `Last seen ${agoText(now - seen)}` : "Your last tabs, until it answers";
+  const action = refused ? { label: "Connection", go: () => router.push({ pathname: "/connection", params: { key } }) } : (line.retry || again) && !trying ? { label: "Try Again", go: () => void fleet.retry(key) } : null;
+  const button = action ? (
+    <Pressable accessibilityRole="button" accessibilityLabel={action.label} onPress={action.go} style={({ pressed }) => [styles.awayAction, stacked && styles.awayUnder, pressed && styles.pressed]}>
+      <Text style={styles.awayActionText} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
+        {action.label}
+      </Text>
+    </Pressable>
+  ) : null;
+  return (
+    <View key={stacked ? "stacked" : "row"} style={[styles.awayRow, stacked && styles.awayStacked]}>
+      {stacked ? null : <Icon name="computer" size={18} color={refused ? colors.error : trying ? colors.accent : colors.warning} />}
+      <View style={styles.grow}>
+        <View accessible accessibilityLiveRegion="polite">
+          <Text style={styles.awayTitle} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
+            {title}
+          </Text>
+          {under ? (
+            <Text style={styles.quiet} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
+              {under}
+            </Text>
+          ) : null}
+        </View>
+        {stacked ? button : null}
+      </View>
+      {stacked ? null : button}
+    </View>
+  );
+}
+
+/** The computer in the header: its state's colour on its icon, its name, its round trip or what it is doing. A tap opens Computers. `own`: a row of its own (the large text sizes). */
+function Computer({ host, others, own }: { host: HostView; others: number; own?: boolean }) {
   const colors = useColors();
   const styles = useStyles();
   const router = useRouter();
@@ -304,6 +398,8 @@ function Computer({ host, others }: { host: HostView; others: number }) {
   const online = host.conn.status === "open";
   const ms = online ? roundTrip(host.conn) : null;
   const trying = hostDot(host) === "accent";
+  // away for now: amber, as the row under the header (a refusal stays red)
+  const away = !online && !trying && refusal(host.conn) === null;
   const word = online ? (ms === null ? "" : `${ms}ms`) : (refusal(host.conn) ?? (trying ? "Connecting" : "Offline"));
   return (
     <Pressable
@@ -311,17 +407,18 @@ function Computer({ host, others }: { host: HostView; others: number }) {
       accessibilityLabel={spokenLabel(name, online ? "connected" : null, online && ms !== null ? `${ms} ms` : word, others > 0 ? `${others} other ${others === 1 ? "computer" : "computers"}` : null)}
       accessibilityHint="Opens Computers"
       onPress={() => router.push({ pathname: "/computers", params: { key, from: "home" } })}
-      style={({ pressed }) => [styles.computer, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.computer, own && styles.computerRow, pressed && styles.pressed]}
     >
-      <Icon name="computer" size={16} color={colors[hostDot(host)]} />
-      <Text style={styles.computerName} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+      <Icon name="computer" size={own ? 24 : 16} color={away ? colors.warning : colors[hostDot(host)]} />
+      <Text style={[styles.computerName, own && styles.computerOwn]} numberOfLines={own ? 2 : 1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
         {name}
       </Text>
       {word ? (
-        <Text style={[styles.computerWord, refusal(host.conn) !== null && styles.red]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        <Text style={[styles.computerWord, refusal(host.conn) !== null && styles.red, away && styles.amber]} numberOfLines={1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
           {word}
         </Text>
       ) : null}
+      {own ? <Icon name="chevronRight" size={20} color={colors.textMuted} /> : null}
     </Pressable>
   );
 }
@@ -343,7 +440,7 @@ function Away({ host, now }: { host: HostView; now: number }) {
     <Message
       title={host.conn.status === "failed" && host.conn.failure !== "gave_up" && host.conn.failure !== "unreachable" ? awayTitle(host.conn, name) : `${name} is offline`}
       text={text}
-      action={line.retry ? "Try again" : undefined}
+      action={line.retry ? "Try Again" : undefined}
       onPress={() => void fleet.retry(key)}
     />
   );
@@ -365,8 +462,9 @@ export function Message({ title, text, action, onPress }: { title: string; text:
 
 interface RowActs {
   open: (r: TabRow) => void;
-  /** `held`: by a hold, which always asks first. */
-  close: (r: TabRow, held?: boolean) => void;
+  close: (r: TabRow) => void;
+  /** A hold: the tab's preview and menu. */
+  hold: (r: TabRow) => void;
   swipe: (r: TabRow, open: boolean) => void;
 }
 
@@ -375,6 +473,8 @@ interface RowProps {
   detail: RowDetail;
   current: boolean;
   closable: boolean;
+  /** The computer does not answer: no state is known. */
+  last: boolean;
   acts: { current: RowActs };
   home: string | null;
 }
@@ -384,7 +484,7 @@ const inkOf = (tone: PreviewRun["tone"], t: Palette["terminal"]): string =>
   ({ ink: t.ink, dim: t.dim, red: t.ansi[1], green: t.ansi[2], yellow: t.ansi[3], blue: t.ansi[4], cyan: t.ansi[6] })[tone] ?? t.ink;
 
 /** Lines of a pane on the terminal's ground. */
-function Lines({ lines }: { lines: PreviewRun[][] }) {
+export function Lines({ lines }: { lines: PreviewRun[][] }) {
   const colors = useColors();
   const styles = useStyles();
   return lines.map((runs, i) => (
@@ -398,25 +498,33 @@ function Lines({ lines }: { lines: PreviewRun[][] }) {
   ));
 }
 
+/** A state in words, for the large text sizes: under the tab, with its mark. */
+const STATE_WORDS = { needs: "Waiting", working: "Running", failed: "Failed", idle: "Idle" } as const;
+
 /** "Waiting" or "Failed" at the end of a row; the quiet states are their mark alone. */
 function Word({ r }: { r: TabRow }) {
   const colors = useColors();
   const styles = useStyles();
   if (r.kind !== "needs" && r.kind !== "failed") return null;
   return (
-    <Text style={[styles.word, { color: colors[KIND_COLOR[r.kind]] }]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+    <Text style={[styles.word, { color: colors[KIND_COLOR[r.kind]] }]} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
       {r.kind === "needs" ? "Waiting" : "Failed"}
     </Text>
   );
 }
+
+/** The hold's menu for a screen reader, which cannot hold. */
+const MORE_ACTION = { name: "more", label: "Show menu" };
 
 const spoken = (r: TabRow, detail: RowDetail, current: boolean) => spokenLabel(r.title, current ? "current tab" : null, r.agent ? programTitle(r.program ?? "claude") : null, detail.place, detail.text, r.state);
 
 /** A row's second line: where it is (only when that tells it apart), then what it is doing. */
 function Detail({ detail, asks, style }: { detail: RowDetail; asks?: boolean; style?: StyleProp<TextStyle> }) {
   const styles = useStyles();
+  const stacked = useStacked();
+  if (!detail.place && !detail.text) return null;
   return (
-    <Text style={[detail.words ? styles.words : styles.command, asks && styles.asked, style]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+    <Text style={[detail.words ? styles.words : styles.command, asks && styles.asked, style]} numberOfLines={stacked ? 3 : 1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
       {detail.place ? <Text style={styles.command}>{`${detail.place} · `}</Text> : null}
       {detail.text}
     </Text>
@@ -431,7 +539,7 @@ function State({ r, small }: { r: TabRow; small: boolean }) {
     <View style={styles.state}>
       {small ? null : <Word r={r} />}
       {age ? (
-        <Text style={styles.age} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        <Text style={styles.age} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
           {age}
         </Text>
       ) : null}
@@ -444,14 +552,19 @@ function State({ r, small }: { r: TabRow; small: boolean }) {
  * A tab in the list: its program's mark, its name and state, what it is doing under it, and with
  * few tabs its last output. One line from `HOME_COMPACT_FROM` tabs on.
  */
-const Row = memo(function Row({ r, detail, current, compact, roomy, closable, open, acts }: RowProps & { compact: boolean; roomy: boolean; open: boolean }) {
+const Row = memo(function Row({ r, detail, current, compact, roomy, closable, last, open, acts }: RowProps & { compact: boolean; roomy: boolean; open: boolean }) {
   const styles = useStyles();
+  const colors = useColors();
   // at the accessibility sizes the name keeps the line to itself
-  const inline = !useStacked() && compact;
+  const stacked = useStacked();
+  const icons = useIconScale();
+  const inline = !stacked && compact;
   const asks = r.kind === "needs";
   const peek = roomy ? peekLines(r) : [];
+  // a name with nothing under it (the last known tabs): on the tile's middle
+  const lone = !detail.place && !detail.text && (last || !stacked) && peek.length === 0;
   const name = (
-    <Text style={[compact ? styles.nameSmall : styles.name, inline ? styles.nameInline : styles.grow]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+    <Text style={[compact ? styles.nameSmall : styles.name, inline ? styles.nameInline : styles.grow]} numberOfLines={stacked ? 2 : 1} ellipsizeMode="middle" maxFontSizeMultiplier={TEXT_FONT_SCALE}>
       {r.title}
     </Text>
   );
@@ -459,11 +572,13 @@ const Row = memo(function Row({ r, detail, current, compact, roomy, closable, op
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={spoken(r, detail, current)}
-      accessibilityHint="Opens it"
+      accessibilityHint="Opens it. Hold for more"
       {...handle}
+      accessibilityActions={[...handle.accessibilityActions, MORE_ACTION]}
+      onAccessibilityAction={(e) => (e.nativeEvent.actionName === MORE_ACTION.name ? acts.current.hold(r) : handle.onAccessibilityAction(e))}
       disabled={r.pane === null}
       onPress={() => acts.current.open(r)}
-      onLongPress={closable ? () => acts.current.close(r, true) : undefined}
+      onLongPress={() => acts.current.hold(r)}
       style={({ pressed }) => [styles.entry, compact && styles.entryCompact, current && styles.entryCurrent, pressed && styles.pressed]}
     >
       {inline ? (
@@ -471,19 +586,27 @@ const Row = memo(function Row({ r, detail, current, compact, roomy, closable, op
           <ProgramMark program={r.program} agent={r.agent} size={18} />
           {name}
           <Detail detail={detail} asks={asks} style={styles.grow} />
-          <State r={r} small />
+          {last ? null : <State r={r} small />}
         </View>
       ) : (
-        <View style={styles.lead}>
+        <View style={[styles.lead, lone && styles.leadLone]}>
           <View style={styles.tile}>
-            <ProgramTile program={r.program} agent={r.agent} onFill />
+            <ProgramTile program={r.program} agent={r.agent} onFill scale={icons} />
           </View>
           <View style={styles.grow}>
             <View style={styles.top}>
               {name}
-              <State r={r} small={false} />
+              {last || stacked ? null : <State r={r} small={false} />}
             </View>
             <Detail detail={detail} asks={asks} />
+            {stacked && !last ? (
+              <View style={styles.stateRow}>
+                <StatusMark kind={r.kind} size={24} />
+                <Text style={[styles.word, { color: colors[KIND_COLOR[r.kind]] }]} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
+                  {[STATE_WORDS[r.kind], r.age].filter(Boolean).join(" ")}
+                </Text>
+              </View>
+            ) : null}
             {peek.length > 0 ? (
               <View style={styles.screen} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                 <Lines lines={peek} />
@@ -502,27 +625,27 @@ const Row = memo(function Row({ r, detail, current, compact, roomy, closable, op
 });
 
 /** A tab in the grid: its small screen, its mark and name, what runs in it. */
-const Tile = memo(function Tile({ r, detail, current, closable, acts, home }: RowProps) {
+const Tile = memo(function Tile({ r, detail, current, closable, last, acts, home }: RowProps) {
   const styles = useStyles();
   const closes = closable && r.pane !== null;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={spoken(r, detail, current)}
-      accessibilityHint="Opens it"
-      accessibilityActions={closes ? [{ name: "close", label: `Close ${r.title}` }] : []}
-      onAccessibilityAction={(e) => e.nativeEvent.actionName === "close" && acts.current.close(r)}
+      accessibilityHint="Opens it. Hold for more"
+      accessibilityActions={[...(closes ? [{ name: "close", label: `Close ${r.title}` }] : []), MORE_ACTION]}
+      onAccessibilityAction={(e) => (e.nativeEvent.actionName === "close" ? acts.current.close(r) : acts.current.hold(r))}
       disabled={r.pane === null}
       onPress={() => acts.current.open(r)}
-      onLongPress={closes ? () => acts.current.close(r, true) : undefined}
+      onLongPress={() => acts.current.hold(r)}
       style={({ pressed }) => [styles.cell, current && styles.cellCurrent, pressed && styles.dimmed]}
     >
       <View style={[styles.screen, styles.tileScreen]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <Lines lines={previewLines(r, 5, home)} />
       </View>
       <View style={styles.caption}>
-        <StatusMark kind={r.kind} size={14} />
-        <Text style={[styles.nameSmall, styles.grow]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        {last ? null : <StatusMark kind={r.kind} size={14} />}
+        <Text style={[styles.nameSmall, styles.grow]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={TEXT_FONT_SCALE}>
           {r.title}
         </Text>
         <Word r={r} />
@@ -559,6 +682,7 @@ const useStyles = makeStyles((colors) => ({
   entryCurrent: { backgroundColor: colors.sheet },
   top: { flexDirection: "row", alignItems: "center", gap: 8 },
   lead: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  leadLone: { alignItems: "center" },
   // the 36 pt tile beside the name and the line under it
   tile: { paddingTop: 3 },
   state: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
@@ -583,9 +707,23 @@ const useStyles = makeStyles((colors) => ({
   // its lines end at the bottom, as the terminal's do; what does not fit is cut at the top
   tileScreen: { height: 101, marginTop: 0, paddingHorizontal: 8, justifyContent: "flex-end" },
   caption: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
-  run: { minHeight: 60, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8, paddingHorizontal: space.lg, borderBottomWidth: 1, borderBottomColor: colors.hairline, backgroundColor: colors.sheet },
-  runText: { ...font.mono, color: colors.textBright },
-  none: { ...font.bodySmall, color: colors.textMuted, padding: space.lg },
+  amber: { color: colors.warning },
+  awayRow: { minHeight: 60, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, paddingLeft: space.lg, paddingRight: 8, borderBottomWidth: 1, borderBottomColor: colors.hairline, backgroundColor: colors.sheet },
+  // the large text sizes: Try Again under the words, at their edge
+  awayStacked: { paddingRight: space.lg },
+  awayUnder: { alignSelf: "flex-start", paddingHorizontal: 0 },
+  awayTitle: { ...font.nameSmall, color: colors.textBright },
+  awayAction: { minHeight: TOUCH, justifyContent: "center", paddingHorizontal: 12, borderRadius: radius.control },
+  awayActionText: { ...font.labelSmall, color: colors.accent },
+  // the large text sizes: the computer's own row, taller search and +
+  computerRow: { height: undefined, minHeight: 60, gap: 12, paddingVertical: 8, paddingHorizontal: space.lg, borderRadius: 0, borderBottomWidth: 1, borderBottomColor: colors.hairline },
+  computerOwn: { flex: 1 },
+  tall: { height: TALL },
+  wide: { width: TALL },
+  stateRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 },
+  run: { minHeight: 64, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8, paddingHorizontal: space.lg, borderBottomWidth: 1, borderBottomColor: colors.hairline, backgroundColor: colors.sheet },
+  runText: { ...font.body, color: colors.textBright },
+  none: { alignItems: "flex-start", gap: 8, padding: space.lg },
   away: { flexGrow: 1 },
   message: { flex: 1, alignItems: "flex-start", gap: 8, paddingVertical: space.xl, paddingHorizontal: space.lg },
   messageTitle: { ...font.name, color: colors.textBright },

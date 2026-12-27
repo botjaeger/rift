@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button, type ButtonVariant } from "./Button";
 import { useCloseOnLock } from "./useCloseOnLock";
 import { useReduceMotion } from "./useReduceMotion";
-import { CONTROL_FONT_SCALE, font, radius, space, tint, makeStyles } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, space, tint, makeStyles } from "./theme";
 
 /**
  * A confirmation sheet drawn over a page (Remove computer): the title, what it means, then the
@@ -21,6 +21,7 @@ export function ConfirmSheet({
   busy,
   onConfirm,
   onCancel,
+  inSheet,
   children,
 }: {
   visible: boolean;
@@ -31,6 +32,8 @@ export function ConfirmSheet({
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Drawn inside a presented sheet, at its foot: iOS shows no second Modal over one. */
+  inSheet?: boolean;
   children?: ReactNode;
 }) {
   const styles = useStyles();
@@ -55,8 +58,8 @@ export function ConfirmSheet({
     });
   }, [visible, still, progress]);
   const translateY = progress.interpolate({ inputRange: [0, 1], outputRange: [height, 0] });
-  return (
-    <Modal visible={shown && !locked} transparent animationType="none" onRequestClose={cancel} statusBarTranslucent supportedOrientations={["portrait", "landscape"]}>
+  const body = (
+    <>
       <Animated.View style={[StyleSheet.absoluteFill, { opacity: progress }]}>
         <Pressable style={styles.scrim} accessibilityLabel="Cancel" accessibilityRole="button" onPress={cancel} />
       </Animated.View>
@@ -64,26 +67,31 @@ export function ConfirmSheet({
         style={[styles.sheet, { paddingBottom: Math.max(28, insets.bottom), transform: [{ translateY }] }]}
         accessibilityViewIsModal
       >
-        <Text style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        <Text style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={TEXT_FONT_SCALE}>
           {title}
         </Text>
         {message ? <Text style={styles.message}>{message}</Text> : null}
         {children}
         <View style={styles.buttons}>
-          <Button label={action} variant={variant} busy={busy} maxFontSizeMultiplier={CONTROL_FONT_SCALE} onPress={onConfirm} />
-          <Button label="Cancel" variant="quiet" maxFontSizeMultiplier={CONTROL_FONT_SCALE} disabled={busy} onPress={onCancel} />
+          <Button label={action} variant={variant} busy={busy} maxFontSizeMultiplier={TEXT_FONT_SCALE} onPress={onConfirm} />
+          <Button label="Cancel" variant="quiet" maxFontSizeMultiplier={TEXT_FONT_SCALE} disabled={busy} onPress={onCancel} />
         </View>
       </Animated.View>
+    </>
+  );
+  if (inSheet) return shown && !locked ? <View style={styles.over}>{body}</View> : null;
+  return (
+    <Modal visible={shown && !locked} transparent animationType="none" onRequestClose={cancel} statusBarTranslucent supportedOrientations={["portrait", "landscape"]}>
+      {body}
     </Modal>
   );
 }
 
 /**
  * A ConfirmSheet as a question: `ask` resolves true on the action, false on Cancel; `sheet` goes
- * last in the screen. For a page: over a presented sheet iOS shows no second Modal, so a sheet asks
- * with `confirmDestructive`.
+ * last in the screen. `inSheet`: the screen is a presented sheet, and the question shows inside it.
  */
-export function useConfirm(): { ask: (title: string, message: string, action: string) => Promise<boolean>; sheet: ReactNode } {
+export function useConfirm(inSheet = false): { ask: (title: string, message: string, action: string) => Promise<boolean>; sheet: ReactNode } {
   // the words stay while the sheet slides down
   const [asked, setAsked] = useState({ visible: false, title: "", message: "", action: "" });
   const answer = useRef<((yes: boolean) => void) | null>(null);
@@ -101,13 +109,15 @@ export function useConfirm(): { ask: (title: string, message: string, action: st
       answer.current = resolve;
     });
   }, []);
-  const sheet = <ConfirmSheet {...asked} variant="destructive" onConfirm={() => done(true)} onCancel={() => done(false)} />;
+  const sheet = <ConfirmSheet {...asked} inSheet={inSheet} variant="destructive" onConfirm={() => done(true)} onCancel={() => done(false)} />;
   return { ask, sheet };
 }
 
 const useStyles = makeStyles((colors) => ({
   // the page dimmed under the sheet
   scrim: { ...StyleSheet.absoluteFill, backgroundColor: tint(colors.camera, colors.dark ? 0x99 : 0x66) },
+  // clipped: the question slides up from under the sheet's foot
+  over: { ...StyleSheet.absoluteFill, zIndex: 10, overflow: "hidden" },
   sheet: {
     // no left and right: with them the 560 pt sheet of a phone on its side stood at the left edge
     position: "absolute",

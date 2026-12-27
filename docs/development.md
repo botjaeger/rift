@@ -373,6 +373,10 @@ Nor does it read `/etc/shells`: config.toml gets no generated shell profiles
 and none is marked orphaned, unless `RIFT_SHELLS_FILE` names a fixture shells
 file, which then stands in for `/etc/shells` (the startup sync and the orphan
 check on every load).
+macOS's display options are off in a scripted run;
+`RIFT_A11Y_DISPLAY="contrast,transparency"` turns on *Increase Contrast*,
+*Reduce Transparency* or both. A run without a `config.toml` writes none,
+unless `RIFT_SCRIPT_FIRST_RUN=1` asks for the first launch's file.
 The command list is the module comment of `crates/rift-terminal/src/script.rs`.
 
 **`--headless`** (debugging and testing only; needs `--script`). The window

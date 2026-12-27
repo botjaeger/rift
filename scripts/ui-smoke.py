@@ -303,10 +303,9 @@ steps = [
     "wait 200",
     "a11y click Appearance",
     "wait 100",
-    # font size, not font family: a machine with one monospace font has
-    # nothing to cycle to (past Layout's two cards and Tab position's two
-    # options, which open the page)
-    *["key tab"] * 7,
+    # the window padding's stepper: past Appearance's three options, the two
+    # theme lists (the dark one with its ↺), opacity and, on macOS, blur
+    *["key tab"] * 9,
     f"dump {scratch}/settings-focus.txt",
     cp(cfg / "config.toml", scratch / "settings-before.toml"),
     "key space",
@@ -445,7 +444,7 @@ assert "confirm=Some" in state("confirm-a11y-focus") and "tabs=1" in state("conf
     state("confirm-a11y-focus")
 assert "confirm=None" in state("confirm-a11y-cancel") and "tabs=1" in state("confirm-a11y-cancel"), \
     state("confirm-a11y-cancel")
-assert 'settings_focus=Some(SettingsStep("font_size"' in state("settings-focus"), state("settings-focus")
+assert 'settings_focus=Some(SettingsStep("window_padding"' in state("settings-focus"), state("settings-focus")
 assert (scratch / "settings-before.toml").read_text() != (scratch / "settings-after.toml").read_text(), \
     "Space did not press the focused Settings control"
 about = state("about")
@@ -1350,7 +1349,7 @@ rl_steps = [
     "wait_prompt",
     "key shift+cmd+g",
     "wait 1200",
-    "click on:Commit message:",
+    "click on:Commit message",
     "type late",
     "key cmd+enter",
     "wait 300",
@@ -2127,17 +2126,17 @@ bt2_steps = [
     "key escape", "key escape",
     "key cmd+up", "key shift+up", "wait 200", f"dump {bt2}/multi.txt",
     "key ctrl+m", "wait 300", f"dump {bt2}/menu.txt",
-    "a11y click Copy 2 commands", "wait 200", f"dump {bt2}/copied.txt",
-    "key ctrl+m", "wait 300", "a11y click Compare outputs", "wait 1000",
+    "a11y click Copy 2 Commands", "wait 200", f"dump {bt2}/copied.txt",
+    "key ctrl+m", "wait 300", "a11y click Compare Outputs", "wait 1000",
     f"dump {bt2}/compare.txt", "key escape",
     "key cmd+a", "wait 200", f"dump {bt2}/all.txt", "key escape",
-    "key cmd+up", "key cmd+up", "key ctrl+m", "wait 300", "a11y click Copy as HTML", "wait 200",
-    f"dump {bt2}/html.txt", "key ctrl+m", "wait 300", "a11y click Copy as Markdown", "wait 200",
-    f"dump {bt2}/md.txt", "key ctrl+m", "wait 300", "a11y click Save output…", "wait 300",
+    "key cmd+up", "key cmd+up", "key ctrl+m", "wait 300", "a11y click Copy Other, submenu", "wait 200", "a11y click As HTML", "wait 200",
+    f"dump {bt2}/html.txt", "key ctrl+m", "wait 300", "a11y click Copy Other, submenu", "wait 200", "a11y click As Markdown", "wait 200",
+    f"dump {bt2}/md.txt", "key ctrl+m", "wait 300", "a11y click More, submenu", "wait 200", "a11y click Save Output…", "wait 300",
     f"type {bt2}/out.txt", "wait 200", "key enter", "wait 400", f"dump {bt2}/saved.txt",
     # over an existing file: asked first; Esc keeps it, Replace writes
     f"sh printf OLD > {bt2}/out.txt",
-    "key ctrl+m", "wait 300", "a11y click Save output…", "wait 300",
+    "key ctrl+m", "wait 300", "a11y click More, submenu", "wait 200", "a11y click Save Output…", "wait 300",
     f"type {bt2}/out.txt", "wait 200", "key enter", "wait 600", f"dump {bt2}/replace.txt",
     "key escape", "wait 300", f"sh cp {bt2}/out.txt {bt2}/kept.txt",
     f"dump {bt2}/save-return.txt",
@@ -2180,7 +2179,7 @@ assert 'Dialog "Find in block: echo NEEDLE two"' in scoped and " matches=1 " in 
 widened = bt2_state("widened")
 assert 'Dialog "Find"' in widened and " matches=2 " in widened, widened[:3000]
 assert "selected_blocks=[1, 2]" in bt2_state("multi"), bt2_state("multi")[:3000]
-assert '"Copy 2 commands"' in bt2_state("menu") and '"Compare outputs"' in bt2_state("menu")
+assert '"Copy 2 Commands"' in bt2_state("menu") and '"Compare Outputs"' in bt2_state("menu")
 assert ('clipboard="printf \'\\\\033[31m\'; echo \'NEEDLE <b>&\'; printf \'\\\\033[0m\'\\necho NEEDLE two"'
         in bt2_state("copied")), bt2_state("copied")[-1500:]
 cmp_line = next(l for l in bt2_state("compare").splitlines() if l.startswith("compare="))
@@ -2361,10 +2360,10 @@ for sub in ("cfg/rift", "data"):
 (pp / "t.rift").write_text("\n".join([
     "wait_prompt", "key cmd+p", "type >", "type new tab", "wait 300", f"dump {pp}/actions.txt",
     "key escape", "key cmd+p", "type #", "wait 300", f"dump {pp}/history.txt", "key escape",
-    # a short window keeps the Settings sidebar's foot: the page rows shorten
+    # a short window keeps every page in the Settings sidebar: its rows shorten
     "key cmd+,",
     # a slider is a slider to a screen reader, and its swipe steps it
-    "a11y click Appearance", "wait 300", f"dump {pp}/appearance.txt",
+    "resize 1180 1700", "a11y click Appearance", "wait 300", f"dump {pp}/appearance.txt",
     "a11y increment Line height: 1.46", "wait 300",
     "resize 1180 420", "wait 400", f"dump {pp}/short.txt", "quit"]) + "\n")
 with (pp / "app.log").open("w") as log:
@@ -2375,10 +2374,10 @@ assert rc == 0, died("palette-prefix run failed", pp / "app.log")
 pp_actions = (pp / "actions.txt").read_text()
 assert 'mode=Commands query="new tab"' in pp_actions, pp_actions[:3000]
 assert not re.search(r'mode=Commands query="new tab" selected=\d+ results=0 ', pp_actions), pp_actions[:3000]
-assert 'SearchInput "Search actions, or type # @ to switch"' in pp_actions, pp_actions[-3000:]
+assert 'SearchInput "Search actions"' in pp_actions, pp_actions[-3000:]
 assert 'SearchInput "Search command history"' in (pp / "history.txt").read_text()
 pp_short = (pp / "short.txt").read_text()
-assert '"About"' in pp_short and '"Open config.toml' in pp_short, pp_short[-3000:]
+assert '"General"' in pp_short and '"About"' in pp_short, pp_short[-3000:]
 # the default, 19/13 (19 px lines at 13 px), steps by 0.05 of the 1.0–2.2 range
 assert 'Slider "Line height: 1.46"' in (pp / "appearance.txt").read_text()
 assert "line_height = 1.52" in (pp / "cfg/rift/config.toml").read_text()
@@ -3095,11 +3094,11 @@ assert sorted((fl / "argv.txt").read_text().splitlines()) == sorted([
     f"--goto|{fl_w}/lib.pl:31|"]), (fl / "argv.txt").read_text()
 def fl_dump(name):
     return (fl / f"{name}.txt").read_text()
-assert 'menu_items=["Open", "Copy path", ' in fl_dump("rpath"), fl_dump("rpath")[:2000]
+assert 'menu_items=["Open", "Copy Path", ' in fl_dump("rpath"), fl_dump("rpath")[:2000]
 assert f'clipboard="{fl_w}/src/App.cs"' in fl_dump("rpath-copied"), fl_dump("rpath-copied")[:2000]
-assert 'menu_items=["Open link", "Copy URL", "Copy command"' in fl_dump("rurl"), fl_dump("rurl")[:2000]
+assert 'menu_items=["Open Link", "Copy URL", "Copy Command"' in fl_dump("rurl"), fl_dump("rurl")[:2000]
 assert 'clipboard="https://example.com/doc"' in fl_dump("rurl-copied"), fl_dump("rurl-copied")[:2000]
-assert 'menu_items=["Copy command"' in fl_dump("rmissing"), fl_dump("rmissing")[:2000]
+assert 'menu_items=["Copy Command"' in fl_dump("rmissing"), fl_dump("rmissing")[:2000]
 
 # the overlay scrollbar (scrollbar = "always"): its thumb is the app's own
 # view over the display list (top, middle, bottom; collapsed blocks and a
@@ -3195,7 +3194,7 @@ assert " scrollbar=none " in (sbar / "never-scrolled.txt").read_text()
 
 # mask_secrets: a token shows as bullets (same width) and a git SHA does not;
 # copies are masked (⌘C, a selection cutting the token, the transcript) while
-# the block menu's "Copy output unmasked" copies it as printed; a click on
+# the block menu's Copy Other › Output Unmasked copies it as printed; a click on
 # the bullets shows the token for a moment. A probe run reads the geometry.
 ms = scratch / "mask-secrets"
 (ms / "cfg/rift").mkdir(parents=True, exist_ok=True)
@@ -3234,7 +3233,8 @@ ms_run("copies", [
     # Clear the selection in output, not on a prompt chip below the block.
     f"dump {ms}/selected.txt", f"click {at(60)} {ms_mid + int(ms_line)}", "wait 450",
     f"rclick {at(20)} {ms_mid}", "wait 300", f"dump {ms}/menu.txt",
-    "key down", "key down", "key down", "key enter", "wait 200", f"dump {ms}/unmasked.txt",
+    "a11y click Copy Other, submenu", "wait 200", f"dump {ms}/other.txt",
+    "a11y click Output Unmasked", "wait 200", f"dump {ms}/unmasked.txt",
     "wait 450", f"click {at(20)} {ms_mid}", "wait 200", f"dump {ms}/revealed.txt",
     f"shot {ms}/revealed.png",
     # the pane's transcript as saved after the block (a quit clears it)
@@ -3248,7 +3248,8 @@ assert ms_clip("copied") == f"GH={bullets}\nsha 3f2c9a1b7d4e5f60718293a4b5c6d7e8
     ms_clip("copied")
 assert re.fullmatch(r"GH=•{5,8}", ms_clip("selected")), ms_clip("selected")
 menu = (ms / "menu.txt").read_text()
-assert 'menu_items=["Copy command", "Copy output", "Copy output unmasked",' in menu, menu[:1500]
+assert 'menu_items=["Copy Command", "Copy Output",' in menu, menu[:1500]
+assert '"Output Unmasked"' in (ms / "other.txt").read_text(), (ms / "other.txt").read_text()[:1500]
 assert ms_clip("unmasked").startswith(f"GH={ms_token}\n"), ms_clip("unmasked")
 assert "masked=0 revealed=1" in (ms / "revealed.txt").read_text(), \
     (ms / "revealed.txt").read_text()[:1500]
@@ -4433,7 +4434,8 @@ for sub in ("cfg/rift/themes", "data"):
     "resize 1180 760", "wait_prompt", f"dump {sw}/first.txt",
     "key cmd+t", "wait_prompt", f"dump {sw}/second.txt",
     # the theme list runs below the fold: scroll to the user's themes
-    "key cmd+,", "wait 300", "key end", "wait 300", "move 700 400", "scroll -20",
+    "key cmd+,", "wait 300", "key end", "wait 300", f"dump {sw}/end.txt",
+    "a11y click Themes", "wait 300", "move 700 400", "scroll -20",
     "wait 300", f"dump {sw}/themes.txt",
     "a11y click Input", "wait 300",
     # (the vim register, shell widgets and Tab key segments come first: 2
@@ -4450,6 +4452,7 @@ assert rc == 0, died("sweep run failed", sw / "sweep.log")
 first, second = (sw / "first.txt").read_text(), (sw / "second.txt").read_text()
 assert "vim=Some(Insert)" in first, first[:1500]
 assert second.count("vim=Some(Insert)") == 2, second[:2000]
+assert "settings=true page=About" in (sw / "end.txt").read_text(), (sw / "end.txt").read_text()[:1500]
 themes = (sw / "themes.txt").read_text()
 assert "settings=true page=Themes" in themes, themes[:1500]
 assert 'RadioButton "broken (invalid theme file), active"' in themes, themes
@@ -5091,7 +5094,7 @@ assert 'tooltip=Some("v99.0.0 available")' in up_state("hover"), up_state("hover
 dialog = up_state("dialog")
 assert "confirm=Some((Update(UpdatePlan" in dialog and "open_page: true" in dialog, dialog[:3000]
 assert 'AlertDialog "Update to Rift v99.0.0?"' in dialog, dialog[-3000:]
-assert 'Button "Later"' in dialog and 'Button "Open download page"' in dialog, dialog[-3000:]
+assert 'Button "Later"' in dialog and 'Button "Open Download Page"' in dialog, dialog[-3000:]
 later = up_state("later")
 assert 'confirm=None' in later and 'chip=None dismissed=Some("99.0.0")' in later, later[:3000]
 about_new = up_state("about-new")
@@ -5163,7 +5166,7 @@ assert "quit before the start was confirmed" in uq_log and "Couldn't update" not
 # Settings › Remote access › Recent connections shows five rows; the wheel
 # over it scrolls a row at a time and past its end the page scrolls on.
 # leaving the Settings tab for a shell tab and coming back (⌘, twice) keeps
-# its page; closing it (⌘W) and opening it again starts on General
+# its page; closing it (⌘W) and opening it again does too
 rh = scratch / "recent"
 (rh / "cfg/rift").mkdir(parents=True)
 # Recent connections is folded away at the end of the page while remote
@@ -5181,7 +5184,7 @@ recent_base = ('shell = "/bin/bash"\nrestore_session = false\nsync_os_theme = fa
 (rh / "t.rift").write_text("\n".join([
     "resize 1100 700", "wait_prompt",
     f"wait_file {rh}/data/rift/remote/status.json 20000",
-    "key cmd+,", "wait 300", "key end", "key down", "wait 1500",
+    "key cmd+,", "wait 300", "a11y click Remote access", "wait 1500",
     f"dump {rh}/folded.txt",
     "move 550 300", "scroll -40", "wait 300", "a11y click Recent connections (8), collapsed",
     "wait 300", "scroll -40", "wait 300", f"dump {rh}/top.txt",
@@ -5209,7 +5212,7 @@ assert shown_phones("two") == ["6", "5", "4", "3", "2"], shown_phones("two")
 assert shown_phones("end") == ["5", "4", "3", "2", "1"], shown_phones("end")
 assert "settings=true page=Remote" in (rh / "back.txt").read_text(), \
     (rh / "back.txt").read_text()[:1500]
-assert "settings=true page=General" in (rh / "reopen.txt").read_text(), \
+assert "settings=true page=Remote" in (rh / "reopen.txt").read_text(), \
     (rh / "reopen.txt").read_text()[:1500]
 
 # Stall log: a main thread blocked over 2 s (here the script's `sh`) leaves
@@ -7118,7 +7121,7 @@ if sys.platform == "darwin":  # remote access keeps a gateway only on macOS
             "wait_prompt", "type sleep 600\\n", "wait 800", "key cmd+q", "wait 600",
             f"dump {kq}/dialog.txt", "key enter", "wait 2500", f"dump {kq}/not-quit.txt"])
         dialog = kq_text("dialog")
-        assert 'AlertDialog "Quit Rift?"' in dialog and "terminated" in dialog, dialog[-1500:]
+        assert 'AlertDialog "Quit Rift?"' in dialog and "The running command stops." in dialog, dialog[-1500:]
         assert "Keep running" not in dialog and "Don’t ask again" not in dialog, dialog[-1500:]
         assert not (kq / "not-quit.txt").exists(), "⌘Q did not quit"
         saved = (kq / "data/rift/session.toml").read_text()
@@ -7498,7 +7501,7 @@ for sub in ("cfg/rift/launch_configs", "data/rift"):
     '[[panes]]\nid = "a"\ntype = "terminal"\n[[panes]]\nid = "b"\ntype = "agent"\n')
 (lt / "cfg/rift/launch_configs/broken.toml").write_text("name = [\n")
 (lt / "t.rift").write_text("\n".join([
-    "wait_prompt", "key cmd+p", "type Launch configuration:", "wait 200",
+    "wait_prompt", "key cmd+p", "type Launch Configuration:", "wait 200",
     f"dump {lt}/palette.txt",
     "type  Dev Logs", "wait 200", "key enter", "wait 800", f"dump {lt}/opened.txt",
     "key cmd+p", "type Save current layout as launch", "wait 200", "key enter", "wait 500",
@@ -7509,8 +7512,8 @@ with (lt / "app.log").open("w") as log:
                         stdout=log, stderr=log, timeout=60).returncode
 assert rc == 0, died("tab-config run failed", lt / "app.log")
 listed = (lt / "palette.txt").read_text()
-assert 'ListBoxOption "Launch configuration: Dev Logs"' in listed, listed[-3000:]
-assert "Launch configuration: broken" not in listed, "a malformed tab config was listed"
+assert 'ListBoxOption "Launch Configuration: Dev Logs"' in listed, listed[-3000:]
+assert "Launch Configuration: broken" not in listed, "a malformed tab config was listed"
 # ...and named once in a toast with its reason
 assert re.search(r"toast=Some\(\"Tab config skipped: broken\.toml \([^)\n]+\)", listed), listed[:1500]
 assert (lt / "app.log").read_text().count("Tab config skipped") == 1, "the same broken set toasted again"
@@ -7623,7 +7626,7 @@ assert 'menu_items=["smoke", "gone",' in pf_state("rclick"), pf_state("rclick")[
 
 # default_profile: every tab that opens without a profile picker takes the
 # profile's directory, title and color (the first tab, a link, a new window);
-# a link's folder still wins, and Duplicate tab keeps its source's folder
+# a link's folder still wins, and Duplicate keeps its source's folder
 pfd = pf / "default"
 (pfd / "cfg/rift").mkdir(parents=True)
 (pfd / "cfg/rift/config.toml").write_text(
@@ -7633,8 +7636,8 @@ pfd = pf / "default"
     "resize 1200 800", "wait_prompt", f"dump {pfd}/first.txt",
     "link rift://action/new_tab", "wait_prompt",
     f"link rift://action/new_tab?path={pf / 'dir a'}", "wait_prompt",
-    # the third tab (dir a): right-click → Duplicate tab
-    "rclick tab:2", "wait 300", "key down", "key down", "key enter", "wait_prompt", "wait 300",
+    # the third tab (dir a): right-click → Duplicate
+    "rclick tab:2", "wait 300", "a11y click Duplicate", "wait_prompt", "wait 300",
     f"dump {pfd}/tabs.txt",
     # the palette's profile rows show ⌃⇧N as the ⌄ menu does (tab rows only)
     "key cmd+p", "type smoke", "wait 300", f"dump {pfd}/palette.txt", "key escape", "wait 200",
@@ -7795,7 +7798,8 @@ assert 'titles=["OTHER-PROCESS"]' in restarted, restarted[:500]
 assert not list(rs.glob("*.toml")), list(rs.glob("*"))
 
 # Pinned tabs and tab groups: a pinned tab moves first and ⌘W asks before
-# closing it; ⌘-click picks tabs and "Group picked tabs" groups them (never
+# closing it while a command runs (an idle one closes, as any tab does);
+# ⌘-click picks tabs and "New Group from Picked Tabs" groups them (never
 # the pinned one); a click on the group's pill folds it (⌘1–9 count the
 # shown tabs), a double-click renames it; the session file keeps pins and
 # groups and a launch restores them; a tab moved to another window leaves
@@ -7835,11 +7839,12 @@ tg_run("groups", [
     "wait_prompt", "key cmd+t", "wait_prompt", "key cmd+t", "wait_prompt", "key cmd+t",
     "wait_prompt", "key cmd+p", "type pin or unpin", "wait 200", "key enter", "wait 300",
     f"dump {tg}/pinned.txt",
-    "key cmd+w", "wait 300", f"dump {tg}/pin-confirm.txt", "key escape", "wait 200",
+    "type sleep 60\\n", "wait 500", "key cmd+w", "wait 400", f"dump {tg}/pin-confirm.txt",
+    "key escape", "wait 200", "key ctrl+c", "wait 400",
     # the pinned tab 0 first; ⌘-click picks tabs 1 and 2
     f"mods {P}", "click tab:1", "click tab:2", "mods none", "wait 200",
     f"dump {tg}/picked.txt",
-    "rclick tab:2", "wait 200", "a11y click Group picked tabs", "wait 300",
+    "rclick tab:2", "wait 200", "a11y click Add to Group, submenu", "wait 200", "a11y click New Group from Picked Tabs", "wait 300",
     f"dump {tg}/grouped.txt",
     "click_on Group 1 group, 2 tabs", "wait 300", f"dump {tg}/collapsed.txt",
     "key cmd+2", "wait 200", f"dump {tg}/cmd2.txt",
@@ -7849,7 +7854,7 @@ tg_run("groups", [
     "quit"])
 assert tg_marks("pinned")[0] == ("true", "None", "false"), tg_state("pinned")
 assert re.search(r'^    Tab "[^"]*, pinned"', tg_state("pinned"), re.M), tg_state("pinned")[-3000:]
-assert "confirm=Some((ClosePinned(" in tg_state("pin-confirm"), tg_state("pin-confirm")
+assert "confirm=Some((Close(Pane(" in tg_state("pin-confirm"), tg_state("pin-confirm")
 assert [m[2] for m in tg_marks("picked")] == ["true", "true", "true", "false"], tg_state("picked")
 assert 'groups=["Group 1:red:open:2"]' in tg_state("grouped"), tg_state("grouped")
 assert [m[1] for m in tg_marks("grouped")] == ["None", 'Some("Group 1")', 'Some("Group 1")', "None"], \
@@ -7872,7 +7877,7 @@ assert tg_marks("restored")[0][0] == "true", restored
                                                            "restore_session = false"))
 tg_run("move", [
     "wait_prompt", "key cmd+t", "wait_prompt", "key cmd+t", "wait_prompt",
-    "rclick tab:1", "wait 200", "a11y click Group tab", "wait 200", "click tab:1",
+    "rclick tab:1", "wait 200", "a11y click Add to Group, submenu", "wait 200", "a11y click New Group", "wait 200", "click tab:1",
     "wait 300", "key cmd+t", "wait_prompt", "wait 300", f"dump {tg}/joined.txt",
     "key cmd+1", "key cmd+p", "type pin or unpin", "wait 200", "key enter", "wait 300",
     "drag_tab 0 0 new", "wait 600", f"dump {tg}/pin-moved.txt",
@@ -8040,7 +8045,7 @@ ro_recall = scratch / "read-only-recall"
     "key cmd+p", "type #echo recall-one", "key enter", "wait 200",
     f"dump {ro_recall}/palette.txt",
     "key escape", "key cmd+up", "key cmd+a", "key ctrl+m", "wait 200",
-    "a11y click Insert 2 commands into the input", f"dump {ro_recall}/multi.txt",
+    "a11y click Insert 2 Commands into the Input", f"dump {ro_recall}/multi.txt",
     "key escape", "key cmd+up", "key shift+up", f"dump {ro_recall}/selected.txt",
     "key escape", "key cmd+p", "type toggle read-only", "key enter", "wait 200",
     "key cmd+up", "key cmd+i", f"dump {ro_recall}/unlocked.txt", "quit",
@@ -8198,13 +8203,13 @@ pipe_base = scratch / "pipe-output-guard"
 pipe_env = raw_input_fixture(pipe_base)
 (pipe_base / "t.rift").write_text("\n".join([
     "wait_prompt", "type echo PIPE_SOURCE\\n", "wait_prompt",
-    "key cmd+p", "type Send block output to a command", "key enter", "key escape",
+    "key cmd+p", "type Send Output to a Command", "key enter", "key escape",
     f"sh ls {pipe_base}/data/rift/pipe > {pipe_base}/cancel-files 2>/dev/null || true",
-    "key cmd+p", "type Send block output to a command", "key enter",
+    "key cmd+p", "type Send Output to a Command", "key enter",
     f"type cat > {pipe_base}/result", "key enter", "wait_prompt",
     f"type python3 {pipe_base}/record.py {pipe_base} 0\\n",
     f"wait_file {pipe_base}/ready 10000", "wait 200",
-    "key cmd+p", "type Send block output to a command", "key enter", "wait 200",
+    "key cmd+p", "type Send Output to a Command", "key enter", "wait 200",
     f"dump {pipe_base}/busy.txt", "wait 300",
     f"sh touch {pipe_base}/stop", "wait_prompt", "quit",
 ]) + "\n")
@@ -8236,7 +8241,7 @@ for pipe_case in ("changed", "remote", "locked"):
                              "type echo REMOTE_READY\\n", "wait_prompt"]
     else:
         pipe_check_steps += ["key cmd+p", "type toggle read-only", "key enter"]
-    pipe_check_steps += ["key cmd+p", "type Send block output to a command", "key enter",
+    pipe_check_steps += ["key cmd+p", "type Send Output to a Command", "key enter",
                          f"dump {pipe_check}/opened.txt"]
     if pipe_case == "changed":
         pipe_check_steps += [f"type cat > {pipe_check}/unexpected",
@@ -8352,8 +8357,8 @@ into = (xw / "into.txt").read_text()
 assert into.startswith("windows=1 window=0 focused_window=Some(0)"), into[:300]
 assert xw_windows("into") == [("0", "3", "1", "2, 1, 3")], xw_windows("into")
 assert 'cmd="echo xw-first"' in into, into[:3000]
-# The menus, with the tab rail: a tab's "Move to window 2: <its active tab>"
-# and a dragged rail row move a tab; the pane menu's "Move to new window"
+# The menus, with the tab rail: a tab's "Move to" › "Window 2: <its active tab>"
+# and a dragged rail row move a tab; the pane menu's "Move to New Window"
 # moves a split pane; the drop-down window gives its last tab away (it
 # hides, with a fresh tab) and takes one from the menu (it drops down).
 # The session file then holds the ordinary windows, and a launch restores them.
@@ -8366,24 +8371,26 @@ xw_run("menu", [
     "resize 1000 700", "wait_prompt", "key cmd+t", "wait_prompt", "key ctrl+cmd+y", "type mover\\n",
     "new_window", "wait_prompt", "resize 1000 700", "key ctrl+cmd+y", "type dest\\n", "wait 300",
     "window 0", "wait 300", "rclick tab:1", "wait 200", f"dump {xw}/tab-menu.txt",
-    "a11y click Move to window 2: dest", "wait 500", f"dump {xw}/menu-moved.txt",
+    "a11y click Move to, submenu", "wait 200", "a11y click Window 2: dest", "wait 500", f"dump {xw}/menu-moved.txt",
     "drag_tab 1 1 0 0", "wait 500", f"dump {xw}/rail-back.txt",
     "key cmd+d", "wait_prompt", "wait 300", "rclick 800 300", "wait 200",
-    f"dump {xw}/pane-menu.txt", "a11y click Move to new window", "wait 500",
+    "a11y click More, submenu", "wait 200", f"dump {xw}/pane-menu.txt",
+    "a11y click Move to New Window", "wait 500",
     f"dump {xw}/pane-moved.txt",
     "hotkey", "wait_prompt", "wait 300", "drag_tab 3 0 0", "wait_prompt", "wait 500",
     f"dump {xw}/dropdown-out.txt",
-    "window 0", "rclick tab:1", "wait 200", "a11y click Move to hotkey window", "wait 500",
+    "window 0", "rclick tab:1", "wait 200", "a11y click Move to, submenu", "wait 200",
+    "a11y click Hotkey Window", "wait 500",
     f"dump {xw}/dropdown-in.txt",
     f"sh cp {xw}/data/rift/session.toml {xw}/after-menu.toml", "quit"])
 tab_menu = (xw / "tab-menu.txt").read_text()
-assert re.search(r'^menu_items=\[.*"Move to new window", "Move to window 2: dest", "Close tab"',
+assert re.search(r'^menu_items=\[.*"Move to", "Color", "Close"',
                  tab_menu, re.M), tab_menu[:3000]
 assert xw_windows("menu-moved") == [("0", "1", "0", "1"), ("1", "2", "1", "3, 2")], \
     xw_windows("menu-moved")
 assert xw_windows("rail-back") == [("0", "2", "0", "2, 1"), ("1", "1", "0", "3")], \
     xw_windows("rail-back")
-assert '"Move to new tab", "Move to new window"' in (xw / "pane-menu.txt").read_text()
+assert '"Move to New Tab", "Move to New Window"' in (xw / "pane-menu.txt").read_text()
 pane_moved = (xw / "pane-moved.txt").read_text()
 assert pane_moved.startswith("windows=3 window=2 "), pane_moved[:300]
 assert xw_windows("pane-moved")[2] == ("2", "1", "0", "4"), xw_windows("pane-moved")
@@ -8644,7 +8651,9 @@ run_prompt("review-keys", [
     "key tab", "wait 200", f"dump {kp}/rk-cancel.txt",
     "key enter", "wait 800", f"dump {kp}/rk-kept.txt",
     f"sh git -C {krepo} diff --numstat > {kp}/rk-before.txt",
-    "key r", "wait 500", "key enter", "wait 1500",
+    # Enter alone does nothing: the button throws work away
+    "key r", "wait 500", "key enter", "wait 300", f"dump {kp}/rk-asks.txt",
+    "key tab", "key tab", "key enter", "wait 1500",
     f"sh git -C {krepo} diff --numstat > {kp}/rk-reverted.txt",
     "key escape", "type echo typed_in_editor\\n", "wait 700", f"dump {kp}/rk-esc.txt"])
 rk = lambda name: (kp / f"rk-{name}.txt").read_text()
@@ -8654,7 +8663,8 @@ assert 'review_focus=Some(Hunk(false, "main.rs"' in rk("hunk"), rk("hunk")
 assert rk("staged").split()[:2] == ["1", "1"], rk("staged")
 assert 'review_focus=Some(Hunk(false, "main.rs"' in rk("next"), rk("next")
 assert rk("unstaged") == "", rk("unstaged")
-assert "confirm_focus=confirm" in rk("confirm") and "Revert" in rk("confirm"), rk("confirm")
+assert "confirm_focus=nothing" in rk("confirm") and "Revert" in rk("confirm"), rk("confirm")
+assert "confirm_focus=nothing" in rk("asks"), rk("asks")
 assert "confirm_focus=cancel" in rk("cancel"), rk("cancel")
 assert "confirm=None" in rk("kept") and "confirm_focus=none" in rk("kept"), rk("kept")
 assert rk("before").split("\n")[1].split() == ["2", "2", "main.rs"], rk("before")
@@ -8726,7 +8736,7 @@ for link_launch_kind in ("pane", "profile"):
         "wait_prompt", "link rift://launch/fixture", "wait 300", f"dump {ll}/asks.txt",
         f"shot {ll}/asks.png",
         "key escape", "wait 300", f"sh test ! -e {marker} && touch {ll}/cancel-safe",
-        "link rift://launch/fixture", "wait 300", "a11y click Open and run", "wait 600",
+        "link rift://launch/fixture", "wait 300", "a11y click Open and Run", "wait 600",
         f"dump {ll}/approved.txt", "quit",
     ]) + "\n")
     ll_env = {k: v for k, v in env.items() if not k.startswith("RIFT_")}
@@ -9159,7 +9169,7 @@ assert mr_active("held") == "2" and mr_active("released") == "1", mrt("released"
 assert mr_active("esc") == "1" and "tab_switcher=None" in mrt("esc"), mrt("esc")[:500]
 mrg = run_own("tab-mru-groups", 'tab_switch_order = "mru"\n', [
     "key cmd+t", "wait_prompt", "key cmd+t", "wait_prompt", "rclick tab:1", "wait 200",
-    "a11y click Group tab", "wait 300", "a11y click Group 1 group, 1 tabs", "wait 300",
+    "a11y click Add to Group, submenu", "wait 200", "a11y click New Group", "wait 300", "a11y click Group 1 group, 1 tabs", "wait 300",
     "mods ctrl", "key ctrl+tab", f"dump {scratch}/tab-mru-groups/held.txt", "key escape", "mods none"])
 mrg_held = (mrg / "held.txt").read_text()
 assert 'groups=["Group 1:red:collapsed:1"]' in mrg_held and "of 2, release Control" in mrg_held, \
@@ -9579,7 +9589,7 @@ d = t3 / "md"
 d = t3_run("md", 'theme = "grad"\nwindow_opacity = 1.0\nmask_secrets = true\n' + t3_keys, [
     f"shot {d}/b0.png", f"dump {d}/b0.txt",
     "type cat notes.md\\n", "wait 600", "key cmd+up", "key ctrl+m", "wait 300", f"dump {d}/b1.txt",
-    "a11y click Open in viewer", "wait 800", f"dump {d}/b2.txt",
+    "a11y click Open in Viewer", "wait 800", f"dump {d}/b2.txt",
     "a11y click Run console block…", "wait 300", f"dump {d}/b3.txt",
     # the dialog opens on Cancel: Enter alone runs nothing
     "key enter", "wait 300", f"dump {d}/b4.txt",
@@ -9621,7 +9631,7 @@ top = rows[70 * scale][4 * 750 * scale:4 * 750 * scale + 3]
 bottom = rows[590 * scale][4 * 750 * scale:4 * 750 * scale + 3]
 # the ground runs from blue-ish (#101040) at the top to brown (#402010) below
 assert top[2] > top[0] and bottom[0] > bottom[2], (tuple(top), tuple(bottom))
-assert "Open in viewer" in t3_text(d, "b1"), re.search(r"^menu_items=.*$", t3_text(d, "b1"), re.M)
+assert "Open in Viewer" in t3_text(d, "b1"), re.search(r"^menu_items=.*$", t3_text(d, "b1"), re.M)
 b2 = t3_text(d, "b2")
 assert re.search(r'viewer=Some\("[^"]*/md/work/notes\.md"\)', b2), b2[:800]
 assert re.search(r'viewer_runs=\["1@[\d,]+", "3@[\d,]+"\]', t3_line(d, "b2")), t3_line(d, "b2")
@@ -9639,15 +9649,15 @@ d = t3 / "files"
 d = t3_run("files", "", [
     "key shift+cmd+e", "wait 600", f"dump {d}/c0.txt",
     "rclick 100 152", "wait 300", f"dump {d}/c1.txt",
-    "a11y click Copy relative path", "wait 300", f"dump {d}/c2.txt",
-    "rclick 100 122", "wait 300", "a11y click New file…", "wait 300", f"dump {d}/c3.txt",
+    "a11y click Copy Relative Path", "wait 300", f"dump {d}/c2.txt",
+    "rclick 100 122", "wait 300", "a11y click New File…", "wait 300", f"dump {d}/c3.txt",
     "type new.txt", "key enter", "wait 500", f"dump {d}/c4.txt",
-    "rclick 100 122", "wait 300", "a11y click New file…", "wait 300", "type a.txt", "key enter",
+    "rclick 100 122", "wait 300", "a11y click New File…", "wait 300", "type a.txt", "key enter",
     "wait 300", f"dump {d}/c5.txt"],
     files={"work/notes.md": "# hi\n", "work/sub/a.txt": "keep\n"})
 assert re.search(r'explorer_rows=\["sub@6,108,247,28", "notes\.md@6,138,247,28"\]', t3_line(d, "c0")), t3_line(d, "c0")
-assert 'menu_items=["Open", "Copy path", "Copy relative path", "New file…", "Reveal in Finder"]' in t3_text(d, "c1") \
-    or 'menu_items=["Open", "Copy path", "Copy relative path", "New file…", "Show in file manager"]' in t3_text(d, "c1"), \
+assert 'menu_items=["Open", "Copy Path", "Copy Relative Path", "New File…", "Reveal in Finder"]' in t3_text(d, "c1") \
+    or 'menu_items=["Open", "Copy Path", "Copy Relative Path", "New File…", "Show in File Manager"]' in t3_text(d, "c1"), \
     re.search(r"^menu_items=.*$", t3_text(d, "c1"), re.M)
 assert 'clipboard="notes.md"' in t3_text(d, "c2")
 # it asks for a name only (empty input); the row names the file it creates
@@ -9663,7 +9673,7 @@ d = t3 / "escape"
 (d / "out").mkdir(exist_ok=True)
 if not (d / "work/zlink").is_symlink():
     os.symlink("../out", d / "work/zlink")
-new_file = lambda row, name: [f"rclick 100 {row}", "wait 300", "a11y click New file…", "wait 300",
+new_file = lambda row, name: [f"rclick 100 {row}", "wait 300", "a11y click New File…", "wait 300",
                               f"type {name}", "key enter", "wait 300"]
 d = t3_run("escape", "", [
     "key shift+cmd+e", "wait 600",
@@ -9814,7 +9824,7 @@ d = ce_run(cl / "updated", [
     "sh printf 'font_size = 15\\n' >> {d}/cfg/rift/config.toml", "wait 800", "dump {d}/u1.txt"])
 u0 = re.search(r"^settings_controls=.*$", ce_text(d, "u0"), re.M)[0]
 assert '"Open config.toml"' in u0, u0
-assert '"Open config.toml (updated)"' in re.search(r"^settings_controls=.*$", ce_text(d, "u1"), re.M)[0]
+assert '"config.toml updated"' in re.search(r"^settings_controls=.*$", ce_text(d, "u1"), re.M)[0]
 # closing with unsaved edits asks; Save is shut while they have errors;
 # Cancel keeps them, ⌘Q asks too, Discard closes the pane, the file as it was
 d = ce_run(cl / "close", [
@@ -9899,7 +9909,7 @@ sp_run("one", [
     "a11y click Edit fish", "wait 200", "a11y click Make fish the default profile",
     *sp_save("default"),
     "a11y click Delete fish", "wait 300", f"dump {sp}/confirm.txt", f"shot {sp}/confirm.png",
-    "key enter", *sp_save("delete"),
+    "key tab", "key tab", "key enter", *sp_save("delete"),
     # (the relaunches' first tab runs it: a real bash, which reports prompts)
     "a11y click Default profile: Shell path", "wait 200", "a11y click mine", *sp_save("select"),
     # ⌥↑ moves the focused profile (its Edit button) up one place
@@ -10155,7 +10165,7 @@ PROFS = CX_BASE + "discover_shells = false\n" + "".join(
 d = cx_run("windows", [
     "key cmd+,", "wait 500", "a11y click Profiles", "wait 300", "a11y click Edit b", "wait 300",
     "new_window", "wait 800", "key cmd+,", "wait 500", "a11y click Profiles", "wait 300",
-    "a11y click Edit a", "wait 300", "a11y click Delete a", "wait 300", "key enter", "wait 500",
+    "a11y click Edit a", "wait 300", "a11y click Delete a", "wait 300", "key tab", "key tab", "key enter", "wait 500",
     "window 0", "wait 500", "a11y click Name: b", f"key {P}+backspace", "type bee", "key enter",
     "wait 500", "dump {d}/a.txt"], PROFS)
 assert 'settings_profiles=["bee", "c"] default_profile=None profile_open=Some(0)' in cx_dump(d, "a"), \
@@ -10287,7 +10297,8 @@ subprocess.run(["git", "commit", "-qm", "init"], cwd=sr_repo, check=True)
     'shell = "/bin/bash"\nrestore_session = false\nsync_os_theme = false\ncheck_for_updates = false\n'
     + f"working_directory = {json.dumps(str(sr_repo))}\n")
 (sr / "t.rift").write_text("\n".join([
-    "resize 1300 900", "wait_prompt", "key shift+cmd+g", "wait 2000", f"dump {sr}/a.txt",
+    "resize 1300 900", "wait_prompt", "wait 1500", f"dump {sr}/closed.txt",
+    "key shift+cmd+g", "wait 2000", f"dump {sr}/a.txt",
     "key cmd+,", "wait 600", "move 1277 17", "wait 900", f"dump {sr}/b.txt",
     "a11y click No repository on the Settings tab", "wait 300", f"dump {sr}/c.txt",
     "key cmd+,", "wait 800", f"dump {sr}/d.txt", "quit"]) + "\n")
@@ -10300,7 +10311,9 @@ sr_dump = lambda name: (sr / f"{name}.txt").read_text()
 sr_review = lambda name: re.search(r"^review=.*$", sr_dump(name), re.M)[0]
 # the shell tab: a 26 px ± with changes too (the counts are the prompt
 # chip's), the panel is on screen; y 5 centres it in the 36 px strip
-assert re.search(r'"Changes@\d+,5,(\d+),26"', sr_dump("a"))[1] == "26", sr_dump("a")[:600]
+assert re.search(r'"Changes@\d+,5,(\d+),26"', sr_dump("closed"))[1] == "26", sr_dump("closed")[:600]
+# open, its button has no tooltip: it would cover the panel
+assert '"Changes@' not in sr_dump("a"), sr_dump("a")[:600]
 assert sr_review("a").startswith("review=true load=ready") and " shown=true " in sr_review("a"), sr_review("a")
 # the Settings tab: a 26 px ± that explains itself, the panel hidden
 b = sr_dump("b")
@@ -10310,7 +10323,7 @@ assert re.search(r"^settings=true ", b, re.M) and " shown=false " in sr_review("
 # a click does nothing: still Settings, the panel still open for later
 assert re.search(r"^settings=true ", sr_dump("c"), re.M) and sr_review("c").startswith("review=true "), sr_review("c")
 d = sr_dump("d")
-assert re.search(r"^settings=false ", d, re.M) and '"Changes@' in d, d[:600]
+assert re.search(r"^settings=false ", d, re.M) and 'Button "Changes, ' in d, d[:600]
 assert " shown=true " in sr_review("d") and 'unstaged=Some(["Mf.txt"])' in sr_review("d"), sr_review("d")
 
 
@@ -10506,7 +10519,7 @@ assert 'CheckBox "The new phone can only watch" toggled=True' in view, view[-300
 # Revoke works while off (it asks first), and a phone's access changes
 # with its segment while on: both write devices.json
 gone = rp_run("revoke", rp_base, [*settings_remote, "wait 600",
-                                  "a11y click Revoke Test iPhone", "wait 300", "key enter",
+                                  "a11y click Revoke Test iPhone", "wait 300", "key tab", "key tab", "key enter",
                                   "wait 600", "dump {d}/a.txt"])
 left = json.loads((gone / "data/rift/remote/devices.json").read_text())
 assert [x["id"] for x in left] == ["c3d4"], left
@@ -10532,7 +10545,7 @@ for sub in ("cfg/rift", "data"):
 (tg / "cfg/rift/config.toml").write_text(
     'shell = "/bin/bash"\nrestore_session = false\nsync_os_theme = false\n')
 (tg / "t.rift").write_text("\n".join([
-    "resize 1180 900", "wait_prompt", "key cmd+,", "wait 300", "key end", "wait 600",
+    "resize 1180 900", "wait_prompt", "key cmd+,", "wait 300", "a11y click Themes", "wait 600",
     f"dump {tg}/all.txt",
     "a11y click Show: Light  5", "wait 300", f"dump {tg}/light.txt",
     "a11y click Show: All  15", "wait 300",
@@ -10542,7 +10555,7 @@ for sub in ("cfg/rift", "data"):
     "key space", "wait 600", f"sh cp {tg}/cfg/rift/config.toml {tg}/walked.toml",
     "key escape", "type nord", "wait 400", f"dump {tg}/search.txt",
     "a11y click Nord theme", "wait 600", f"sh cp {tg}/cfg/rift/config.toml {tg}/searched.toml",
-    "key escape", "wait 200", "key escape", "wait 200", "key cmd+,", "wait 300", "key end",
+    "key escape", "wait 200", "key escape", "wait 200", "key cmd+,", "wait 300", "a11y click Themes",
     "wait 300", "move 700 400", "scroll -40", "wait 300",
     "a11y click Open themes folder: drop a .toml or a Warp .yaml theme into it", "wait 300",
     f"dump {tg}/opened.txt", "quit"]) + "\n")
@@ -10646,7 +10659,8 @@ for sub in ("cfg/rift", "data", "a", "b"):
     'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n'
     f'working_directory = {json.dumps(str(bc / "a"))}\n')
 bc_compare = ["key cmd+up", "key ctrl+m", "wait 200",
-              "a11y click Compare with previous run (just now)", "wait 800"]
+              "a11y click More, submenu", "wait 200",
+              "a11y click Compare with Previous Run (just now)", "wait 800"]
 (bc / "t.rift").write_text("\n".join([
     "resize 1100 700", "wait_prompt", "type cat value.txt\\n", "wait 400",
     f"type cd {bc}/b\\n", "wait 400", "type cat value.txt\\n", "wait 400",
@@ -10678,7 +10692,7 @@ for sub in ("cfg/rift", "data", "work"):
 (eb / "cfg/rift/config.toml").write_text(
     'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n'
     f'working_directory = {json.dumps(str(eb / "work"))}\n')
-eb_open = ["rclick 800 300", "wait 200", "a11y click Export buffer…", "wait 200"]
+eb_open = ["rclick 800 300", "wait 200", "a11y click More, submenu", "wait 200", "a11y click Export Output…", "wait 200"]
 (eb / "t.rift").write_text("\n".join([
     "resize 1100 700", "wait_prompt",
     "type for i in $(seq 1 100); do printf 'EXPORT-%03d\\\\n' $i; done\\n", "wait 800",
@@ -10933,7 +10947,7 @@ if sys.platform == "darwin":
 # UI review fixes: the welcome list hides under the history pane and the
 # completion panel; a quick success out of view is listed but not unread (a
 # failure is); an unstaged review file's discard is in its ⋮ menu (asking
-# first), not a button beside Stage; Keybindings rows read the palette's
+# first), not a button beside Stage; Keyboard Shortcuts rows read the palette's
 # names; ⌘W on the last tab says it quits
 ux = scratch / "ux-review"
 for sub in ("cfg/rift", "data", "repo"):
@@ -10976,17 +10990,17 @@ assert re.search(r'^attention id=\d+ .*kind=Failed .*read=false quiet=false .*ti
 assert "unread=1 " in u, u[-2000:]
 ux_run("review", ["key shift+cmd+g", "wait 1500", f"dump {ux}/r0.txt",
                   "a11y click More actions for a.txt", "wait 300", f"dump {ux}/r1.txt",
-                  "a11y click Revert changes…", "wait 300", f"dump {ux}/r2.txt", "key escape", "wait 200"])
+                  "a11y click Discard Changes…", "wait 300", f"dump {ux}/r2.txt", "key escape", "wait 200"])
 r0 = (ux / "r0.txt").read_text()
 assert '"More actions for a.txt"' in r0 and '"Revert a.txt"' not in r0, r0[-3000:]
 r1 = (ux / "r1.txt").read_text()
-assert all(f'MenuItem "{m}"' in r1 for m in ("Open file", "Stage file", "Revert changes…")), r1[-3000:]
-assert 'AlertDialog "Revert changes?"' in (ux / "r2.txt").read_text(), (ux / "r2.txt").read_text()[-3000:]
+assert all(f'MenuItem "{m}"' in r1 for m in ("Open File", "Stage File", "Discard Changes…")), r1[-3000:]
+assert 'AlertDialog "Discard the changes in this file?"' in (ux / "r2.txt").read_text(), (ux / "r2.txt").read_text()[-3000:]
 assert (ux_repo / "a.txt").read_text() == "one\ntwo\n", "the menu reverted without asking"
-ux_run("keys", ["key cmd+,", "wait 500", "a11y click Keybindings", "wait 500", f"dump {ux}/k.txt"])
+ux_run("keys", ["key cmd+,", "wait 500", "a11y click Keyboard Shortcuts", "wait 500", f"dump {ux}/k.txt"])
 k = (ux / "k.txt").read_text()
 assert 'Button "Accept autosuggestion: unbound"' in k, k[-3000:]
-assert 'Button "Notifications: finished commands and alerts:' in k, k[-3000:]
+assert 'Button "Notifications: ' in k, k[-3000:]
 ux_run("quit", ["type sleep 100\\n", "wait 700", "key cmd+w", "wait 400", f"dump {ux}/q.txt",
                 "key escape", "wait 200", "key ctrl+c", "wait 300"])
 q = (ux / "q.txt").read_text()
@@ -11102,6 +11116,8 @@ run_own("ux-review-1128", "", [
     "a11y click Close find", "wait 200", f"dump {ux}/closed.txt",
     f"key {UX_PALETTE}", "wait 300", f"dump {ux}/palette.txt", "key escape",
     "key ctrl+m", "wait 300", f"dump {ux}/menu.txt", "key escape",
+    # (tall enough that the refusal's toast stands clear of the Folder field)
+    "resize 1200 800",
     f"key {P}+,", "wait 500", "click_on New tabs start in: Custom", "wait 300",
     f"dump {ux}/custom.txt", f"sh cp {ux}/cfg/rift/config.toml {ux}/custom.toml",
     f"key {P}+a", f"type {ux}/missing", "key enter", "wait 300", f"dump {ux}/missing.txt",
@@ -11119,9 +11135,9 @@ assert find_at("find")[0] == "true" and first > 0, find_at("find")
 assert find_at("prev") == ("true", str(first - 1)), (first, find_at("prev"))
 assert find_at("next") == ("true", str(first)), (first, find_at("next"))
 assert find_at("closed")[0] == "false", find_at("closed")
-assert re.search(r'"Command history, [^"]+"', uxrd("palette")), uxrd("palette")[:3000]
-assert 'menu_items=["Copy command", "Copy output", "Copy both", "Copy as HTML", "Copy as Markdown", ' \
-    '"Copy working directory", "Copy git branch", "Re-run command"' in uxrd("menu"), uxrd("menu")[:3000]
+assert re.search(r'"Command History, [^"]+"', uxrd("palette")), uxrd("palette")[:3000]
+assert 'menu_items=["Copy Command", "Copy Output", "Copy Both", "Copy Other", "Re-run Command"' \
+    in uxrd("menu"), uxrd("menu")[:3000]
 assert 'text_edit=Some(("working_directory.path", "~")' in uxrd("custom"), uxrd("custom")[:3000]
 assert 'working_directory = "~"' in (ux / "custom.toml").read_text()
 assert "is not a folder" in uxrd("missing") and "settings=true" in uxrd("missing"), uxrd("missing")[:3000]
@@ -11606,7 +11622,7 @@ for ss_layout in ("cards", "classic"):
         f"dump {ss}/invalid.txt",
         f"sh printf 'scrollback = -500\\n' >> {ss_cfg}", "wait 1500", f"dump {ss}/error.txt",
         f"sh printf '{ss_base}[keybindings]\\npalette = \"cmd+k\"\\n' > {ss_cfg}", "wait 1500",
-        "a11y click Keybindings", "wait 500", f"dump {ss}/conflict.txt",
+        "a11y click Keyboard Shortcuts", "wait 500", f"dump {ss}/conflict.txt",
         "a11y click Reset all shortcuts", "wait 800", f"sh cp {ss_cfg} {ss}/reset.toml",
         f"dump {ss}/reset.txt",
         "a11y click Profiles", "wait 400", f"dump {ss}/profiles.txt",
@@ -11620,15 +11636,15 @@ for ss_layout in ("cards", "classic"):
     assert 'Button "Reload config.toml"' in ss_dump, ss_dump[-2000:]
     ss_dump = (ss / "conflict.txt").read_text()
     assert ('"Shortcut conflict: ' + ("⌘K" if MAC else "Super+K")
-            + ' is bound to both \\"Palette\\" and \\"Clear all blocks\\"."' in ss_dump), re.findall(r'"Shortcut conflict[^\n]*', ss_dump)
+            + ' is bound to both \\"Palette\\" and \\"Clear All Blocks\\"."' in ss_dump), re.findall(r'"Shortcut conflict[^\n]*', ss_dump)
     assert not tomllib.loads((ss / "reset.toml").read_text()).get("keybindings"), \
         (ss / "reset.toml").read_text()
     assert "Shortcut conflict" not in (ss / "reset.txt").read_text()
     assert 'Button "Add a profile"' in (ss / "profiles.txt").read_text()
     ss_ctl = json.loads(re.search(r"^settings_controls=(.*)$", (ss / "short.txt").read_text(), re.M)[1])
     ss_nav = {re.split(r",| \(", n)[0]: r for r, n in ss_ctl if r[0] < 30}
-    assert {"General", "About", "Open config.toml"} <= ss_nav.keys(), sorted(ss_nav)
-    assert ss_nav["About"][1] + ss_nav["About"][3] <= ss_nav["Open config.toml"][1] <= 420 - 28, ss_nav
+    assert {"General", "About"} <= ss_nav.keys(), sorted(ss_nav)
+    assert ss_nav["About"][1] + ss_nav["About"][3] <= 420, ss_nav
     # remote access: none paired, then two (a scratch registry only)
     for ss_paired in (0, 2):
         ss_r = Path(f"{scratch}/settings-states-{ss_layout}-remote{ss_paired}")
@@ -11695,7 +11711,7 @@ for layout in ("cards", "classic"):
         "key cmd+f", "type (hello[", "key alt+r", "wait 300", f"dump {ov}/find.txt", "key escape",
         "key cmd+up", "key alt+shift+f", "type alpha", f"key {P}+a", "type zz", "wait 300",
         f"dump {ov}/filter.txt", "key escape", "key escape", "wait 200",
-        "key cmd+up", "key ctrl+m", "wait 300", "a11y click Save output…", "wait 300",
+        "key cmd+up", "key ctrl+m", "wait 300", "a11y click More, submenu", "wait 200", "a11y click Save Output…", "wait 300",
         "type absent/out.txt", "key enter", "wait 300", f"dump {ov}/missing.txt",
         f"key {P}+a", "type out.txt", "key enter", "wait 400", f"dump {ov}/saved.txt",
         "fault clipboard", "key cmd+up", "key cmd+c", "wait 300", f"dump {ov}/copy.txt"])
@@ -11758,13 +11774,13 @@ assert re.search(r"· (19\d|2\d\d) MB · \d+%.*Mostly [Pp]ython\S*, (19|2\d)\d M
 assert re.search(r"^window 0: tabs=2 active=0", um_t("went"), re.M), um
 
 # settings-search-keys: Select All and Paste work in the search of Settings
-# and in the filter of Keybindings; both leave Settings on screen
+# and in the filter of Keyboard Shortcuts; both leave Settings on screen
 sk = run_own("settings-search-keys", "", [
     "key cmd+,", "wait 400", "type cursor", f"key {P}+a", f"dump {scratch}/settings-search-keys/all.txt",
     "type font", f"dump {scratch}/settings-search-keys/typed.txt",
     f"key {P}+a", "clipboard  opacity ", "key cmd+v", f"dump {scratch}/settings-search-keys/pasted.txt",
     f"key {P}+a", "key backspace", f"dump {scratch}/settings-search-keys/cleared.txt",
-    "a11y click Keybindings", "wait 300", "type zz", f"key {P}+a", "type reopen", "wait 200",
+    "a11y click Keyboard Shortcuts", "wait 300", "type zz", f"key {P}+a", "type reopen", "wait 200",
     f"dump {scratch}/settings-search-keys/filter.txt"])
 sk_t = lambda n: re.search(r'settings_query=(".*?") settings_search_selected=(\w+) .*settings_open=(\w+)',
                            (sk / f"{n}.txt").read_text()).groups()
@@ -11782,6 +11798,7 @@ assert sk_t("filter")[1:] == ("false", "true") and any("eopen" in n for n in sk_
 AI_CLAUDE = r"""#!/bin/sh
 who="${CLAUDE_CONFIG_DIR:-$HOME/own}/who"
 if [ "$1" = auth ] && [ -f "$HOME/hold" ]; then exec sleep 20; fi
+while [ "$1" = auth ] && [ -f "$HOME/until-tab" ] && [ ! -f "$HOME/../tab.txt" ]; do sleep 0.1; done
 if [ "$1" = auth ]; then echo new@example.com > "$who"; exec sleep 20; fi
 [ -n "$AI_USED" ] || exec sleep 20
 say() { printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$1" "$2"; }
@@ -11870,7 +11887,7 @@ ai_t = ai_run("ai-limits-page", [
     *AI_OPEN, f"dump {ai_d}/open.txt", "click_on Manage accounts", "wait 500", f"dump {ai_d}/page.txt",
     "click_on ChatGPT me@example.com, 3 of 4. Drag, or " + ("Option" if MAC else "Alt")
     + " up and down arrows, to move it", "key alt+up", "wait 300", f"dump {ai_d}/moved.txt",
-    "click_on Remove Claude work@example.com", "wait 400", f"dump {ai_d}/ask.txt", "key enter", "wait 400",
+    "click_on Remove Claude work@example.com", "wait 400", f"dump {ai_d}/ask.txt", "key tab", "key tab", "key enter", "wait 400",
     f"dump {ai_d}/removed.txt",
     "click_on Add an account", "wait 400", f"dump {ai_d}/add.txt", "click_on OpenCode: Add…", "wait 300",
     "paste sk-not-a-real-key", "wait 200", f"dump {ai_d}/key.txt", "key enter", "wait 300", f"dump {ai_d}/asked.txt"])
@@ -11922,6 +11939,8 @@ ai_no_key(ai_d)
 
 # ai-limits sign-in: Claude Code opens in a tab, and both go when it is done
 ai_d = scratch / "ai-limits-sign-in"
+(ai_d / "home").mkdir(parents=True)
+(ai_d / "home/until-tab").touch()  # the sign-in ends after the first dump, however slow the run
 ai_t = ai_run("ai-limits-sign-in", [], [
     *AI_OPEN, "click_on Add account…", "wait 500", "click_on Claude: Sign in…", "wait 1500",
     f"dump {ai_d}/tab.txt", "wait 9000", f"dump {ai_d}/done.txt"], used="24")
@@ -11950,7 +11969,7 @@ ai_t = ai_run("ai-limits-one-sign-in", [], [
     # the account of a sign-in that waits is removed in another window
     "key escape", "wait 200", *AI_OPEN, "click_on Sign in again, Claude a@example.com", "wait 1500",
     "new_window", "wait 2000", *AI_OPEN, "click_on Manage accounts", "wait 400", "click_on Remove Claude a@example.com", "wait 300",
-    "key enter", "wait 500", "window 0", "wait 300", f"dump {ai_d}/removed.txt",
+    "key tab", "key tab", "key enter", "wait 500", "window 0", "wait 300", f"dump {ai_d}/removed.txt",
     # the tab of a sign-in is moved to another window, and the dialog's window closes
     *AI_OPEN, "click_on Sign in again, Claude b@example.com", "wait 1500", "key enter", "wait 500", "drag_tab 0 1 1 0", "wait 800",
     f"dump {ai_d}/moved.txt", "window 0", "close_window", "wait 1500", f"dump {ai_d}/closed.txt"], used="24", data=ai_d / "data")
@@ -11971,6 +11990,30 @@ for ai_name, ai_cfg, ai_data, ai_want in (("first", "", None, True), ("again", "
     assert "5-hour 95% used" in ai_line(ai_t("toast")), (ai_name, ai_line(ai_t("toast")))
     assert ("Claude: 95% of the 5-hour limit used" in ai_t("toast")) == ai_want, (ai_name, ai_d)
 
+# ai-limits covers: a toast goes under the open panel, never behind it, and a
+# dialog hides the error toast behind it, its text too (a layer draws its text
+# last: `Layer::raise`)
+ai_d = scratch / "ai-limits-covers"
+ai_t = ai_run("ai-limits-covers", [], [
+    "key cmd+,", "wait 400", "type rift cards", "wait 300",
+    "click_on Try update ready (program and rift cards)", "wait 300", *AI_OPEN, f"dump {ai_d}/panel.txt"])
+ai_x, ai_y, ai_w, ai_h = json.loads(re.search(r"card=(\[.*?\])", ai_line(ai_t("panel")))[1])
+[ai_note] = json.loads(re.search(r"note_rects=(\[.*\])$", ai_t("panel"), re.M)[1])
+assert ai_note[1] >= ai_y + ai_h and ai_note[1] + ai_note[3] <= 600, (ai_note, ai_line(ai_t("panel")))
+ai_inner = []
+for ai_name, ai_try in (("toast", ["click_on Try error (status toasts)"]), ("none", [])):
+    ai_d = scratch / f"ai-limits-covers-{ai_name}"
+    ai_t = ai_run(ai_d.name, [], [
+        "key cmd+,", "wait 400", "type status toasts", "wait 300", *ai_try, "wait 300", *AI_OPEN,
+        "click_on Add account…", "wait 400", "resize 560 380", "move 5 5", "wait 400",
+        f"shot {ai_d}/a.png", "wait 200", f"dump {ai_d}/a.txt"])
+    assert ("Sample error toast" in ai_t("a")) == bool(ai_try) and 'ai_dialog=Some("Add an account")' in ai_t("a"), ai_d
+    ai_rows = png_rows((ai_d / "a.png").read_bytes())
+    ai_px = len(ai_rows) // 380
+    # inside the dialog, clear of its rounded corners
+    ai_inner.append([r[4 * 60 * ai_px:4 * 500 * ai_px] for r in ai_rows[40 * ai_px:345 * ai_px]])
+assert ai_inner[0] == ai_inner[1], f"the toast shows through the dialog: {ai_d}"
+
 # ai-limits toolbar: one that was arranged before gets the button once, before Changes;
 # a removed one stays away
 ai_d = scratch / "ai-limits-toolbar"
@@ -11982,6 +12025,77 @@ assert '"AI limits@' in ai_t("one") and ai_bar() == ["explorer", "ai_limits", "r
     'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n' + AI_BAR)
 ai_t = ai_run("ai-limits-toolbar", [], [f"dump {ai_d}/two.txt"], data=ai_d / "data")
 assert '"AI limits@' not in ai_t("two") and "ai_limits" not in ai_bar(), ai_bar()
+
+# menus and questions: a submenu opens with → and closes with ← or Esc, and only
+# then does Esc close the menu; Enter does nothing in a question that destroys
+# something (⇥ Cancel, ⇥ the button); a toolbar button without room goes into
+# the » menu; Increase Contrast and Reduce Transparency change what is drawn
+mq = scratch / "menus-questions"
+(mq / "work").mkdir(parents=True)
+(mq / "work/keep.txt").write_text("mine\n")
+run_own("menus-questions", f'working_directory = {json.dumps(str(mq / "work"))}\n'
+        'toolbar_left = []\ntoolbar_right = ["explorer", "review", "notifications", "palette", "settings"]\n', [
+    "type echo hi\\n", "wait 500", "key cmd+up", "key ctrl+m", "wait 200", "key up", "key right", "wait 200",
+    f"dump {mq}/sub.txt", "key left", "wait 200", f"dump {mq}/back.txt", "key right", "wait 200", "key escape",
+    "wait 200", f"dump {mq}/esc.txt", "key escape", "wait 200", f"dump {mq}/closed.txt",
+    "key ctrl+m", "wait 200", "a11y click More, submenu", "wait 200", "a11y click Save Output…", "wait 300",
+    f"key {P}+a", "type keep.txt", "key enter", "wait 1200", "key enter", "wait 300", f"dump {mq}/ask.txt",
+    f"sh cp {mq}/work/keep.txt {mq}/after-enter.txt", "key tab", "wait 100", f"dump {mq}/cancel.txt",
+    "key tab", "wait 100", f"dump {mq}/red.txt", "key enter", "wait 400", f"dump {mq}/done.txt",
+    "key cmd+t", "wait_prompt", "resize 360 500", "wait 400", f"dump {mq}/narrow.txt", "a11y click More", "wait 300", f"dump {mq}/more.txt"])
+mq_t = lambda n: (mq / f"{n}.txt").read_text()
+mq_menu = lambda n: re.search(r"^menu_items=.*$", mq_t(n), re.M)[0]
+assert '"More"] ' in mq_menu("sub") and '"Save Output…"' in mq_t("sub").split("submenu=", 1)[1], mq_menu("sub")
+assert all(mq_menu(n).endswith("submenu=None") for n in ("back", "esc")), (mq_menu("back"), mq_menu("esc"))
+assert not re.search(r"^menu_items=", mq_t("closed"), re.M)
+mq_ask = lambda n: re.search(r"^confirm_focus=(\w+)$", mq_t(n), re.M)[1]
+assert [mq_ask(n) for n in ("ask", "cancel", "red", "done")] == ["nothing", "cancel", "confirm", "none"], mq
+assert mq_t("after-enter") == "mine\n" and "hi" in (mq / "work/keep.txt").read_text(), mq
+assert 'MenuItem "' in mq_t("more") and 'Button "More"' in mq_t("narrow"), mq_t("narrow")[-2500:]
+
+# menus and questions, tabs that go meanwhile: a tab's menu closes, and a close
+# question keeps the tab it names (the tabs after the one that went move up) or
+# goes with it. No menu bar command runs behind a question. An open menu is over
+# the toasts it covers: its row takes the click
+mq = scratch / "menus-questions-tabs"
+mq.mkdir()
+mq_until = lambda n: f"type until [ -e {mq}/{n} ]; do sleep 0.1; done; exit\\n"
+run_own("menus-questions-tabs", 'close_on_exit = "always"\n', [
+    mq_until("one"), "key cmd+t", "wait_prompt", mq_until("two"), "key cmd+t", "wait_prompt", "type sleep 600\\n",
+    "key cmd+t", "wait_prompt", mq_until("four"), "key cmd+t", "wait_prompt",
+    "rclick tab:4", "wait 200", f"dump {mq}/menu.txt", f"sh touch {mq}/one", "wait 2500", f"dump {mq}/menu-gone.txt",
+    "rclick tab:1", "wait 200", "a11y click Close", "wait 300", f"dump {mq}/ask.txt",
+    *(["menu tabcolor:2", "wait 200"] if sys.platform == "darwin" else []),
+    f"sh touch {mq}/two", "wait 2500", f"dump {mq}/moved.txt", "key enter", "wait 500", f"dump {mq}/closed.txt",
+    "rclick tab:0", "wait 200", "a11y click Close", "wait 300", f"dump {mq}/ask-four.txt",
+    f"sh touch {mq}/four", "wait 2500", f"dump {mq}/four-gone.txt",
+    "key cmd+,", "wait 400", "type rift cards", "wait 300",
+    "click_on Try update ready (program and rift cards)", "wait 300", "click tab:0", "wait 300", "clipboard pasted",
+    f"dump {mq}/toast.txt", "rclick 820 42", "wait 300", "move on:Paste", "wait 100", f"dump {mq}/over.txt",
+    "click on:Paste", "wait 400", f"dump {mq}/pasted.txt"])
+mq_t = lambda n: (mq / f"{n}.txt").read_text()
+mq_panes = lambda n: json.loads(re.search(r"^window 0: tabs=\d+ active=\d+ panes=(\[.*?\])", mq_t(n), re.M)[1])
+assert "\nmenu_items=" in mq_t("menu") and "\nmenu_items=" not in mq_t("menu-gone"), mq
+assert mq_panes("menu-gone") == [2, 3, 4, 5] and "confirm=Some((Close(Tab(" in mq_t("ask"), mq
+assert mq_panes("moved") == [3, 4, 5] and "confirm=Some((Close(Tab(" in mq_t("moved"), mq
+assert not re.search(r"^tab \d.* color=Some", mq_t("moved"), re.M), mq
+assert mq_panes("closed") == [4, 5], (mq_panes("closed"), mq)
+assert "confirm=Some((Close(Tab(" in mq_t("ask-four") and "\nconfirm=None" in mq_t("four-gone"), mq
+assert mq_panes("four-gone") == [5], mq
+[mq_note] = json.loads(re.search(r"note_rects=(\[.*\])$", mq_t("toast"), re.M)[1])
+mq_x, mq_y = map(float, re.search(r" mouse=\((\S+?),(\S+?)\)", mq_t("over"), re.M).groups())
+assert mq_note[0] < mq_x < mq_note[0] + mq_note[2] and mq_note[1] < mq_y < mq_note[1] + mq_note[3], (mq_note, mq_x, mq_y)
+assert ' editor="pasted"' in mq_t("pasted") and "\nnote_toasts=[]" not in mq_t("pasted"), mq
+
+mq_look = {}
+for mq_opts in ("", "contrast", "transparency"):
+    mq_d = scratch / f"display-{mq_opts or 'plain'}"
+    env["RIFT_A11Y_DISPLAY"] = mq_opts
+    run_own(mq_d.name, "window_opacity = 0.5\n", [f"dump {mq_d}/a.txt"])
+    mq_look[mq_opts] = re.search(r"ground_alpha=(\S+) text_muted=(\S+) hairline=(\S+)", (mq_d / "a.txt").read_text()).groups()
+del env["RIFT_A11Y_DISPLAY"]
+assert mq_look["transparency"][0] in ("1", "1.0") and mq_look[""][0] == "0.5", mq_look
+assert mq_look["contrast"][1:] != mq_look[""][1:] and mq_look["transparency"][1:] == mq_look[""][1:], mq_look
 
 for client in clients:
     client.close()

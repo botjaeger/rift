@@ -67,7 +67,7 @@ export default function AboutScreen() {
         </PageGroup>
         {line.detail ? <Note tone={line.failed ? "red" : "dim"}>{line.detail}</Note> : null}
         {isUpdatePending ? (
-          <Button label="Restart now" variant="primary" accessibilityHint="Restarts the app on the downloaded update" onPress={() => void Updates.reloadAsync()} />
+          <Button label="Restart Now" variant="primary" accessibilityHint="Restarts the app on the downloaded update" onPress={() => void Updates.reloadAsync()} />
         ) : null}
       </View>
       <View>

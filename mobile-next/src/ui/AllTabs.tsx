@@ -4,7 +4,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type ViewProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { paneChips, tabList, type Band, type Current, type PaneLine, type TabListItem } from "@/allTabs";
+import { paneChips, previewLines, tabList, type Band, type Current, type PaneLine, type TabListItem } from "@/allTabs";
 import { hostHome, tildePath } from "@/chips";
 import { canClose, canMove, canOperate } from "@/fleet";
 import type { MoveKind } from "@/protocol/types";
@@ -17,8 +17,9 @@ import { RefusedPill } from "@/ui/RefusedPill";
 import { dismissKeyboard } from "../../modules/rift-keys";
 import { Field } from "@/ui/Field";
 import { spokenLabel } from "@/ui/format";
-import { Home } from "@/ui/Home";
-import { canNewTab } from "@/ui/newTab";
+import { Home, Lines } from "@/ui/Home";
+import { useConfirm } from "@/ui/ConfirmSheet";
+import { canNewPane, canNewTab } from "@/ui/newTab";
 import { ErrorText } from "@/ui/Notice";
 import { ReorderRow, type Dragging } from "@/ui/ReorderRow";
 import { Icon } from "@/ui/Icon";
@@ -28,7 +29,9 @@ import { useSheetHeight } from "@/ui/sheet";
 import { SheetHeader } from "@/ui/SheetHeader";
 import { StatusMark } from "@/ui/StatusMark";
 import { SwipeRow } from "@/ui/SwipeRow";
-import { CONTROL_FONT_SCALE, font, radius, space, makeStyles, useColors, useStacked } from "@/ui/theme";
+import { TabMenu } from "@/ui/TabMenu";
+import { TEXT_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors, useStacked } from "@/ui/theme";
+import { UndoClose } from "@/ui/UndoClose";
 import { useClose } from "@/ui/useClose";
 import { useNow } from "@/ui/useNow";
 import { useTabRefresh } from "@/ui/useTabRefresh";
@@ -58,10 +61,11 @@ export function AllTabs({ mode }: { mode: "sheet" | "page" }) {
  * program's muted mark (a split's for a split tab), its name and, while there is something to say,
  * its state's mark; the current one on a control's fill; its folder only where another tab has its
  * name. A split tab's panes are buttons on its line, each with its own state's mark: up to four,
- * else three and "+N", which unfolds every pane under the tab. Past five tabs a search ("Filter
- * tabs"). Swipe a row left to close it, hold a pane's button to close the pane (actions of their own
- * for a screen reader). Hold a row and drag it among the tabs (pinned and not pinned apart); Move
- * up / Move down for a screen reader, Move left / Move right on a pane.
+ * else three and "+N", which unfolds every pane under the tab. Past five tabs a search ("Search
+ * Tabs"). Swipe a row left to close it, hold a pane's button to close the pane (actions of their own
+ * for a screen reader). Hold a row and drag it among the tabs (pinned and not pinned apart), or let it
+ * go where it is for its preview and menu, as on Home (TabMenu.tsx); Move up / Move down for a screen
+ * reader, Move left / Move right on a pane.
  */
 function TabList() {
   const styles = useStyles();
@@ -158,9 +162,18 @@ function TabList() {
   // the New tab sheet: over a pane it starts in that pane's folder, beside it, and the new tab takes its place (both sheets close)
   const newTab = () => router.push({ pathname: "/new", params: current ? { key, pane: String(current.pane), from: "sheet" } : { key, from: "home" } });
   // closing the tab on screen: the sheet goes first, the pane beside takes the closed one's place
-  const closeShell = useClose(key, current?.pane ?? -1, setError, undefined, () => {
+  const confirm = useConfirm(true);
+  const closeShell = useClose(key, current?.pane ?? -1, setError, confirm.ask, () => {
     if (scope.leave()) router.dismiss();
   });
+  // the tab held: its preview and menu over the sheet
+  const [held, setHeld] = useState<TabListItem | null>(null);
+  const canPlace = (it: TabListItem, by: -1 | 1) => movable && !!it.band && it.band.index + by >= 0 && it.band.index + by < it.band.count;
+  const place = (by: -1 | 1) => {
+    const b = held?.band;
+    if (b) acts.current.moveTab(b.id, b.index, b.index + by);
+  };
+  const heldPane = held?.row.pane ?? null;
 
   // the rows' actions, read when used: the memoized rows keep the first callbacks they got
   const acts = useRef<Acts>(null!);
@@ -170,6 +183,11 @@ function TabList() {
       close: (pane, kind) => {
         setSwiped(null);
         closeShell(pane, kind);
+      },
+      hold: (row) => {
+        dismissKeyboard();
+        setSwiped(null);
+        setHeld(model.items.find((i) => i.row.key === row) ?? null);
       },
       swipe: (row, on) => setSwiped((at) => (on ? row : at === row ? null : at)),
       setDrag: (band, d) => {
@@ -235,11 +253,11 @@ function TabList() {
       <SheetHeader
         title="Tabs"
         onClose={close}
-        accessory={<IconButton icon="add" label="New tab" hint={host ? `Opens a tab on ${name}` : undefined} disabled={!host || !online || !operate || !canNewTab(host)} onPress={newTab} />}
+        accessory={<IconButton icon="add" label="New Tab" hint={host ? `Opens a tab on ${name}` : undefined} disabled={!host || !online || !operate || !canNewTab(host)} onPress={newTab} />}
         titleActions={refresh.actions}
       />
       {model.search ? (
-        <Field icon="search" label="Filter tabs" placeholder="Filter tabs" value={query} onChangeText={setQuery} autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={styles.search} />
+        <Field icon="search" label="Search Tabs" placeholder="Search Tabs" value={query} onChangeText={setQuery} autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={styles.search} />
       ) : null}
       {error ? <ErrorText style={styles.error}>{error}</ErrorText> : null}
       <View style={styles.grow}>
@@ -276,12 +294,37 @@ function TabList() {
                   <RefusedPill word={refusal(host.conn)!} name={name} onPress={() => router.push({ pathname: "/connection", params: { key } })} />
                 </View>
               ) : line?.retry ? (
-                <Button label="Try again" size="small" onPress={() => fleet.retry(key)} style={styles.emptyAction} />
+                <Button label="Try Again" size="small" onPress={() => fleet.retry(key)} style={styles.emptyAction} />
               ) : null}
             </View>
           </View>
         ) : null}
       </View>
+      <View style={[styles.undo, { bottom: (keyboard > 0 ? keyboard : insets.bottom) + 12 }]} pointerEvents="box-none">
+        <UndoClose replace />
+      </View>
+      {held ? (
+        <TabMenu
+          inSheet
+          visible
+          onDismiss={() => setHeld(null)}
+          title={held.row.title}
+          head={{ mark: <ProgramMark program={held.row.program} agent={held.row.agent} size={20} />, state: held.row.kind === "idle" ? null : <StatusMark kind={held.row.kind} size={18} /> }}
+          preview={<Lines lines={previewLines(held.row, 8, home)} />}
+          items={[
+            { icon: "terminal", label: "Open", onPress: heldPane === null ? undefined : () => open(heldPane, held.current) },
+            {
+              icon: "newPane",
+              label: "Split Pane",
+              onPress: host && heldPane !== null && canNewPane(host, heldPane) ? () => router.push({ pathname: "/new", params: { key, pane: String(heldPane), mode: "split", from: current ? "sheet" : "home" } }) : undefined,
+            },
+            { icon: "arrowUp", label: "Move Up", onPress: canPlace(held, -1) ? () => place(-1) : undefined },
+            { icon: "arrowDown", label: "Move Down", onPress: canPlace(held, 1) ? () => place(1) : undefined },
+            { icon: "close", label: "Close Tab", destructive: true, onPress: heldPane !== null && canClose(host ?? undefined) ? () => acts.current.close(heldPane, "tab") : undefined },
+          ]}
+        />
+      ) : null}
+      {confirm.sheet}
     </View>
   );
 }
@@ -296,6 +339,8 @@ const folderOf = (r: TabRow, home: string | null): string => {
 interface Acts {
   open: (pane: number, onScreen: boolean) => void;
   close: (pane: number, kind: "tab" | "pane") => void;
+  /** A tab held (its row's key): its preview and menu. */
+  hold: (row: string) => void;
   /** A row slid open over its Close, or back. */
   swipe: (row: string, open: boolean) => void;
   /** A drag in `band` lifted, moved over a place, or ended (`active` null). */
@@ -358,6 +403,7 @@ const TabItem = memo(
     const styles = useStyles();
     const stacked = useStacked();
     const row = `tab:${r.key}`;
+    const drags = movable && !!band && band.count > 1 && r.pane !== null;
     const tabDrag = band && drag.band === band.id ? drag.d : NO_DRAG.d;
     const dragging = tabDrag.active !== null;
     const lifted = dragging && tabDrag.active === band?.index;
@@ -378,10 +424,11 @@ const TabItem = memo(
         count={band?.count ?? 1}
         rowH={TAB_ROW_H}
         heightsOf={band ? () => acts.current.heights(band.id) : undefined}
-        enabled={movable && !!band && band.count > 1 && r.pane !== null}
+        enabled={drags}
         drag={tabDrag}
         setDrag={(d) => band && acts.current.setDrag(band.id, d)}
         onMove={(from, to) => band && acts.current.moveTab(band.id, from, to)}
+        onHold={() => acts.current.hold(r.key)}
       >
         {(handle) => (
           // the tab's line (its pane buttons on it), then, unfolded, every pane's button. Never
@@ -396,13 +443,16 @@ const TabItem = memo(
                       accessibilityRole="button"
                       accessibilityState={{ selected: current }}
                       accessibilityLabel={spokenLabel(r.title, current ? "current tab" : null, folder || null, split ? `${panes.length} panes` : null, r.state)}
-                      accessibilityActions={[...handle.accessibilityActions, ...swipe.accessibilityActions]}
+                      accessibilityActions={[...handle.accessibilityActions, ...swipe.accessibilityActions, { name: "more", label: "Show menu" }]}
                       onAccessibilityAction={(e) => {
                         handle.onAccessibilityAction(e);
                         swipe.onAccessibilityAction(e);
+                        if (e.nativeEvent.actionName === "more") acts.current.hold(r.key);
                       }}
                       disabled={r.pane === null}
                       onPress={() => r.pane !== null && acts.current.open(r.pane, current)}
+                      // where a hold lifts nothing, it is the menu at once
+                      onLongPress={drags ? undefined : () => acts.current.hold(r.key)}
                       style={({ pressed }) => [styles.row, pressed && !current && styles.rowOn]}
                     >
                       <View style={styles.lead} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -434,7 +484,7 @@ const TabItem = memo(
                           onPress={() => acts.current.unfold(r.key, true)}
                           style={({ pressed }) => [styles.chip, current && styles.chipOnRow, hidesOnScreen && styles.chipOn, pressed && styles.chipPressed]}
                         >
-                          <Text style={styles.more} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{`+${chips.more.count}`}</Text>
+                          <Text style={styles.more} maxFontSizeMultiplier={TEXT_FONT_SCALE}>{`+${chips.more.count}`}</Text>
                           {chips.more.kind === "idle" ? null : (
                             <View style={styles.chipMark}>
                               <StatusMark kind={chips.more.kind} size={12} />
@@ -509,7 +559,7 @@ function PaneChip({ tab, p, panes, current, onCurrent, numbered, closable, movab
     >
       <ProgramMark program={p.program} agent={p.agent} size={16} color={current ? colors.textBright : colors.textMuted} />
       {numbered ? (
-        <Text style={[styles.chipNumber, current && styles.chipNumberOn]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        <Text style={[styles.chipNumber, current && styles.chipNumberOn]} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
           {p.number}
         </Text>
       ) : null}
@@ -540,9 +590,9 @@ const useStyles = makeStyles((colors) => ({
   text: { flex: 1, minWidth: 0 },
   name: { ...font.name, color: colors.textBright },
   folder: { ...font.mono, color: colors.textMuted },
-  // a split tab's panes on its line: 36 pt buttons, 4 apart
+  // a split tab's panes on its line: 44 pt buttons, 4 apart
   chips: { flexDirection: "row", gap: space.xs, flexShrink: 0 },
-  chip: { minWidth: 36, height: 36, borderRadius: radius.control, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 },
+  chip: { minWidth: TOUCH, minHeight: TOUCH, borderRadius: radius.control, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 },
   // on the current tab's ground (the control's fill), a step up
   chipOnRow: { backgroundColor: colors.raised },
   chipOn: { backgroundColor: colors.hairline },
@@ -555,6 +605,7 @@ const useStyles = makeStyles((colors) => ({
   chipWide: { paddingHorizontal: 10 },
   chipNumber: { ...font.mono, color: colors.textMuted },
   chipNumberOn: { color: colors.textBright },
+  undo: { position: "absolute", left: space.lg, right: space.lg, zIndex: 5 },
   emptyOver: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, justifyContent: "center" },
   emptyBox: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 40 },
   emptyWords: { alignItems: "center", gap: 6 },

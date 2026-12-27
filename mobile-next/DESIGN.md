@@ -23,6 +23,23 @@ the desktop, and nothing in the desktop's
   2026-12-17). Rows of content (Tabs, Claude's options) keep a hairline. A
   dropped row stays in its new place while the computer answers; it goes back
   only when the move fails.
+- **Hold a tab** (Home, the grid, *Tabs*): the page dims under the tab's last
+  lines and a menu: *Open*, *Split Pane*, *Move Up*, *Move Down*, then apart and
+  in red *Close Tab*. What cannot be done now is dimmed, never left out. The same
+  menu everywhere (`src/ui/TabMenu.tsx`).
+- **Undo** (`src/ui/UndoClose.tsx`): a close shows at once, with *Undo* in a line
+  over the foot for 5 s. Only a running command asks first.
+- **Text size:** every page follows the system's text to 200%; from 160% a row
+  puts its value under its label (`useStacked`). The key row and a pane's top bar
+  stop at 135%. A wrapped row gives its child a `width`, not `flex: 1`, which
+  keeps it on one line.
+- **Accessibility:** with *Bold Text* every face is one weight heavier, with
+  *Increase Contrast* the hairlines and the muted text are stronger
+  (`paletteOf`).
+- **Words:** buttons and menu items in title case (*Close Tab*,
+  *Try Again*); settings rows, captions and sentences in sentence case.
+- **Selected text:** on iPhone the system's own menu, light or dark as the
+  theme; on Android a bar in the message box's place.
 - **Refresh:** a pull on a list of tabs shows the system's own control, in the
   accent, also on an empty list and on an offline computer. It ends when the
   computer answered or failed, 5 s at the latest. No button and no words; a
@@ -66,7 +83,7 @@ AI limits a limit that is nearly reached or runs out before it resets.
   terminal text: no chat bubbles, cards or avatars. The header, key row, message box
   and question card are the same as on any pane, with no "In use" note.
   The first row under the tiles of the "…" menu is *Screen* in the agent view and
-  *Agent view* on the agent's own screen, with the terminal icon. It is there only
+  *Agent View* on the agent's own screen, with the terminal icon. It is there only
   for a coding agent on a computer that has views. The change shows no empty
   screen and no spinner: the last picture stays until the new one has text.
 - **Contrast:** every text pair at least 4.5:1 in every theme

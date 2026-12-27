@@ -586,12 +586,13 @@ impl App {
         if !self.config.remote_access {
             return Response::error("remote access is off");
         }
-        let Some((ti, _)) = self.find_tab_of_pane(pane) else {
+        let Some((_, tab)) = self.find_tab_of_pane(pane) else {
             return Response::error("no such pane");
         };
+        let uid = tab.uid;
         let scope = match kind {
             CloseKind::Pane => CloseScope::Pane(pane),
-            CloseKind::Tab => CloseScope::Tab(ti),
+            CloseKind::Tab => CloseScope::Tab(uid),
         };
         // a phone never quits the window: closing its last shell leaves a
         // fresh tab behind (⌘W on the desktop would quit, and a quit ends

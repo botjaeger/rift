@@ -9,7 +9,7 @@ import { DEFAULT_SETTINGS, NOTIFY_AFTER_CHOICES, type Settings } from "../src/st
 import * as settingsText from "../src/ui/settingsText";
 import * as trySamples from "../src/trySamples";
 import { themeStub } from "./helpers/themeStub";
-import { findAll, load, react, render, uiDeps, type Node } from "./helpers/render";
+import { findAll, flat, load, react, render, textOf, uiDeps, type Node } from "./helpers/render";
 
 // Settings, Notifications, About and Computers (the Settings boards), run as the app's own pages:
 // their groups and rows in order, where each leads, and that no setting lost its control.
@@ -17,21 +17,19 @@ import { findAll, load, react, render, uiDeps, type Node } from "./helpers/rende
 const ROWS = { ChoiceRow: "ChoiceRow", NavRow: "NavRow", PageGroup: "PageGroup", Row: "Row", RowCard: "RowCard", RowGlyph: "RowGlyph", Segmented: "Segmented", SettingsPage: "SettingsPage", SwitchRow: "SwitchRow" };
 const host = (n: number, status = "open") => ({ record: { key: `k${n}`, name: `mac-${n}` }, conn: { status, path: null, paths: [] } });
 
-function page(path: string, opts: { settings?: Partial<Settings>; hosts?: object[]; params?: object; deps?: Record<string, unknown> } = {}) {
+function page(path: string, opts: { settings?: Partial<Settings>; hosts?: object[]; params?: object; allowed?: boolean; deps?: Record<string, unknown> } = {}) {
   const push = vi.fn();
   const updateSettings = vi.fn(() => Promise.resolve(true));
   const postSampleAlert = vi.fn(() => Promise.resolve("posted"));
-  const copied = vi.fn();
+  const openSettings = vi.fn();
   const deps = uiDeps("ios", {
     "expo-router": { useRouter: () => ({ push, back: vi.fn(), replace: vi.fn(), canGoBack: () => true }), useLocalSearchParams: () => opts.params ?? {} },
+    "expo-updates": { isEnabled: false, reloadAsync: vi.fn(), useUpdates: () => ({ isUpdatePending: false }) },
     "expo-constants": { __esModule: true, default: { expoConfig: { version: "0.12.0" } } },
     "@/appearance": appearance,
     "@/computers": computers,
-    "@/haptics": { copied },
     "@/trySamples": trySamples,
-    "@/ui/Home": { Message: "Message" },
-    "@/ui/PaneLoading": { ReconnectBanner: "ReconnectBanner" },
-    "@/ui/useNow": { useNow: () => Date.parse("2026-12-18T09:41:00") },
+    "@/ui/Button": { Button: "Button" },
     "@/controlKeys": controlKeys,
     "@/paneView": { ...paneView, keptZoom: { value: 1 }, onKeptZoom: () => () => {}, setKeptZoom: (z: number) => z },
     "@/stores": { MAX_DEVICE_NAME: 64, NOTIFY_AFTER_CHOICES },
@@ -40,6 +38,7 @@ function page(path: string, opts: { settings?: Partial<Settings>; hosts?: object
       biometricSupport: () => Promise.resolve({ label: "Require Face ID" }),
       fleet: { updateSettings },
       postSampleAlert,
+      useAlertsAllowed: () => opts.allowed ?? true,
       useApp: () => ({ settings: { ...DEFAULT_SETTINGS, ...opts.settings }, hosts: opts.hosts ?? [], deviceName: "My phone" }),
     },
     "@/ui/format": { spokenLabel: (...p: unknown[]) => p.filter(Boolean).join(", ") },
@@ -56,8 +55,9 @@ function page(path: string, opts: { settings?: Partial<Settings>; hosts?: object
     react: { ...react, useState: (init: unknown) => [init === null ? null : typeof init === "function" ? (init as () => unknown)() : init, vi.fn()] },
     ...opts.deps,
   });
+  deps["react-native"] = { ...(deps["react-native"] as object), Linking: { openSettings } };
   const { default: Page } = load(path, deps) as { default: () => unknown };
-  return { tree: render({ type: Page, props: { children: [] } }), push, updateSettings, postSampleAlert, copied };
+  return { tree: render({ type: Page, props: { children: [] } }), push, updateSettings, postSampleAlert, openSettings };
 }
 const all = (t: unknown, type: string) => findAll(t, (n) => n.type === type);
 const row = (t: unknown, label: string) => findAll(t, (n) => typeof n.type === "string" && n.props.label === label)[0]!;
@@ -91,6 +91,14 @@ describe("Settings", () => {
     expect(many.all.props).toMatchObject({ value: "12", monoValue: true });
     tap(many.all);
     expect(many.push).toHaveBeenCalledWith({ pathname: "/computers", params: { manage: "1" } });
+  });
+  it("an update that waits is a row with Restart, never an alert over the work", () => {
+    const reloadAsync = vi.fn(() => Promise.resolve());
+    const pending = (isUpdatePending: boolean) => page("app/settings.tsx", { deps: { "expo-updates": { isEnabled: true, reloadAsync, useUpdates: () => ({ isUpdatePending }) } } }).tree;
+    expect(row(pending(false), "Update Ready")).toBeUndefined();
+    const ready = row(pending(true), "Update Ready");
+    tap(ready);
+    expect(reloadAsync).toHaveBeenCalledOnce();
   });
   it("leads to every page, each a registered route", () => {
     const { tree, push } = page("app/settings.tsx");
@@ -137,24 +145,57 @@ describe("Notifications", () => {
   it("the example alert follows Show the command; Push alerts opens its page", () => {
     const label = (on: boolean) => findAll(page("app/notifications.tsx", { hosts: [host(1)], settings: { showCommandInNotification: on } }).tree, (n) => /^Example alert/.test(String(n.props.accessibilityLabel)))[0]!.props.accessibilityLabel;
     expect(label(true)).toBe("Example alert: ✕ 1 · npm test. Failed after 42s · mac-1 · api");
+    expect(label(false)).toMatch(/^Example alert: Command Failed\./);
     expect(label(false)).not.toContain("npm test");
     const { tree, push } = page("app/notifications.tsx", { settings: { ntfyEnabled: true } });
     expect(row(tree, "Push alerts").props.value).toBe("On");
     tap(row(tree, "Push alerts"));
     expect(push).toHaveBeenCalledWith("/settings-ntfy");
   });
-  it("Try it: a tile per alert posts its sample; messages and the haptic stay on the phone", () => {
-    const { tree, postSampleAlert, copied, updateSettings } = page("app/notifications.tsx", { hosts: [host(1)] });
-    const titles = all(tree, "PageGroup").map((g) => g.props.title);
-    expect(titles.slice(-2)).toEqual(["Try an alert", "Try a message"]);
+  // the HigNotifyNew board
+  it("one test alert, worded as the choice says; blocked by iOS: a card with the way to its settings first, the rest dimmed", async () => {
+    const on = page("app/notifications.tsx", { hosts: [host(1)] });
+    expect(all(on.tree, "Button")).toHaveLength(0);
+    tap(row(on.tree, "Send a Test Alert"));
+    const sent = (on.postSampleAlert.mock.calls[0] as unknown as [trySamples.SampleAlert])[0];
+    expect(JSON.stringify(sent.parts)).not.toMatch(/npm|cargo|Create/);
+    const off = page("app/notifications.tsx", { hosts: [host(1)], allowed: false });
+    const said = findAll(off.tree, (n) => n.props.accessibilityRole === "alert")[0]!;
+    expect(textOf(said)).toBe("Notifications Are OffiOS does not let Rift send alerts.");
+    expect(row(off.tree, "Send a Test Alert").props.disabled).toBe(true);
+    tap(row(off.tree, "Open Settings"));
+    expect(off.openSettings).toHaveBeenCalledOnce();
+    expect(findAll(off.tree, (n) => flat(n.props.style).opacity === 0.5)).toHaveLength(1);
+    // no setting lost: every row is still there and still saves
+    expect(all(off.tree, "SwitchRow").map((r) => [r.props.label, !!r.props.disabled])).toEqual([["Commands I ran here", false], ["A limit reaches 90%", false], ["Show the command", false]]);
+  });
+});
+
+describe("Diagnostics has a sample of every alert and message (ui/TryIt.tsx)", () => {
+  it("a tile per alert posts its sample; messages and the haptic stay on the phone", () => {
+    const copied = vi.fn();
+    const postSampleAlert = vi.fn(() => Promise.resolve("posted"));
+    const { TryIt } = load("ui/TryIt.tsx", uiDeps("ios", {
+      "@/haptics": { copied },
+      "@/runtime": { postSampleAlert },
+      "@/trySamples": trySamples,
+      "./Home": { Message: "Message" },
+      "./Icon": { Icon: "Icon" },
+      "./Notice": { ErrorText: "ErrorText", Note: "Note" },
+      "./PaneLoading": { ReconnectBanner: "ReconnectBanner" },
+      "./Rows": ROWS,
+      "./settingsText": settingsText,
+      "./useNow": { useNow: () => Date.parse("2026-12-18T09:41:00") },
+    })) as { TryIt: unknown };
+    const tree = render({ type: TryIt, props: { host: "mac-1", showCommand: false, children: [] } });
+    expect(all(tree, "PageGroup").map((g) => g.props.title)).toEqual(["Try an alert", "Try a message"]);
     const tiles = findAll(tree, (n) => n.props.accessibilityRole === "button" && typeof n.props.accessibilityHint === "string" && /sample|message|feel/.test(n.props.accessibilityHint as string));
     expect(tiles.map((t) => t.props.accessibilityLabel)).toEqual(["Finished", "Failed", "Agent asking", "Password", "Needs input", "Send failed", "Offline", "Reconnecting", "Haptic"]);
     tap(tiles[2]!);
     expect(postSampleAlert).toHaveBeenCalledWith(expect.objectContaining({ id: "asking", data: { sample: "asking" } }));
-    expect((postSampleAlert.mock.calls[0] as unknown as [trySamples.SampleAlert])[0].parts.subtitle).toBe("mac-1 · project2 · pane 2");
+    expect((postSampleAlert.mock.calls[0] as unknown as [trySamples.SampleAlert])[0].parts.subtitle).toBe("project2 · mac-1");
     tap(tiles[8]!);
     expect(copied).toHaveBeenCalledOnce();
-    expect(updateSettings).not.toHaveBeenCalled();
   });
 });
 
@@ -193,7 +234,7 @@ describe("About", () => {
     expect(failed.props.tone).toBe("red");
     const ready = about({ state: "none", at: 1 }, { pending: true });
     expect(row(ready.tree, "Check for updates").props.disabled).toBe(true);
-    tap(row(ready.tree, "Restart now"));
+    tap(row(ready.tree, "Restart Now"));
     expect(ready.reloadAsync).toHaveBeenCalled();
   });
   it("a build that cannot update has no update rows", () => {

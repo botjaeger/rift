@@ -863,6 +863,12 @@ impl App {
                 self.win.closed_tabs.remove(0);
             }
             self.win.tabs.remove(tab_idx);
+            // a rename or a drag in progress names its tab by its place
+            self.win.rename =
+                self.win.rename.take().and_then(|(i, name)| {
+                    (i != tab_idx).then(|| (i - usize::from(i > tab_idx), name))
+                });
+            self.win.tab_drag = None;
             if self.win.tabs.is_empty() {
                 // another window stays open: only this one closes
                 if self.close_whole_window(event_loop) {

@@ -6,6 +6,37 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.19.0 — 2026-12-27
+
+Your tabs show at once when you open Rift, and a closed tab has Undo.
+
+### New
+
+- **Undo** — A tab or pane you close has *Undo* for 5 seconds. If the computer
+  is lost in that time, the tab comes back.
+- **Hold a tab** — See its last lines, and open, split, move or close it.
+- **Selected text** — The iPhone's own menu has *Copy*, *Insert*, *Find*,
+  *Select All*, *Share…* and *Look Up*.
+- **App icon menu** — Hold the Rift icon for *New Tab*, *Last Tab*, *Waiting
+  Questions* and *Scan Code*.
+
+### Improved
+
+- **Start** — Your last tabs show at once, also while your computer does not
+  answer.
+- **Search** — Return only searches. Tap the first row to run what you typed.
+- **Large text** — Text grows to 200% on every page. *Bold Text* and *Increase
+  Contrast* work too.
+- **This Pane** — Its pages open in the same sheet, with a way back.
+- **Notifications** — The page says when iOS does not let Rift send alerts, and
+  opens the settings.
+
+### Fixed
+
+- **Private Lock Screen** — With *Show the command* off, no alert and no *Live
+  Activity* shows a command, a question, an answer or an account's address.
+  Update Rift on your computer to 0.53.0 too.
+
 ## 0.18.0 — 2026-12-27
 
 See your AI limits, and the memory and CPU of each tab, on your phone. Update Rift on your computer to 0.52.0 first.

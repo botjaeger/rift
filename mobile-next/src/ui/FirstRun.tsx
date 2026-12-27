@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { statusBand, useOnSide } from "./Screen";
-import { CONTROL_FONT_SCALE, font, ui, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, ui, makeStyles, useColors } from "./theme";
 
 /** The three steps; a bold run names what to look for on the computer. */
 function useSteps(): ReactNode[] {
@@ -44,7 +44,7 @@ export function FirstRun() {
         <View accessibilityRole="list">
           {steps.map((text, i) => (
             <View key={i} style={styles.step} accessible>
-              <Text style={styles.stepNo} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+              <Text style={styles.stepNo} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
                 {i + 1}
               </Text>
               <Text style={styles.stepText}>{text}</Text>
@@ -54,9 +54,9 @@ export function FirstRun() {
       </ScrollView>
       {/* the foot: flat, the buttons stacked */}
       <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
-        <Button label="Scan the code" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="primary" icon={<Icon name="scan" size={16} color={colors.onAccent} />} onPress={() => router.push("/scan")} />
+        <Button label="Scan the Code" maxFontSizeMultiplier={TEXT_FONT_SCALE} variant="primary" icon={<Icon name="scan" size={16} color={colors.onAccent} />} onPress={() => router.push("/scan")} />
         {/* the same neutral button as Add a computer's (one primary per screen) */}
-        <Button label="Paste a pairing link" maxFontSizeMultiplier={CONTROL_FONT_SCALE} onPress={() => router.push("/add")} />
+        <Button label="Paste a Pairing Link" maxFontSizeMultiplier={TEXT_FONT_SCALE} onPress={() => router.push("/add")} />
       </View>
     </View>
   );

@@ -2,7 +2,7 @@
 // (`checkAutomatically: ON_LOAD`); an app left open or brought back from the background would
 // otherwise only see a new update on its next cold start, so this checks again every
 // OTA_CHECK_INTERVAL_MS and on every return to the foreground, downloads what it finds, and
-// the root offers a restart once it is ready (UpdatePrompt).
+// Settings has a row to restart on it once it is ready (never an alert over your work).
 
 /** How often an open app looks for a new update. */
 export const OTA_CHECK_INTERVAL_MS = 15 * 60_000;
@@ -97,14 +97,4 @@ export class OtaChecks {
     this.snap = s;
     for (const f of this.subs) f();
   }
-}
-
-/**
- * Whether to offer a restart for the downloaded update `id`: once per update, and only while
- * the app is unlocked (the lock screen comes first). Records the offer in `offered`.
- */
-export function shouldOfferRestart(pending: boolean, id: string | undefined, locked: boolean, offered: Set<string>): boolean {
-  if (!pending || !id || locked || offered.has(id)) return false;
-  offered.add(id);
-  return true;
 }

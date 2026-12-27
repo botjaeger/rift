@@ -7,7 +7,7 @@ import { Button } from "@/ui/Button";
 import { Field } from "@/ui/Field";
 import { ErrorText } from "@/ui/Notice";
 import { PageHeader, SectionTitle } from "@/ui/Screen";
-import { CONTROL_FONT_SCALE, font, ui, makeStyles } from "@/ui/theme";
+import { TEXT_FONT_SCALE, font, ui, makeStyles } from "@/ui/theme";
 
 /**
  * "Paste a pairing link" from Add a
@@ -35,7 +35,7 @@ export default function AddScreen() {
     // padding on Android too: edge to edge (Android 15) the window no longer shrinks for the
     // keyboard, so Continue sat under it
     <KeyboardAvoidingView style={styles.fill} behavior="padding">
-      <PageHeader title="Paste a pairing link" back={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
+      <PageHeader title="Paste a Pairing Link" back={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         <Text style={styles.text}>
           On your computer: <Text style={styles.bold}>Rift › Settings › Remote access › Pair a phone</Text>, then copy the link under the code. It works once,
@@ -67,8 +67,8 @@ export default function AddScreen() {
       {/* Continue over Scan the code instead */}
       <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
         {/* dimmed until there is something to check (AddEmpty) */}
-        <Button label="Continue" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="primary" disabled={text.trim() === ""} onPress={next} />
-        <Button label="Scan the code instead" maxFontSizeMultiplier={CONTROL_FONT_SCALE} onPress={() => router.replace("/scan")} />
+        <Button label="Continue" maxFontSizeMultiplier={TEXT_FONT_SCALE} variant="primary" disabled={text.trim() === ""} onPress={next} />
+        <Button label="Scan the Code Instead" maxFontSizeMultiplier={TEXT_FONT_SCALE} onPress={() => router.replace("/scan")} />
       </View>
     </KeyboardAvoidingView>
   );

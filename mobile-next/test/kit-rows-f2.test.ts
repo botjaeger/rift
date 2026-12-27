@@ -103,17 +103,17 @@ describe("SheetHeader: a sentence of a subtitle takes 2 lines", () => {
     expect(labelText(draw(SheetHeader, { title: "Time on this tab", subtitle: sub, subtitleLines: 2 }), sub).props.numberOfLines).toBe(2);
   });
   it("the chip sheets: a menu's sentence on 2 lines (TimeOnTab, Docker, Python)", () => {
-    const chips = readFileSync(new URL("../src/app/chips.tsx", import.meta.url), "utf8");
+    const chips = readFileSync(new URL("../src/ui/ChipSheet.tsx", import.meta.url), "utf8");
     expect(chips).toContain("subtitleLines={2}");
     const frame = readFileSync(new URL("../src/ui/SheetFrame.tsx", import.meta.url), "utf8");
     expect(frame).toContain("subtitleLines={subtitleLines}");
   });
   it("a menu names the tab it runs in (Php, ChangeBranch: `runs rift-use in api`), its pane only in a split tab", () => {
-    const chips = readFileSync(new URL("../src/app/chips.tsx", import.meta.url), "utf8");
+    const chips = readFileSync(new URL("../src/ui/ChipSheet.tsx", import.meta.url), "utf8");
     expect(chips).toContain("loc.tab.panes.length > 1 ? paneTitle(loc) : tabTitle(loc.tab)");
   });
   it("Change folder loading is the ChangeFolderLoading board's 420 pt sheet, other menus fit their loading", () => {
-    const chips = readFileSync(new URL("../src/app/chips.tsx", import.meta.url), "utf8");
+    const chips = readFileSync(new URL("../src/ui/ChipSheet.tsx", import.meta.url), "utf8");
     expect(chips).toContain('style={[styles.loading, menu === "dirs" && styles.loadingFolder]}');
     expect(chips).toContain("loadingFolder: { minHeight: 266 }");
   });

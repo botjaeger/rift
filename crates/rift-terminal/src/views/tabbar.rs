@@ -245,14 +245,31 @@ pub(crate) fn status_color(theme: &Theme, status: Status) -> Color {
 }
 
 /// A tab's status mark centred on `c` (the dot style, the rail, a pinned
-/// tab): the spinner while working, else an 8 px dot that pulses while it
-/// needs you. Another pane's status is a ring, a faded spinner.
+/// tab). Each status has its own shape, so none is told by colour alone:
+/// the spinner while working, ✕ failed, ✓ done, `!` needs you (it pulses),
+/// a dot for new output. Another pane's status sits in a ring (new output
+/// is the ring alone), its spinner is faded.
 pub(crate) fn status_mark(
     layer: &mut Layer,
     theme: &Theme,
     st: TabStatus,
     pulse: f32,
     c: [f32; 2],
+) {
+    status_shape(layer, theme, st, pulse, c, MARK);
+}
+
+/// Size of a [`status_mark`]'s shape; a ring around it is `RING` across.
+const MARK: f32 = 9.0;
+const RING: f32 = 13.0;
+
+fn status_shape(
+    layer: &mut Layer,
+    theme: &Theme,
+    st: TabStatus,
+    pulse: f32,
+    c: [f32; 2],
+    size: f32,
 ) {
     let color = status_color(theme, st.status);
     if st.status == Status::Working {
@@ -261,26 +278,49 @@ pub(crate) fn status_mark(
         } else {
             color.with_alpha(0.45)
         };
-        glyphs::draw_spinner(layer, c, 13.0, ink);
+        glyphs::draw_spinner(layer, c, size * 13.0 / 9.0, ink);
         return;
     }
-    let d = if st.status == Status::NeedsYou {
-        6.5 + 1.5 * pulse.clamp(0.0, 1.0)
-    } else {
-        8.0
-    };
-    if st.own {
-        layer.circle(c, d, color);
-    } else {
-        let d = d + 1.0;
+    let ring = |layer: &mut Layer, d: f32, w: f32| {
         layer.bordered(
             [c[0] - d / 2.0, c[1] - d / 2.0],
             [d, d],
             Color::TRANSPARENT,
             color,
             d / 2.0,
-            1.5,
+            w,
         );
+    };
+    if st.status == Status::Activity {
+        if st.own {
+            layer.circle(c, size * 8.0 / 9.0, color);
+        } else {
+            ring(layer, size, 1.5);
+        }
+        return;
+    }
+    // the shape inside another pane's ring is smaller, its strokes too
+    let (s, w) = if st.own {
+        (size, 1.8)
+    } else {
+        ring(layer, size * RING / MARK, 1.0);
+        (size * 0.6, 1.4)
+    };
+    let p = |x: f32, y: f32| [c[0] + x * s, c[1] + y * s];
+    match st.status {
+        Status::Failed => {
+            layer.line(p(-0.42, -0.42), p(0.42, 0.42), w, color);
+            layer.line(p(0.42, -0.42), p(-0.42, 0.42), w, color);
+        }
+        Status::Done => {
+            layer.line(p(-0.48, 0.04), p(-0.14, 0.38), w, color);
+            layer.line(p(-0.14, 0.38), p(0.5, -0.36), w, color);
+        }
+        _ => {
+            let ink = color.with_alpha(0.55 + 0.45 * pulse.clamp(0.0, 1.0));
+            layer.line(p(0.0, -0.52), p(0.0, 0.14), w + 0.2, ink);
+            layer.circle(p(0.0, 0.46), w + 0.4, ink);
+        }
     }
 }
 
@@ -507,6 +547,8 @@ pub struct PanelButtons {
     /// order (`Config::toolbar`).
     pub left: Vec<ToolbarItem>,
     pub right: Vec<ToolbarItem>,
+    /// The » button's menu is open.
+    pub more_open: bool,
     pub palette_open: bool,
     pub settings_open: bool,
     /// The cards layout: the bar is the window ground right of the rail
@@ -756,18 +798,47 @@ fn toolbar_item(
         }
     };
     icon_button(layer, theme, rect, icon, 16.0, on, hover);
-    let dot = match item {
-        ToolbarItem::Notifications if panels.unread > 0 => Some(theme.accent),
-        ToolbarItem::AiLimits if panels.ai_warns => Some(theme.warning),
-        _ => None,
-    };
-    if let Some(ink) = dot {
-        let c = [x + size - 7.0, by + 7.0];
-        layer.circle(c, 9.0, theme.ground(theme.bg_chrome));
-        layer.circle(c, 6.0, ink);
+    if let Some(ink) = toolbar_dot(theme, panels, item) {
+        corner_dot(layer, theme, rect, ink);
     }
     hits.push(Hit { rect, target });
     rect
+}
+
+/// The colour of the dot on a toolbar button: unread notifications,
+/// changes in the working tree, an AI limit nearly used up.
+fn toolbar_dot(theme: &Theme, panels: &PanelButtons, item: ToolbarItem) -> Option<Color> {
+    match item {
+        ToolbarItem::Notifications if panels.unread > 0 => Some(theme.accent),
+        ToolbarItem::AiLimits if panels.ai_warns => Some(theme.warning),
+        ToolbarItem::Review
+            if panels.diff.is_some_and(|(a, d)| a + d > 0)
+                && !panels.review_open
+                && !panels.review_unavailable =>
+        {
+            Some(theme.accent)
+        }
+        _ => None,
+    }
+}
+
+/// The dot at a toolbar button's top right corner.
+fn corner_dot(layer: &mut Layer, theme: &Theme, r: [f32; 4], ink: Color) {
+    let c = [r[0] + r[2] - 7.0, r[1] + 7.0];
+    layer.circle(c, 9.0, theme.ground(theme.bg_chrome));
+    layer.circle(c, 6.0, ink);
+}
+
+/// How many of the `n` right toolbar buttons (`step` px each) fit in
+/// `room`; one step stays for the » button when some do not, or when
+/// `more` (a left button is in its menu already).
+fn toolbar_fit(n: usize, room: f32, step: f32, more: bool) -> usize {
+    let slots = (room / step).max(0.0) as usize;
+    if n <= slots && !more {
+        n
+    } else {
+        n.min(slots.saturating_sub(1))
+    }
 }
 
 /// The code review button: a ±, brighter and marked with the corner dot
@@ -795,10 +866,8 @@ fn review_button(
     };
     // ± as quads (crisp at any scale)
     draw_plus_minus(layer, [rx + size / 2.0, by + 13.0], color);
-    if dirty && !panels.review_open && !panels.review_unavailable {
-        let c = [rx + size - 7.0, by + 7.0];
-        layer.circle(c, 9.0, theme.ground(theme.bg_chrome));
-        layer.circle(c, 6.0, theme.accent);
+    if let Some(ink) = toolbar_dot(theme, panels, ToolbarItem::Review) {
+        corner_dot(layer, theme, review, ink);
     }
 }
 
@@ -860,9 +929,12 @@ pub fn render(
         lead = rect[0] + rect[2];
     }
     let mut lx = lead + 2.0;
-    for item in &panels.left {
+    // the buttons without room: the » button's menu
+    let mut more: Vec<ToolbarItem> = Vec::new();
+    for (i, item) in panels.left.iter().enumerate() {
         // a narrow window keeps room for a tab and + (later buttons go)
-        if lx + TOOLBAR_ITEM_W > w - MIN_TAB_W - 40.0 {
+        if lx + TOOLBAR_ITEM_W > w - MIN_TAB_W - PLUS_ROOM {
+            more.extend(&panels.left[i..]);
             break;
         }
         let rect = toolbar_item(layer, theme, &panels, *item, lx, by, mouse, hits);
@@ -886,29 +958,52 @@ pub fn render(
         window_buttons(layer, theme, caption, w, bar);
         right_x -= 3.0 * crate::win_frame::BUTTON_W;
     }
-    for item in panels.right.iter().rev() {
-        let width = TOOLBAR_ITEM_W;
-        // never over the tabs: the leftmost ones go first in a narrow window
-        if right_x - width < tabs_x + MIN_TAB_W + 40.0 {
-            break;
-        }
+    // never over the tabs: the leftmost ones go first in a narrow window
+    let step = TOOLBAR_ITEM_W + 4.0;
+    let room = right_x - (tabs_x + MIN_TAB_W + PLUS_ROOM) + 4.0;
+    let fit = toolbar_fit(panels.right.len(), room, step, !more.is_empty());
+    let (hidden, shown) = panels.right.split_at(panels.right.len() - fit);
+    more.extend(hidden);
+    for item in shown.iter().rev() {
         let rect = toolbar_item(
             layer,
             theme,
             &panels,
             *item,
-            right_x - width,
+            right_x - TOOLBAR_ITEM_W,
             by,
             mouse,
             hits,
         );
         right_x = rect[0] - 4.0;
     }
+    if !more.is_empty() {
+        let rect = [right_x - TOOLBAR_ITEM_W, by, TOOLBAR_ITEM_W, size];
+        icon_button(
+            layer,
+            theme,
+            rect,
+            Icon::ChevronsRight,
+            14.0,
+            panels.more_open,
+            inside(rect, mouse),
+        );
+        // what a hidden button would say with its dot
+        let ink = more.iter().find_map(|i| toolbar_dot(theme, &panels, *i));
+        if let Some(ink) = ink {
+            corner_dot(layer, theme, rect, ink);
+        }
+        hits.push(Hit {
+            rect,
+            target: ClickTarget::ToolbarMore(more),
+        });
+        right_x = rect[0] - 4.0;
+    }
     // a new release: the chip left of the right buttons
     let mut w = right_x - 2.0;
     let mut chip_right = right_x - 4.0;
     // room for one tab and + stays
-    let min_x = tabs_x + MIN_TAB_W + 40.0 + 6.0;
+    let min_x = tabs_x + MIN_TAB_W + PLUS_ROOM + 6.0;
     if panels.update
         && let Some(chip) = chrome_chip(
             layer,
@@ -994,7 +1089,7 @@ pub fn render(
             .filter(|&i| !regular_tab(i))
             .map(|i| natural[i])
             .sum::<f32>();
-    let avail = (w - tabs_x - 40.0 - CHEVRON_W - fixed).max(MIN_TAB_W);
+    let avail = (w - tabs_x - PLUS_ROOM - fixed).max(MIN_TAB_W);
     let total: f32 = (0..tabs.len())
         .filter(|&i| regular_tab(i))
         .map(|i| natural[i])
@@ -1089,6 +1184,7 @@ pub fn render(
                 hovered: lifted.is_none() && inside(pill, mouse),
                 floating: false,
                 shows_close: close,
+                close_hovered: lifted.is_none() && inside(card_close_rect(pill, close_left), mouse),
                 close_left,
                 blink_on,
                 style,
@@ -1148,6 +1244,8 @@ pub fn render(
             hovered,
             floating: false,
             shows_close,
+            close_hovered: lifted.is_none()
+                && inside(close_rect(slot, close_left, line_style(style, tab)), mouse),
             close_left,
             blink_on,
             style,
@@ -1247,10 +1345,13 @@ const CARD_TAB_GAP: f32 = 4.0;
 const CARD_PAD: f32 = 10.0;
 const CARD_TILE: f32 = 16.0;
 const CARD_PART_GAP: f32 = 7.0;
-const CARD_CLOSE: f32 = 14.0;
+const CARD_CLOSE: f32 = 20.0;
+/// The × box's distance from the pill's end and from the part beside it.
+const CARD_CLOSE_PAD: f32 = 4.0;
+const CARD_CLOSE_GAP: f32 = 4.0;
 const CARD_TITLE_MAX: f32 = 180.0;
 /// The status dot's room in a pill.
-const CARD_MARK: f32 = 8.0;
+const CARD_MARK: f32 = 10.0;
 
 /// A pill shows its × (`tab_close_button`): `always` on every tab, `hover`
 /// (the default) on the active one, as the design draws it (an inactive
@@ -1284,7 +1385,8 @@ fn card_parts_w(engine: &mut TextEngine, tab: &TabInfo, close: bool) -> f32 {
         w += CARD_PART_GAP + CARD_MARK;
     }
     if close {
-        w += CARD_PART_GAP + CARD_CLOSE;
+        // its box ends nearer to the pill's end than the other parts
+        w += CARD_CLOSE + CARD_CLOSE_PAD + CARD_CLOSE_GAP - CARD_PAD;
     }
     w
 }
@@ -1308,9 +1410,9 @@ fn card_tab_w(engine: &mut TextEngine, tab: &TabInfo, close: bool) -> f32 {
 /// The × of a pill: its last part, or its first (`tab_close_side = "left"`).
 fn card_close_rect(pill: [f32; 4], left: bool) -> [f32; 4] {
     let x = if left {
-        pill[0] + CARD_PAD
+        pill[0] + CARD_CLOSE_PAD
     } else {
-        pill[0] + pill[2] - CARD_PAD - CARD_CLOSE
+        pill[0] + pill[2] - CARD_CLOSE_PAD - CARD_CLOSE
     };
     [
         x,
@@ -1355,7 +1457,7 @@ fn draw_card_tab(
 
     let mut lx = x + CARD_PAD;
     if look.shows_close && look.close_left {
-        lx += CARD_CLOSE + CARD_PART_GAP;
+        lx += CARD_CLOSE + CARD_CLOSE_PAD + CARD_CLOSE_GAP - CARD_PAD;
     }
     // the icon: on a tile in the tab's colour (else its group's) when it
     // has one; a held ⌘'s number takes its place
@@ -1380,7 +1482,11 @@ fn draw_card_tab(
         } else {
             (Icon::ChevronRight, 9.0, ink)
         };
-        icons::draw(layer, icon, tile_c, size, tint);
+        match tab.status.filter(|_| tab.marks.pinned) {
+            // a pinned pill has no other place for it
+            Some(st) => status_mark(layer, theme, st, tab.pulse, tile_c),
+            None => icons::draw(layer, icon, tile_c, size, tint),
+        }
     }
     if let Some(p) = tab.progress {
         draw_progress(layer, theme, x + 6.0, y + th - 1.0, tw - 12.0, p);
@@ -1447,23 +1553,20 @@ fn draw_card_tab(
         status_mark(layer, theme, st, tab.pulse, [lx + CARD_MARK / 2.0, mid]);
     }
     if look.shows_close {
+        let ink = if look.hovered && !look.floating {
+            theme.text_ui
+        } else {
+            theme.text_dim
+        };
         let c = card_close_rect(r, look.close_left);
-        icons::draw(
-            layer,
-            Icon::Close,
-            [c[0] + c[2] / 2.0, c[1] + c[3] / 2.0],
-            10.0,
-            if look.hovered && !look.floating {
-                theme.text_ui
-            } else {
-                theme.text_dim
-            },
-        );
+        close_box(layer, theme, c, look.close_hovered, ink);
     }
 }
 
 /// Width of the ⌄ half of the + button (the profile menu).
-const CHEVRON_W: f32 = 18.0;
+const CHEVRON_W: f32 = 22.0;
+/// What the + button and its ⌄ take after the last tab, with their gaps.
+const PLUS_ROOM: f32 = 40.0 + CHEVRON_W;
 
 /// The close button box, the slots at a tab's two ends (the × or a held
 /// ⌘'s number at one, the status dot or the tab's own icon at the other)
@@ -1530,9 +1633,37 @@ struct Look {
     /// Lifted by a drag (drawn over its neighbours).
     floating: bool,
     shows_close: bool,
+    /// The pointer is on the ×.
+    close_hovered: bool,
     close_left: bool,
     blink_on: bool,
     style: TabStyle,
+}
+
+/// The × in its 20 px box `r`: a fill under the pointer, a step more while
+/// pressed.
+pub(crate) fn close_box(layer: &mut Layer, theme: &Theme, r: [f32; 4], hovered: bool, ink: Color) {
+    let ink = if hovered {
+        layer.rect(
+            [r[0], r[1]],
+            [r[2], r[3]],
+            ui::lift(theme, 0.10),
+            ui::RADIUS,
+        );
+        if ui::is_pressed(r) {
+            layer.rect(
+                [r[0], r[1]],
+                [r[2], r[3]],
+                ui::lift(theme, 0.10),
+                ui::RADIUS,
+            );
+        }
+        theme.text_bright
+    } else {
+        ink
+    };
+    let c = [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+    icons::draw(layer, Icon::Close, c, 10.0, ink);
 }
 
 /// One tab (`tab_style`): its title centred between the two end slots —
@@ -1641,17 +1772,13 @@ fn draw_tab(
     if let Some(h) = &tab.hint {
         draw_hint(layer, engine, theme, h, close_c, look.active);
     } else if look.shows_close {
-        icons::draw(
-            layer,
-            Icon::Close,
-            close_c,
-            10.0,
-            if look.hovered && !look.floating {
-                theme.text_ui
-            } else {
-                theme.text_dim
-            },
-        );
+        let ink = if look.hovered && !look.floating {
+            theme.text_ui
+        } else {
+            theme.text_dim
+        };
+        let c = close_rect(r, look.close_left, line_style(look.style, tab));
+        close_box(layer, theme, c, look.close_hovered, ink);
     }
 
     // the title, centred between the slots; an end slot holding nothing
@@ -1786,25 +1913,7 @@ fn draw_second_line(
     let x0 = left + (room - (MARK + 5.0 + ww)) / 2.0;
     let mark = [x0 + MARK / 2.0, top + 7.0];
     let color = status_color(theme, st.status);
-    if st.status == Status::Working {
-        let ink = if st.own {
-            color
-        } else {
-            color.with_alpha(0.45)
-        };
-        glyphs::draw_spinner(layer, mark, MARK, ink);
-    } else if st.own {
-        layer.circle(mark, 6.0, color);
-    } else {
-        layer.bordered(
-            [mark[0] - 3.5, mark[1] - 3.5],
-            [7.0, 7.0],
-            Color::TRANSPARENT,
-            color,
-            3.5,
-            1.2,
-        );
-    }
+    status_shape(layer, theme, st, tab.pulse, mark, 7.0);
     // the words in the status colour (new output and working stay muted:
     // the accent there is a mark, not a warning)
     let ink = match st.status {
@@ -1885,6 +1994,18 @@ pub const RAIL_FOLDED_W: f32 = 76.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_toolbar_keeps_room_for_its_overflow_button() {
+        // all fit: no » button, no room kept
+        assert_eq!(toolbar_fit(4, 120.0, 30.0, false), 4);
+        // one short: two go into the menu (one for the button's own place)
+        assert_eq!(toolbar_fit(4, 119.0, 30.0, false), 2);
+        // a left button is in the menu already
+        assert_eq!(toolbar_fit(4, 120.0, 30.0, true), 3);
+        assert_eq!(toolbar_fit(4, -50.0, 30.0, false), 0);
+        assert_eq!(toolbar_fit(0, 0.0, 30.0, true), 0);
+    }
 
     #[test]
     fn a_cut_title_keeps_its_folder_number() {

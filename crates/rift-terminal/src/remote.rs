@@ -1439,7 +1439,7 @@ struct RemoteConfig {
     /// shows it and ends it): phones start shells while no window is open,
     /// and the gateway stays up for them.
     when_closed: bool,
-    /// Same condition as `when_closed`: the gateway shows the menu bar icon
+    /// `when_closed` with `remote_menu_bar_icon`: the gateway shows the icon
     /// while no window is open (a quit that ends everything shows none).
     background: bool,
 }
@@ -1485,7 +1485,10 @@ fn remote_config_from(loaded: Result<Option<rift_core::Config>, String>) -> Remo
             listen: Some(c.remote_listen),
             tunnel: c.remote_tunnel,
             when_closed: cfg!(target_os = "macos") && c.remote_access && c.durable_sessions,
-            background: cfg!(target_os = "macos") && c.remote_access && c.durable_sessions,
+            background: cfg!(target_os = "macos")
+                && c.remote_access
+                && c.durable_sessions
+                && c.remote_menu_bar_icon,
         },
         _ => RemoteConfig::default(),
     }
@@ -1780,7 +1783,8 @@ pub fn cli(args: &[String]) -> i32 {
 /// `status_item::run_helper` on the main thread) tell each other.
 #[derive(Default)]
 pub struct Tray {
-    /// Show the icon: `remote_access` is on and no window is open.
+    /// Show the icon: `remote_access` and `remote_menu_bar_icon` are on and
+    /// no window is open.
     pub want: AtomicBool,
     /// "Quit Rift Completely" was picked.
     pub quit: AtomicBool,

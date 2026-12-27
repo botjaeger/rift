@@ -14,7 +14,7 @@ export interface HostLine {
   tone: LineTone;
   /** A thin progress bar under the line while a path is being tried. */
   progress: boolean;
-  /** Offer "Try again". */
+  /** Offer "Try Again". */
   retry: boolean;
   /** The paragraph under the card (why, and what happens next). */
   hint: string | null;
@@ -65,7 +65,7 @@ export function backInText(closing: NonNullable<ConnState["closing"]>, now: numb
 /** The hint while Rift updates on the computer. */
 export const UPDATE_HINT = "Nothing is wrong. Your tabs come back by themselves.";
 /** The hint once Rift quit on the computer. */
-export const QUIT_HINT = "Open Rift on the computer, then tap Try again.";
+export const QUIT_HINT = "Open Rift on the computer, then tap Try Again.";
 /** The hint once remote access was turned off on the computer (Rift still runs there). */
 export const REMOTE_OFF_HINT = REMOTE_OFF_FIX;
 export const REPLACED_HINT =
@@ -122,7 +122,7 @@ export function hostLine(conn: ConnState, now: number, tabs: number | null, seen
       if (conn.failure === "gave_up") {
         return line(`Can’t reach it · ${seenAt === null ? stoppedText(conn) : `last seen ${agoText(now - seenAt)}`}`, "bad", {
           retry: true,
-          hint: "Check that your computer is on and Rift is running there. Rift tries again every 30 seconds while the app is open, when you tap Try again, when this phone is back online, and when you open the app.",
+          hint: "Check that your computer is on and Rift is running there. Rift tries again every 30 seconds while the app is open, when you tap Try Again, when this phone is back online, and when you open the app.",
         });
       }
       if (conn.failure === "host_quit") return line("Rift quit on this computer", "dim", { retry: true, hint: QUIT_HINT });

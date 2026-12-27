@@ -43,9 +43,9 @@ describe("the top bar", () => {
     expect(flat(tree.props.style)).toEqual({ paddingBottom: 4, backgroundColor: stubColors.bg });
     const [row1, row2] = rows(tree);
     expect(flat(row1!.props.style)).toMatchObject({ height: 44, paddingHorizontal: 6 });
-    expect(labels(row1)).toEqual(["Back to Home", "Find", "More"]);
+    expect(labels(row1)).toEqual(["Back to Tabs", "Find", "More"]);
     expect(textOf(row1)).toBe("PILL");
-    for (const label of ["Back to Home", "Find", "More"]) expect(flat(byLabel(tree, label).props.style)).toMatchObject({ width: 36, height: 36, borderRadius: 8, backgroundColor: stubColors.surface });
+    for (const label of ["Back to Tabs", "Find", "More"]) expect(flat(byLabel(tree, label).props.style)).toMatchObject({ width: 36, height: 36, borderRadius: 8, backgroundColor: stubColors.surface });
     expect(flat(row2!.props.style)).toMatchObject({ flexDirection: "row", height: 44 });
     expect(textOf(row2)).toBe("CHIPS");
   });
@@ -53,14 +53,14 @@ describe("the top bar", () => {
   it("something is typed in: row 2 goes, row 1 stays whole", () => {
     const tree = draw({ chips: null });
     expect(rows(tree)).toHaveLength(1);
-    expect(labels(tree)).toEqual(["Back to Home", "Find", "More"]);
+    expect(labels(tree)).toEqual(["Back to Tabs", "Find", "More"]);
     expect(textOf(tree)).toBe("PILL");
   });
 
   it("each control does its one thing: Home, the search, the ⋯ menu; open, it says so and its icon takes the accent", () => {
     const fns = { onBack: vi.fn(), onSearch: vi.fn(), onMore: vi.fn() };
     const tree = draw(fns);
-    for (const [label, fn] of [["Back to Home", fns.onBack], ["Find", fns.onSearch], ["More", fns.onMore]] as const) {
+    for (const [label, fn] of [["Back to Tabs", fns.onBack], ["Find", fns.onSearch], ["More", fns.onMore]] as const) {
       (byLabel(tree, label).props.onPress as () => void)();
       expect(fn, label).toHaveBeenCalledOnce();
     }
@@ -73,21 +73,21 @@ describe("the top bar", () => {
   });
 
   it("‹ counts the tabs that need you over its corner: none, 1, 12, past 99", () => {
-    expect(findAll(byLabel(draw(), "Back to Home"), (n) => n.type === "Text")).toEqual([]);
+    expect(findAll(byLabel(draw(), "Back to Tabs"), (n) => n.type === "Text")).toEqual([]);
     for (const [need, shown] of [[1, "1"], [12, "12"], [140, "99+"]] as const) {
-      expect(textOf(byLabel(draw({ need }), `Back to Home, ${need} ${need === 1 ? "needs" : "need"} you`))).toBe(shown);
+      expect(textOf(byLabel(draw({ need }), `Back to Tabs, ${need} ${need === 1 ? "needs" : "need"} you`))).toBe(shown);
     }
   });
 
-  it("the computer is named only while it is away: then in row 2, in the chips' place, with Try again", () => {
+  it("the computer is named only while it is away: then in row 2, in the chips' place, with Try Again", () => {
     expect(textOf(draw())).not.toContain("MacBook Pro");
     expect(labels(draw()).join()).not.toContain("MacBook Pro");
     const onRetry = vi.fn();
     const away = { conn: { live: false, label: "MacBook Pro is offline" }, onRetry };
     const tree = draw(away);
     expect(textOf(rows(tree)[0])).toBe("PILL");
-    expect(textOf(rows(tree)[1])).toBe("MacBook Pro is offlineTry again");
-    const again = byLabel(tree, "Try again");
+    expect(textOf(rows(tree)[1])).toBe("MacBook Pro is offlineTry Again");
+    const again = byLabel(tree, "Try Again");
     expect(flat(again.props.style).height).toBe(44);
     (again.props.onPress as () => void)();
     expect(onRetry).toHaveBeenCalledOnce();
@@ -228,11 +228,12 @@ describe("the toast and the ⋯ menu", () => {
     expect(flat(tree.props.style)).toHaveProperty("shadowOpacity");
   });
   it("the toast hangs centred 12 pt over the command line (or the screen's bottom without one); This pane's Search this pane opens the search once the pane is on top", () => {
-    expect(pane).toContain('toastOver: { position: "absolute", left: 0, right: 0, bottom: "100%", marginBottom: 12, alignItems: "center", zIndex: 1 },');
-    expect(pane).toMatch(/const footer = \(\s*<View style=\{\[styles\.footer, selecting && styles\.footerSelecting, [^\n]*\]\}>\s*\{toastShown \? \(/);
+    expect(pane).toContain('toastOver: { position: "absolute", left: 20, right: 20, bottom: "100%", marginBottom: 12, alignItems: "center", zIndex: 1 },');
+    expect(pane).toMatch(/const footer = \(\s*<View style=\{\[styles\.footer, bar && styles\.footerSelecting, [^\n]*\]\}>\s*<View pointerEvents="box-none" style=\{styles\.toastOver\}>\s*\{toastShown\}/);
     expect(pane).toContain("style={[styles.toastWrap, { bottom: insets.bottom + 12 }]}");
     expect(pane).toContain('if (takePaneSearch(key, paneId)) openFind("");');
-    expect(pane).toContain("const toastShown = toast ? <Toast text={toast} icon={toastIcon} /> : null;");
+    // an Undo of a close takes the toast's place
+    expect(pane).toContain("const toastShown = <UndoClose replace>{toast ? <Toast text={toast} icon={toastIcon} /> : null}</UndoClose>;");
   });
 });
 
@@ -274,7 +275,7 @@ describe("the reconnect line (UxReconnect)", () => {
     EndedCard: (p: object) => unknown;
     PaneSteps: (p: object) => unknown;
   };
-  const banner = { title: "Reconnecting to MacBook Pro", suffix: "try 2 of 5", detail: "Your programs keep running there. This is the screen from 9:38.", tone: "busy", action: "Try again" };
+  const banner = { title: "Reconnecting to MacBook Pro", suffix: "try 2 of 5", detail: "Your programs keep running there. This is the screen from 9:38.", tone: "busy", action: "Try Again" };
   const draw = (b: object, onPress = vi.fn(), onTry = vi.fn()) => render({ type: ReconnectBanner, props: { banner: b, onPress, onTry, children: [] } }) as Node;
   it("a card on the surface (PaneReconnecting): ↻ in amber, the title bright with its try dim, what is known muted, Try again a small button beside", () => {
     const onPress = vi.fn();
@@ -295,7 +296,7 @@ describe("the reconnect line (UxReconnect)", () => {
     const words = findAll(tree, (n) => n.props.accessibilityRole === "button")[0]!;
     expect(words.props.accessibilityLabel).toBe("Reconnecting to MacBook Pro, try 2 of 5. Your programs keep running there. This is the screen from 9:38.");
     const tryNow = findAll(tree, (n) => n.type === "Button")[0]!;
-    expect(tryNow.props).toMatchObject({ label: "Try again", size: "small" });
+    expect(tryNow.props).toMatchObject({ label: "Try Again", size: "small" });
     (words.props.onPress as () => void)();
     (tryNow.props.onPress as () => void)();
     expect(onPress).toHaveBeenCalledTimes(1);

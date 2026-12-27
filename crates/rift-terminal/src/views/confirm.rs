@@ -236,15 +236,15 @@ pub struct Dialog<'a> {
     pub confirm_label: &'a str,
     /// The dismiss button (Esc): "Cancel", or "Later" for an update.
     pub cancel_label: &'a str,
-    /// Red confirm button (close/quit) instead of the accent one.
+    /// The confirm button destroys something: red text instead of the accent
+    /// fill, and no ⏎ (Enter does not press it).
     pub destructive: bool,
     /// `lines` are running processes: each row gets the program's badge
     /// (a coding agent's brand disc, else a terminal mark) and the agent's
     /// name, instead of plain code lines.
     pub processes: bool,
-    /// The keyboard stands on the dismiss button (Tab / ←) instead of the
-    /// confirm one: it gets the focus ring.
-    pub focus_cancel: bool,
+    /// The focus ring on [dismiss, confirm] (the keyboard moved there).
+    pub rings: [bool; 2],
     /// A third button at the footer's left (Discard; ⌘⌫).
     pub extra_label: Option<&'a str>,
     /// The confirm button is shown but does nothing (Save while the text
@@ -533,16 +533,19 @@ pub fn render(
     let enter_key = rift_core::keybindings::cap_for("⏎", platform);
     let esc_key = rift_core::keybindings::cap_for("esc", platform);
     let cancel_b = ui::Button::new(dialog.cancel_label, ButtonKind::Secondary).key(esc_key);
-    // red for discarding work, else the accent
     let confirm_b = ui::Button::new(
         dialog.confirm_label,
         if dialog.destructive {
-            ButtonKind::Destructive
+            ButtonKind::QuietDestructive
         } else {
             ButtonKind::Primary
         },
-    )
-    .key(enter_key);
+    );
+    let confirm_b = if dialog.destructive {
+        confirm_b
+    } else {
+        confirm_b.key(enter_key)
+    };
     // the third button (Discard) goes at the footer's left
     let hint = &rift_core::keybindings::primary_hint("backspace");
     let extra_b =
@@ -566,7 +569,7 @@ pub fn render(
         theme,
         [cancel_x, by],
         &cancel_b,
-        ui::State::default().focused(dialog.focus_cancel),
+        ui::State::default().focused(dialog.rings[0]),
     );
     let confirm = ui::button(
         layer,
@@ -576,7 +579,7 @@ pub fn render(
         &confirm_b,
         ui::State::default()
             .disabled(dialog.confirm_disabled)
-            .focused(!dialog.focus_cancel),
+            .focused(dialog.rings[1]),
     );
 
     let mut check = [0.0; 4];
@@ -609,7 +612,7 @@ mod tests {
                 cancel_label: "Cancel",
                 destructive: false,
                 processes,
-                focus_cancel: false,
+                rings: [false; 2],
                 extra_label: Some("Discard"),
                 confirm_disabled: false,
             };

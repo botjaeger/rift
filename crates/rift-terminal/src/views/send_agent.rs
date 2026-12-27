@@ -1,4 +1,4 @@
-//! "Send to agent…": code from the review panel (a hunk, a file's hunks)
+//! "Send to Agent…": code from the review panel (a hunk, a file's hunks)
 //! or the file viewer (the selected lines) pasted into another pane — a
 //! coding agent's, usually — as `path:start-end` and a fenced block. The
 //! target is picked in the palette (`PaletteMode::SendTarget`); the text is

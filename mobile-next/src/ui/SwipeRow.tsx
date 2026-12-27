@@ -3,7 +3,7 @@ import { Animated, Easing, Pressable, StyleSheet, Text, View, type Accessibility
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { swipeEnd, swipeOffset, SWIPE_WIDTH } from "@/swipe";
 import { Icon } from "./Icon";
-import { CONTROL_FONT_SCALE, font, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, makeStyles, useColors } from "./theme";
 import { useReduceMotion } from "./useReduceMotion";
 
 /** What the row's pressable takes, so that a screen reader can close it without the swipe. */
@@ -97,7 +97,7 @@ export function SwipeRow(props: Props) {
         style={({ pressed }) => [styles.close, pressed && styles.pressed]}
       >
         <Icon name="close" size={20} color={colors.error} />
-        <Text style={styles.word} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        <Text style={styles.word} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
           Close
         </Text>
       </Pressable>

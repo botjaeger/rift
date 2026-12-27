@@ -439,28 +439,33 @@ impl App {
                 label: if self.accept_key_menu_open() {
                     "Accept suggestion key"
                 } else {
-                    "Block actions"
+                    "Actions"
                 }
                 .into(),
                 items: self
                     .win
-                    .context_menu
-                    .items
+                    .context_menu_hits
                     .iter()
-                    .zip(&self.win.context_menu_rects)
-                    .enumerate()
-                    .filter(|(_, (item, _))| item.enabled)
-                    .map(|(i, (item, r))| Control {
-                        label: item.label.to_string(),
-                        role: if item.radio.is_some() {
-                            Role::MenuItemRadio
-                        } else {
-                            Role::MenuItem
-                        },
-                        toggled: item.radio,
-                        selected: self.win.context_menu.selected == Some(i),
-                        rect: Some(*r),
-                        disabled: false,
+                    .filter_map(|h| {
+                        let menu = &self.win.context_menu;
+                        let item = menu.item(h.item, h.child)?;
+                        // the colour row itself: its swatches are listed
+                        (item.enabled && !item.swatches).then(|| Control {
+                            label: if item.children.is_empty() {
+                                item.label.to_string()
+                            } else {
+                                format!("{}, submenu", item.label)
+                            },
+                            role: if item.radio.is_some() {
+                                Role::MenuItemRadio
+                            } else {
+                                Role::MenuItem
+                            },
+                            toggled: item.radio,
+                            selected: menu.selected == Some(h.item) && menu.child == h.child,
+                            rect: Some(h.rect),
+                            disabled: false,
+                        })
                     })
                     .collect(),
             })
@@ -522,8 +527,8 @@ impl App {
                     d
                 })
             }
-            ConfirmAction::Close(_) => (
-                "Close with running commands?".to_string(),
+            ConfirmAction::Close(scope) => (
+                close_text(*scope, false).0.to_string(),
                 format!("Running: {}", c.commands.join(", ")),
             ),
             ConfirmAction::Paste { .. } => (
@@ -546,9 +551,12 @@ impl App {
                 "Install shell integration?".to_string(),
                 format!("On {}, writes {}", p.host, c.commands.join("; ")),
             ),
-            ConfirmAction::Revert { .. } => (
-                "Revert changes?".to_string(),
-                format!("Discards unstaged changes: {}", c.commands.join("; ")),
+            ConfirmAction::Revert { hunk, paths, .. } => (
+                revert_text(paths.len(), hunk.is_some()).0,
+                format!(
+                    "You cannot undo this. Staged changes stay. {}",
+                    c.commands.join("; ")
+                ),
             ),
             ConfirmAction::Update(plan) => (
                 format!("Update to Rift v{}?", plan.manifest.version),
@@ -574,7 +582,7 @@ impl App {
             }
             ConfirmAction::RemoveAiAccount(a) => remove_account_text(a),
             ConfirmAction::Restart(_) => (
-                "Restart pane?".to_string(),
+                "Restart this pane?".to_string(),
                 format!("Running: {}", c.commands.join(", ")),
             ),
             ConfirmAction::RestartHelper => (
@@ -585,7 +593,7 @@ impl App {
                 ),
             ),
             ConfirmAction::ClosePinned(_) => (
-                "Close pinned tab?".to_string(),
+                "Close this pinned tab?".to_string(),
                 "This tab is pinned. Unpin it to close it without asking.".into(),
             ),
             ConfirmAction::RunCode { .. } => (
@@ -601,19 +609,19 @@ impl App {
             ),
         };
         let label = match &c.action {
-            ConfirmAction::Close(_) => "Close",
+            ConfirmAction::Close(scope) => close_text(*scope, self.quits(*scope)).1,
             ConfirmAction::Paste { .. } | ConfirmAction::LargePaste { .. } => "Paste",
             ConfirmAction::InstallRemote(_) => "Install",
-            ConfirmAction::LaunchLink { .. } => "Open and run",
-            ConfirmAction::Revert { .. } => "Revert",
-            ConfirmAction::Update(plan) if plan.open_page => "Open download page",
+            ConfirmAction::LaunchLink { .. } => "Open and Run",
+            ConfirmAction::Revert { hunk, paths, .. } => revert_text(paths.len(), hunk.is_some()).1,
+            ConfirmAction::Update(plan) if plan.open_page => "Open Download Page",
             ConfirmAction::Update(_) => "Update",
             ConfirmAction::RevokeDevice { .. } => "Revoke",
             ConfirmAction::AllowOperate { .. } => "Allow",
             ConfirmAction::DeleteProfile { .. } => "Delete",
             ConfirmAction::RemoveAiAccount(_) => "Remove",
             ConfirmAction::Restart(_) | ConfirmAction::RestartHelper => "Restart",
-            ConfirmAction::ClosePinned(_) => "Close tab",
+            ConfirmAction::ClosePinned(_) => "Close Tab",
             ConfirmAction::Overwrite { .. } => "Replace",
             ConfirmAction::RunCode { .. } => "Run",
             ConfirmAction::ConfigUnsaved(_) if config_errors > 0 => "Save, unavailable",
@@ -632,8 +640,16 @@ impl App {
             disabled: false,
         };
         let mut buttons = vec![
-            button(cancel, self.win.confirm_rects[0], c.focus_cancel),
-            button(label, self.win.confirm_rects[1], !c.focus_cancel),
+            button(
+                cancel,
+                self.win.confirm_rects[0],
+                c.focus == ConfirmFocus::Cancel,
+            ),
+            button(
+                label,
+                self.win.confirm_rects[1],
+                c.focus == ConfirmFocus::Confirm,
+            ),
         ];
         if matches!(c.action, ConfirmAction::ConfigUnsaved(_)) {
             buttons.push(button("Discard", self.win.confirm_rects[2], false));
@@ -700,7 +716,7 @@ impl App {
         };
         let mut controls = vec![button("Close".into(), h.close, false)];
         if h.mark_read[2] > 0.0 {
-            controls.push(button("Mark all as read".into(), h.mark_read, false));
+            controls.push(button("Mark All as Read".into(), h.mark_read, false));
         }
         for (r, f) in &h.chips {
             let n = entries.iter().filter(|e| f.matches(e)).count();
@@ -770,9 +786,9 @@ impl App {
                 .iter()
                 .filter_map(|h| match h.target {
                     ClickTarget::PaletteMode(i) => {
-                        let (mode, label, prefix) = crate::views::palette::MODES.get(i as usize)?;
+                        let (mode, label, _) = crate::views::palette::MODES.get(i as usize)?;
                         Some(Control {
-                            label: format!("{label} mode, prefix {prefix}"),
+                            label: label.to_string(),
                             role: Role::RadioButton,
                             toggled: None,
                             selected: *mode == self.win.palette.mode,
@@ -1110,21 +1126,14 @@ impl App {
                         | ClickTarget::ToggleAiLimits
                         | ClickTarget::TogglePalette
                         | ClickTarget::ToggleSettings
+                        | ClickTarget::ToolbarMore(_)
                         | ClickTarget::UpdateChip
                         | ClickTarget::RemoteChip
                 )
             })
             .filter_map(|h| {
                 let (label, keys) = self.tip_for(&h.target)?;
-                let toggled = match h.target {
-                    ClickTarget::ToggleExplorer => Some(self.win.explorer.open),
-                    ClickTarget::ToggleReview => Some(self.win.review.open),
-                    ClickTarget::ToggleNotifications => Some(self.win.notifications.open),
-                    ClickTarget::ToggleAiLimits => Some(self.win.ai_panel.open),
-                    ClickTarget::TogglePalette => Some(self.win.palette.open),
-                    ClickTarget::ToggleSettings => Some(self.win.settings.open),
-                    _ => None,
-                };
+                let toggled = self.panel_button_on(&h.target);
                 Some(crate::a11y::Control {
                     label: match keys {
                         Some(k) => format!("{label}, {k}"),
@@ -1265,9 +1274,10 @@ impl App {
                         ReviewHit::Unstage(p, h) => format!("Unstage {p}{}", hunk_label(h)),
                         ReviewHit::Revert(p, h) => format!("Revert {p}{}", hunk_label(h)),
                         ReviewHit::Menu(p) => format!("More actions for {p}"),
-                        ReviewHit::StageAll => "Stage all".into(),
-                        ReviewHit::UnstageAll => "Unstage all".into(),
-                        ReviewHit::RevertAll => "Discard all".into(),
+                        ReviewHit::StageAll => "Stage All".into(),
+                        ReviewHit::UnstageAll => "Unstage All".into(),
+                        ReviewHit::RevertAll => "Discard All Changes…".into(),
+                        ReviewHit::SectionMenu => "More actions for changes".into(),
                         ReviewHit::Maximize if self.win.review.maximized => "Restore".into(),
                         ReviewHit::Maximize => "Maximize".into(),
                         ReviewHit::Copy(_, p, h) => format!("Copy {p}{}", hunk_label(&Some(*h))),
@@ -1278,9 +1288,10 @@ impl App {
                                 None => "Compare against: Uncommitted".into(),
                             }
                         }
-                        ReviewHit::CommitField => {
-                            format!("Commit message: {}", self.win.review.commit_msg)
-                        }
+                        ReviewHit::CommitField => match self.win.review.commit_msg.as_str() {
+                            "" => "Commit message".into(),
+                            msg => format!("Commit message: {msg}"),
+                        },
                         ReviewHit::Commit => "Commit staged changes".into(),
                         ReviewHit::Push => "Push".into(),
                         ReviewHit::Send(_, p, h) => {

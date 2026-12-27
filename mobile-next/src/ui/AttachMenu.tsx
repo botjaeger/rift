@@ -6,7 +6,7 @@ import { attachedItem, readClipboard, routeRefusal, type AttachRules, type Attac
 import { pickFile } from "@/pickFile";
 import { pickLibraryPhoto, takePhoto } from "@/pickPhoto";
 import { TileMenu, type MenuPlace } from "./TileMenu";
-import { CONTROL_FONT_SCALE, font, makeStyles } from "./theme";
+import { TEXT_FONT_SCALE, font, makeStyles } from "./theme";
 
 /** The ways something gets into the message box. */
 export type AttachRoute = "photo" | "camera" | "file" | "paste";
@@ -76,7 +76,7 @@ export function AttachMenu({
       ]}
     >
       {note ? (
-        <Text style={styles.note} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        <Text style={styles.note} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
           {note}
         </Text>
       ) : null}

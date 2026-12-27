@@ -138,21 +138,33 @@ impl App {
         }
     }
 
-    /// The OS title of the window being served: its name (secrets masked
-    /// while `mask_secrets` is on: the title shows in the Window menu, the
-    /// Dock, Mission Control and screen readers), else "Rift".
-    pub(super) fn apply_window_title(&self) {
+    /// The OS title of the window being served: its name, else its active
+    /// tab's title, so the Window menu and Mission Control tell windows
+    /// apart; "Rift" without a tab. Secrets are masked while `mask_secrets`
+    /// is on (the Dock and screen readers read it too).
+    pub(super) fn apply_window_title(&mut self) {
+        let title = self.window_title();
+        if self.win.title_applied.as_ref() == Some(&title) {
+            return;
+        }
         if let Some(w) = &self.win.window {
-            w.set_title(&self.window_title());
+            w.set_title(&title);
+            self.win.title_applied = Some(title);
         }
     }
 
     /// The title [`Self::apply_window_title`] sets.
     pub(super) fn window_title(&self) -> String {
-        match self.win.name.as_deref() {
-            Some(name) => rift_core::secrets::mask(name).into_owned(),
-            None => "Rift".into(),
+        let tab = self.win.tabs.get(self.win.active);
+        let title = match self.win.name.clone() {
+            Some(name) => name,
+            None if self.win.settings.open => "Settings".into(),
+            None => tab.map(|t| t.display_title()).unwrap_or_default(),
+        };
+        if title.trim().is_empty() {
+            return "Rift".into();
         }
+        rift_core::secrets::mask(&title).into_owned()
     }
 
     /// "Rename window…": the palette takes the name, prefilled with the
@@ -255,7 +267,7 @@ impl App {
         // 24 px plate on the centre line
         let tip = crate::views::tooltip::Tip::new([w / 2.0, h / 2.0 - 18.0, 0.0, 0.0], text, None);
         crate::views::tooltip::render(
-            self.win.scene.layer(7),
+            self.win.scene.surface(7),
             engine,
             &self.theme,
             &tip,

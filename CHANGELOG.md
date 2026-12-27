@@ -8,6 +8,37 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.53.0 — 2026-12-27
+
+Rift now follows Apple's guidelines more closely: shorter menus, clear questions, marks that you can tell apart without colour, and the display options of your Mac. For the changes on your phone, install app 0.19.0.
+
+### New
+
+- **Match Mac** — Settings → Appearance has one choice, *Match Mac*, *Light* or *Dark*, and a theme for each. New installs start with *Match Mac*; your present theme does not change.
+- **Reduce Transparency and Increase Contrast** — Rift obeys both options of System Settings → Accessibility → Display, also when you change them while Rift is open.
+- **Tab menu** — The menu bar has a *Tab* menu: rename, duplicate, pin, colour, group, move and close tabs. The Dock icon's menu opens a new window or a new tab.
+- **Find Next and Find Previous** — Both are in the Edit menu.
+- **Hide the menu bar icon** — Settings → Remote access → *Show Rift in the menu bar*. Remote access continues to work.
+
+### Improved
+
+- **Shorter right-click menus** — The usual actions come first, and the rest is under *More* and *Copy Other*. Tab colours are one row of swatches.
+- **Tab marks** — Each state has its own shape: a tick for done, a cross for failed, an exclamation mark for needs you, a dot for new output.
+- **Narrow windows** — Toolbar buttons with no room go into a » menu, so they never cover the tabs.
+- **Questions name the action** — *Close Tab*, *Discard Changes*, *Quit*. Return closes or quits. It never discards or deletes something.
+- **Pinned tabs** — A pinned tab closes without a question when no command runs in it.
+- **Discard All Changes** — It is now in the ⋮ menu of the Changes panel, away from *Stage All*.
+- **Command palette** — Actions show plain names. The code name, such as `toggle_review`, still finds them.
+- **Settings** — The page that you used last opens again. *Open config.toml* is on the General page.
+- **Light themes** — Grey text is darker and easier to read.
+
+### Fixed
+
+- **Text showing through panels and dialogs** — A panel, menu or dialog now covers everything under it. Before, the text of a notification could show through the AI limits panel.
+- **Notifications beside AI limits** — While the AI limits panel is open, new notifications appear below it.
+- **Close the right tab** — When a tab ended by itself while Rift asked about closing another one, or while a tab menu was open, your answer could act on the wrong tab.
+- **Private phone alerts** — With *Show the command* off on your phone, an alert no longer gives a tab name that can be the command.
+
 ## 0.52.0 — 2026-12-27
 
 See how much of each AI plan you have used, and which tab uses the most memory. For both on your phone, install app 0.18.0.

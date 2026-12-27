@@ -6,7 +6,7 @@ import { Icon } from "@/ui/Icon";
 import { ChoiceRow, PageGroup, RowCard, SettingsPage } from "@/ui/Rows";
 import { SaveError } from "@/ui/SaveError";
 import { computerInView } from "@/ui/inView";
-import { CONTROL_FONT_SCALE, font, makeStyles, paletteOf, radius, useColors } from "@/ui/theme";
+import { TEXT_FONT_SCALE, font, makeStyles, paletteOf, radius, useColors } from "@/ui/theme";
 
 /**
  * A theme: three lines of a terminal in its own colours, its name under them, a check in the
@@ -43,7 +43,7 @@ function ThemeTile({ theme, chosen, onPress }: { theme: AppTheme; chosen: boolea
         </Text>
       </View>
       <View style={styles.caption}>
-        <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
           {theme.name}
         </Text>
         {chosen ? <Icon name="check" size={18} color={colors.accent} /> : null}

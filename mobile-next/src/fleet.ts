@@ -23,7 +23,9 @@ import {
   type MessageWay,
 } from "./agentView";
 import { answerPlan, questionKey, sameQuestion, type Pick as AnswerPick } from "./answer";
-import { askText, doneText } from "./notifyText";
+import { askText, doneText, limitText } from "./notifyText";
+import { UNDO_MS, withoutHeld, type HeldClose } from "./closing";
+import { lastTabsOf, rememberedWindows } from "./lastTabs";
 import { programName } from "./now";
 import { folderName } from "./launch";
 import { fromBase64Url, toBase64Url } from "./noise/bytes";
@@ -50,7 +52,7 @@ import type { SpeedSnapshot } from "./protocol/speed";
 import { reducePane, type PaneState } from "./protocol/store";
 import { runsAgent } from "./paneView";
 import { settleWait, withText, type Wait } from "./shellStart";
-import { findPane, tabTitle } from "./topology";
+import { alertTabTitle, findPane, tabTitle } from "./topology";
 import {
   isPushToken,
   type AckMsg,
@@ -80,6 +82,7 @@ import {
   MAX_DEVICE_NAME,
   cutUnits,
   loadHostTheme,
+  loadLastTabs,
   loadLastTheme,
   loadLastView,
   loadOrCreateIdentity,
@@ -90,6 +93,7 @@ import {
   addRecentFolder,
   saveSpentPairings,
   saveHostTheme,
+  saveLastTabs,
   saveLastTheme,
   saveLastView,
   savePaneTitles,
@@ -98,6 +102,7 @@ import {
   replacedPairing,
   type HostRecord,
   type KeyValueStore,
+  type LastTabs,
   type LastView,
   type PaneTitles,
   type RecentFolders,
@@ -232,6 +237,8 @@ export interface HostView {
   gateway: GatewayHello | null;
   welcome: WelcomeMsg | null;
   windows: Window[];
+  /** The tabs it had when the app last ran (names only, stored), until its first topology. */
+  remembered?: Window[];
   /** A topology came on this connection: `windows` is the computer's, even when empty (else not yet known). */
   topology: boolean;
   /** The computer's shells that ended before their first prompt (absent: none, or an older computer). */
@@ -319,6 +326,10 @@ export interface AppState {
   drafts: Record<string, string>;
   /** Commands sent to a shell that starts, per `host:pane`, until the computer says what became of them. */
   waits?: Record<string, Wait>;
+  /** Tabs and panes closed here a moment ago: hidden from `windows`, held for Undo, then sent (absent: none). */
+  closing?: readonly HeldClose[];
+  /** A close that did not happen: its tab is back, and the words say so until they were seen. */
+  closeFailed?: string | null;
   /** Alerts while the app is closed (push): on, or why not. */
   push: PushStatus;
   /** "Notify me" requests waiting for their command to finish. */
@@ -610,6 +621,7 @@ export class Fleet {
       const lastView = await loadLastView(this.deps.kv);
       const paneTitles = await loadPaneTitles(this.deps.kv);
       const recentFolders = await loadRecentFolders(this.deps.kv);
+      this.lastTabs = await loadLastTabs(this.deps.kv);
       const lastTheme = await loadLastTheme(this.deps.kv);
       // the set holds them oldest first (the order a pairing adds them in)
       for (const s of (await loadSpentPairings(this.deps.kv)).reverse()) this.spentSecrets.add(s);
@@ -635,6 +647,7 @@ export class Fleet {
           topology: false,
           notice: null,
           lastSeen: null,
+          ...(this.lastTabs[record.key] ? { remembered: rememberedWindows(this.lastTabs[record.key]!) } : {}),
           ...(themes.has(record.key) ? { theme: themes.get(record.key)! } : {}),
         })),
       }));
@@ -708,8 +721,10 @@ export class Fleet {
           const was = this.host(key)?.conn.status;
           this.patchHost(key, conn.status === "open" || was === "open" ? { conn, lastSeen: this.now() } : { conn });
           this.followQuiet(key, conn, was === "open");
+          if (was === "open" && conn.status !== "open") void this.saveSeen(key);
           this.followRefresh(key, conn);
           if (conn.status !== "open") this.failPending(key, "disconnected");
+          if (conn.status !== "open") this.failHeld(key);
           // a round that ended without a welcome (the relay may still have reached it)
           const ended = conn.status === "closed" || conn.status === "failed";
           if (ended && client.answeredByKey && this.clients.get(key) === client) void this.markReplaced(key, client.answeredByKey);
@@ -741,10 +756,12 @@ export class Fleet {
         onTopology: (msg) => {
           const shown = this.store.peek().pane;
           const wasEnded = shown?.host === key && !!findPane(this.host(key)?.windows ?? [], shown.paneId)?.pane.ended;
-          this.patchHost(key, { windows: this.withMoving(key, msg.windows), topology: true, failed: msg.failed });
+          this.dropGone(key, msg.windows);
+          this.showWindows(key, this.withMoving(key, msg.windows), { topology: true, failed: msg.failed, remembered: undefined });
           this.settleWaits(key, msg.windows);
           this.refreshes.get(key)?.end();
           this.rememberTitles(key, msg.windows);
+          this.rememberTabs(key, msg.windows);
           this.syncView(key);
           // restarted or reconnected, here or on the computer: another shell's blocks and bytes
           if (wasEnded) {
@@ -860,6 +877,18 @@ export class Fleet {
     void this.saveNavigation(() => savePaneTitles(this.deps.kv, next)).catch(() => undefined);
   }
 
+  /** The tabs of each computer, as stored. */
+  private lastTabs: LastTabs = {};
+
+  /** Keeps `host`'s tabs for the next cold start: their names and panes, no command and no output. Saved only when they changed. */
+  private rememberTabs(host: string, windows: Window[]): void {
+    const tabs = lastTabsOf(windows);
+    if (JSON.stringify(this.lastTabs[host] ?? []) === JSON.stringify(tabs)) return;
+    this.lastTabs = { ...this.lastTabs, [host]: tabs };
+    const all = this.lastTabs;
+    void this.saveNavigation(() => saveLastTabs(this.deps.kv, all)).catch(() => undefined);
+  }
+
   /**
    * Another paired computer answered in this one's place, proving it holds its key (`answeredBy`):
    * this is an old pairing of a computer paired again. It stops trying at once (each try is a
@@ -904,7 +933,7 @@ export class Fleet {
     const via = client.preferredPath.kind;
     const os = cutUnits(welcome.os, 64);
     const version = cutUnits(welcome.version, 64);
-    // "last seen" while offline: saved at most once an hour, not on every reconnect
+    // "last seen" while offline: saved at most once an hour here, not on every reconnect (`saveSeen` at its end)
     const seenAt = this.now();
     const seenStale = r.seenAt === undefined || seenAt - r.seenAt >= 60 * 60_000;
     // a name set on this phone stays; otherwise the computer's own
@@ -938,6 +967,20 @@ export class Fleet {
       if (this.unpaired.has(key)) await this.hostsStore.remove(key);
     } catch {
       // Kept in memory; the next welcome tries again.
+    }
+  }
+
+  /** Stores that `key` was connected until now: a start while it is away says "Last seen …" from it. */
+  private async saveSeen(key: string): Promise<void> {
+    const view = this.host(key);
+    if (!view) return;
+    const record = { ...view.record, seenAt: this.now() };
+    this.patchHost(key, { record });
+    try {
+      await this.hostsStore.refresh(record);
+      if (this.unpaired.has(key)) await this.hostsStore.remove(key);
+    } catch {
+      // kept in memory: the next drop or welcome stores it
     }
   }
 
@@ -987,6 +1030,10 @@ export class Fleet {
   setVisible(visible: boolean): void {
     if (this.visible === visible) return;
     this.visible = visible;
+    // a held close goes out now: iOS stops the timer with the app
+    if (!visible) this.sendHeld();
+    // iOS can end a suspended app without a word
+    if (!visible) for (const h of this.store.peek().hosts) if (h.conn.status === "open") void this.saveSeen(h.record.key);
     for (const h of this.store.peek().hosts) if (h.quiet) this.armQuiet(h.record.key);
     for (const [key, c] of this.clients) this.sendVisible(key, c, false);
     const f = this.fitted;
@@ -1153,7 +1200,7 @@ export class Fleet {
       if (watching || (reg && a.sent)) continue;
       const text = doneText({
         host: name,
-        tab: tabTitle(loc.tab),
+        tab: alertTabTitle(loc.tab, settings.showCommandInNotification),
         command: a.command,
         exit: loc.pane.last_command === a.command ? loc.pane.last_exit : null,
         durationMs: null,
@@ -1366,6 +1413,8 @@ export class Fleet {
     this.failPending(key, "disconnected");
     this.refreshes.get(key)?.end();
     this.forgetMoves(key);
+    this.known.delete(key);
+    this.setClosing(key, (c) => c.host !== key);
     if (this.store.peek().pane?.host === key) this.forgetView();
     for (const k of [...this.screenChosen]) if (k.startsWith(`${key}:`)) this.screenChosen.delete(k);
     await this.hostsStore.remove(key);
@@ -1383,6 +1432,9 @@ export class Fleet {
     }));
     const titles = this.store.peek().paneTitles;
     void this.saveNavigation(() => savePaneTitles(this.deps.kv, titles)).catch(() => undefined);
+    this.lastTabs = Object.fromEntries(Object.entries(this.lastTabs).filter(([k]) => k !== key));
+    const tabs = this.lastTabs;
+    void this.saveNavigation(() => saveLastTabs(this.deps.kv, tabs)).catch(() => undefined);
     const folders = this.store.peek().recentFolders;
     void this.saveNavigation(() => saveRecentFolders(this.deps.kv, folders)).catch(() => undefined);
     if (this.viewing?.host === key) this.viewing = null;
@@ -2244,6 +2296,118 @@ export class Fleet {
     return r;
   }
 
+  // --- a close held for Undo ---------------------------------------------------------------------
+
+  /** Each computer's tabs with the moves, before what is closed here is taken out (`HeldClose`). */
+  private readonly known = new Map<string, Window[]>();
+  private undoTimer: ReturnType<typeof setTimeout> | undefined;
+
+  private held = () => this.store.peek().closing ?? [];
+
+  /** Shows `host`'s tabs without the ones closed here. */
+  private showWindows(host: string, windows: Window[], more: Partial<HostView> = {}): void {
+    this.known.set(host, windows);
+    this.patchHost(host, { ...more, windows: withoutHeld(windows, this.held().filter((c) => c.host === host)) });
+  }
+
+  /** Keeps the closes that pass `keep`, and shows `host`'s tabs again. */
+  private setClosing(host: string, keep: (c: HeldClose) => boolean): void {
+    const was = this.held();
+    const now = was.filter(keep);
+    if (now.length === was.length) return;
+    this.store.update((s) => ({ ...s, closing: now }));
+    const windows = this.known.get(host);
+    if (windows) this.showWindows(host, windows);
+    this.store.flush();
+  }
+
+  /**
+   * Closes a pane or its tab with 5 s to undo it: it is gone from the lists at once, and goes to the
+   * computer when the time ends, when something else is closed, or when the app leaves the screen.
+   * Refused at once when the computer cannot be asked now.
+   */
+  holdClose(c: Omit<HeldClose, "sent">): ActionResult {
+    const h = this.host(c.host);
+    const name = h?.record.name ?? "the computer";
+    if (h?.conn.status !== "open") return { ok: false, code: "disconnected", message: describeCode("disconnected", name, "") };
+    if (!canOperate(h)) return { ok: false, code: "forbidden", message: describeCode("forbidden", name, "") };
+    if (!hasFeature(h, "close")) return { ok: false, code: "unsupported", message: `Rift on ${name} cannot close panes from the phone. Update it.` };
+    this.sendHeld();
+    this.store.update((s) => ({ ...s, closeFailed: null, closing: [...(s.closing ?? []), { ...c, sent: false }] }));
+    this.showWindows(c.host, this.known.get(c.host) ?? h.windows);
+    this.store.flush();
+    this.undoTimer = setTimeout(() => this.sendHeld(), UNDO_MS);
+    return { ok: true };
+  }
+
+  /** Takes the close back while it is held; what it was, or null when it is too late. */
+  undoClose(): HeldClose | null {
+    const c = this.held().find((x) => !x.sent);
+    if (!c) return null;
+    clearTimeout(this.undoTimer);
+    this.setClosing(c.host, (x) => x !== c);
+    return c;
+  }
+
+  /** Sends the held close now. */
+  sendHeld(): void {
+    clearTimeout(this.undoTimer);
+    const c = this.held().find((x) => !x.sent);
+    if (!c) return;
+    const sent = { ...c, sent: true };
+    this.store.update((s) => ({ ...s, closing: (s.closing ?? []).map((x) => (x === c ? sent : x)) }));
+    this.store.flush();
+    void this.closeShell(c.host, c.pane, c.kind).then((r) => {
+      // gone already: closed on the computer meanwhile
+      if (r.ok || r.code === "no_pane") {
+        // the list without it comes with the answer; should none come, the tab shows again
+        setTimeout(() => this.setClosing(sent.host, (x) => x !== sent), MOVE_SETTLE_MS);
+        return;
+      }
+      if (!this.held().includes(sent)) return;
+      this.setClosing(sent.host, (x) => x !== sent);
+      this.closeDidNotHappen(sent, r.message);
+    });
+  }
+
+  /** The connection to `host` ended: a close still held never went out. */
+  private failHeld(host: string): void {
+    const c = this.held().find((x) => !x.sent && x.host === host);
+    if (!c) return;
+    clearTimeout(this.undoTimer);
+    this.setClosing(host, (x) => x !== c);
+    this.closeDidNotHappen(c, `The connection to ${this.host(host)?.record.name ?? "the computer"} was lost.`);
+  }
+
+  private closeDidNotHappen(c: HeldClose, why: string): void {
+    this.store.update((s) => ({ ...s, closeFailed: `“${c.title}” did not close. ${why}` }));
+    this.store.flush();
+  }
+
+  /** The words about a close that did not happen were seen. */
+  clearCloseFailed(): void {
+    if (this.store.peek().closeFailed) this.store.update((s) => ({ ...s, closeFailed: null }));
+  }
+
+  /** Forgets the closes whose pane the computer's new list no longer has. */
+  private dropGone(host: string, windows: Window[]): void {
+    const was = this.held();
+    const now = was.filter((c) => c.host !== host || findPane(windows, c.pane) !== null);
+    if (now.length === was.length) return;
+    if (!now.some((c) => !c.sent)) clearTimeout(this.undoTimer);
+    this.store.update((s) => ({ ...s, closing: now }));
+  }
+
+  /** A pane's place among the panes shown is its place among the computer's own (one closed here still counts there). */
+  private placeOf(host: string, pane: number, kind: MoveKind, to: number): number {
+    const all = this.known.get(host);
+    if (kind !== "pane" || !all) return to;
+    const shown = findPane(this.host(host)?.windows ?? [], pane)?.tab.panes;
+    const own = findPane(all, pane)?.tab.panes;
+    const at = own && shown?.[to] ? own.findIndex((p) => p.id === shown[to]!.id) : -1;
+    return at === -1 ? to : at;
+  }
+
   /**
    * Starts an ended pane's program again on the computer, or reconnects to the shell of a lost one
    * (feature `restart`); the topology update comes before the ack, and the pane is asked for anew then.
@@ -2269,16 +2433,16 @@ export class Fleet {
     if (!hasFeature(h, "move"))
       return { ok: false, code: "unsupported", message: `Rift on ${name} cannot reorder tabs from the phone. Update it.` };
     const refused = this.operating(host);
-    const m: Move = { pane, kind, to };
+    const m: Move = { pane, kind, to: this.placeOf(host, pane, kind, to) };
     if (!refused && h?.conn.status === "open") this.startMove(host, m);
-    const r = await (refused ?? this.request(host, (c) => c.moveShell(pane, kind, to)));
+    const r = await (refused ?? this.request(host, (c) => c.moveShell(pane, kind, m.to)));
     this.answerMove(host, m, r.ok);
     if (!r.ok && r.code === "busy" && !r.unanswered) return { ...r, message: `${name} could not move it. Try again.` };
     return r;
   }
 
   private startMove(host: string, m: Move): void {
-    const at = this.moving.get(host) ?? { list: this.host(host)?.windows ?? [], moves: [] };
+    const at = this.moving.get(host) ?? { list: this.known.get(host) ?? this.host(host)?.windows ?? [], moves: [] };
     at.moves.push(m);
     this.moving.set(host, at);
     this.showMoves(host);
@@ -2317,7 +2481,7 @@ export class Fleet {
   /** Shows `host`'s list with its moves in the same render as the drop. */
   private showMoves(host: string): void {
     const at = this.moving.get(host);
-    if (at) this.patchHost(host, { windows: this.withMoving(host, at.list) });
+    if (at) this.showWindows(host, this.withMoving(host, at.list));
     this.store.flush();
   }
 
@@ -2476,7 +2640,7 @@ export class Fleet {
     const at = view ? findPane(view.windows, msg.pane) : null;
     const text = doneText({
       host: hostName,
-      tab: at ? tabTitle(at.tab) : null,
+      tab: at ? alertTabTitle(at.tab, settings.showCommandInNotification) : null,
       command: msg.command,
       exit: msg.exit,
       durationMs: msg.duration_ms,
@@ -2494,7 +2658,7 @@ export class Fleet {
   private onAiLimitAlert(host: string, msg: AiLimitAlertMsg): void {
     if (!this.store.peek().settings.notifyAiLimit || this.host(host)?.record.notifications === false) return;
     if (this.pushHosts.get(host)?.aiLimits) return;
-    void this.deps.notifier.notify({ title: msg.title, body: msg.text, data: { host, limits: true } }).catch(() => undefined);
+    void this.deps.notifier.notify({ title: msg.title, body: limitText(msg.text, this.store.peek().settings.showCommandInNotification), data: { host, limits: true } }).catch(() => undefined);
   }
 
   // --- settings --------------------------------------------------------------------------------
@@ -2713,6 +2877,7 @@ export class Fleet {
     const prev = this.asks.get(host) ?? new Map<string, number>();
     const seen = new Map<string, number>();
     const view = this.host(host);
+    const showCommand = this.store.peek().settings.showCommandInNotification;
     for (const w of windows)
       for (const t of w.tabs)
         for (const p of t.panes) {
@@ -2730,12 +2895,13 @@ export class Fleet {
             program: programName(p),
             kind: ask.kind,
             host: view?.record.name ?? "your computer",
-            tab: tabTitle(t),
+            tab: alertTabTitle(t, showCommand),
             pane: t.panes.indexOf(p) + 1,
             prompt: ask.prompt,
+            showCommand,
           });
           // a view-only device cannot answer: no actions, a tap opens it
-          const category = view && canOperate(view) ? askCategory(ask) : null;
+          const category = view && canOperate(view) ? askCategory(ask, showCommand) : null;
           void this.deps.notifier
             .notify({
               ...text,

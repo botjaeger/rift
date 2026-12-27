@@ -74,19 +74,27 @@ impl App {
             .theme_preview
             .as_ref()
             .map(|p| p.original.clone())
-            .unwrap_or_else(|| self.config.theme.clone());
+            .unwrap_or_else(|| self.config.shown_theme(self.os_light).to_string());
         crate::views::palette::theme_items(&names, &labels, &current, &self.win.palette.query)
     }
 
     /// Enter on a row: keep it (saved), the picker closed.
     pub(super) fn keep_theme(&mut self, name: String) {
-        let light = self
-            .win
-            .theme_preview
-            .take()
+        let preview = self.win.theme_preview.take();
+        let light = preview
+            .as_ref()
             .map(|p| p.light)
             .unwrap_or(self.config.sync_os_theme && self.os_light);
-        *self.picked_theme_field(light) = name;
+        if self.config.sync_os_theme {
+            *self.picked_theme_field(light) = name;
+        } else {
+            // from the theme it opened over, so a dark one is kept beside
+            // the light one picked
+            if let Some(p) = preview {
+                *self.picked_theme_field(light) = p.original;
+            }
+            self.config.pick_theme(&name);
+        }
         self.save_config();
         self.apply_config();
     }

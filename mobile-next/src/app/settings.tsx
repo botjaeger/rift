@@ -1,4 +1,5 @@
 import Constants from "expo-constants";
+import * as Updates from "expo-updates";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, Text, TextInput, View, type TextInputInstance } from "react-native";
@@ -13,7 +14,7 @@ import { ErrorText } from "@/ui/Notice";
 import { NavRow, PageGroup, Row, RowCard, SettingsPage, SwitchRow } from "@/ui/Rows";
 import { SaveError } from "@/ui/SaveError";
 import { NAME_START, confirmNeeds, notifySummary, onlineFirst, shownHosts } from "@/ui/settingsText";
-import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors, useStacked } from "@/ui/theme";
+import { TEXT_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors, useStacked } from "@/ui/theme";
 import { useActionScope } from "@/ui/useActionScope";
 
 /**
@@ -114,7 +115,7 @@ function TextSize() {
       onPress={() => change(zoomStep(zoom, by))}
       style={({ pressed }) => [styles.step, pressed && styles.stepPressed]}
     >
-      <Text style={[styles.stepText, off && styles.stepOff]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+      <Text style={[styles.stepText, off && styles.stepOff]} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
         {words}
       </Text>
     </Pressable>
@@ -131,7 +132,7 @@ function TextSize() {
     >
       <Text style={[styles.label, styles.text]}>Text size</Text>
       {step(-1, "Smaller text", "A−", zoom <= ZOOM_MIN)}
-      <Text style={styles.zoom} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+      <Text style={styles.zoom} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
         {zoomPercent(zoom)}
       </Text>
       {step(1, "Larger text", "A+", zoom >= ZOOM_MAX)}
@@ -225,8 +226,17 @@ export default function SettingsScreen() {
   const st = s.settings;
   const hosts = onlineFirst(s.hosts);
   const shown = shownHosts(hosts.length);
+  const { isUpdatePending } = Updates.useUpdates();
   return (
     <SettingsPage title="Settings" notice={<SaveError />}>
+      {/* a downloaded update says so here and waits: never an alert over your work */}
+      {isUpdatePending ? (
+        <PageGroup>
+          <RowCard>
+            <NavRow label="Update Ready" detail="Restart Rift to use the new version" value="Restart" chevron={false} accent onPress={() => void Updates.reloadAsync()} />
+          </RowCard>
+        </PageGroup>
+      ) : null}
       <PageGroup title="Computers">
         {hosts.slice(0, shown).map((h) => (
           <HostRow key={h.record.key} host={h} />
@@ -318,7 +328,7 @@ const useStyles = makeStyles((colors) => ({
   nameWrapped: { paddingVertical: 8 },
   // Text size: the row's own 20 pt margin on the left; the steps' 44 pt targets reach 8 pt from the right
   sizeRow: { minHeight: 52, flexDirection: "row", alignItems: "center", paddingLeft: 20, paddingRight: 8 },
-  step: { minWidth: TOUCH, height: TOUCH, borderRadius: radius.small, alignItems: "center", justifyContent: "center" },
+  step: { minWidth: TOUCH, minHeight: TOUCH, borderRadius: radius.small, alignItems: "center", justifyContent: "center" },
   stepPressed: { backgroundColor: colors.surface },
   stepText: { ...font.labelSmall, color: colors.accent },
   stepOff: { color: colors.textMuted, opacity: 0.5 },

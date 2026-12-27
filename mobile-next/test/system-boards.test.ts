@@ -21,11 +21,11 @@ describe("notifications (Notify* boards)", () => {
     ).toEqual({ title: "✕ 1 · pnpm test --run", subtitle: "Failed after 3.1s · MacBook Pro · web", body: "FAIL src/pricing.test.ts" });
     expect(
       doneText({ ...done, tab: "web", command: "pnpm test --run", exit: 1, durationMs: 3_100, lastLine: "FAIL", showCommand: false }),
-    ).toEqual({ title: "✕ 1 · A command", subtitle: "Failed after 3.1s · MacBook Pro · web" });
+    ).toEqual({ title: "Command Failed", subtitle: "web · MacBook Pro", body: "Exit code 1 after 3.1s" });
   });
 
   it("NotifyQuestion and NotifyPassword", () => {
-    const ask = { host: "MacBook Pro", pane: 1, program: "claude", tab: "claude" };
+    const ask = { host: "MacBook Pro", pane: 1, program: "claude", tab: "claude", showCommand: true };
     expect(askText({ ...ask, kind: "choice", prompt: "Do you want to make this edit to deploy.yml?" })).toEqual({
       title: "Claude Code is asking",
       subtitle: "MacBook Pro · claude · pane 1",
@@ -46,9 +46,9 @@ describe("notifications (Notify* boards)", () => {
       numbered: true,
       context: [],
     } as unknown as Waiting;
-    const c = askCategory(w)!;
+    const c = askCategory(w, true)!;
     expect(c.actions.map((a) => a.buttonTitle)).toEqual(["Yes", "Yes, allow all edi…ring this session", "No, and tell Claud…to do differently"]);
-    const always = askCategory({ ...w, choices: ["Yes", "Yes, and don't ask again for this command", "No, and tell Claude what to do differently (esc)"] } as Waiting)!;
+    const always = askCategory({ ...w, choices: ["Yes", "Yes, and don't ask again for this command", "No, and tell Claude what to do differently (esc)"] } as Waiting, true)!;
     expect(always.actions.map((a) => a.buttonTitle)).toEqual(["Yes", "Yes, and don't ask… for this command", "No, and tell Claud…to do differently"]);
     expect(always.actions[2]!.textInput).toEqual({ submitButtonTitle: "Send", placeholder: "What should it do instead?" });
     expect(always.actions.slice(0, 2).every((a) => a.textInput === undefined)).toBe(true);
@@ -77,12 +77,13 @@ describe("permission purpose strings (Perm* boards)", () => {
 describe("Live Activity and Dynamic Island colours (LiveActivity*, Island* boards)", () => {
   const swift = file("targets/RiftLive/RiftLiveWidget.swift");
 
-  it("draws in Dark Default, the app's fallback theme, with no identity set", () => {
-    expect(swift).not.toMatch(/NIGHT|DAY\b|identity kit/);
-    for (const hex of ["0x050505", "0xffffff", "0xe6e6e6", "0x9b9b9b", "0xe5a01a"]) expect(swift).toContain(`rgb(${hex})`);
+  it("draws in the app's own night colours (HigLockNew)", () => {
+    for (const hex of ["0x1c1b18", "0xede8dc", "0xe3b566"]) expect(swift).toContain(`rgb(${hex})`);
     // the old identity's chrome colours are gone; the mark keeps the app icon's own
     for (const old of ["0xe8eaf0", "0xf2b33d"]) expect(swift).not.toContain(old);
-    expect(swift).toContain("Circle().fill(warning)");
+    // Answer is 44 pt, amber; the smallest island has the number of questions
+    expect(swift).toContain(".frame(height: 44)");
+    expect(swift).toMatch(/minimal: \{[\s\S]*?if context\.state\.need > 0 \{\s*Text\("\\\(context\.state\.need\)"\)/);
     expect(swift).toContain('"Open Rift to see what waits now"');
   });
 });

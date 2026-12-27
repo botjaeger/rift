@@ -48,8 +48,10 @@ def main():
                 f"sh cp {path} {root}/{name}.toml"]
 
     def run(name, page, steps):
+        # every run starts on General, not on the page the last one left
+        (root / "data/rift/settings-page").unlink(missing_ok=True)
         script = root / f"{name}.rift"
-        script.write_text("\n".join(["wait_prompt", "resize 1300 1500", "key cmd+,",
+        script.write_text("\n".join(["wait_prompt", "resize 1300 1800", "key cmd+,",
                                       "wait 200", *(click(page) if page != "General" else []), *steps, "quit"]) + "\n")
         with (root / f"{name}.log").open("w") as log:
             result = subprocess.run([str(binary), "--script", str(script), "--headless"],
@@ -123,7 +125,7 @@ def main():
         "key cmd+c", "wait 100", f"dump {root}/secret-output.txt",
         f"sh ({binary} ctl blocks --pane 1 > {root}/secret-control.json; touch {root}/control-done) &",
         f"wait_file {root}/control-done 5000",
-        "rclick 800 400", "wait 200", *click("Export buffer…"),
+        "rclick 800 400", "wait 200", *click("More, submenu"), *click("Export Output…"),
         f"type {root}/secret-export.txt", "key enter", "wait 200",
         f"sh cp -R {root}/data/rift/transcripts {root}/saved-transcripts"])
     env.pop('RIFT_PERSIST_SESSION')
@@ -145,8 +147,9 @@ def main():
         *field("Rule directory: none", str(root / "project")),
         *field("Rule color: blue", "wrong"), *click("Save tab color rule"), *capture("color-invalid"),
         *field("Rule color: wrong", "#123456"), *click("Save tab color rule"), *capture("color-saved"),
-        # past Appearance's Layout cards and Tab position (4 stops) first
-        'key escape', *(['key tab','wait 80'] * 14), 'key right', *capture('color-slider-draft'),
+        # past Appearance's Theme and Window (15 stops; no blur slider on
+        # Linux), Layout cards and Tab position (4 stops) first
+        'key escape', *(['key tab','wait 30'] * (28 if sys.platform == "linux" else 29)), 'key right', *capture('color-slider-draft'),
         *click('Save tab color rule'), *capture('color-slider-saved'),
         *click('Pick rule color cyan'), *click('Save tab color rule'), *capture('color-named'),
         *field('Rule color: cyan','#123456'), *click('Save tab color rule'),
@@ -221,7 +224,7 @@ def main():
     path.write_text(base + ''.join(f'\n[[ssh_profiles]]\nname="{n}"\nhost="host-{n}"\n' for n in 'abc'))
     run('windows', 'Profiles', [*click('Edit SSH profile b'),
         *field('SSH host: host-b','draft-host'), 'new_window', 'wait_prompt',
-        'resize 1300 1500', 'key cmd+,', 'wait 200', *click('Profiles'),
+        'resize 1300 1800', 'key cmd+,', 'wait 200',  # (Settings opens on its last page)
         *click('Edit SSH profile a'), *click('Delete SSH profile'),
         *click('Confirm delete SSH profile'), 'window 0', 'wait 200',
         *click('Save SSH profile'), *capture('windows-stale')])

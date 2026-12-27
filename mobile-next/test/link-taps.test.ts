@@ -32,7 +32,7 @@ describe("a link tapped in the output", () => {
   });
   it("iOS: the text view delegate's primary action for a web link goes to JS while it listens", () => {
     const swift = src("modules/rift-keys/ios/RiftKeysModule.swift");
-    expect(swift).toContain('Events("onHardwareKeyboard", "onPaneShortcut", "onLinkTap")');
+    expect(swift).toContain('Events("onHardwareKeyboard", "onPaneShortcut", "onLinkTap", "onAppAction")');
     expect(swift).toContain('NSClassFromString("RCTBackedTextViewDelegateAdapter")');
     expect(swift).toContain('NSSelectorFromString("textView:primaryActionForTextItem:defaultAction:")');
     expect(swift).toContain('RiftKeysModule.linkTaps?.sendEvent("onLinkTap", ["url": url.absoluteString])');

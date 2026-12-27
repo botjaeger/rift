@@ -31,7 +31,17 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
 
+        self.display = crate::display_options::DisplayOptions::read(self.script.is_some());
+        #[cfg(target_os = "macos")]
+        if self.script.is_none() {
+            let proxy = self.proxy.clone();
+            crate::display_options::watch(move || {
+                let _ = proxy.send_event(UserEvent::DisplayOptions);
+            });
+        }
+        self.write_first_run();
         self.load_config(true);
+        self.recall_settings_page();
         // did the last run end on purpose? A marker left by a process that is
         // gone says it crashed (a scripted run only when asked: tests reuse
         // their scratch directories)
@@ -95,6 +105,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             });
             self.refresh_notify_permission();
+            crate::status_item::install_dock_menu();
             // the Dock's Quit and AppleScript's quit take the app's quit
             let quit_proxy = std::sync::Mutex::new(self.proxy.clone());
             crate::quit::route_app_quit(move || {
@@ -244,6 +255,7 @@ impl ApplicationHandler<UserEvent> for App {
                 // ⌘Tab away: the hold ends with the focus
                 self.win.hint_hold = None;
                 if !f {
+                    self.win.press_at = None;
                     self.win.pending_sel = None;
                     // so does a drag selecting in the file viewer
                     self.win.viewer.line_drag = false;
@@ -420,6 +432,12 @@ impl ApplicationHandler<UserEvent> for App {
                 self.on_bell(pane);
             }
             UserEvent::GlobalHotkey => self.on_global_hotkey(event_loop),
+            UserEvent::DisplayOptions => {
+                let now = crate::display_options::DisplayOptions::read(self.script.is_some());
+                if std::mem::replace(&mut self.display, now) != now {
+                    self.apply_config();
+                }
+            }
             UserEvent::OpenLink(link) => self.open_link(&link, event_loop),
             UserEvent::Manual(command, text) => {
                 self.manual_pending.remove(&command);
@@ -948,7 +966,11 @@ impl ApplicationHandler<UserEvent> for App {
 impl App {
     /// Draw the window and what follows from a frame.
     fn on_redraw(&mut self, window: &Window) {
+        crate::views::components::set_press(self.win.press_at.map(|p| (p, self.win.mouse)));
         self.redraw(window);
+        self.apply_window_title();
+        #[cfg(target_os = "macos")]
+        self.sync_menu_bar();
         self.update_dock_badge();
         // a launch configuration's pane whose first prompt arrived
         // while its wakeup was coalesced: drawing cleared the flag,
@@ -1032,11 +1054,11 @@ impl App {
             w.request_redraw();
         }
         // ⌘ held alone: the tabs' numbers appear once `HINT_DELAY` is up
-        let mut hint_due = None;
+        let mut hint_due = self.settle_menu(Instant::now());
         if let Some(since) = self.win.hint_hold {
             let due = since + HINT_DELAY;
             if Instant::now() < due {
-                hint_due = Some(due);
+                hint_due = earliest(hint_due, Some(due));
             } else if !self.win.hints_drawn
                 && self.win.focused
                 && let Some(w) = &self.win.window

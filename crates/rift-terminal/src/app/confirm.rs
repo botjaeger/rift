@@ -15,15 +15,15 @@ pub(super) fn quit_title(scope: CloseScope) -> &'static str {
 }
 
 /// The close/quit warning's description: the connected phones (a quit
-/// only), then the running processes.
+/// only), then the running commands.
 pub(super) fn close_description(running: usize, phones: &[String]) -> String {
-    let processes = match running {
+    let commands = match running {
         0 => String::new(),
-        1 => "1 running process will be terminated.".to_string(),
-        n => format!("{n} running processes will be terminated."),
+        1 => "The running command stops.".to_string(),
+        n => format!("{n} running commands stop."),
     };
     let phone = match phones {
-        [] => return processes,
+        [] => return commands,
         [one] => format!("{one} is connected and loses its tabs."),
         [first, rest @ ..] => format!(
             "{first} and {} other phone{} are connected and lose their tabs.",
@@ -31,10 +31,36 @@ pub(super) fn close_description(running: usize, phones: &[String]) -> String {
             if rest.len() == 1 { "" } else { "s" }
         ),
     };
-    if processes.is_empty() {
+    if commands.is_empty() {
         phone
     } else {
-        format!("{phone} {processes}")
+        format!("{phone} {commands}")
+    }
+}
+
+/// The close question's title and its button (`quits`: closing `scope` ends
+/// Rift).
+pub(super) fn close_text(scope: CloseScope, quits: bool) -> (&'static str, &'static str) {
+    match scope {
+        _ if quits => (quit_title(scope), "Quit"),
+        CloseScope::Pane(_) => ("Close this pane?", "Close Pane"),
+        CloseScope::Tab(_) => ("Close this tab?", "Close Tab"),
+        CloseScope::OtherTabs(_) => ("Close the other tabs?", "Close Tabs"),
+        CloseScope::TabsRight(_) => ("Close the tabs to the right?", "Close Tabs"),
+        CloseScope::Group(_) => ("Close this group?", "Close Group"),
+        CloseScope::Window | CloseScope::App => ("Close this window?", "Close Window"),
+    }
+}
+
+/// The question before changes are thrown away: its title and its button.
+pub(super) fn revert_text(files: usize, hunk: bool) -> (String, &'static str) {
+    match files {
+        _ if hunk => ("Discard this change?".into(), "Discard Change"),
+        0 | 1 => (
+            "Discard the changes in this file?".into(),
+            "Discard Changes",
+        ),
+        n => (format!("Discard {n} changed files?"), "Discard Changes"),
     }
 }
 
@@ -44,30 +70,37 @@ fn confirm_accepts(repeat: bool, shown: Duration) -> bool {
     !repeat && shown >= CONFIRM_ARM
 }
 
-/// The confirm button Enter presses.
+/// The button that has the keyboard in a confirmation.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum ConfirmChoice {
+pub(super) enum ConfirmFocus {
+    /// Neither: the confirm button destroys something, so Enter does
+    /// nothing until Tab or an arrow picks a button.
+    Nothing,
     Cancel,
     Confirm,
 }
 
-/// What Enter does in a confirmation whose focus is on the dismiss button
-/// (`focus_cancel`) or the confirm one, shown for `shown`: dismissing is
-/// always safe, confirming obeys [`confirm_accepts`].
-fn confirm_enter(focus_cancel: bool, repeat: bool, shown: Duration) -> Option<ConfirmChoice> {
-    if focus_cancel {
-        (!repeat).then_some(ConfirmChoice::Cancel)
-    } else {
-        confirm_accepts(repeat, shown).then_some(ConfirmChoice::Confirm)
-    }
+/// The button Enter presses in a confirmation shown for `shown`: dismissing
+/// is always safe, confirming obeys [`confirm_accepts`].
+fn confirm_enter(focus: ConfirmFocus, repeat: bool, shown: Duration) -> Option<ConfirmFocus> {
+    let pressed = match focus {
+        ConfirmFocus::Nothing => false,
+        ConfirmFocus::Cancel => !repeat,
+        ConfirmFocus::Confirm => confirm_accepts(repeat, shown),
+    };
+    pressed.then_some(focus)
 }
 
-/// What a confirmed close/quit acts on.
+/// What a confirmed close/quit acts on. A tab is named by its
+/// `TabState::uid`: tabs come, go and move while the question is open.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum CloseScope {
     Pane(PaneId),
-    Tab(usize),
-    OtherTabs(usize),
+    Tab(u64),
+    /// Every tab but this one.
+    OtherTabs(u64),
+    /// The tabs after this one.
+    TabsRight(u64),
     /// Every tab of a tab group.
     Group(u64),
     /// The window being served; the last one quits, as `App` does.
@@ -86,7 +119,7 @@ pub(super) enum ConfirmAction {
         pane: PaneId,
         text: String,
         /// Also into `pane`'s raw synchronized siblings (a typed paste);
-        /// false for "Send to agent…", which targets one pane.
+        /// false for "Send to Agent…", which targets one pane.
         synced: bool,
     },
     /// A paste over `large_paste_warning`, into the pane active when it
@@ -175,42 +208,135 @@ pub(super) enum ConfigLeave {
 pub(super) struct ConfirmClose {
     /// When the dialog appeared: Enter typed ahead of it does not accept.
     pub(super) opened: Instant,
-    /// The keyboard stands on the dismiss button (Tab, ←): Enter cancels.
-    /// The confirm button has it when the dialog opens.
-    pub(super) focus_cancel: bool,
+    /// The button Enter presses. When the dialog opens: the confirm one,
+    /// or none when it destroys something.
+    pub(super) focus: ConfirmFocus,
+    /// Tab or an arrow moved the focus: the confirm button shows its ring.
+    pub(super) moved: bool,
     pub(super) action: ConfirmAction,
     /// Running commands (close) or the first pasted lines (paste).
     pub(super) commands: Vec<String>,
 }
 
+impl ConfirmClose {
+    pub(super) fn new(action: ConfirmAction, commands: Vec<String>) -> Self {
+        let focus = if action.destroys() {
+            ConfirmFocus::Nothing
+        } else {
+            ConfirmFocus::Confirm
+        };
+        Self {
+            opened: Instant::now(),
+            focus,
+            moved: false,
+            action,
+            commands,
+        }
+    }
+
+    /// The keyboard starts on the dismiss button.
+    pub(super) fn on_cancel(self) -> Self {
+        self.on_cancel_if(true)
+    }
+
+    pub(super) fn on_cancel_if(mut self, cancel: bool) -> Self {
+        if cancel {
+            self.focus = ConfirmFocus::Cancel;
+        }
+        self
+    }
+
+    fn move_focus(&mut self, to: ConfirmFocus) {
+        self.focus = to;
+        self.moved = true;
+    }
+
+    /// Which buttons show the focus ring, [dismiss, confirm]: the confirm
+    /// button only once the keyboard moved, as its fill already marks it.
+    pub(super) fn rings(&self) -> [bool; 2] {
+        [
+            self.focus == ConfirmFocus::Cancel,
+            self.moved && self.focus == ConfirmFocus::Confirm,
+        ]
+    }
+}
+
+impl ConfirmAction {
+    /// The confirm button throws something away that does not come back: it
+    /// is red, and Enter does not press it. Closing and quitting are not
+    /// among them (the person asked for exactly that).
+    pub(super) fn destroys(&self) -> bool {
+        match self {
+            Self::Revert { .. }
+            | Self::RevokeDevice { .. }
+            | Self::DeleteProfile { .. }
+            | Self::RemoveAiAccount(_)
+            | Self::Overwrite { .. } => true,
+            Self::Close(_)
+            | Self::ClosePinned(_)
+            | Self::Restart(_)
+            | Self::RestartHelper
+            | Self::Paste { .. }
+            | Self::LargePaste { .. }
+            | Self::InstallRemote(_)
+            | Self::Update(_)
+            | Self::AllowOperate { .. }
+            | Self::LaunchLink { .. }
+            | Self::RunCode { .. }
+            | Self::ConfigUnsaved(_) => false,
+        }
+    }
+}
+
 impl App {
+    /// The name a [`CloseScope`] has for the tab at `i` (0: no tab).
+    pub(super) fn tab_uid(&self, i: usize) -> u64 {
+        self.win.tabs.get(i).map_or(0, |t| t.uid)
+    }
+
+    /// The tabs `scope` closes whole. None when the tab it names is gone.
+    pub(super) fn tabs_in(&self, scope: CloseScope) -> Vec<&TabState> {
+        let tabs = &self.win.tabs;
+        let at = |uid| tabs.iter().position(|t| t.uid == uid);
+        match scope {
+            CloseScope::Pane(_) => Vec::new(),
+            CloseScope::Tab(uid) => tabs.iter().filter(|t| t.uid == uid).collect(),
+            CloseScope::OtherTabs(uid) if at(uid).is_none() => Vec::new(),
+            CloseScope::OtherTabs(uid) => tabs.iter().filter(|t| t.uid != uid).collect(),
+            CloseScope::TabsRight(uid) => {
+                at(uid).map_or_else(Vec::new, |i| tabs[i + 1..].iter().collect())
+            }
+            CloseScope::Group(id) => tabs.iter().filter(|t| t.group == Some(id)).collect(),
+            CloseScope::Window | CloseScope::App => tabs.iter().collect(),
+        }
+    }
+
+    /// The question asks about panes that are gone (their shell ended, or
+    /// they moved to another window): it goes too.
+    pub(super) fn drop_stale_question(&mut self) {
+        let Some(ConfirmAction::Close(scope) | ConfirmAction::ClosePinned(scope)) =
+            self.win.confirm.as_ref().map(|c| &c.action)
+        else {
+            return;
+        };
+        let gone = match *scope {
+            CloseScope::Window | CloseScope::App => false,
+            CloseScope::Pane(id) => self.win.tabs.iter().all(|t| t.pane(id).is_none()),
+            scope => self.tabs_in(scope).is_empty(),
+        };
+        if gone {
+            self.cancel_confirm();
+        }
+    }
+
     /// Commands still running inside `scope` (the close warning lists them).
     pub(super) fn running_in(&self, scope: CloseScope) -> Vec<String> {
         let panes: Vec<&PaneState> = match scope {
             CloseScope::Pane(id) => self.win.tabs.iter().filter_map(|t| t.pane(id)).collect(),
-            CloseScope::Tab(i) => self
-                .win
-                .tabs
-                .get(i)
-                .map(|t| t.panes.iter().collect())
-                .unwrap_or_default(),
-            CloseScope::OtherTabs(keep) => self
-                .win
-                .tabs
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != keep)
-                .flat_map(|(_, t)| t.panes.iter())
-                .collect(),
-            CloseScope::Group(id) => self
-                .win
-                .tabs
-                .iter()
-                .filter(|t| t.group == Some(id))
+            CloseScope::App => self.all_panes().collect(),
+            _ => (self.tabs_in(scope).into_iter())
                 .flat_map(|t| t.panes.iter())
                 .collect(),
-            CloseScope::Window => self.win.tabs.iter().flat_map(|t| t.panes.iter()).collect(),
-            CloseScope::App => self.all_panes().collect(),
         };
         panes
             .into_iter()
@@ -246,12 +372,12 @@ impl App {
                     && self.win.tabs[0].panes.len() == 1
                     && self.win.tabs[0].pane(id).is_some()
             }
-            CloseScope::OtherTabs(_) => false,
+            CloseScope::OtherTabs(_) | CloseScope::TabsRight(_) => false,
             CloseScope::Group(id) => last && self.win.tabs.iter().all(|t| t.group == Some(id)),
         }
     }
 
-    /// Close/quit entry point: asks before closing a pinned tab, warns when
+    /// Close/quit entry point: asks before closing a pinned tab that still works, warns when
     /// something is still running, and before a quit while a phone is
     /// connected.
     pub(super) fn request_close(&mut self, scope: CloseScope, event_loop: &ActiveEventLoop) {
@@ -272,13 +398,15 @@ impl App {
                 return;
             }
         }
-        if self.closes_pinned_tab(scope) {
-            self.win.confirm = Some(ConfirmClose {
-                opened: Instant::now(),
-                focus_cancel: false,
-                action: ConfirmAction::ClosePinned(scope),
-                commands: Vec::new(),
-            });
+        // (the running-commands question below asks for both)
+        if self.closes_pinned_tab(scope)
+            && !self.config.confirm_close_running
+            && !self.running_in(scope).is_empty()
+        {
+            self.win.confirm = Some(ConfirmClose::new(
+                ConfirmAction::ClosePinned(scope),
+                Vec::new(),
+            ));
             if let Some(w) = &self.win.window {
                 w.request_redraw();
             }
@@ -309,12 +437,7 @@ impl App {
                 Vec::new()
             };
             if !commands.is_empty() || phones {
-                self.win.confirm = Some(ConfirmClose {
-                    opened: Instant::now(),
-                    focus_cancel: false,
-                    action: ConfirmAction::Close(scope),
-                    commands,
-                });
+                self.win.confirm = Some(ConfirmClose::new(ConfirmAction::Close(scope), commands));
                 if let Some(w) = &self.win.window {
                     w.request_redraw();
                 }
@@ -327,43 +450,16 @@ impl App {
     pub(super) fn perform_close(&mut self, scope: CloseScope, event_loop: &ActiveEventLoop) {
         match scope {
             CloseScope::Pane(id) => self.close_pane(id, event_loop),
-            CloseScope::Tab(i) => {
-                let ids: Vec<PaneId> = self
-                    .win
-                    .tabs
-                    .get(i)
-                    .map(|t| t.panes.iter().map(|p| p.session.id).collect())
-                    .unwrap_or_default();
-                for id in ids {
-                    self.close_pane(id, event_loop);
-                }
-            }
-            CloseScope::Group(id) => {
-                let ids: Vec<PaneId> = self
-                    .win
-                    .tabs
-                    .iter()
-                    .filter(|t| t.group == Some(id))
+            CloseScope::Tab(_)
+            | CloseScope::Group(_)
+            | CloseScope::OtherTabs(_)
+            | CloseScope::TabsRight(_) => {
+                let ids: Vec<PaneId> = (self.tabs_in(scope).iter())
                     .flat_map(|t| t.panes.iter().map(|p| p.session.id))
                     .collect();
                 for id in ids {
                     self.close_pane(id, event_loop);
                 }
-            }
-            CloseScope::OtherTabs(keep) => {
-                let ids: Vec<PaneId> = self
-                    .win
-                    .tabs
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| *i != keep)
-                    .flat_map(|(_, t)| t.panes.iter().map(|p| p.session.id))
-                    .collect();
-                for id in ids {
-                    self.close_pane(id, event_loop);
-                }
-                self.win.active = 0;
-                self.save_session();
             }
             // one of several windows: it closes, its shells end
             CloseScope::Window if self.close_whole_window(event_loop) => {}
@@ -424,21 +520,26 @@ impl App {
                 }
             }
             // Save stays shut while the text has errors
-            Key::Named(NamedKey::Enter) if unsaved && !c.focus_cancel && config_errors > 0 => {}
-            Key::Named(NamedKey::Tab) => c.focus_cancel = !c.focus_cancel,
-            Key::Named(NamedKey::ArrowLeft) => c.focus_cancel = true,
-            Key::Named(NamedKey::ArrowRight) => c.focus_cancel = false,
+            Key::Named(NamedKey::Enter)
+                if unsaved && c.focus == ConfirmFocus::Confirm && config_errors > 0 => {}
+            // from neither button, Tab goes to the safe one first
+            Key::Named(NamedKey::Tab) => c.move_focus(match c.focus {
+                ConfirmFocus::Cancel => ConfirmFocus::Confirm,
+                ConfirmFocus::Nothing | ConfirmFocus::Confirm => ConfirmFocus::Cancel,
+            }),
+            Key::Named(NamedKey::ArrowLeft) => c.move_focus(ConfirmFocus::Cancel),
+            Key::Named(NamedKey::ArrowRight) => c.move_focus(ConfirmFocus::Confirm),
             Key::Named(NamedKey::Enter) => {
                 // a held or typed-ahead Enter (e.g. right after ⌘W or a
                 // paste) must not accept a dialog the user has not seen
-                match confirm_enter(c.focus_cancel, event.repeat, c.opened.elapsed()) {
-                    Some(ConfirmChoice::Cancel) => self.cancel_confirm(),
-                    Some(ConfirmChoice::Confirm) => {
+                match confirm_enter(c.focus, event.repeat, c.opened.elapsed()) {
+                    Some(ConfirmFocus::Cancel) => self.cancel_confirm(),
+                    Some(ConfirmFocus::Confirm) => {
                         if let Some(c) = self.win.confirm.take() {
                             self.perform_confirmed(c.action, event_loop);
                         }
                     }
-                    None => {}
+                    Some(ConfirmFocus::Nothing) | None => {}
                 }
             }
             _ => {}
@@ -528,17 +629,14 @@ mod tests {
     #[test]
     fn the_quit_warning_names_connected_phones_before_processes() {
         let phone = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            close_description(2, &[]),
-            "2 running processes will be terminated."
-        );
+        assert_eq!(close_description(2, &[]), "2 running commands stop.");
         assert_eq!(
             close_description(0, &phone(&["iPhone"])),
             "iPhone is connected and loses its tabs."
         );
         assert_eq!(
             close_description(1, &phone(&["iPhone"])),
-            "iPhone is connected and loses its tabs. 1 running process will be terminated."
+            "iPhone is connected and loses its tabs. The running command stops."
         );
         assert_eq!(
             close_description(0, &phone(&["iPhone", "Pixel", "iPad"])),
@@ -555,24 +653,39 @@ mod tests {
 
     #[test]
     fn confirm_enter_presses_the_focused_button() {
+        use ConfirmFocus::{Cancel, Confirm, Nothing};
         let seen = Duration::from_secs(2);
         let fresh = Duration::from_millis(5);
         // the confirm button: the typed-ahead and repeat guards still hold
-        assert_eq!(
-            confirm_enter(false, false, seen),
-            Some(ConfirmChoice::Confirm)
-        );
-        assert_eq!(confirm_enter(false, false, fresh), None);
-        assert_eq!(confirm_enter(false, true, seen), None);
+        assert_eq!(confirm_enter(Confirm, false, seen), Some(Confirm));
+        assert_eq!(confirm_enter(Confirm, false, fresh), None);
+        assert_eq!(confirm_enter(Confirm, true, seen), None);
         // the dismiss button never confirms, whatever the timing
-        assert_eq!(
-            confirm_enter(true, false, seen),
-            Some(ConfirmChoice::Cancel)
-        );
-        assert_eq!(
-            confirm_enter(true, false, fresh),
-            Some(ConfirmChoice::Cancel)
-        );
-        assert_eq!(confirm_enter(true, true, seen), None);
+        assert_eq!(confirm_enter(Cancel, false, seen), Some(Cancel));
+        assert_eq!(confirm_enter(Cancel, false, fresh), Some(Cancel));
+        assert_eq!(confirm_enter(Cancel, true, seen), None);
+        // a red button: Enter alone does nothing
+        assert_eq!(confirm_enter(Nothing, false, seen), None);
+    }
+
+    #[test]
+    fn enter_never_starts_on_a_button_that_destroys() {
+        let red = ConfirmAction::Overwrite {
+            path: "/tmp/a".into(),
+            what: String::new(),
+            text: String::new(),
+        };
+        let mut c = ConfirmClose::new(red, Vec::new());
+        assert_eq!((c.focus, c.rings()), (ConfirmFocus::Nothing, [false; 2]));
+        c.move_focus(ConfirmFocus::Confirm);
+        assert_eq!(c.rings(), [false, true]);
+        // closing is what the person asked for: Enter goes on
+        for calm in [
+            ConfirmAction::Close(CloseScope::App),
+            ConfirmAction::Restart(1),
+        ] {
+            let c = ConfirmClose::new(calm, Vec::new());
+            assert_eq!((c.focus, c.rings()), (ConfirmFocus::Confirm, [false; 2]));
+        }
     }
 }

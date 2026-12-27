@@ -14,26 +14,54 @@ export function runningCount(tab: Tab, paneId: number, kind: CloseKind): number 
 }
 
 /**
- * The question asked before closing something with a running command (none: close at once, unless
- * `always`: a hold, which one slip of the finger can make).
- * `title` is the pane's or tab's name.
+ * The question asked before closing something with a running command (none: it closes, and Undo
+ * takes it back for `UNDO_MS`). `title` is the pane's or tab's name.
  */
 export function closeConfirm(
   kind: CloseKind,
   title: string,
   running: number,
-  always = false,
 ): { title: string; message: string; action: string } | null {
-  if (running <= 0 && !always) return null;
+  if (running <= 0) return null;
   return {
     title: `Close “${title}”?`,
-    message: running <= 0 ? "It closes on your computer too." : `${running} running ${running === 1 ? "command ends" : "commands end"} on your computer.`,
-    action: kind === "tab" ? "Close tab" : "Close pane",
+    message: `${running} running ${running === 1 ? "command ends" : "commands end"} on your computer.`,
+    action: kind === "tab" ? "Close Tab" : "Close Pane",
   };
 }
 
-/** What the toast says once it is closed. */
-export const closedText = (kind: CloseKind, title: string) => `${kind === "tab" ? "Tab" : "Pane"} “${title}” closed`;
+/** What the toast says once it is closed, beside Undo. */
+export const closedText = (title: string) => `Closed “${title}”`;
+
+/** How long Undo is there: the phone holds the close, and sends it when the time ends. */
+export const UNDO_MS = 5_000;
+
+/** A tab or pane closed on this phone: held for `UNDO_MS`, then sent, and gone once the computer's list has it. */
+export interface HeldClose {
+  host: string;
+  pane: number;
+  kind: CloseKind;
+  /** The tab's or pane's name, for "Closed “project3”". */
+  title: string;
+  /** It was the pane on screen: Undo opens it again. */
+  shown: boolean;
+  /** On its way to the computer: Undo is over. */
+  sent: boolean;
+}
+
+/** `windows` without what this phone closed on `host`: a tab, or one pane of a split. */
+export function withoutHeld(windows: Window[], held: readonly HeldClose[]): Window[] {
+  if (held.length === 0) return windows;
+  const tab = (t: Tab) => held.some((c) => c.kind === "tab" && t.panes.some((p) => p.id === c.pane));
+  const pane = (p: Pane) => held.some((c) => c.kind === "pane" && c.pane === p.id);
+  return windows.map((w) => ({
+    ...w,
+    tabs: w.tabs
+      .filter((t) => !tab(t))
+      .map((t) => (t.panes.some(pane) ? { ...t, panes: t.panes.filter((p) => !pane(p)) } : t))
+      .filter((t) => t.panes.length > 0),
+  }));
+}
 
 /**
  * The pane to show once `paneId` (kind pane) or its tab (kind tab) is closed: a pane beside it in

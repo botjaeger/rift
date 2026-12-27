@@ -77,7 +77,7 @@ Per-block operations: select (click / ⌘↑ / ⌘↓), copy command/output/both
 copy cwd, copy git branch, re-run (only at a prompt), reinput into the editor
 (⌘I), bookmark (⌘B), collapse (a click on the header's gutter mark), jump to top/bottom of block.
 
-**Block filter** (⌥⇧F or block menu → *Filter output…*): the find bar,
+**Block filter** (⌥⇧F or block menu → *Filter Output…*): the find bar,
 drawn inline right under the block's header, edits
 a filter for one block; only output lines containing the text (case
 insensitive) stay visible. Toggles (chips at the bar's right, also ⌥ keys):
@@ -99,24 +99,24 @@ to the clicked one; ⇧↑ / ⇧↓ grow or shrink that range from the selected
 block; ⌘A with a block selected selects every block; Esc clears. The
 selection is by block, so it survives scrolling and new output. The block
 menu of a selected block then acts on all of them, oldest first: *Copy N
-commands* (one per line), *Copy N outputs* and *Copy commands and outputs*
-(blocks separated by a blank line), *Insert N commands into the input* (one
-per line, not run), *Compare outputs* (exactly two finished blocks), *Bookmark
-all* / *Remove bookmarks*, *Collapse all* / *Expand all*. ⇧⌘C and ⌥⇧⌘C copy
+Commands* (one per line), *Copy N Outputs* and *Copy Commands and Outputs*
+(blocks separated by a blank line), *Insert N Commands into the Input* (one
+per line, not run), *Compare Outputs* (exactly two finished blocks), *Bookmark
+All* / *Remove Bookmarks*, *Collapse All* / *Expand All*. ⇧⌘C and ⌥⇧⌘C copy
 the whole selection too.
 
-**Compare two blocks** (two-block selection → *Compare outputs*, or block
-menu → *Compare with previous run*): a pane view over the panes with both
+**Compare two blocks** (two-block selection → *Compare Outputs*, or block
+menu → *More* → *Compare with Previous Run*): a pane view over the panes with both
 commands, exit codes, durations, directories and when they finished, and
 their outputs side by side, *Before* (the older block) left and *After*
 right, a line only in the older one tinted red, only in the newer one
-green (empty lines count). Equal output says *No differences*. *Compare with previous run*
+green (empty lines count). Equal output says *No differences*. *Compare with Previous Run*
 picks the newest earlier finished block of the same pane with the same exact
 command in the same directory on the same host (the menu row names how long
 ago it ran). A local directory is compared resolved, so `/tmp` and
 `/private/tmp` (one before a relaunch, one after) match; a remote block
 matches only runs on the same host, and has no automatic baseline when its
-shell did not report the host name. The outputs are read as *Copy output* reads them
+shell did not report the host name. The outputs are read as *Copy Output* reads them
 (soft-wrapped rows joined, no added final newline) and bounded: at most
 20 000 lines / 4 MB per block, a diff of at most 2 000 changes or 2 s, on a
 worker thread (a newer comparison drops an older result). Anything
@@ -125,14 +125,14 @@ all are), a cut, or a diff that gave up (the changed part shown whole).
 Comparing never runs anything. ↑↓ PgUp PgDn Home End scroll, Esc or ✕
 closes.
 
-**Copy as HTML / Markdown, save, export**: block menu → *Copy as HTML* puts
+**Copy as HTML / Markdown, save, export**: block menu → *Copy Other* → *As HTML* puts
 the command and output on the clipboard as HTML (a monospace `<pre>` in the
 theme's colours, each run's ANSI colour, bold, italic, underline and dim as
-inline styles; output text escaped) with the plain text beside it. *Copy as
+inline styles; output text escaped) with the plain text beside it. *As
 Markdown*: the command in a `sh` fence, the output in a plain fence longer
 than any backtick run inside it, and `… (N lines trimmed)` when scrollback
-dropped its start. *Save output…* (block menu) and *Export buffer…* (pane
-menu: everything scrollback still holds and the screen) ask for a path in
+dropped its start. *Save Output…* (block menu → *More*) and *Export Output…* (pane
+menu → *More*: everything scrollback still holds and the screen) ask for a path in
 the palette, prefilled in the pane's directory (`~` is home; a relative path
 is from the pane's directory); Enter writes the plain text; an existing file
 is replaced only after *Replace the file?* is confirmed. A failed save or
@@ -292,8 +292,8 @@ pipes or devices. RTF is not offered.
 
 ## Vim mode
 
-`vim_mode = true` (Settings → Input, or the palette's *Toggle vim
-keybindings*) puts the owned editor into modal editing. The buffer is one
+`vim_mode = true` (Settings → Input, or the palette's *Toggle Vim
+Mode*) puts the owned editor into modal editing. The buffer is one
 command, usually one line; when it holds several (⇧Enter), `0` `$` `^` `_`
 `I` `A` `%` `J` `o` `O` `gg` `G` `>` `<` and visual-line mode work on lines,
 the other motions run across the newlines, and `dd` `cc` `yy` act on the
@@ -442,7 +442,7 @@ whole buffer.
   buffer files, the comparison, the history pane's Results (a secret's
   value finds nothing there), palette history rows, notifications, inbox
   entries and their announcements, saved transcripts and the phone mirror; a click shows one for 5 s, and the block
-  menu's *Copy output unmasked* copies the real text. A display aid, not a
+  menu's *Copy Other* → *Output Unmasked* copies the real text. A display aid, not a
   guarantee: [configuration.md › Secret masking](configuration.md#secret-masking).
 - **Scrollbar** (`scrollbar`, `auto`): a 6 px overlay in the pane's right
   padding, its thumb the view over the blocks as drawn (collapsed output and
@@ -661,7 +661,7 @@ and Custom…, the current one checked (↑ ↓ ⏎ or a click pick, Esc closes)
 → is the default (Tab completes, no binding); Tab sets `tab_behavior =
 "autosuggestion"`; ⇧→ binds `accept_autosuggestion = "shift+right"` (with no
 ghost text to take, ⇧→ still extends the selection); each writes config.toml
-like a Settings change. Custom… opens Settings › Keybindings filtered to
+like a Settings change. Custom… opens Settings › Keyboard Shortcuts filtered to
 `accept_autosuggestion`. → always takes the ghost text at the end of the
 line, whichever is picked.
 
@@ -672,7 +672,7 @@ source: what usually follows the previous command, Rift's history, the pane's
 and the shell's history, and the first completion candidate. The next
 suggestion takes its place at once. Ignored lines are not offered by the ↑
 history menu or the phone's history rows either. Running an ignored line
-suggests it again (Warp), as does the palette's *Clear ignored suggestions*
+suggests it again (Warp), as does the palette's *Clear Ignored Suggestions*
 (`clear_ignored_suggestions`). They are kept in `ignored-suggestions.json` in
 the data directory, bounded, private and merged across Rift processes like
 `history.json` (configuration.md, File locations). A scripted run reads and
@@ -799,11 +799,15 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   vertical or horizontal two-stop gradient behind the panes and on the
   active tab's edge); Rift derives its full token set from Warp's base
   colors. A user file named like a builtin replaces it.
-- **Theme picker** (`theme_picker`, palette *Theme picker (live preview)*):
+- **Theme picker** (`theme_picker`, palette *Theme Picker…*):
   the selected theme applies live, nothing saved; ⏎ keeps it, Esc reverts.
 - **OS theme sync** (`sync_os_theme`): follow the system appearance —
   `theme` while dark, `theme_light` while light — switching live when the OS
-  does.
+  does. Settings › Appearance offers it as *Match Mac | Light | Dark*; a new
+  install starts with *Match Mac*.
+- **Display options** (macOS): *Reduce Transparency* makes the window opaque
+  and *Increase Contrast* lifts text and borders, at once when they change
+  ([configuration.md › Light and dark](configuration.md#light-and-dark)).
 - **Window opacity** (`window_opacity`, 1–100 %, default 50 % with a 20 px
   blur), as Warp draws it: below
   100 % the tab bar, side panels, gutter and panes lose their own fills and
@@ -814,7 +818,7 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   `(1 − image opacity) × opacity`. The window keeps its macOS shadow.
 - **Opacity steps**: `opacity_increase`, `opacity_decrease` (±5 %) and
   `opacity_reset` (back to 50 %) change `window_opacity` and save it
-  (palette *Increase / Decrease / Reset window opacity*; no default keys).
+  (palette *Increase / Decrease / Reset Window Opacity*; no default keys).
   With `wheel_zoom`, ⌘⇧ + wheel (Ctrl+⇧ + wheel on Linux) steps it too.
 - **Window blur** (`window_blur`, 1–64 px, macOS): blurs what is behind a
   translucent window (Warp's private `CGSSetWindowBackgroundBlurRadius`);
@@ -929,9 +933,10 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   the tabs last used first, per window, with a *Recent tabs* switcher while
   ⌃ is held (release switches, Esc cancels; a quick ⌃Tab toggles the two
   most recent tabs); it skips tabs folded in a collapsed group.
-- Tab menu (right-click): *Rename tab* (inline), a tab color (six named,
-  or *Custom color…*: any `#rrggbb`), duplicate, sync, *Move to new window*,
-  *Move to window N*, *Close other tabs*. `cycle_tab_color` steps the active
+- Tab menu (right-click): *Rename…* (inline), *Duplicate*, *Pin*, *Add to
+  Group*, *Move to* (a new window, window N), *Color* (six named, or
+  *Custom Color…*: any `#rrggbb`), *Close*, *Close Other Tabs*. The menu bar's
+  Tab menu has the same and *Synchronize Inputs*. `cycle_tab_color` steps the active
   tab through none → red … cyan; `[[tab_color_rules]]` colour a tab by its
   directory while it has no colour of its own
   ([configuration.md › Tab colours](configuration.md#tab-colours)).
@@ -971,9 +976,9 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
 - **Move tabs and panes between windows** (Warp, Windows Terminal): drag a
   tab out of its strip or rail and release it over another window (it lands
   at the slot under the pointer on that window's strip, else last) or
-  outside every window (a new window opens there); the tab menu's *Move to
-  new window* and *Move to window N: …*, and the pane menu's *Move to new
-  window*, do the same. The shells keep running with their scrollback,
+  outside every window (a new window opens there); the tab menu's *Move to*
+  (*New Window*, *Window N: …*) and the pane menu's *More* → *Move to New
+  Window* do the same. The shells keep running with their scrollback,
   blocks, pane ids and command-line drafts (selections clear); the
   destination window takes focus, and notifications from a moved pane come
   forward in its new window. A window whose last tab leaves closes without
@@ -1021,15 +1026,15 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   10 px that way; dragging a divider trades space between the two panes beside
   it only. Neither leaves a pane under 50 px. A window resize keeps every
   pane's share. Double-clicking a divider gives that row equal shares again;
-  `equalize_panes` (palette: *Equalize pane sizes*, View menu) does it for the
+  `equalize_panes` (palette: *Equalize Pane Sizes*, View menu) does it for the
   whole tab. Saved sessions keep the shares; sessions saved by older versions
   (nested two-pane splits) restore with the same sizes.
 - Pane title bars (split tabs): split, ⋮ and × on the focused or hovered
   pane; drag one to move the pane beside another pane (on the side under the
   pointer), swap it with one (the middle third), into another tab (hold to
   open it and place the pane among its panes), or out into a new tab; the
-  shell keeps running and keeps its scrollback. The pane menu adds Maximize
-  pane, Move to new tab and Move to new window.
+  shell keeps running and keeps its scrollback. The pane menu adds *Maximize
+  Pane* and, under *More*, *Move to New Tab* and *Move to New Window*.
 - **Synchronized inputs** (⌥⌘I, tab context menu or Window menu): typing and
   submitting in one pane of a split tab goes to the other panes of that tab;
   the tab shows a sync marker while it is on. Input only reaches panes in the
@@ -1039,10 +1044,10 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   prompt, and a toast counts the panes it skipped. A multi-line paste asks
   first if any recipient lacks bracketed paste. A read-only sibling is left
   out.
-- **Read-only panes** (pane menu *Make read-only* / *Allow input*, palette
+- **Read-only panes** (pane menu *Make Read-Only* / *Allow Input*, palette
   "Toggle read-only pane", `toggle_read_only`, no default chord): the pane
   refuses typing (editor and raw mode, the rich-input composer), pastes,
-  dropped files, a synchronized sibling's input, *Send to agent…*,
+  dropped files, a synchronized sibling's input, *Send to Agent…*,
   `ctl send-text` and a paired phone's input (`pane is read-only`), with a
   brief "Pane is read-only" toast. Recalling commands from blocks or the
   history palette also preserves the locked draft;
@@ -1059,22 +1064,23 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   session service with durable sessions). *Restart pane* (pane menu,
   palette, `restart_pane`) also restarts a live pane, asking first while a
   job runs in it.
-- **Pinned tabs** (tab menu *Pin tab* / *Unpin tab*, palette, `pin_tab`):
+- **Pinned tabs** (tab menu *Pin* / *Unpin*, palette, `pin_tab`):
   pinned tabs move first, compact (their mark only in the strip, one line in
-  the rail's *Pinned* section) and leave any group; ⌘W, × or *Close tab* on
-  a pinned tab asks first. Dragging reorders within the pinned tabs, the
+  the rail's *Pinned* section) and leave any group; ⌘W, × or *Close* on
+  a pinned tab asks first while a command runs in it. Dragging reorders within the pinned tabs, the
   others, or one group.
 - **Tab groups** (Warp): ⌘-click tabs to pick them (⇧-click picks a range)
-  and choose *Group picked tabs* (*Group tab* for one) in the tab menu: a
+  and choose *Add to Group* › *New Group from Picked Tabs* (*New Group* for
+  one) in the tab menu: a
   group named "Group N" in the next tab color. Its header (a pill before its
   tabs in the strip, a row in the rail) folds and opens the group on click,
   renames it on double-click (Enter keeps, Esc drops), and right-click offers
-  Collapse/Expand, Rename, Ungroup and Close group (which warns about
+  Collapse/Expand, Rename, Ungroup and Close Group (which warns about
   running commands as closing tabs does). The active tab is never folded
   away: selecting a tab of a folded group opens it, and folding the active
   tab's group moves to the nearest tab outside it. ⌘1–⌘9, ⌃Tab and ⌃⇧Tab
   count only the tabs shown. A new tab opened from a grouped tab (⌘T, a
-  profile, *Duplicate tab*) joins its group; a tab moved to another window
+  profile, *Duplicate*) joins its group; a tab moved to another window
   leaves its group (a pinned tab stays pinned). Pins and groups (name,
   color, folded) are kept in the session file (version 6).
 - **Session restore**: every window's tab layout, cwds and frame persisted
@@ -1231,7 +1237,7 @@ Chips filter to all, unread or errors. A click or ⏎ jumps to the pane and
 selects the block. The list keeps the newest 200.
 
 - **Read state**: an entry is unread until you open it, look at its pane, or
-  press `Mark all as read`. A command that succeeds faster than the
+  press `Mark All as Read`. A command that succeeds faster than the
   long-command threshold (`notify_threshold_secs`) is listed without counting
   as unread (no dot, not under *Unread*, no dot on the inbox button):
   nothing to come back to; its tab still shows it as done until you look. Unread entries put an accent dot on the inbox
@@ -1403,7 +1409,7 @@ included; past that a notice says so). A file opens in a read-only viewer pane (
 (line numbers, keyword/string/comment highlighting, 4 MB limit, binary
 detection, ⌘F finds in the file, ⌘A selects every line and ⌘C copies the
 selected lines or, with none, the whole file, as does the header's copy
-button and ⋮ › Copy contents; CSV and TSV files open as a table, with a
+button and ⋮ › Copy Contents; CSV and TSV files open as a table, with a
 Table | Raw switch: the header row pinned, records numbered and striped,
 columns as wide as their widest cell up to 48 characters, numbers aligned
 right, quoted fields with commas and line breaks read as one cell, a `;`
@@ -1412,9 +1418,9 @@ opens rendered, with a Rendered | Raw switch, `sh` / `bash` / `zsh` / `fish` / `
 Run… button that asks first and runs the block's text in the tab's terminal
 pane, only at a prompt and never in a read-only one, and
 `mermaid` blocks as labelled source); ⌥-click inserts its path into the
-command line; right-click a row for Copy path, Copy relative path, New
-file… and Reveal in Finder. A block that printed a Markdown file (`cat
-README.md`) offers *Open in viewer* in its menu. Preview reads and
+command line; right-click a row for Copy Path, Copy Relative Path, New
+File… and Reveal in Finder. A block that printed a Markdown file (`cat
+README.md`) offers *Open in Viewer* in its menu. Preview reads and
 highlighting run in the background. Only regular files are accepted, and
 the byte limit is enforced during reading, including when a file grows.
 config.toml opened from Settings is the one file the pane edits: Save
@@ -1466,7 +1472,7 @@ or passphrase fails with a note that prompts are not supported. A commit or
 push that runs past 120 s is stopped together with every process it started
 (hooks included). A result whose window closed meanwhile is dropped.
 
-**Send to agent…** pastes code into another pane — a coding agent's, usually
+**Send to Agent…** pastes code into another pane — a coding agent's, usually
 (Warp's "send to CLI agent"): a review hunk (`a`, or right-click a hunk or
 line), a review file's hunks (right-click its header) or the file viewer's
 selected lines (click a line, ⇧-click or ⇧↑ ⇧↓ to extend; `a` or ⋮ › Send to

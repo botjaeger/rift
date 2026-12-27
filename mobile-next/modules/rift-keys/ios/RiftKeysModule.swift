@@ -64,7 +64,7 @@ public class RiftKeysModule: Module {
     // A hardware keyboard (Bluetooth, Smart Keyboard, the simulator's Mac keyboard) is connected:
     // the pane's key row hides while it is (the UxHardware board). onPaneShortcut: ⌘T, ⌘[ or ⌘]
     // was pressed on it, as a key event.
-    Events("onHardwareKeyboard", "onPaneShortcut", "onLinkTap")
+    Events("onHardwareKeyboard", "onPaneShortcut", "onLinkTap", "onAppAction")
 
     // A link tapped in a pane's output (a read-only text field's detected link) goes to JS, which
     // opens the computer's own `localhost` pages through the tunnel: the system opened every one
@@ -79,6 +79,19 @@ public class RiftKeysModule: Module {
 
     OnStopObserving("onLinkTap") {
       RiftKeysModule.linkTaps = nil
+    }
+
+    // An item of the app icon's menu was chosen (RiftAppActions.swift): JS takes it once.
+    Function("takeAppAction") { () -> String? in
+      RiftAppActions.take()
+    }
+
+    OnStartObserving("onAppAction") {
+      RiftAppActions.module = self
+    }
+
+    OnStopObserving("onAppAction") {
+      RiftAppActions.module = nil
     }
 
     Function("hardwareKeyboard") { () -> Bool in

@@ -1490,13 +1490,13 @@ fn alert<S: Source>(shared: &Shared<S>, msgs: &[ServerMsg]) {
                 .iter()
                 .flat_map(|w| &w.tabs)
                 .find(|t| t.panes.iter().any(|p| p.id == *pane))
-                .map(|t| crate::push::tab_name(&t.title, t.index));
+                .map(crate::push::tab_names);
             let done = crate::push::Finished {
                 pane: *pane,
                 command,
                 exit: *exit,
                 duration_ms: *duration_ms,
-                tab: tab.as_deref(),
+                tab: tab.as_ref(),
             };
             let devices = shared.devices.lock().unwrap();
             let mut watches = shared.watches.lock().unwrap();
@@ -1548,10 +1548,10 @@ fn alert_agents<S: Source>(shared: &Shared<S>) {
                 .iter()
                 .flat_map(|w| &w.tabs)
                 .find(|t| t.panes.iter().any(|p| p.id == a.pane))
-                .map(|t| crate::push::tab_name(&t.title, t.index));
+                .map(crate::push::tab_names);
             out.extend(crate::push::agent_alerts(
                 a,
-                tab.as_deref(),
+                tab.as_ref(),
                 &devices,
                 &shared.config.host,
             ));

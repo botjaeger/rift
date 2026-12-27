@@ -8,6 +8,9 @@ import { dragRange, shiftOf, shiftOfHeights, slotAt, slotAtHeights, stepTo } fro
 /** How long a press holds before the row lifts (the platform's long press). */
 const LIFT_MS = 400;
 
+/** A lifted row let go within this many points of its place was held, not dragged. */
+const HOLD_SLOP = 8;
+
 /** Which row is being dragged and over which place (React state: the other rows slide to make room). */
 export interface Dragging {
   active: number | null;
@@ -65,6 +68,8 @@ function makeRow(first: Props) {
     const slot = slotOf(p, along(e));
     reset();
     if (slot !== p.index) p.onMove(p.index, slot);
+    // held, then dropped where it was: not a move
+    else if (Math.abs(along(e)) < HOLD_SLOP) p.onHold?.();
   }
   // a cancelled drag (the page closed, another gesture won) puts the row back
   function onFinalize() {
@@ -118,6 +123,8 @@ interface Props {
   setDrag: (d: Dragging) => void;
   /** Row `from` was dropped on place `to`. */
   onMove: (from: number, to: number) => void;
+  /** The row was held and let go without a move: its menu. */
+  onHold?: () => void;
   /** The row drags by its grip (`handle.grip`), at once, rather than by a long press on all of it. */
   grip?: boolean;
   /** The row lifts after a long press on the part `handle.grip` wraps only (a tab, not the pane lines under it, which reorder on their own). */

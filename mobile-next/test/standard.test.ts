@@ -19,7 +19,7 @@ const one = (tree: unknown, label: string): Node => {
 
 describe("Button: Primary, Secondary, Quiet, Text, Destructive, Pairing; regular and small", () => {
   const { Button } = load("ui/Button.tsx", uiDeps("ios", { "./StatusMark": { WaitCursor: "WaitCursor" } })) as { Button: (p: object) => unknown };
-  const draw = (p: object) => render({ type: Button, props: { label: "Run again", onPress: () => {}, children: [], ...p } });
+  const draw = (p: object) => render({ type: Button, props: { label: "Run Again", onPress: () => {}, children: [], ...p } });
   const box = (p: object) => flat((draw(p) as Node).props.style);
   const label = (p: object) => flat(findAll(draw(p), (n) => n.type === "Text")[0]!.props.style);
 
@@ -27,13 +27,13 @@ describe("Button: Primary, Secondary, Quiet, Text, Destructive, Pairing; regular
     const b = draw({}) as Node;
     expect(b.type).toBe("Pressable");
     expect(b.props.accessibilityRole).toBe("button");
-    expect(b.props.accessibilityLabel).toBe("Run again");
-    expect(textOf(b)).toBe("Run again");
+    expect(b.props.accessibilityLabel).toBe("Run Again");
+    expect(textOf(b)).toBe("Run Again");
     expect((draw({ accessibilityLabel: "Stop, sends control C" }) as Node).props.accessibilityLabel).toBe("Stop, sends control C");
   });
-  it("a small button (a pill) caps its words at the control scale; a regular one grows with the text size", () => {
+  it("a small button (a pill) grows with the text size to 200%, as every page; a regular one has no cap of its own", () => {
     const words = (p: object) => findAll(draw(p), (n) => n.type === "Text").at(-1)!.props.maxFontSizeMultiplier;
-    expect(words({ size: "small" })).toBe(1.35);
+    expect(words({ size: "small" })).toBe(2);
     expect(words({})).toBeUndefined();
     expect(words({ size: "small", maxFontSizeMultiplier: 2 })).toBe(2);
   });
@@ -181,16 +181,16 @@ describe("PageHeader: ‹ Back (✕ only for a camera or a lock), a title, a sub
   });
 });
 
-describe("SheetHeader: title, subtitle, ✕, a hairline; no grabber, no Done", () => {
+describe("SheetHeader: title, subtitle, ✕, a hairline; no grabber of its own, no Done", () => {
   const draw = (platform: "ios" | "android" | "web", p: object, r = router()) => {
     const { SheetHeader } = load("ui/SheetHeader.tsx", uiDeps(platform, { "expo-router": { useRouter: () => r } })) as { SheetHeader: (p: object) => unknown };
-    return render({ type: SheetHeader, props: { title: "New tab", children: [], ...p } });
+    return render({ type: SheetHeader, props: { title: "New Tab", children: [], ...p } });
   };
   it("has the title as a header, the subtitle, and one ✕ said Close, on every platform", () => {
     for (const platform of ["ios", "android", "web"] as const) {
       const tree = draw(platform, { subtitle: "On studio-mac" });
-      expect(findAll(tree, (n) => n.props.accessibilityRole === "header").map(textOf)).toEqual(["New tab"]);
-      expect(textOf(tree)).toBe("New tabOn studio-mac");
+      expect(findAll(tree, (n) => n.props.accessibilityRole === "header").map(textOf)).toEqual(["New Tab"]);
+      expect(textOf(tree)).toBe("New TabOn studio-mac");
       const close = one(tree, "Close");
       expect(close.props.accessibilityRole).toBe("button");
       expect(flat(close.props.style)).toMatchObject({ width: 44, height: 44 });
@@ -209,11 +209,12 @@ describe("SheetHeader: title, subtitle, ✕, a hairline; no grabber, no Done", (
     (back.props.onPress as () => void)();
     expect(onBack).toHaveBeenCalledOnce();
   });
-  it("draws no grabber, and neither does the system", () => {
+  // the HigSheetNew board: iOS draws its own grabber on every sheet
+  it("draws no grabber itself: the system does, on every sheet", () => {
     for (const platform of ["ios", "android", "web"] as const) expect(findAll(draw(platform, {}), (n) => flat(n.props.style).height === 5), platform).toHaveLength(0);
     const layout = readFileSync(new URL("../src/app/_layout.tsx", import.meta.url), "utf8");
-    expect(layout).not.toContain("sheetGrabberVisible: true");
-    expect(layout.match(/sheetGrabberVisible: false/g)?.length).toBe(layout.match(/presentation: "formSheet"/g)?.length);
+    expect(layout).not.toContain("sheetGrabberVisible: false");
+    expect(layout.match(/sheetGrabberVisible: true/g)?.length).toBe(layout.match(/presentation: "formSheet"/g)?.length);
   });
   it("closes through onClose, else goes back", () => {
     const onClose = vi.fn();
@@ -338,6 +339,10 @@ describe("the switch, the chosen row, icon tile, segments, header buttons and pa
     const word = (n: Node) => flat(findAll(n, (t) => t.type === "Text")[0]!.props.style);
     expect(word(on!)).toMatchObject({ color: stubColors.accent, fontSize: 14 });
     expect(word(off!)).toMatchObject({ color: stubColors.textMuted, fontSize: 14 });
+    // the accessibility text sizes: one under the other, but many short ones (`byLabel`) shrink in their row
+    const big = load("ui/Rows.tsx", uiDeps("ios", { "expo-router": { useRouter: router }, "./theme": { ...themeStub, useStacked: () => true } })) as { Segmented: (p: object) => unknown };
+    const at = (byLabel: boolean) => flat((render({ type: big.Segmented, props: { label: "Notify", value: "a", options: [], onChange: () => {}, byLabel, children: [] } }) as Node).props.style).flexDirection;
+    expect([at(false), at(true), flat(tree.props.style).flexDirection]).toEqual(["column", "row", "row"]);
   });
   it("a switch row is one switch to a screen reader and draws the drawn switch, not the system's", () => {
     const row = render({ type: rows.SwitchRow, props: { label: "App lock", detail: "Face ID", value: true, onChange: () => {}, children: [] } }) as Node;
@@ -408,12 +413,14 @@ describe("the standard is wired into every page and sheet", () => {
       else if (name === "computers") expect(text, r).toContain("<SettingsPage");
       // the New sheet (the old New tab and New pane routes land on it)
       else if (["new", "new-tab", "new-pane"].includes(name)) expect(text, r).toContain("<NewSheet");
-      else if (["ai-limits", "attach", "block", "confirm", "whats-new", "local-page", "usage"].includes(name)) expect(text, r).toContain("<SheetFrame");
+      // the sheet's body is shared with This Pane, which shows it as a page of its own
+      else if (name === "ai-limits") expect([text, src("ui/AiLimitsSheet.tsx")]).toEqual([expect.stringContaining("<AiLimitsSheet"), expect.stringContaining("<SheetFrame")]);
+      else if (["attach", "block", "confirm", "whats-new", "local-page", "usage"].includes(name)) expect(text, r).toContain("<SheetFrame");
       // This pane (the old pane-chips route lands on it)
       else if (name === "this-pane") expect(text, r).toContain('<SheetFrame board="thisPane"');
       else if (name === "pane-chips") expect(text, r).toContain("<ThisPaneScreen />");
       // every chip menu is one SheetFrame (the ChangeFolder … TimeOnTab boards)
-      else if (name === "chips") expect(text, r).toMatch(/<SheetFrame\s+board="folder"/);
+      else if (name === "chips") expect([text, src("ui/ChipSheet.tsx")], r).toEqual([expect.stringContaining("<ChipSheet"), expect.stringMatching(/<SheetFrame\s+board="folder"/)]);
       else if (SHEETS.includes(name)) expect(text, r).toContain("<SheetHeader");
       else expect(text, r).toContain(PAGE_VIA[r] ? `<${PAGE_VIA[r]}` : "<PageHeader");
     }
@@ -424,13 +431,13 @@ describe("the standard is wired into every page and sheet", () => {
   it("Tabs closes with its sheet header's ✕ (Home draws none); Diagnostics has the app's header, not the system's", () => {
     expect(src("ui/AllTabs.tsx")).toMatch(/<SheetHeader\s+title="Tabs"\s+onClose=\{close\}/);
     // Home's title (the Home render): Rift's mark, then "Tabs", a header, no ✕
-    expect(src("ui/Home.tsx")).toMatch(/<TitleMark \/>\s*<Text style=\{styles\.title\} accessibilityRole="header"[^>]*>\s*Tabs\s*<\/Text>/);
+    expect(src("ui/Home.tsx")).toMatch(/\{stacked \? null : <TitleMark \/>\}\s*<Text style=\{styles\.title\} accessibilityRole="header"[^>]*>\s*Tabs\s*<\/Text>/);
     expect(src("ui/Home.tsx")).toContain("title: { ...font.title, color: colors.textBright");
     expect(src("app/_layout.tsx")).toContain('name="diagnostics" options={{ headerShown: false');
   });
   it("destructive actions are red, never the needs-you orange", () => {
-    // Close pane and Close tab live in the ⋯ menu only (one action, one control), in red words
-    expect(src("ui/MoreMenu.tsx")).toMatch(/label: "Close tab"[^}]*destructive: true/);
+    // Close Pane and Close Tab are the last rows of the ⋯ menu, in red words
+    expect(src("ui/MoreMenu.tsx")).toMatch(/label="Close Tab" destructive/);
     expect(src("app/this-pane.tsx")).not.toContain("Close…");
     expect(src("app/computer.tsx")).toContain('<NavRow destructive label="Remove this computer"');
     expect(src("app/control-keys.tsx")).not.toContain("colors.warning");

@@ -452,6 +452,10 @@ impl App {
                 self.open_review_menu(path, self.win.mouse);
                 return;
             }
+            ReviewHit::SectionMenu => {
+                self.open_review_section_menu();
+                return;
+            }
             ReviewHit::Refresh => {
                 self.win.review.notice = None;
                 self.win.explorer.refresh();
@@ -536,16 +540,14 @@ impl App {
                     ),
                     None => path.clone(),
                 };
-                self.win.confirm = Some(ConfirmClose {
-                    opened: Instant::now(),
-                    focus_cancel: false,
-                    action: ConfirmAction::Revert {
+                self.win.confirm = Some(ConfirmClose::new(
+                    ConfirmAction::Revert {
                         root,
                         paths: vec![path],
                         hunk,
                     },
-                    commands: vec![what],
-                });
+                    vec![what],
+                ));
                 return;
             }
             ReviewHit::RevertAll => {
@@ -566,16 +568,14 @@ impl App {
                 if paths.len() > SHOWN {
                     commands.push(format!("and {} more", paths.len() - SHOWN));
                 }
-                self.win.confirm = Some(ConfirmClose {
-                    opened: Instant::now(),
-                    focus_cancel: false,
-                    action: ConfirmAction::Revert {
+                self.win.confirm = Some(ConfirmClose::new(
+                    ConfirmAction::Revert {
                         root,
                         paths,
                         hunk: None,
                     },
                     commands,
-                });
+                ));
                 return;
             }
         };

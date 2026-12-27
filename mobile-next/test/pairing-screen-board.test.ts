@@ -33,7 +33,9 @@ describe("Diagnostics", () => {
   const page = (runs: object[]) => {
     const deps = pageDeps({
       "@/bench": { runCryptoBench: vi.fn() },
-      "@/runtime": { randomBytes: vi.fn() },
+      "@/runtime": { randomBytes: vi.fn(), useApp: () => ({ hosts: [], settings: { showCommandInNotification: false } }) },
+      "@/trySamples": { sampleHost: (n?: string) => n ?? "Mac" },
+      "@/ui/TryIt": { TryIt: "TryIt" },
       "@/ui/Rows": { NavRow: "NavRow", PageGroup: "PageGroup", RowCard: "RowCard", SettingsPage: "SettingsPage" },
       react: { ...react, useState: (init: unknown) => [Array.isArray(init) ? runs : init, vi.fn()] },
     });
@@ -45,6 +47,8 @@ describe("Diagnostics", () => {
     expect(findAll(tree, (n) => n.type === "NavRow").map((n) => [n.props.label, n.props.detail])).toEqual([["Crypto benchmark", "One handshake, then 1 MiB in 65 000-byte chunks"]]);
     const foot = findAll(tree, (n) => n.type === "SettingsPage")[0]!.props.footer as Node;
     expect(foot.props).toMatchObject({ variant: "primary", label: "Run" });
+    // under it, a sample of each alert and message, in the words of the current choice
+    expect(findAll(tree, (n) => n.type === "TryIt")[0]!.props).toMatchObject({ host: "Mac", showCommand: false });
   });
   it("a run's results: label and value rows, the numbers in mono", () => {
     const tree = page([bench]);

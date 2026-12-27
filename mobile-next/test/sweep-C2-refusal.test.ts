@@ -102,7 +102,7 @@ describe("every surface that shows a computer's state draws a refusal as the red
   it("Connection has the fix a revoked pairing needs: Pair again", () => {
     const page = read("ui/ConnectionPage.tsx");
     expect(page).toContain('host.conn.failure === "auth" ? (');
-    expect(page).toContain('<Button label="Pair again" variant="primary"');
+    expect(page).toContain('<Button label="Pair Again" variant="primary"');
     expect(page).toContain('onPress={() => router.push("/scan")}');
   });
 });
@@ -111,8 +111,8 @@ describe("remote access turned off on the computer: its own state, never “Rift
   const off = conn({ failure: "remote_off" });
   it("each status line names it, with its fix", () => {
     expect(failureShort(off)).toBe("Remote access off");
-    expect(failureLabel(off)).toBe("Remote access is off on this computer. Turn it on in Rift there (Settings › Remote access), then tap Try again.");
-    expect(hostLine(off, 0, null)).toMatchObject({ text: "Remote access is off on this computer", tone: "dim", retry: true, hint: "Turn it on in Rift there (Settings › Remote access), then tap Try again." });
+    expect(failureLabel(off)).toBe("Remote access is off on this computer. Turn it on in Rift there (Settings › Remote access), then tap Try Again.");
+    expect(hostLine(off, 0, null)).toMatchObject({ text: "Remote access is off on this computer", tone: "dim", retry: true, hint: "Turn it on in Rift there (Settings › Remote access), then tap Try Again." });
   });
   it("a grey dot (the person's own doing), and its paths not tried", () => {
     expect(hostDot({ conn: off } as never)).toBe("textDim");

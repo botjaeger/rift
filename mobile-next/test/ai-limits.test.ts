@@ -57,6 +57,8 @@ function screen({ status = "open", features = ["ai-limits"], accounts = [account
     "@/ui/useActionScope": { useActionScope: () => ({ leave: () => true }) },
     "@/ui/useAiLimits": { useAiLimits },
   });
+  // the route is the sheet for its `key`
+  deps["@/ui/AiLimitsSheet"] = load("ui/AiLimitsSheet.tsx", deps);
   const { default: Screen } = load("app/ai-limits.tsx", deps) as { default: () => unknown };
   const tree = render({ type: Screen, props: { children: [] } }) as Node;
   const limits = findAll(tree, (n) => n.type === "View" && / limit, /.test(String(n.props.accessibilityLabel)));
@@ -70,7 +72,7 @@ const bar = (l: Node) => findAll(l, (n) => n.type === "View" && flat(n.props.sty
 describe("the sheet", () => {
   it("the computer under the title; an account's name, address and age; a limit's percent, reset and bar", () => {
     const t = screen();
-    expect(t.tree.props).toMatchObject({ title: "AI limits", subtitle: "MacBook Pro", board: "allTabs", fit: true });
+    expect(t.tree.props).toMatchObject({ title: "AI Limits", subtitle: "MacBook Pro", board: "allTabs", fit: true });
     expect(textOf(t.heads[0])).toBe("Claudeuser@example.com2 min ago");
     expect(textOf(t.limits[0])).toBe("5-hour62% usedResets 11:20");
     expect(t.limits[0]!.props).toMatchObject({ accessible: true, accessibilityLabel: "5-hour limit, 62% used, resets 11:20" });

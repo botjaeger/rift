@@ -68,7 +68,14 @@ impl App {
         if self.win.window.is_some() {
             self.sync_update_checks();
         }
-        self.theme = self.config.resolve_theme_for(self.os_light);
+        // Warp "window opacity": only the window ground goes translucent
+        // (Theme::window_ground / Theme::ground); text, overlays, modals and
+        // non-default cell colours stay opaque. The system's Reduce
+        // Transparency makes it solid, its Increase Contrast darkens greys
+        self.theme = self.display.apply(
+            self.config.resolve_theme_for(self.os_light),
+            self.config.opacity(),
+        );
         let colors = terminal::theme_rgbs(&self.theme);
         // programs that asked (?2031, Claude Code) hear a dark/light switch
         let scheme = rift_pty::alacritty_terminal::term::color_scheme(colors[257]);
@@ -122,11 +129,7 @@ impl App {
         }
         // a theme that does not load falls back to Graphite: say so once
         // per broken name instead of only logging it
-        let wanted = if self.config.sync_os_theme && self.os_light {
-            &self.config.theme_light
-        } else {
-            &self.config.theme
-        };
+        let wanted = self.config.shown_theme(self.os_light);
         let error = rift_core::theme::try_load_by_name(wanted)
             .err()
             .map(|e| format!("Theme {wanted:?}: {e}; using Graphite"));
@@ -134,10 +137,6 @@ impl App {
             self.toast_error(error.clone().unwrap_or_default());
         }
         self.theme_error = error;
-        // Warp "window opacity": only the window ground goes translucent
-        // (Theme::window_ground / Theme::ground); text, overlays, modals and
-        // non-default cell colours stay opaque
-        self.theme.ground_alpha = self.config.opacity();
         self.tab_rules = rift_core::tab_color::resolve_rules(
             &self.config.tab_color_rules,
             rift_core::sys::home_var().ok().as_deref(),
@@ -160,7 +159,10 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         {
-            let want = self.config.remote_access && !self.headless && self.win.window.is_some();
+            let want = self.config.remote_access
+                && self.config.remote_menu_bar_icon
+                && !self.headless
+                && self.win.window.is_some();
             if want != self.status_item.is_some() {
                 self.status_item = want
                     .then(objc2::MainThreadMarker::new)
@@ -197,7 +199,13 @@ impl App {
     pub(super) fn apply_window_config(&mut self) {
         #[cfg(target_os = "macos")]
         if let Some(w) = &self.win.window {
-            crate::translucency::apply(w, self.config.blur());
+            // nothing shows through a solid window: nothing to blur
+            let blur = if self.display.reduce_transparency {
+                1
+            } else {
+                self.config.blur()
+            };
+            crate::translucency::apply(w, blur);
             place_traffic_lights(w);
         }
         #[cfg(windows)]
@@ -381,6 +389,22 @@ impl App {
             std::env::var_os("RIFT_SHELLS_FILE").map(std::path::PathBuf::from)
         } else {
             Some(rift_core::profiles::SHELLS_FILE.into())
+        }
+    }
+
+    /// The first launch without a config.toml: Rift follows macOS's light
+    /// and dark appearance (`Config::first_run`). Before `load_config`, whose
+    /// shell and toolbar syncs create the file. A scripted run starts from
+    /// plain defaults unless `RIFT_SCRIPT_FIRST_RUN` is set.
+    pub(super) fn write_first_run(&self) {
+        let wanted = self.script.is_none() || std::env::var_os("RIFT_SCRIPT_FIRST_RUN").is_some();
+        if !cfg!(target_os = "macos") || !wanted {
+            return;
+        }
+        if let Some(path) = rift_core::config::config_path()
+            && let Err(e) = Config::first_run(&path)
+        {
+            log::warn!("first run: config.toml not written: {e}");
         }
     }
 

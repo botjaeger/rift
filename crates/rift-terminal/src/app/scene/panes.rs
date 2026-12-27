@@ -1189,7 +1189,7 @@ impl<'a> Panes<'a> {
             ];
             let backdrop = [pr.rect[0], bottom - ch, pr.rect[2], ch];
             let (anchor, cursor) = crate::views::composer::render(
-                scene.layer(2),
+                scene.surface(2),
                 engine,
                 theme,
                 config_ref,
@@ -1221,7 +1221,7 @@ impl<'a> Panes<'a> {
                 .map(|b| b.label())
                 .unwrap_or_default();
             let parts = crate::views::exited::render(
-                scene.layer(2),
+                scene.surface(2),
                 engine,
                 theme,
                 pr.rect,
@@ -1241,7 +1241,7 @@ impl<'a> Panes<'a> {
         if let Some(offer) = pane.subshell.as_ref().filter(|o| o.shown) {
             let _ = offer;
             let parts = crate::views::subshell::render(
-                scene.layer(2),
+                scene.surface(2),
                 engine,
                 theme,
                 pr.rect,
@@ -1260,7 +1260,7 @@ impl<'a> Panes<'a> {
         }
         if let Some((rect, _)) = c.jump_bottom {
             // over the rows' text (layer 2), like the sticky header
-            let l2 = scene.layer(2);
+            let l2 = scene.surface(2);
             let hover = pane_mouse.0 >= rect[0]
                 && pane_mouse.0 < rect[0] + rect[2]
                 && pane_mouse.1 >= rect[1]
@@ -1317,14 +1317,14 @@ impl<'a> Panes<'a> {
         if sticky_shown.is_some() && pane.sticky_minimized {
             // minimized (`toggle_sticky_header`): a small tab restores it
             let rect =
-                sticky::render_minimized(scene.layer(2), theme, view.right, view.y, pane_mouse);
+                sticky::render_minimized(scene.surface(2), theme, view.right, view.y, pane_mouse);
             hits.push(Hit {
                 rect,
                 target: ClickTarget::StickyRestore(pr.id),
             });
         } else if let Some(sticky) = sticky_shown
             && let Some(sh) = terminal::render_sticky_header(
-                scene.layer(2),
+                scene.surface(2),
                 engine,
                 content_theme,
                 view,

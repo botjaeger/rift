@@ -14,7 +14,7 @@ import * as Notifications from "expo-notifications";
 import * as ScreenCapture from "expo-screen-capture";
 import * as SecureStore from "expo-secure-store";
 import * as Updates from "expo-updates";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { AppState as RNAppState, Platform } from "react-native";
 import { Connectivity, type NetworkSnapshot } from "./connectivity";
 import { Fleet, type AppState, type Notifier } from "./fleet";
@@ -169,6 +169,28 @@ export async function postSampleAlert(s: SampleAlert): Promise<"posted" | "denie
   if (!(await notifier.requestPermission())) return "denied";
   await scheduleAlert({ ...s.parts, data: s.data, category: s.category, urgent: s.urgent, identifier: s.identifier });
   return "posted";
+}
+
+/** Whether iOS lets Rift alert: null until read, or while it was never asked (the first alert asks). */
+export function useAlertsAllowed(): boolean | null {
+  const [allowed, setAllowed] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!notificationsSupported) return;
+    let live = true;
+    const read = () =>
+      void Notifications.getPermissionsAsync().then(
+        (p) => live && setAllowed(p.granted ? true : p.canAskAgain ? null : false),
+        () => undefined,
+      );
+    read();
+    // back from the phone's Settings
+    const sub = RNAppState.addEventListener("change", (s) => s === "active" && read());
+    return () => {
+      live = false;
+      sub.remove();
+    };
+  }, []);
+  return allowed;
 }
 
 const notifier: Notifier = {
@@ -422,7 +444,7 @@ let live: { id: string | null; state: LiveState } | null = null;
 function syncLive(): void {
   if (Platform.OS !== "ios" || !liveActivities.supported() || !liveListed) return;
   const s = fleet.store.getSnapshot();
-  const next = liveState(s.asked, s.hosts, (host, pane, w) => fleet.waitingSince(host, pane, w));
+  const next = liveState(s.asked, s.hosts, (host, pane, w) => fleet.waitingSince(host, pane, w), s.settings.showCommandInNotification);
   const step = livePlan(live?.state ?? null, next);
   if (step === "start" && next) {
     const cur: { id: string | null; state: LiveState } = { id: null, state: next };

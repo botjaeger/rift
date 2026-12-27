@@ -33,52 +33,56 @@ impl App {
             )
         };
         if let Some(items) = self.multi_block_menu(pane_id, block) {
-            self.win.context_menu = ContextMenuState {
-                open: true,
-                pane: pane_id,
-                block,
-                pos,
-                items,
-                selected: None,
-            };
+            self.win.context_menu = ContextMenuState::new(pane_id, block, pos, items);
             return;
         }
         let filter = pane.filter.get(block).map(|f| f.enabled);
         let rerun_ok = self.win.editor_active;
+        let mut copies = Vec::new();
         // copies are masked while `mask_secrets` is on; this one is not
-        let unmasked = rift_core::secrets::active().is_some().then(|| {
-            MenuItem::new("Copy output unmasked", MenuAction::CopyOutputUnmasked)
-                .enabled(has_output)
-        });
-        let mut items = vec![
-            MenuItem::new("Copy command", MenuAction::CopyCommand),
-            MenuItem::new("Copy output", MenuAction::CopyOutput).enabled(has_output),
+        if rift_core::secrets::active().is_some() {
+            copies.push(
+                MenuItem::new("Output Unmasked", MenuAction::CopyOutputUnmasked)
+                    .enabled(has_output),
+            );
+        }
+        copies.extend([
+            MenuItem::new("As HTML", MenuAction::CopyHtml),
+            MenuItem::new("As Markdown", MenuAction::CopyMarkdown),
+            MenuItem::new("Working Directory", MenuAction::CopyCwd)
+                .enabled(has_cwd)
+                .sep(),
+            MenuItem::new("Git Branch", MenuAction::CopyBranch).enabled(has_branch),
+        ]);
+        let mut more = vec![
+            MenuItem::new("Send Output to Command…", MenuAction::PipeOutput)
+                .enabled(has_output && rerun_ok),
         ];
-        items.extend(unmasked);
-        items.extend([
-            MenuItem::new("Copy both", MenuAction::CopyBoth).enabled(has_output),
-            // every copy sits in this group: the formatted ones beside Copy both
-            MenuItem::new("Copy as HTML", MenuAction::CopyHtml),
-            MenuItem::new("Copy as Markdown", MenuAction::CopyMarkdown),
-            MenuItem::new("Copy working directory", MenuAction::CopyCwd).enabled(has_cwd),
-            MenuItem::new("Copy git branch", MenuAction::CopyBranch).enabled(has_branch),
-            MenuItem::new("Re-run command", MenuAction::Rerun)
+        more.extend(self.block_menu_extras(pane_id, block, has_output, filter.is_some()));
+        more.extend([
+            MenuItem::new("Scroll to Top of Block", MenuAction::ScrollTopOfBlock).sep(),
+            MenuItem::new("Scroll to Bottom of Block", MenuAction::ScrollBottomOfBlock),
+        ]);
+        let mut items = vec![
+            MenuItem::new("Copy Command", MenuAction::CopyCommand),
+            MenuItem::new("Copy Output", MenuAction::CopyOutput).enabled(has_output),
+            MenuItem::new("Copy Both", MenuAction::CopyBoth).enabled(has_output),
+            MenuItem::submenu("Copy Other", copies),
+            MenuItem::new("Re-run Command", MenuAction::Rerun)
                 .enabled(rerun_ok)
                 .sep(),
             MenuItem::new(
                 match filter {
-                    Some(true) => "Turn off output filter",
-                    Some(false) => "Turn on output filter",
-                    None => "Filter output…",
+                    Some(true) => "Turn Off Output Filter",
+                    Some(false) => "Turn On Output Filter",
+                    None => "Filter Output…",
                 },
                 MenuAction::FilterBlock,
             )
             .enabled(has_output),
-            MenuItem::new("Send output to command…", MenuAction::PipeOutput)
-                .enabled(has_output && rerun_ok),
             MenuItem::new(
                 if bookmarked {
-                    "Remove bookmark"
+                    "Remove Bookmark"
                 } else {
                     "Bookmark"
                 },
@@ -89,23 +93,13 @@ impl App {
                 MenuAction::ToggleCollapse,
             )
             .enabled(has_output),
-            MenuItem::new("Scroll to top of block", MenuAction::ScrollTopOfBlock).sep(),
-            MenuItem::new("Scroll to bottom of block", MenuAction::ScrollBottomOfBlock),
-        ]);
-        // later rows go below the existing ones: keyboard paths count rows
-        items.extend(self.block_menu_extras(pane_id, block, has_output, filter.is_some()));
+            MenuItem::submenu("More", more).sep(),
+        ];
         // `cat README.md` and the like: the file itself, rendered
         if self.printed_markdown(pane_id, block).is_some() {
-            items.push(MenuItem::new("Open in viewer", MenuAction::OpenInViewer).sep());
+            items.push(MenuItem::new("Open in Viewer", MenuAction::OpenInViewer).sep());
         }
-        self.win.context_menu = ContextMenuState {
-            open: true,
-            pane: pane_id,
-            block,
-            pos,
-            items,
-            selected: None,
-        };
+        self.win.context_menu = ContextMenuState::new(pane_id, block, pos, items);
     }
 
     /// Right-click outside any block: clipboard, splits, clear, close.
@@ -121,56 +115,52 @@ impl App {
             .tabs
             .get(self.win.active)
             .is_some_and(|t| t.is_split());
-        let mut items = vec![
-            MenuItem::new("Copy", MenuAction::Copy).enabled(has_sel),
-            MenuItem::new("Paste", MenuAction::Paste),
-            MenuItem::new("Select all", MenuAction::SelectAll),
-            MenuItem::new("Export buffer…", MenuAction::ExportBuffer),
-            MenuItem::new("Split pane right", MenuAction::SplitRight).sep(),
-            MenuItem::new("Split pane down", MenuAction::SplitDown),
-        ];
+        let read_only = self.pane_read_only(pane_id);
+        let mut more = vec![MenuItem::new("Export Output…", MenuAction::ExportBuffer)];
         if split {
-            items.push(MenuItem::new("Maximize pane", MenuAction::Maximize));
-            items.push(MenuItem::new("Move to new tab", MenuAction::MoveToNewTab));
+            more.push(MenuItem::new("Move to New Tab", MenuAction::MoveToNewTab).sep());
         }
-        items.push(
-            MenuItem::new("Move to new window", MenuAction::MovePaneToNewWindow)
+        more.push(
+            MenuItem::new("Move to New Window", MenuAction::MovePaneToNewWindow)
                 .enabled(self.can_move_pane(pane_id)),
         );
-        let read_only = self.pane_read_only(pane_id);
-        items.push(
+        more.push(
             MenuItem::new(
                 if read_only {
-                    "Allow input"
+                    "Allow Input"
                 } else {
-                    "Make read-only"
+                    "Make Read-Only"
                 },
                 MenuAction::ToggleReadOnly,
             )
             .sep(),
         );
-        items.push(MenuItem::new("Restart pane", MenuAction::RestartPane));
+        more.push(MenuItem::new("Restart Pane", MenuAction::RestartPane));
         if self.config.sticky_command_header {
             let minimized = self.pane_ref(pane_id).is_some_and(|p| p.sticky_minimized);
-            items.push(MenuItem::new(
+            more.push(MenuItem::new(
                 if minimized {
-                    "Show sticky command header"
+                    "Show Command Header"
                 } else {
-                    "Minimize sticky command header"
+                    "Shrink Command Header"
                 },
                 MenuAction::ToggleStickyHeader,
             ));
         }
-        items.push(MenuItem::new("Clear blocks", MenuAction::ClearBlocks).sep());
-        items.push(MenuItem::new("Close pane", MenuAction::ClosePane));
-        self.win.context_menu = ContextMenuState {
-            open: true,
-            pane: pane_id,
-            block: 0,
-            pos,
-            items,
-            selected: None,
-        };
+        let mut items = vec![
+            MenuItem::new("Copy", MenuAction::Copy).enabled(has_sel),
+            MenuItem::new("Paste", MenuAction::Paste).enabled(!read_only),
+            MenuItem::new("Select All", MenuAction::SelectAll),
+            MenuItem::new("Split Right", MenuAction::SplitRight).sep(),
+            MenuItem::new("Split Down", MenuAction::SplitDown),
+        ];
+        if split {
+            items.push(MenuItem::new("Maximize Pane", MenuAction::Maximize));
+        }
+        items.push(MenuItem::submenu("More", more).sep());
+        items.push(MenuItem::new("Clear Blocks", MenuAction::ClearBlocks).sep());
+        items.push(MenuItem::new("Close Pane", MenuAction::ClosePane));
+        self.win.context_menu = ContextMenuState::new(pane_id, 0, pos, items);
     }
 
     /// A right-click on a link or an existing file path in output: its own
@@ -190,19 +180,19 @@ impl App {
         let mut items = if is_path {
             vec![
                 MenuItem::new("Open", MenuAction::LinkOpen),
-                MenuItem::new("Copy path", MenuAction::LinkCopy),
+                MenuItem::new("Copy Path", MenuAction::LinkCopy),
                 MenuItem::new(
                     if cfg!(target_os = "macos") {
                         "Reveal in Finder"
                     } else {
-                        "Show in file manager"
+                        "Show in File Manager"
                     },
                     MenuAction::LinkReveal,
                 ),
             ]
         } else {
             vec![
-                MenuItem::new("Open link", MenuAction::LinkOpen),
+                MenuItem::new("Open Link", MenuAction::LinkOpen),
                 MenuItem::new("Copy URL", MenuAction::LinkCopy),
             ]
         };
@@ -219,109 +209,151 @@ impl App {
     pub(super) fn open_review_menu(&mut self, path: String, pos: (f32, f32)) {
         let items = Self::review_file_items();
         self.win.review_menu = Some(path);
-        self.win.context_menu = ContextMenuState {
-            open: true,
-            pane: VIEWER_PANE,
-            block: 0,
-            pos,
-            items,
-            selected: None,
-        };
+        self.win.context_menu = ContextMenuState::new(VIEWER_PANE, 0, pos, items);
+    }
+
+    /// The CHANGES section's ⋮: what throws away work, one step further
+    /// than Stage All. It asks first.
+    pub(super) fn open_review_section_menu(&mut self) {
+        let at = self
+            .win
+            .review_hits
+            .iter()
+            .find(|(_, h)| *h == ReviewHit::SectionMenu)
+            .map(|(r, _)| (r[0], r[1] + r[3] + 4.0));
+        let items = vec![MenuItem::new(
+            "Discard All Changes…",
+            MenuAction::ReviewDiscardAll,
+        )];
+        let pos = at.unwrap_or(self.win.mouse);
+        self.win.context_menu = ContextMenuState::new(VIEWER_PANE, 0, pos, items);
+    }
+
+    /// The » button: the toolbar buttons a narrow window has no room for.
+    pub(super) fn open_toolbar_more(&mut self, items: &[rift_core::ToolbarItem]) {
+        let at = self
+            .win
+            .hits
+            .iter()
+            .find(|h| matches!(h.target, ClickTarget::ToolbarMore(_)))
+            .map(|h| (h.rect[0], h.rect[1] + h.rect[3] + 4.0));
+        // Settings has no repository to show changes of
+        let no_review = self.win.settings.open;
+        let items = items
+            .iter()
+            .map(|i| {
+                MenuItem::new(i.menu_label(), MenuAction::Toolbar(*i))
+                    .enabled(*i != rift_core::ToolbarItem::Review || !no_review)
+            })
+            .collect();
+        let pos = at.unwrap_or(self.win.mouse);
+        self.win.context_menu = ContextMenuState::new(0, 0, pos, items);
     }
 
     /// The file viewer's ⋮ menu.
     pub(super) fn open_viewer_menu(&mut self, pos: (f32, f32)) {
         let rendered_view = self.win.viewer.has_rendered();
         let mut items = vec![
-            MenuItem::new("Insert path", MenuAction::ViewerInsertPath),
-            MenuItem::new("Copy path", MenuAction::ViewerCopyPath),
-            MenuItem::new("Copy contents", MenuAction::ViewerCopyContents)
+            MenuItem::new("Insert Path", MenuAction::ViewerInsertPath),
+            MenuItem::new("Copy Path", MenuAction::ViewerCopyPath),
+            MenuItem::new("Copy Contents", MenuAction::ViewerCopyContents)
                 .enabled(self.win.viewer.has_text()),
-            MenuItem::new("Find in file", MenuAction::ViewerFind).sep(),
+            MenuItem::new("Find in File…", MenuAction::ViewerFind).sep(),
         ];
         // the selected lines, else the line the viewer stands on
         self.win.send_source = self.viewer_send_source();
         items.push(
-            MenuItem::new("Send to agent…", MenuAction::SendToAgent)
+            MenuItem::new("Send to Agent…", MenuAction::SendToAgent)
                 .enabled(self.win.send_source.is_some()),
         );
         if rendered_view {
             items.push(if self.win.viewer.rendered {
-                MenuItem::new("Show raw", MenuAction::ViewerRendered(false))
+                MenuItem::new("Show Raw", MenuAction::ViewerRendered(false))
             } else if self.win.viewer.table.is_some() {
-                MenuItem::new("Show table", MenuAction::ViewerRendered(true))
+                MenuItem::new("Show Table", MenuAction::ViewerRendered(true))
             } else {
-                MenuItem::new("Show rendered", MenuAction::ViewerRendered(true))
+                MenuItem::new("Show Rendered", MenuAction::ViewerRendered(true))
             });
         }
         items.push(MenuItem::new("Close", MenuAction::ViewerClose).sep());
-        self.win.context_menu = ContextMenuState {
-            open: true,
-            pane: VIEWER_PANE,
-            block: 0,
-            pos,
-            items,
-            selected: None,
-        };
+        self.win.context_menu = ContextMenuState::new(VIEWER_PANE, 0, pos, items);
     }
 
-    /// Right-click a tab: rename, duplicate, color, sync, close variants.
+    /// Right-click a tab: rename, duplicate, pin, group, move, its color,
+    /// close. The rest is in the Tab menu of the menu bar and the palette.
     pub(super) fn open_tab_menu(&mut self, tab: usize, pos: (f32, f32)) {
         let Some(t) = self.win.tabs.get(tab) else {
             return;
         };
         let n = self.win.tabs.len();
-        let split = t.is_split();
-        let sync = t.sync_inputs;
-        let mut items = vec![
-            MenuItem::new("Rename tab", MenuAction::RenameTab(tab)),
-            MenuItem::new("Duplicate tab", MenuAction::DuplicateTab(tab)),
-            MenuItem::new(
-                if sync {
-                    "Stop synchronizing inputs"
-                } else {
-                    "Synchronize inputs in panes"
-                },
-                MenuAction::ToggleSync(tab),
-            )
-            .enabled(split || sync),
-        ];
+        let named = |c: Option<usize>, name: &'static str| {
+            let now = match t.color {
+                None => c.is_none(),
+                Some(rift_core::tab_color::TabColor::Named(k)) => c == Some(k),
+                Some(_) => false,
+            };
+            MenuItem::new(name, MenuAction::SetTabColor(tab, c)).radio(now)
+        };
+        let mut colors = vec![named(None, "No Color")];
         for (i, name) in ["Red", "Green", "Yellow", "Blue", "Magenta", "Cyan"]
             .into_iter()
             .enumerate()
         {
-            let item = MenuItem::new(name, MenuAction::SetTabColor(tab, Some(i)));
-            items.push(if i == 0 { item.sep() } else { item });
+            colors.push(named(Some(i), name));
         }
-        items.push(MenuItem::new(
-            "Custom color…",
+        colors.push(MenuItem::new(
+            "Custom Color…",
             MenuAction::CustomTabColor(tab),
         ));
-        items.push(
-            MenuItem::new("No color", MenuAction::SetTabColor(tab, None))
-                .enabled(t.color.is_some()),
-        );
+        let mut items = vec![
+            MenuItem::new("Rename…", MenuAction::RenameTab(tab)),
+            MenuItem::new("Duplicate", MenuAction::DuplicateTab(tab)),
+        ];
         items.extend(self.tab_group_items(tab));
         items.extend(self.move_tab_items(tab));
-        items.push(MenuItem::new("Close tab", MenuAction::CloseTab(tab)).sep());
+        items.push(MenuItem::swatches("Color", colors).sep());
+        items.push(MenuItem::new("Close", MenuAction::CloseTab(tab)).sep());
         items.push(
-            MenuItem::new("Close other tabs", MenuAction::CloseOtherTabs(tab)).enabled(n > 1),
-        );
-        items.push(
-            MenuItem::new("Close tabs to the right", MenuAction::CloseTabsRight(tab))
-                .enabled(tab + 1 < n),
+            MenuItem::new("Close Other Tabs", MenuAction::CloseOtherTabs(tab)).enabled(n > 1),
         );
         self.win.context_menu = ContextMenuState {
-            open: true,
-            pane: 0,
-            block: 0,
-            pos,
-            items,
-            selected: None,
+            places: Some(self.menu_places()),
+            ..ContextMenuState::new(0, 0, pos, items)
         };
     }
 
-    /// Keyboard in an open context menu: ↑/↓ move, Enter runs, Esc closes.
+    /// The tabs and windows in order, as a tab's menu names them.
+    fn menu_places(&self) -> (Vec<u64>, Vec<winit::window::WindowId>) {
+        let tabs = self.win.tabs.iter().map(|t| t.uid).collect();
+        (tabs, self.window_order.clone())
+    }
+
+    /// The open menu names tabs or windows that moved or went.
+    pub(super) fn menu_is_stale(&self) -> bool {
+        let places = &self.win.context_menu.places;
+        places.as_ref().is_some_and(|p| *p != self.menu_places())
+    }
+
+    /// The pointer rested on a row on its way to the open submenu: that row
+    /// takes the highlight. Returns when a pointer resting now settles.
+    pub(super) fn settle_menu(&mut self, now: Instant) -> Option<Instant> {
+        let due = self.win.context_menu.settle?;
+        if now < due {
+            return Some(due);
+        }
+        self.win.context_menu.settle = None;
+        let over = context_menu::hit_at(&self.win.context_menu_hits, self.win.mouse);
+        if self.win.context_menu.point(over)
+            && let Some(w) = &self.win.window
+        {
+            w.request_redraw();
+        }
+        None
+    }
+
+    /// Keyboard in an open context menu: ↑/↓ move, → and ← open and leave a
+    /// submenu (or go along the colors), Enter runs, Esc closes the submenu,
+    /// then the menu.
     /// Returns false when the key should close the menu.
     pub(super) fn handle_menu_key(
         &mut self,
@@ -329,28 +361,25 @@ impl App {
         event_loop: &ActiveEventLoop,
     ) -> bool {
         use winit::keyboard::{Key, NamedKey};
-        match event.logical_key {
-            Key::Named(NamedKey::ArrowDown) | Key::Named(NamedKey::Tab) => {
-                self.win.context_menu.step(1);
-                true
-            }
-            Key::Named(NamedKey::ArrowUp) => {
-                self.win.context_menu.step(-1);
-                true
-            }
-            Key::Named(NamedKey::Enter) => {
-                if let Some(i) = self.win.context_menu.selected
-                    && let Some(item) = self.win.context_menu.items.get(i)
-                    && item.enabled
-                {
-                    let action = item.action;
-                    self.run_menu_action(action, event_loop);
-                    return true;
-                }
-                false
-            }
-            _ => false,
+        if self.menu_is_stale() {
+            return false;
         }
+        let menu = &mut self.win.context_menu;
+        menu.settle = None;
+        match event.logical_key {
+            Key::Named(NamedKey::ArrowDown) | Key::Named(NamedKey::Tab) => menu.step(1),
+            Key::Named(NamedKey::ArrowUp) => menu.step(-1),
+            Key::Named(NamedKey::ArrowRight) => menu.sideways(1),
+            Key::Named(NamedKey::ArrowLeft) => menu.sideways(-1),
+            Key::Named(NamedKey::Escape) => return menu.escape(),
+            Key::Named(NamedKey::Enter) => match menu.enter() {
+                Some(MenuPick::Run(action)) => self.run_menu_action(action, event_loop),
+                Some(MenuPick::Stay) => {}
+                None => return false,
+            },
+            _ => return false,
+        }
+        true
     }
 
     pub(super) fn run_menu_action(&mut self, action: MenuAction, event_loop: &ActiveEventLoop) {
@@ -371,6 +400,19 @@ impl App {
             MenuAction::Copy => return self.handle_action(AppAction::Copy, event_loop),
             MenuAction::Paste => return self.handle_action(AppAction::Paste, event_loop),
             MenuAction::SelectAll => return self.handle_action(AppAction::SelectAll, event_loop),
+            MenuAction::Toolbar(item) => {
+                use rift_core::ToolbarItem;
+                let action = match item {
+                    ToolbarItem::Explorer => AppAction::ToggleExplorer,
+                    ToolbarItem::AiLimits => AppAction::AiLimits,
+                    ToolbarItem::Review => AppAction::ToggleReview,
+                    ToolbarItem::Notifications => AppAction::AttentionCenter,
+                    ToolbarItem::Palette => AppAction::TogglePalette,
+                    ToolbarItem::Settings => AppAction::OpenSettings,
+                };
+                return self.handle_action(action, event_loop);
+            }
+            MenuAction::ReviewDiscardAll => return self.review_action(ReviewHit::RevertAll),
             MenuAction::OpenSettings => {
                 return self.handle_action(AppAction::OpenSettings, event_loop);
             }
@@ -528,18 +570,13 @@ impl App {
             }
             MenuAction::PinTab(i) => return self.toggle_pin(i),
             MenuAction::GroupTabs(i) => return self.group_tabs(i),
+            MenuAction::JoinGroup(i, id) => return self.join_group(i, id),
             MenuAction::LeaveGroup(i) => return self.leave_group(i),
             MenuAction::ToggleGroup(id) => return self.toggle_group(id),
             MenuAction::RenameGroup(id) => return self.start_group_rename(id),
             MenuAction::Ungroup(id) => return self.ungroup(id),
             MenuAction::CloseGroup(id) => {
                 return self.request_close(CloseScope::Group(id), event_loop);
-            }
-            MenuAction::ToggleSync(i) => {
-                if let Some(t) = self.win.tabs.get_mut(i) {
-                    t.sync_inputs = !t.sync_inputs;
-                }
-                return;
             }
             MenuAction::SetTabColor(i, c) => {
                 if let Some(t) = self.win.tabs.get_mut(i) {
@@ -552,19 +589,14 @@ impl App {
                 self.open_profile_at(i);
                 return;
             }
-            MenuAction::CloseTab(i) => return self.request_close(CloseScope::Tab(i), event_loop),
+            MenuAction::CloseTab(i) => {
+                return self.request_close(CloseScope::Tab(self.tab_uid(i)), event_loop);
+            }
             MenuAction::CloseOtherTabs(i) => {
-                return self.request_close(CloseScope::OtherTabs(i), event_loop);
+                return self.request_close(CloseScope::OtherTabs(self.tab_uid(i)), event_loop);
             }
             MenuAction::CloseTabsRight(i) => {
-                // close from the end so indices stay valid
-                for t in (i + 1..self.win.tabs.len()).rev() {
-                    self.request_close(CloseScope::Tab(t), event_loop);
-                    if self.win.confirm.is_some() {
-                        break;
-                    }
-                }
-                return;
+                return self.request_close(CloseScope::TabsRight(self.tab_uid(i)), event_loop);
             }
             MenuAction::FilterBlock => {
                 self.toggle_block_filter(pane_id, block);

@@ -31,17 +31,14 @@ describe("asking before a close", () => {
     expect(closeConfirm("tab", "rift", 1)).toEqual({
       title: "Close “rift”?",
       message: "1 running command ends on your computer.",
-      action: "Close tab",
+      action: "Close Tab",
     });
     expect(closeConfirm("tab", "rift", 2)!.message).toBe("2 running commands end on your computer.");
-    expect(closeConfirm("pane", "rift · pane 2", 1)!.action).toBe("Close pane");
-    // a hold asks with nothing running too
-    expect(closeConfirm("tab", "rift", 0, true)).toEqual({ title: "Close “rift”?", message: "It closes on your computer too.", action: "Close tab" });
+    expect(closeConfirm("pane", "rift · pane 2", 1)!.action).toBe("Close Pane");
   });
 
   it("the toast", () => {
-    expect(closedText("pane", "rift · pane 2")).toBe("Pane “rift · pane 2” closed");
-    expect(closedText("tab", "rift")).toBe("Tab “rift” closed");
+    expect(closedText("rift · pane 2")).toBe("Closed “rift · pane 2”");
   });
 });
 

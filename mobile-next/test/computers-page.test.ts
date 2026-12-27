@@ -52,7 +52,7 @@ describe("Computers, opened from a pane or Home: Add a computer, then every comp
     // each leads with its icon in its state's colour; what needs you in the caution's words, no pill
     expect(findAll(tree, (n) => n.type === "RowGlyph").map((n) => [n.props.name, n.props.tint])).toEqual([["computer", expect.any(String)], ["computer", stubColors.success]]);
     const badge = findAll(cards[1]!, (n) => n.type === "Text" && textOf(n) === "1 needs you")[0]!;
-    expect(badge.props.maxFontSizeMultiplier).toBe(1.35);
+    expect(badge.props.maxFontSizeMultiplier).toBe(2);
     expect(flat(badge.props.style)).toMatchObject({ fontFamily: "mono", color: stubColors.warning });
   });
 
@@ -67,7 +67,7 @@ describe("Computers, opened from a pane or Home: Add a computer, then every comp
 
   it("Try again for the one it cannot reach, in place of its ›", () => {
     const { tree, retry } = make("mbp");
-    const again = findAll(tree, (n) => n.type === "Button" && n.props.label === "Try again");
+    const again = findAll(tree, (n) => n.type === "Button" && n.props.label === "Try Again");
     expect(again.map((n) => n.props.accessibilityLabel)).toEqual(["Try again to reach Mac mini"]);
     (again[0]!.props.onPress as () => void)();
     expect(retry).toHaveBeenCalledWith("mini");

@@ -86,7 +86,7 @@ export const NTFY_ROTATED =
   "New topic made. Subscribe to it in ntfy; computers that get it stop posting to the old topic. " +
   "One that is offline may post there until it reconnects, and one unpaired while offline may keep posting there.";
 
-/** What an AI limit's alert carries through a push service (the board: "user@example.com · resets at 11:20"). */
+/** What an AI limit's alert carries through a push service, with "Show the command" on ("user@example.com · resets at 11:20"). */
 const ACCOUNT_SEEN = " An AI limit’s alert names its account.";
 
 /** An ntfy server as the app shows it, without its `https://`. */
@@ -94,12 +94,12 @@ export const serverHost = (server: string): string => server.replace(/^https:\/\
 
 /**
  * Settings › Notifications › Push alerts: what the ntfy server sees. With "Show the command" on,
- * the command too; with AI limits on, the account an alert is about. `server` null: the typed one
+ * the command too, and with AI limits on, the account an alert is about. `server` null: the typed one
  * is not usable yet.
  */
 export function ntfyFooter(server: string | null, showCommand = false, aiLimits = false): string {
   const who = server === null ? "The server" : serverHost(server);
-  return `${who} sees the computer’s name, the exit status and a link to the tab${showCommand ? ", and the command" : ""}.${aiLimits ? ACCOUNT_SEEN : ""} Never output.`;
+  return `${who} sees the computer’s name, the exit status and a link to the tab${showCommand ? ", and the command" : ""}.${showCommand && aiLimits ? ACCOUNT_SEEN : ""} Never output.`;
 }
 
 /** The default "Notify after": commands at least this long notify without being asked to. */
@@ -259,9 +259,11 @@ function fnv1a(s: string): string {
  * The actions of a question's alert (the UxLock board): the program's own choices
  * (`alertChoices`) in its own words, as the card shows them (paneView `answerLabel`), the
  * explain choice a text reply; no Open action (a tap on the alert opens the pane). Null when the
- * alert carries none (not a menu).
+ * alert carries none: not a menu, or Settings › "Show the command" is off. The choices can name the
+ * command ("don't ask again for npm test"), and nobody must say yes to a question the alert hides.
  */
-export function askCategory(w: Waiting): AskCategory | null {
+export function askCategory(w: Waiting, showCommand: boolean): AskCategory | null {
+  if (!showCommand) return null;
   const picks = alertChoices(w);
   if (picks.length === 0) return null;
   const explain = replyChoice(w);
@@ -338,13 +340,14 @@ export function pushTokenProblem(detail: string): string {
 export function pushFooter(
   push: { state: "on" } | { state: "off" } | { state: "unavailable"; reason: string },
   ntfyOn = false,
-  aiLimits = false,
+  /** AI limit alerts, and "Show the command": together they name an account. */
+  accounts = false,
 ): string {
   // ntfy replaces Expo push for the computers that support it (fleet `sendPush`)
   if (ntfyOn) return "While the app is closed, your computers send these through the ntfy app.";
   switch (push.state) {
     case "on":
-      return "While the app is closed, your computers send these through Expo and Apple's or Google's push service: the computer's name, the exit status and, only with “Show the command”, the command line." + (aiLimits ? ACCOUNT_SEEN : "") + " Never output.";
+      return "While the app is closed, your computers send these through Expo and Apple's or Google's push service: the computer's name, the exit status and, only with “Show the command”, the command line." + (accounts ? ACCOUNT_SEEN : "") + " Never output.";
     case "off":
       return "Notifications come from this app while it is open. Allow notifications to get them while it is closed too.";
     case "unavailable":

@@ -3,7 +3,7 @@ import { fleet, useApp } from "@/runtime";
 import type { LongLines } from "@/stores";
 import { Icon } from "./Icon";
 import { Segmented } from "./Rows";
-import { CONTROL_FONT_SCALE, font, radius, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, makeStyles, useColors } from "./theme";
 
 const MODES: readonly { value: LongLines; label: string }[] = [
   { value: "auto", label: "Auto" },
@@ -12,7 +12,7 @@ const MODES: readonly { value: LongLines; label: string }[] = [
 ];
 
 /**
- * The ⋯ menu's Long lines: what a block's lines wider than the screen do, on every pane. A choice
+ * The ⋯ menu's Long Lines: what a block's lines wider than the screen do, on every pane. A choice
  * (the same one again too) ends the switches of single blocks, so it always shows. Absent over a
  * full-screen program, which has no blocks.
  */
@@ -26,11 +26,11 @@ export function LongLinesRow() {
     <View style={styles.row}>
       <View style={styles.head}>
         <Icon name="wrapLines" size={18} color={colors.textMuted} />
-        <Text style={styles.label} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
-          Long lines
+        <Text style={styles.label} numberOfLines={1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
+          Long Lines
         </Text>
       </View>
-      <Segmented label="Long lines" options={MODES} value={longLines} onChange={(v) => void fleet.updateSettings({ longLines: v, longLinesAsked: longLinesAsked + 1 })} />
+      <Segmented label="Long Lines" options={MODES} value={longLines} onChange={(v) => void fleet.updateSettings({ longLines: v, longLinesAsked: longLinesAsked + 1 })} />
     </View>
   );
 }

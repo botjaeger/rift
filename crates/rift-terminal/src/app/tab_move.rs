@@ -305,7 +305,7 @@ impl App {
     /// not move its only tab into a window of its own (that is the window),
     /// and the last ordinary window's last tab stays out of the drop-down
     /// window (its closing would quit).
-    fn can_move_tab(&self, tab: usize, new_window: bool, to_dropdown: bool) -> bool {
+    pub(super) fn can_move_tab(&self, tab: usize, new_window: bool, to_dropdown: bool) -> bool {
         let n = self.win.tabs.len();
         let ordinary = self.win.dropdown.is_none();
         if tab >= n {
@@ -587,15 +587,16 @@ impl App {
         }
     }
 
-    /// The tab menu's move rows for tab `tab`: "Move to new window", then
-    /// one row per other window it can go to, named by its number (as the
-    /// switcher counts) and its active tab's title.
+    /// The tab menu's move rows for tab `tab`: "Move to New Window", or, with
+    /// more windows, a "Move to" submenu: "New Window", then one row per
+    /// other window it can go to, named by its number (as the switcher
+    /// counts) and its active tab's title.
     pub(super) fn move_tab_items(&self, tab: usize) -> Vec<MenuItem> {
-        let mut items = vec![
-            MenuItem::new("Move to new window", MenuAction::MoveTabToNewWindow(tab))
+        let new = |label| {
+            MenuItem::new(label, MenuAction::MoveTabToNewWindow(tab))
                 .enabled(self.can_move_tab(tab, true, false))
-                .sep(),
-        ];
+        };
+        let mut windows = Vec::new();
         let me = self.win_id();
         for (k, w) in self.windows_in_order().into_iter().enumerate() {
             if w.window.as_ref().map(|x| x.id()) == me
@@ -611,16 +612,21 @@ impl App {
             // the menu is a fixed width: the drop-down window (one at most)
             // goes by its kind alone
             let label = if w.dropdown.is_some() {
-                "Move to hotkey window".to_string()
+                "Hotkey Window".to_string()
             } else {
-                format!("Move to window {}: {}", k + 1, short_title(&title))
+                format!("Window {}: {}", k + 1, short_title(&title))
             };
-            items.push(MenuItem::new(
+            windows.push(MenuItem::new(
                 Cow::Owned(label),
                 MenuAction::MoveTabToWindow(tab, k),
             ));
         }
-        items
+        if windows.is_empty() {
+            return vec![new("Move to New Window")];
+        }
+        windows[0].separator = true;
+        windows.insert(0, new("New Window"));
+        vec![MenuItem::submenu("Move to", windows)]
     }
 
     /// Script `drag_tab`: press tab `tab` of window `from` (opening order),

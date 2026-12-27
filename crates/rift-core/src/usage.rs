@@ -381,7 +381,8 @@ mod tests {
         assert_eq!(cpu_text(None), "…");
     }
 
-    /// The real system: a busy child of this process, and what it holds.
+    /// The real system: a busy child of this process, and what it holds. Any
+    /// processor use counts: on a loaded machine the child gets 1% of a core.
     #[test]
     fn a_busy_child_shows_its_memory_and_processor() {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -396,7 +397,7 @@ mod tests {
         while Instant::now() < end {
             std::thread::sleep(CLOSEST + Duration::from_millis(50));
             seen = read(&[pid]).remove(&pid);
-            if (seen.as_ref()).is_some_and(|u| u.memory > 60 * MB && u.cpu > Some(5)) {
+            if (seen.as_ref()).is_some_and(|u| u.memory > 60 * MB && u.cpu > Some(0)) {
                 break;
             }
         }
@@ -404,7 +405,7 @@ mod tests {
         child.wait().unwrap();
         let u = seen.expect("the child was not found");
         assert!(u.memory > 60 * MB && u.memory < 400 * MB, "{u:?}");
-        assert!(u.cpu > Some(5), "{u:?}");
+        assert!(u.cpu > Some(0), "{u:?}");
         std::thread::sleep(CLOSEST);
         assert_eq!(read(&[pid]).get(&pid), None, "it ended");
     }

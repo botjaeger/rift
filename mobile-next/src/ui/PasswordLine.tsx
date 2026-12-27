@@ -7,7 +7,7 @@ import { authenticate, fleet, useApp } from "@/runtime";
 import { useActionScope } from "@/ui/useActionScope";
 import { Icon } from "./Icon";
 import { ErrorText } from "./Notice";
-import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 
 /**
  * A password the pane's program reads without echo (sudo, ssh, a passphrase): the command
@@ -122,7 +122,7 @@ export function PasswordLine({
             submitBehavior="submit"
             onSubmitEditing={() => void send()}
             editable={!busy}
-            maxFontSizeMultiplier={CONTROL_FONT_SCALE}
+            maxFontSizeMultiplier={TEXT_FONT_SCALE}
             style={styles.input}
           />
           <Pressable
@@ -149,7 +149,7 @@ export function PasswordLine({
           hitSlop={6}
           style={({ pressed }) => [styles.cancel, pressed && styles.pressed]}
         >
-          <Text style={styles.cancelText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          <Text style={styles.cancelText} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
             Cancel
           </Text>
         </Pressable>
@@ -178,7 +178,7 @@ const useStyles = makeStyles((colors) => ({
   sendTouch: { width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center" },
   send: { width: 34, height: 34, borderRadius: radius.inner, backgroundColor: colors.bg, alignItems: "center", justifyContent: "center" },
   sendOn: { backgroundColor: colors.accent },
-  cancel: { height: TOUCH, paddingHorizontal: 12, justifyContent: "center" },
+  cancel: { minHeight: TOUCH, paddingHorizontal: 12, justifyContent: "center" },
   cancelText: { ...font.labelSmall, color: colors.accent },
   pressed: { opacity: 0.7 },
 }));

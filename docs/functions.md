@@ -18,9 +18,9 @@ rebound. Full list: [keyboard shortcuts](keyboard-shortcuts.md).
 | Bookmarks | ⌘B marks a block; ⇧⌘↑ / ⇧⌘↓ jump between marks |
 | Filter a block's output — text or regex, match case, invert, context lines | ⌥⇧F, then type: only matching lines stay visible |
 | Several blocks at once — copy, insert, bookmark, collapse | ⌘-click blocks (⇧-click a range), then the block menu |
-| Compare two outputs side by side | Two selected blocks → *Compare outputs*, or block menu → *Compare with previous run* |
-| Save output or the whole buffer to a file | Block menu → *Save output…*; right-click the terminal → *Export buffer…* |
-| Send block output to a command | Block menu → *Send output to command…*: runs `cmd < output` without pasting it |
+| Compare two outputs side by side | Two selected blocks → *Compare Outputs*, or block menu → *More* → *Compare with Previous Run* |
+| Save output or the whole buffer to a file | Block menu → *More* → *Save Output…*; right-click the terminal → *More* → *Export Output…* |
+| Send block output to a command | Block menu → *More* → *Send Output to Command…*: runs `cmd < output` without pasting it |
 | Clear | `clear` hides old output but keeps it; ⌘K wipes blocks and scrollback |
 | **Command editor** — highlighting, ghost suggestions, completion menu | Type at the prompt; Tab completes, → accepts the suggestion, ⌃→ one word |
 | Multi-line commands | ⇧⏎ adds a line, ⏎ runs |
@@ -37,12 +37,12 @@ rebound. Full list: [keyboard shortcuts](keyboard-shortcuts.md).
 | **Tabs and split panes** | ⌘T tab, ⌘D split right, ⇧⌘D split down, ⌥⌘arrows move, ⇧⌘⏎ zoom |
 | Profiles — a program, arguments, folder, environment, title, colour and theme per tab | `[[profiles]]` in config.toml; the ⌄ beside + or ⌃⇧1…9 |
 | Your own actions — Rift actions, typed text and launch configurations in one step | `[[actions]]` in config.toml; palette → *Action: name*, or its chord |
-| Tab groups and pinned tabs | Right-click a tab → *Pin tab* / *Group tab*; ⌘-click tabs first to group several |
-| Tab colours — any hex, cycled, or by folder | Right-click a tab → a colour or *Custom color…*; `[[tab_color_rules]]` |
-| Vertical tabs — a rail listing every pane with its folder, branch and changes, searchable | Settings → Appearance → *Tab position: Side*, or palette → *Toggle vertical tabs*; ⇧⌘F searches |
-| Read-only panes, restart a pane | Right-click the terminal → *Make read-only* / *Restart pane* |
+| Tab groups and pinned tabs | Right-click a tab → *Pin* / *Add to Group*; ⌘-click tabs first to group several |
+| Tab colours — any hex, cycled, or by folder | Right-click a tab → *Color*; `[[tab_color_rules]]` |
+| Vertical tabs — a rail listing every pane with its folder, branch and changes, searchable | Settings → Appearance → *Tab position: Side*, or palette → *Toggle Vertical Tabs*; ⇧⌘F searches |
+| Read-only panes, restart a pane | Right-click the terminal → *More* → *Make Read-Only* / *Restart Pane* |
 | Keep a pane after its shell exits, with a Restart button | `close_on_exit = "never"` (or `"graceful"`) |
-| A colour scheme per pane | Palette → *Pane theme: name*, or `theme` in a profile |
+| A colour scheme per pane | Palette → *Pane Theme: name*, or `theme` in a profile |
 | Session switcher (tabs, panes, other windows, recent blocks) | ⇧⌘O |
 | Memory and CPU of every tab — which one uses the most, and the program behind it | Palette → *Tabs by memory* lists them, the heaviest first; rest the pointer on a tab for its own |
 | Hint mode (open or copy visible links, paths, blocks by letter) | ⇧⌘H |
@@ -52,7 +52,7 @@ rebound. Full list: [keyboard shortcuts](keyboard-shortcuts.md).
 | **File explorer** — the project tree with git status, a read-only file viewer that renders Markdown | ⇧⌘E or the sidebar button next to the traffic lights; click a file to view it, ⌥-click to insert its path, right-click to copy its path, add a file or reveal it |
 | Run a Markdown shell block, or open a printed `.md` file in the viewer | The code block's *Run…* button (asks first); block menu → *Open in viewer* after `cat file.md` |
 | **Code review** — staged and unstaged diffs; stage, unstage or revert a file or hunk; commit and push | ⇧⌘G or the `± +N −M` button at the top right |
-| Send code to a coding agent in another pane | Review panel or file viewer → *Send to agent…* |
+| Send code to a coding agent in another pane | Review panel or file viewer → *Send to Agent…* |
 | Session restore (tabs, splits, directories, window position) | On by default (`restore_session`) |
 | Saved block output across restarts | Settings → General → *Save block output for restore* |
 | Durable sessions (the main window's shells keep running through an update or a crash; quitting ends them and the next launch starts fresh) | On by default; Settings → General → *Keep shells running through updates* (`durable_sessions`); crash recovery reattaches surviving shells even with `restore_session` off |

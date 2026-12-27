@@ -44,7 +44,7 @@ import { ErrorText, Note } from "./Notice";
 import { WorkingRing } from "./StatusMark";
 import { useOpenShell } from "./useOpenShell";
 import { useSlow } from "./useSlow";
-import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 
 /** The keyboard's height as last seen (its home indicator's room included): the key panel takes it. */
 const keyboardSeen = { height: 0 };
@@ -187,9 +187,9 @@ export function Composer({
   const bottomInset = useSafeAreaInsets().bottom;
   const s = useApp();
   const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
-  // the field's text at the system's size, up to CONTROL_FONT_SCALE (it sits beside buttons that
+  // the field's text at the system's size, up to TEXT_FONT_SCALE (it sits beside buttons that
   // never scale): its one empty line, its five lines and the placeholder that fits follow it
-  const textScale = Math.min(Math.max(fontScale, 1), CONTROL_FONT_SCALE);
+  const textScale = Math.min(Math.max(fontScale, 1), TEXT_FONT_SCALE);
   const fitWidth = windowWidth / textScale;
   // (one line over the key panel on its side: the panel leaves no room for more)
   const lines = { maxHeight: 20 + Math.ceil((panel && windowWidth > windowHeight ? 1 : 5) * 22 * textScale) };
@@ -878,7 +878,7 @@ export function Composer({
   const completions = strip ? (
     <View accessibilityRole="toolbar" accessibilityLabel="Completions">
       {rows.length === 0 ? (
-        <Text style={styles.none} accessibilityLiveRegion="polite" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        <Text style={styles.none} accessibilityLiveRegion="polite" maxFontSizeMultiplier={TEXT_FONT_SCALE}>
           {running !== null ? NO_COMPLETIONS_PROGRAM : NO_COMPLETIONS}
         </Text>
       ) : (
@@ -894,7 +894,7 @@ export function Composer({
               onPress={() => fleet.setDraft(hostKey, paneId, r.text)}
               style={({ pressed }) => [styles.offer, first && styles.firstOffer, pressed && styles.pressed]}
             >
-              <Text style={styles.offerText} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+              <Text style={styles.offerText} numberOfLines={1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
                 {r.text}
               </Text>
             </Pressable>
@@ -920,10 +920,10 @@ export function Composer({
           {waitingOut.map((m, i) => (
             <View key={m.id} style={[styles.outRow, i > 0 && styles.outRule]}>
               <Icon name="clock" size={16} color={colors.warning} />
-              <Text style={styles.outText} numberOfLines={2} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityLabel={`${m.text}. ${m.sending ? "Sending" : "Sends when the computer is back"}`}>
+              <Text style={styles.outText} numberOfLines={2} maxFontSizeMultiplier={TEXT_FONT_SCALE} accessibilityLabel={`${m.text}. ${m.sending ? "Sending" : "Sends when the computer is back"}`}>
                 {m.text}
               </Text>
-              <Text style={styles.outState} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityElementsHidden importantForAccessibility="no">
+              <Text style={styles.outState} maxFontSizeMultiplier={TEXT_FONT_SCALE} accessibilityElementsHidden importantForAccessibility="no">
                 {m.sending ? "sending" : "waits"}
               </Text>
               {m.sending ? null : (
@@ -1017,7 +1017,7 @@ export function Composer({
             }
             // an empty box is one line: iOS keeps the old height when a new line from a hardware
             // keyboard is cleared by JS (Shift+Return then Return)
-            maxFontSizeMultiplier={CONTROL_FONT_SCALE}
+            maxFontSizeMultiplier={TEXT_FONT_SCALE}
             style={[styles.input, running === null && draft !== "" && styles.inputMono, lines, draft === "" && oneLine]}
           >
             {tokenParts
@@ -1074,7 +1074,7 @@ export function Composer({
       )}
       {hardware ? (
         // the keyboard has the keys; the line under the box says the pane's own shortcuts (the UxHardware board)
-        <Text style={styles.hint} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        <Text style={styles.hint} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
           {PANE_SHORTCUTS_HINT}
         </Text>
       ) : rowShown ? (
@@ -1125,7 +1125,7 @@ const useStyles = makeStyles((colors) => ({
   pressed: { opacity: 0.7 },
   // a token in the line (`[Image 1]`): mono in the accent on its tint
   token: { fontFamily: font.mono.fontFamily, color: colors.accent, backgroundColor: colors.tints.accentBadge },
-  offer: { height: TOUCH, justifyContent: "center", paddingHorizontal: 20, borderBottomWidth: 1, borderBottomColor: colors.hairline },
+  offer: { minHeight: TOUCH, justifyContent: "center", paddingHorizontal: 20, borderBottomWidth: 1, borderBottomColor: colors.hairline },
   firstOffer: { backgroundColor: colors.surface },
   offerText: { ...font.mono, color: colors.textBright },
   none: { ...font.bodySmall, color: colors.textMuted, paddingHorizontal: 20, paddingVertical: 12 },

@@ -13,7 +13,7 @@ import { answerAsk } from "./answerAsk";
 import { AskChoices } from "./AskOptions";
 import { ErrorText } from "./Notice";
 import { StatusMark } from "./StatusMark";
-import { CONTROL_FONT_SCALE, DOCKED_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, DOCKED_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors } from "./theme";
 import { Icon } from "./Icon";
 
 /** The keys an agent's menus use: the board's caption, the protocol name, what screen readers say. */
@@ -113,22 +113,22 @@ export function AskCard({
       >
         <View style={styles.headRow}>
           <StatusMark kind="needs" />
-          <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
             {title}
           </Text>
           {approval ? (
-            <Text style={styles.tool} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            <Text style={styles.tool} numberOfLines={1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
               {approval.tool}
             </Text>
           ) : null}
         </View>
         {approval ? (
           // the command (or the file): its end shows on the Answer page
-          <Text style={styles.prompt} numberOfLines={2} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          <Text style={styles.prompt} numberOfLines={2} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
             {approval.detail}
           </Text>
         ) : (
-          <Text style={styles.prompt} numberOfLines={3} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          <Text style={styles.prompt} numberOfLines={3} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
             {prompt}
           </Text>
         )}
@@ -168,7 +168,7 @@ export function NextRow({ next, more, onPress }: { next: WaitingPane; more: numb
       onPress={onPress}
       style={({ pressed }) => [styles.next, pressed && styles.pressed]}
     >
-      <Text style={[styles.nextText, styles.flex]} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+      <Text style={[styles.nextText, styles.flex]} numberOfLines={1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
         Then <Text style={styles.nextTab}>{next.tab}</Text> asks · {moreWaits(more)}
       </Text>
       <Icon name="chevronRight" size={16} color={colors.textMuted} />
@@ -199,7 +199,7 @@ export function AskKeys({ hostKey, paneId, onError }: { hostKey: string; paneId:
           onPress={() => void sendKey(k.key, k.cap)}
           style={({ pressed }) => [styles.key, pressed && styles.pressed]}
         >
-          <Text style={styles.keyText} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+          <Text style={styles.keyText} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
             {k.cap}
           </Text>
         </Pressable>
@@ -225,6 +225,6 @@ const useStyles = makeStyles((colors) => ({
   nextTab: { ...font.labelSmall, color: colors.textBright },
   keys: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: space.lg, paddingVertical: 8 },
   keysCaption: { ...font.bodySmall, width: 40, color: colors.textMuted },
-  key: { flex: 1, minWidth: 0, height: TOUCH, borderRadius: radius.control, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  key: { flex: 1, minWidth: 0, minHeight: TOUCH, borderRadius: radius.control, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
   keyText: { ...font.monoStrong, color: colors.textBright },
 }));

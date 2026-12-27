@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { findAll, load, type Node, render, uiDeps } from "./helpers/render";
 import { themeStub } from "./helpers/themeStub";
 
-// iPhone, 2026-11-23: "Open a local page" closed its sheet, then opened the browser; iOS presented
+// iPhone, 2026-11-23: "Open a Local Page" closed its sheet, then opened the browser; iOS presented
 // the browser over the sheet still dismissing, and it closed with it. The sheet now stays under
 // the browser and closes once the browser has.
 describe("the Open a local page sheet", () => {

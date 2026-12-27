@@ -64,32 +64,32 @@ impl App {
                 .iter()
                 .all(|b| matches!(b.state, rift_core::BlockState::Done { .. }));
         Some(vec![
-            MenuItem::new(format!("Copy {n} commands"), MenuAction::CopyCommand),
-            MenuItem::new(format!("Copy {n} outputs"), MenuAction::CopyOutput)
+            MenuItem::new(format!("Copy {n} Commands"), MenuAction::CopyCommand),
+            MenuItem::new(format!("Copy {n} Outputs"), MenuAction::CopyOutput)
                 .enabled(!with_output.is_empty()),
-            MenuItem::new("Copy commands and outputs", MenuAction::CopyBoth),
+            MenuItem::new("Copy Commands and Outputs", MenuAction::CopyBoth),
             MenuItem::new(
-                format!("Insert {n} commands into the input"),
+                format!("Insert {n} Commands into the Input"),
                 MenuAction::ReinputCommands,
             )
             .enabled(self.win.editor_active),
-            MenuItem::new("Compare outputs", MenuAction::CompareSelected)
+            MenuItem::new("Compare Outputs", MenuAction::CompareSelected)
                 .enabled(compare_ok)
                 .sep(),
             MenuItem::new(
                 if all_bookmarked {
-                    "Remove bookmarks"
+                    "Remove Bookmarks"
                 } else {
-                    "Bookmark all"
+                    "Bookmark All"
                 },
                 MenuAction::ToggleBookmark,
             )
             .sep(),
             MenuItem::new(
                 if all_collapsed {
-                    "Expand all"
+                    "Expand All"
                 } else {
-                    "Collapse all"
+                    "Collapse All"
                 },
                 MenuAction::ToggleCollapse,
             )
@@ -106,16 +106,16 @@ impl App {
         has_filter: bool,
     ) -> Vec<MenuItem> {
         let mut items = vec![
-            MenuItem::new("Save output…", MenuAction::SaveOutput)
+            MenuItem::new("Save Output…", MenuAction::SaveOutput)
                 .enabled(has_output)
                 .sep(),
             match self.previous_run(pane_id, block) {
                 Ok((_, age)) => MenuItem::new(
-                    format!("Compare with previous run ({age})"),
+                    format!("Compare with Previous Run ({age})"),
                     MenuAction::ComparePrevious,
                 ),
                 Err(why) => MenuItem::new(
-                    format!("Compare with previous run ({why})"),
+                    format!("Compare with Previous Run ({why})"),
                     MenuAction::ComparePrevious,
                 )
                 .enabled(false),
@@ -123,7 +123,7 @@ impl App {
         ];
         if has_filter {
             items.push(MenuItem::new(
-                "Clear output filter",
+                "Clear Output Filter",
                 MenuAction::ClearFilter,
             ));
         }
@@ -460,12 +460,10 @@ impl App {
         // a file there already: replace it only when asked
         if path.exists() {
             let shown = crate::views::editor::shorten_home(&path.to_string_lossy());
-            self.win.confirm = Some(ConfirmClose {
-                opened: Instant::now(),
-                focus_cancel: false,
-                action: ConfirmAction::Overwrite { path, what, text },
-                commands: vec![shown],
-            });
+            self.win.confirm = Some(ConfirmClose::new(
+                ConfirmAction::Overwrite { path, what, text },
+                vec![shown],
+            ));
             return;
         }
         self.write_saved(&path, &what, &text, false);

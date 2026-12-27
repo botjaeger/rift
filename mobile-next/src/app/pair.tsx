@@ -13,7 +13,7 @@ import { ErrorText, Note, WarningText } from "@/ui/Notice";
 import { needsNewCode } from "@/ui/pairFailure";
 import { PageHeader } from "@/ui/Screen";
 import { WaitCursor } from "@/ui/StatusMark";
-import { CONTROL_FONT_SCALE, font, monoSemibold, radius, makeStyles } from "@/ui/theme";
+import { TEXT_FONT_SCALE, font, monoSemibold, radius, makeStyles } from "@/ui/theme";
 
 type Phase = { t: "ready" } | { t: "pairing" } | { t: "failed"; message: string; rescan: boolean };
 
@@ -70,7 +70,7 @@ export default function PairScreen() {
           <Text style={styles.invalid}>This link is not a valid Rift pairing link. Create a new code on your computer and try again.</Text>
         </View>
         <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
-          <Button label="Scan again" maxFontSizeMultiplier={CONTROL_FONT_SCALE} variant="primary" onPress={() => router.replace("/scan")} />
+          <Button label="Scan Again" maxFontSizeMultiplier={TEXT_FONT_SCALE} variant="primary" onPress={() => router.replace("/scan")} />
         </View>
       </View>
     );
@@ -136,13 +136,13 @@ export default function PairScreen() {
       {/* the action full width, Cancel under it, pinned at the foot */}
       <View style={[styles.actions, { paddingBottom: Math.max(16, insets.bottom) }]}>
         <Button
-          label={phase.t === "failed" ? (phase.rescan ? "Scan again" : "Try again") : "Pair"}
-          maxFontSizeMultiplier={CONTROL_FONT_SCALE}
+          label={phase.t === "failed" ? (phase.rescan ? "Scan Again" : "Try Again") : "Pair"}
+          maxFontSizeMultiplier={TEXT_FONT_SCALE}
           variant="primary"
           disabled={phase.t === "pairing" || !s.ready || s.loadError !== null}
           onPress={() => (phase.t === "failed" && phase.rescan ? router.replace("/scan") : void pair())}
         />
-        <Button label="Cancel" maxFontSizeMultiplier={CONTROL_FONT_SCALE} onPress={cancel} />
+        <Button label="Cancel" maxFontSizeMultiplier={TEXT_FONT_SCALE} onPress={cancel} />
       </View>
     </View>
   );

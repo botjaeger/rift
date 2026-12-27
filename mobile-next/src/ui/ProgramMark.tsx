@@ -18,12 +18,12 @@ export function ProgramMark({ program, agent, size = 20, color }: { program: str
   return <Icon name={isShell(program) ? "shell" : "program"} size={size} color={color ?? colors.textBright} />;
 }
 
-/** The mark on a 36 pt tile of a control's fill (the tab switcher, the folder sheets). */
-export function ProgramTile({ program, agent, onFill }: { program: string | null; agent?: boolean; onFill?: boolean }) {
+/** The mark on a 36 pt tile of a control's fill (the tab switcher, the folder sheets). `scale`: with the text beside it (theme.ts `useIconScale`). */
+export function ProgramTile({ program, agent, onFill, scale = 1 }: { program: string | null; agent?: boolean; onFill?: boolean; scale?: number }) {
   const styles = useStyles();
   return (
-    <View style={[styles.tile, onFill && styles.onFill]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <ProgramMark program={program} agent={agent} size={18} />
+    <View style={[styles.tile, onFill && styles.onFill, scale > 1 && { width: 36 * scale, height: 36 * scale }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <ProgramMark program={program} agent={agent} size={18 * scale} />
     </View>
   );
 }

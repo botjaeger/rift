@@ -69,7 +69,7 @@ public class RiftTermModule: Module {
     AsyncFunction("screenDelete") { (name: String) in ScreenFiles.remove(name) }
 
     View(RiftTermView.self) {
-      Events("onStats", "onLink", "onTapCell", "onCopy", "onWheel", "onScreen", "onZoom", "onSelection", "onFollow", "onTabSwipe", "onFindResult")
+      Events("onStats", "onLink", "onTapCell", "onCopy", "onWheel", "onScreen", "onZoom", "onSelection", "onMenu", "onFollow", "onTabSwipe", "onFindResult")
 
       Prop("findQuery") { (view: RiftTermView, query: String?) in
         view.findQuery = query ?? ""
@@ -89,6 +89,14 @@ public class RiftTermModule: Module {
 
       Prop("haptics") { (view: RiftTermView, on: Bool?) in
         view.haptics = on ?? true
+      }
+
+      Prop("menuActions") { (view: RiftTermView, actions: [String]?) in
+        view.menuActions = actions ?? []
+      }
+
+      Prop("dark") { (view: RiftTermView, on: Bool?) in
+        view.dark = on ?? true
       }
 
       Prop("zoom") { (view: RiftTermView, z: Double) in

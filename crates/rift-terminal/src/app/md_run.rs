@@ -33,13 +33,8 @@ impl App {
             .lines()
             .map(|l| crate::block_export::masked(l.to_string(), masker.as_deref()))
             .collect();
-        self.win.confirm = Some(ConfirmClose {
-            opened: Instant::now(),
-            // Enter alone does not run it
-            focus_cancel: true,
-            action: ConfirmAction::RunCode { pane, command },
-            commands: shown,
-        });
+        self.win.confirm =
+            Some(ConfirmClose::new(ConfirmAction::RunCode { pane, command }, shown).on_cancel());
     }
 
     /// Confirmed: the command goes to `pane` as a submitted line (checked

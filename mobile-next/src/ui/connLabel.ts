@@ -5,7 +5,7 @@ import { pathLabel } from "../protocol/relay";
 import type { ColorName } from "./palette";
 
 /** What turns remote access back on: the computer's own setting (its Settings › Remote access). */
-export const REMOTE_OFF_FIX = "Turn it on in Rift there (Settings › Remote access), then tap Try again.";
+export const REMOTE_OFF_FIX = "Turn it on in Rift there (Settings › Remote access), then tap Try Again.";
 
 /** Why a client stopped for good, in full (the Connection sheet, the pane's failure card). */
 export function failureLabel(conn: ConnState): string {
@@ -21,7 +21,7 @@ export function failureLabel(conn: ConnState): string {
     case "gave_up":
       return "Rift stopped trying to reach the computer. Check that it is on and Rift is running there.";
     case "host_quit":
-      return "Rift quit on this computer. Open Rift there, then tap Try again.";
+      return "Rift quit on this computer. Open Rift there, then tap Try Again.";
     case "remote_off":
       return `Remote access is off on this computer. ${REMOTE_OFF_FIX}`;
     default:

@@ -431,9 +431,7 @@ pub fn render(
                         cards,
                         blink_on,
                         close_button,
-                        mouse.is_some_and(|(mx, my)| {
-                            (x0..x1).contains(&mx) && (y..y + rh).contains(&my)
-                        }),
+                        mouse,
                         hits,
                     );
                 }
@@ -728,9 +726,10 @@ fn tab_row(
     cards: bool,
     blink_on: bool,
     close_button: TabCloseButton,
-    hovered: bool,
+    mouse: Option<(f32, f32)>,
     hits: &mut Vec<Hit>,
 ) {
+    let hovered = inside(row, mouse);
     let compact = tab.marks.pinned;
     // a grouped tab sits indented under its header, its group's colour
     // along its box's left edge
@@ -792,12 +791,13 @@ fn tab_row(
         // nothing to report: the idle dot, coloured by the last command
         (None, None) => layer.circle(mark_c, 8.0, idle_color(theme, tab.last_run)),
     }
-    let cx = lx + 14.0;
+    let cx = lx + 16.0;
 
     // the right end of the first line: the × on hover, a held ⌘'s number,
     // else the current tab's changes and the pull request
     let shows_close = super::tabbar::shows_close(close_button, tab, hovered);
-    let close_x = right - 10.0;
+    // the × is a 20 px box ending near the row's end
+    let close = [right - 16.0, line1 - 1.5, 20.0, 20.0];
     let stats_x = if let Some(h) = &tab.hint {
         let w = engine.measure(h, 11.0, FONT_SANS, Weight::MEDIUM) + 8.0;
         layer.rect(
@@ -810,23 +810,16 @@ fn tab_row(
         layer.text(b, right - w + 4.0, line1 + 0.8, ink);
         right - w
     } else if shows_close {
-        super::close_icon(
-            layer,
-            [close_x + 5.0, line1 + 7.0],
-            3.5,
-            theme
-                .text_muted
-                .with_alpha(if is_active { 1.0 } else { 0.7 }),
-        );
+        super::tabbar::close_box(layer, theme, close, inside(close, mouse), theme.text_dim);
         hits.push(Hit {
-            rect: [close_x - 4.0, line1 - 3.0, 18.0, 20.0],
+            rect: close,
             target: if tab.settings {
                 ClickTarget::SettingsClose
             } else {
                 ClickTarget::TabClose(i)
             },
         });
-        close_x
+        close[0]
     } else {
         let diff = tab
             .marks

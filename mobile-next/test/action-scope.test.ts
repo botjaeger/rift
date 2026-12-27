@@ -23,7 +23,7 @@ function harness() {
   const router = { back: vi.fn(), replace: vi.fn(), push: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), canGoBack: () => true };
   const auth = deferred<{ ok: true }>();
   const ack = deferred<{ ok: true; pane: number; host?: { key: string } }>();
-  const fleet = { state: { hosts: [{ record: { key: "host" }, windows: [] }] }, updateSettings: vi.fn(() => Promise.resolve(true)), answer: vi.fn(() => ack.promise), openShell: vi.fn(() => ack.promise), closeShell: vi.fn(() => ack.promise), pair: vi.fn(() => ({ result: ack.promise, cancel: vi.fn() })), pairedWith: () => false };
+  const fleet = { state: { hosts: [{ record: { key: "host" }, windows: [] }] }, updateSettings: vi.fn(() => Promise.resolve(true)), answer: vi.fn(() => ack.promise), openShell: vi.fn(() => ack.promise), closeShell: vi.fn(() => ack.promise), holdClose: vi.fn(() => ({ ok: true })), pair: vi.fn(() => ({ result: ack.promise, cancel: vi.fn() })), pairedWith: () => false };
   const waiting = { kind: "choice", choices: ["Yes", "No"], prompt: "Continue?", context: [], numbered: false };
   const host = { record: { key: "host", name: "Fixture" }, conn: { status: "open" }, windows: [] };
   const react = {
@@ -56,7 +56,6 @@ function harness() {
     "@/ui/PromptText": { PromptText: "PromptText" }, "@/ui/Screen": { PageHeader: "PageHeader" }, "@/ui/Button": { Button: "Button" },
     "@/ui/theme": themeStub,
     "@/closing": { afterClose: () => 13, closedText: () => "Closed", closeConfirm: () => null, closesCurrent: () => true, runningCount: () => 0 },
-    "./confirm": { confirmDestructive: () => Promise.resolve(true) },
     "@/ui/Rows": { Group: "Group", CardBox: "CardBox", SwitchRow: "SwitchRow", ROW_HEIGHT: { regular: 68, compact: 44 } },
   };
   function load(path: string): Record<string, unknown> {
@@ -102,8 +101,9 @@ describe("mobile action visit lifecycle", () => {
     answer.ack.resolve({ ok: true, pane: 13 }); await flush(); expect(answer.router.back).toHaveBeenCalledTimes(1);
     const opened = harness(); (opened.load("ui/useOpenShell.ts").useOpenShell as (...args: unknown[]) => (kind: string) => void)("host", 12, vi.fn())("tab");
     opened.ack.resolve({ ok: true, pane: 13 }); await flush(); expect(opened.router.replace).toHaveBeenCalledTimes(1);
-    const closed = harness(); (closed.load("ui/useClose.ts").useClose as (...args: unknown[]) => (pane: number, kind: string) => void)("host", 12, vi.fn())(12, "pane");
-    closed.ack.resolve({ ok: true, pane: 13 }); await flush(); expect(closed.router.dismiss).not.toHaveBeenCalled(); expect(closed.router.replace).toHaveBeenCalledTimes(1);
+    const closed = harness(); (closed.load("ui/useClose.ts").useClose as (...args: unknown[]) => (pane: number, kind: string) => void)("host", 12, vi.fn(), () => Promise.resolve(true))(12, "pane");
+    // held for Undo: the screen moves at once
+    await flush(); expect(closed.router.dismiss).not.toHaveBeenCalled(); expect(closed.router.replace).toHaveBeenCalledTimes(1);
   });
   it("an old capture stays cancelled after refocus", () => {
     const h = harness();
@@ -171,9 +171,17 @@ describe("mobile action visit lifecycle", () => {
     expect(misses).toEqual([]);
     expect(readFileSync(join(src, "ui/PasswordLine.tsx"), "utf8").match(/sending\.current = true;/g)).toHaveLength(2);
   });
-  it("a late close acknowledgement cannot dismiss a different sheet", async () => {
-    const h = harness(); const close = (h.load("ui/useClose.ts").useClose as (...args: unknown[]) => (pane: number, kind: string) => void)("host", 12, vi.fn(), undefined, true);
-    close(12, "pane"); h.blur(); h.refocus(); h.ack.resolve({ ok: true, pane: 13 }); await flush();
-    expect(h.router.dismiss).not.toHaveBeenCalled(); expect(h.router.replace).not.toHaveBeenCalled();
+  it("a late answer to the close question closes nothing and moves nothing", async () => {
+    for (const leaves of [false, true]) {
+      const h = harness(); const said = deferred<boolean>(); const beforeMove = vi.fn();
+      Object.assign(h.dependencies["@/closing"] as object, { closeConfirm: () => ({ title: "Close", message: "", action: "Close Tab" }) });
+      const close = (h.load("ui/useClose.ts").useClose as (...args: unknown[]) => (pane: number, kind: string) => void)("host", 12, vi.fn(), () => said.promise, beforeMove);
+      close(12, "pane");
+      if (leaves) { h.blur(); h.refocus(); }
+      said.resolve(true); await flush();
+      const times = leaves ? 0 : 1;
+      expect(h.fleet.holdClose).toHaveBeenCalledTimes(times);
+      expect(beforeMove).toHaveBeenCalledTimes(times); expect(h.router.replace).toHaveBeenCalledTimes(times);
+    }
   });
 });

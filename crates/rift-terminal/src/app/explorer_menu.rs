@@ -19,33 +19,26 @@ impl App {
         let items = vec![
             MenuItem::new(
                 if row.is_dir {
-                    "Expand or collapse"
+                    "Expand or Collapse"
                 } else {
                     "Open"
                 },
                 MenuAction::ExplorerOpen,
             ),
-            MenuItem::new("Copy path", MenuAction::ExplorerCopyPath).sep(),
-            MenuItem::new("Copy relative path", MenuAction::ExplorerCopyRelativePath),
-            MenuItem::new("New file…", MenuAction::ExplorerNewFile).sep(),
+            MenuItem::new("Copy Path", MenuAction::ExplorerCopyPath).sep(),
+            MenuItem::new("Copy Relative Path", MenuAction::ExplorerCopyRelativePath),
+            MenuItem::new("New File…", MenuAction::ExplorerNewFile).sep(),
             MenuItem::new(
                 if cfg!(target_os = "macos") {
                     "Reveal in Finder"
                 } else {
-                    "Show in file manager"
+                    "Show in File Manager"
                 },
                 MenuAction::ExplorerReveal,
             ),
         ];
         self.win.explorer_menu = Some(row);
-        self.win.context_menu = ContextMenuState {
-            open: true,
-            pane: 0,
-            block: 0,
-            pos,
-            items,
-            selected: None,
-        };
+        self.win.context_menu = ContextMenuState::new(0, 0, pos, items);
     }
 
     /// Run an explorer menu action; false for any other action.

@@ -159,7 +159,7 @@ export default function ComputerScreen() {
           />
         </RowCard>
         <RowCard>
-          <NavRow label="Speed test" hint="Round trip, traffic and typing delay" onPress={() => router.push({ pathname: "/speed", params: { key: host.record.key } })} />
+          <NavRow label="Speed Test" hint="Round trip, traffic and typing delay" onPress={() => router.push({ pathname: "/speed", params: { key: host.record.key } })} />
         </RowCard>
         <RowCard>
           <SwitchRow

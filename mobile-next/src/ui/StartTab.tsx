@@ -20,7 +20,7 @@ export function canStartTab(host: HostView): boolean {
 }
 
 /**
- * "Open a tab" on a computer where Rift is closed: Face ID (or the passcode) first, then a shell
+ * "Open a Tab" on a computer where Rift is closed: Face ID (or the passcode) first, then a shell
  * the computer keeps until Rift opens and shows it as a tab; goes to the new pane. In the New tab
  * sheet (`onOpened`) the sheet closes and takes the phone there, and the Face ID step is written
  * out under the button.
@@ -68,7 +68,7 @@ export function StartTab({ host, onOpened }: { host: HostView; onOpened?: (pane:
           : `Rift is closed on ${name}. Open a tab here; it appears in Rift when you open it.`}
       </Text>
       <Button
-        label={any ? "Open another tab" : "Open a tab"}
+        label={any ? "Open Another Tab" : "Open a Tab"}
         variant={any ? "secondary" : "primary"}
         disabled={busy}
         accessibilityHint={`Asks for Face ID, then starts a shell on ${name}`}

@@ -78,12 +78,10 @@ impl App {
                 }
             }
             ClickTarget::SettingsRestartHelper => {
-                self.win.confirm = Some(ConfirmClose {
-                    opened: Instant::now(),
-                    focus_cancel: false,
-                    action: ConfirmAction::RestartHelper,
-                    commands: self.running_in(CloseScope::App),
-                });
+                self.win.confirm = Some(ConfirmClose::new(
+                    ConfirmAction::RestartHelper,
+                    self.running_in(CloseScope::App),
+                ));
             }
             ClickTarget::SettingsRingBell => {
                 log::info!("bell: rung from Settings ({:?})", self.config.bell);
@@ -177,13 +175,29 @@ impl App {
             ClickTarget::SettingsTheme(i) => {
                 let names = rift_core::theme::available_themes();
                 if let Some(name) = names.into_iter().nth(*i as usize) {
-                    self.config.theme = name;
-                    self.save_config();
-                    self.apply_config();
+                    self.pick_theme(&name);
                 }
             }
             // `click_target` names every target once
             _ => debug_assert!(false, "not one of the settings targets: {target:?}"),
+        }
+    }
+
+    /// Use the theme `name` (a tile, "Theme: NAME"). Matching the system, one
+    /// for the other appearance does not show yet: say when it will.
+    pub(super) fn pick_theme(&mut self, name: &str) {
+        self.config.pick_theme(name);
+        self.save_config();
+        self.apply_config();
+        if self.config.shown_theme(self.os_light) != name {
+            let names = rift_core::theme::available_themes();
+            let label = names
+                .iter()
+                .position(|n| n == name)
+                .and_then(|i| rift_core::theme::picker_labels(&names).into_iter().nth(i))
+                .unwrap_or_else(|| name.to_string());
+            let when = if self.os_light { "dark" } else { "light" };
+            self.toast_done(format!("{label} shows while the system is {when}"));
         }
     }
 
@@ -194,7 +208,6 @@ impl App {
             "cursor_blink" => c.cursor_blink = !c.cursor_blink,
             "cursor_hollow_unfocused" => c.cursor_hollow_unfocused = !c.cursor_hollow_unfocused,
             "ligatures" => c.ligatures = !c.ligatures,
-            "sync_os_theme" => c.sync_os_theme = !c.sync_os_theme,
             "restore_session" => c.restore_session = !c.restore_session,
             "vim_mode" => c.vim_mode = !c.vim_mode,
             "autosuggestions" => c.autosuggestions = !c.autosuggestions,
@@ -232,6 +245,7 @@ impl App {
             "check_for_updates" => c.check_for_updates = !c.check_for_updates,
             // on: the windows start a gateway; off: it exits by itself
             "remote_access" => c.remote_access = !c.remote_access,
+            "remote_menu_bar_icon" => c.remote_menu_bar_icon = !c.remote_menu_bar_icon,
             // the running gateway starts or stops the tunnel itself
             "remote_tunnel" => c.remote_tunnel = !c.remote_tunnel,
             // off deletes the saved output (apply_config)
@@ -391,6 +405,11 @@ impl App {
         let mut custom_dir = false;
         let c = &mut self.config;
         match id {
+            "sync_os_theme" => c.set_appearance(match v {
+                0 => rift_core::Appearance::Match,
+                1 => rift_core::Appearance::Light,
+                _ => rift_core::Appearance::Dark,
+            }),
             "cursor_style" => {
                 c.cursor_style = match v {
                     0 => CursorStyle::Block,
@@ -691,15 +710,13 @@ impl App {
                     // lowering needs no confirmation
                     self.set_device_permission(id, &name, true);
                 } else {
-                    self.win.confirm = Some(ConfirmClose {
-                        opened: Instant::now(),
-                        focus_cancel: false,
-                        action: ConfirmAction::AllowOperate {
+                    self.win.confirm = Some(ConfirmClose::new(
+                        ConfirmAction::AllowOperate {
                             id: id.clone(),
                             name: name.clone(),
                         },
-                        commands: vec![name],
-                    });
+                        vec![name],
+                    ));
                 }
             }
             ClickTarget::RemoteRevoke(id) => {
@@ -711,15 +728,13 @@ impl App {
                     .iter()
                     .find(|d| d.id == *id)
                     .map_or_else(|| id.clone(), |d| d.name.clone());
-                self.win.confirm = Some(ConfirmClose {
-                    opened: Instant::now(),
-                    focus_cancel: false,
-                    action: ConfirmAction::RevokeDevice {
+                self.win.confirm = Some(ConfirmClose::new(
+                    ConfirmAction::RevokeDevice {
                         id: id.clone(),
                         name: name.clone(),
                     },
-                    commands: vec![name],
-                });
+                    vec![name],
+                ));
             }
             // `click_target` names every target once
             _ => debug_assert!(false, "not one of the remote targets: {target:?}"),

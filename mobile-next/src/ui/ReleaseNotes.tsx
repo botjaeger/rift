@@ -2,7 +2,7 @@ import { Text, View } from "react-native";
 import { releaseKey, releaseName, type Release } from "@/changelog";
 import { MONTHS } from "@/months";
 import { Icon, type IconName } from "./Icon";
-import { CONTROL_FONT_SCALE, font, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, makeStyles, useColors } from "./theme";
 
 /** The release's day as the app writes it: `2026-11-07` → `Nov 7` (the year is left out). */
 export function releaseDay(date: string): string {
@@ -55,7 +55,7 @@ export function ReleaseList({ releases, named }: { releases: readonly Release[];
                 <View key={g.title} style={styles.kind}>
                   <View style={styles.kindHead} accessible accessibilityRole="header" accessibilityLabel={g.title}>
                     <Icon name={kind.icon} size={20} color={colors[kind.color]} />
-                    <Text style={[styles.kindText, { color: colors[kind.color] }]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                    <Text style={[styles.kindText, { color: colors[kind.color] }]} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
                       {g.title}
                     </Text>
                   </View>

@@ -19,9 +19,9 @@ final class MetalHostView: UIView {
 /// word and a drag on from it extends the selection, the handles move the
 /// selection's ends (the system's loupe magnifies under the finger while
 /// either drags), and a tap clears a selection, opens a link or reaches JS
-/// as a cell (mouse or keyboard). Nothing is copied here: JS gets the
-/// selected text and its box (`onSelection`) and its bar copies it.
-final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+/// as a cell (mouse or keyboard). The system's edit menu stands over a
+/// selection (`menuActions`): JS copies, inserts and finds it (`onMenu`), the rest is done here.
+final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
   let onStats = EventDispatcher()
   let onLink = EventDispatcher()
   let onTapCell = EventDispatcher()
@@ -34,6 +34,14 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   /// The selection: `on`, its text and its box in view points (`left`, `top`, `right`,
   /// `bottom`), told when it begins, changes, moves (a scroll, a zoom) and ends.
   let onSelection = EventDispatcher()
+  /// An item of the selection's menu for JS: `action` "copy", "insert" or "find".
+  let onMenu = EventDispatcher()
+  /// What the selection's menu offers ("copy", "insert", "find", "all"), in its order; empty: no menu.
+  var menuActions: [String] = []
+  /// The app theme's look: the menu, Share and Look Up take it, not the phone's own.
+  var dark = true {
+    didSet { overrideUserInterfaceStyle = dark ? .dark : .light }
+  }
   /// The view left the newest output (`away` true: a finger scrolled up) or came back to it.
   let onFollow = EventDispatcher()
   /// Two fingers swiped sideways: `dir` 1 leftward (the next tab), -1 rightward (the previous).
@@ -61,6 +69,10 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   private var holdEnd: Int32 = 1
   /// The system's magnifier over a dragged selection (UITextLoupeSession, iOS 17).
   private var loupe: AnyObject?
+
+  /// The system's menu over the selection, and what Share or Look Up shows.
+  private lazy var editMenu = UIEditMenuInteraction(delegate: self)
+  private weak var presented: UIViewController?
 
   private let host = MetalHostView()
   private let scroller = TermScroller()
@@ -259,6 +271,10 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     // two fingers up or down scroll as one does; sideways they are the tab swipe's
     // (TermScroller), and spreading or closing they pinch
     scroller.panGestureRecognizer.maximumNumberOfTouches = 2
+    addInteraction(editMenu)
+    // what stands over the app stands over its lock screen too: gone once the app leaves the screen
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(leftScreen), name: UIApplication.didEnterBackgroundNotification, object: nil)
     isAccessibilityElement = false
     accessibilityCustomActions = [copyScreenAction()]
   }
@@ -582,6 +598,8 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
   func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
     dropped = false
     following = false
+    // the selection moves away under it: back once the view rests
+    editMenu.dismissMenu()
   }
 
   func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
@@ -591,6 +609,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
 
   func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
     if dropped { return }
+    if selecting { showMenu() }
     if wheelMode {
       recentre()
       return
@@ -602,6 +621,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
 
   func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
     if dropped { return }
+    if selecting, !willDecelerate { showMenu() }
     if !willDecelerate, wheelMode {
       recentre()
     } else if !willDecelerate {
@@ -644,6 +664,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
 
   func clearSelection() {
     endLoupe()
+    editMenu.dismissMenu()
     rift_view_clear_selection(core)
     dirty = true
     tellSelection()
@@ -653,6 +674,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     took(rift_view_select_all(core))
     dirty = true
     tellSelection()
+    showMenu()
   }
 
   /// The selection grown to whole words (`line` false) or rows.
@@ -660,6 +682,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     took(rift_view_widen_selection(core, kind == "line"))
     dirty = true
     tellSelection()
+    showMenu()
   }
 
   /// The selection's box in view points, [left, top, right, bottom], or none.
@@ -680,6 +703,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       toldBox = []
       guard selecting else { return }
       selecting = false
+      editMenu.dismissMenu()
       onSelection(["on": false])
       return
     }
@@ -696,6 +720,80 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       e["bottom"] = Double(box[3])
     }
     onSelection(e)
+    editMenu.updateVisibleMenuPosition(animated: false)
+  }
+
+  // MARK: - The selection's menu (the HigSelectNew board)
+
+  /// The selection as the menu points at it: its box, kept within the view.
+  private func menuRect() -> CGRect? {
+    let b = selectionBox()
+    guard b.count == 4 else { return nil }
+    let box = CGRect(x: CGFloat(b[0]), y: CGFloat(b[1]), width: CGFloat(b[2] - b[0]), height: CGFloat(b[3] - b[1]))
+    let shown = box.intersection(bounds)
+    return shown.isNull || shown.isEmpty ? nil : shown
+  }
+
+  /// Shows the menu at the selection, once nothing moves it any more. Off the screen it has none.
+  private func showMenu() {
+    // a turn of the run loop later: an item of the menu that is just closing asks for it too
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self, !self.menuActions.isEmpty, self.window != nil, let core = self.core,
+        rift_view_has_selection(core), let r = self.menuRect()
+      else { return }
+      self.editMenu.presentEditMenu(
+        with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: r.midX, y: r.minY)))
+    }
+  }
+
+  func editMenuInteraction(
+    _ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration
+  ) -> CGRect {
+    menuRect() ?? CGRect(origin: configuration.sourcePoint, size: .zero)
+  }
+
+  func editMenuInteraction(
+    _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+    suggestedActions: [UIMenuElement]
+  ) -> UIMenu? {
+    let titles = ["copy": "Copy", "insert": "Insert", "find": "Find", "all": "Select All"]
+    var items: [UIMenuElement] = menuActions.compactMap { action in
+      guard let title = titles[action] else { return nil }
+      return UIAction(title: title) { [weak self] _ in
+        if action == "all" { self?.selectAll() } else { self?.onMenu(["action": action]) }
+      }
+    }
+    let text = selectedText.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !text.isEmpty {
+      items.append(UIAction(title: "Share…") { [weak self] _ in self?.share() })
+      // a word or a few: a page of output is nothing to look up
+      if text.count <= 80, !text.contains("\n") {
+        items.append(UIAction(title: "Look Up") { [weak self] _ in
+          self?.show(UIReferenceLibraryViewController(term: text))
+        })
+      }
+    }
+    return UIMenu(children: items)
+  }
+
+  private func share() {
+    show(UIActivityViewController(activityItems: [selectedText], applicationActivities: nil))
+  }
+
+  private func show(_ page: UIViewController) {
+    guard var top = window?.rootViewController else { return }
+    while let next = top.presentedViewController { top = next }
+    // iPad shows Share in a popover, which needs its place
+    page.popoverPresentationController?.sourceView = self
+    page.popoverPresentationController?.sourceRect = menuRect() ?? bounds
+    page.overrideUserInterfaceStyle = dark ? .dark : .light
+    presented = page
+    top.present(page, animated: true)
+  }
+
+  @objc private func leftScreen() {
+    editMenu.dismissMenu()
+    presented?.dismiss(animated: false)
   }
 
   /// The system's magnifier over a dragged selection end at `p` (iOS 17 on; the core draws
@@ -863,6 +961,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       }
     case .changed:
       guard rift_view_has_selection(core) else { return }
+      editMenu.dismissMenu()
       let before = selectionBox()
       holdEnd = rift_view_drag_handle(core, holdEnd, Float(p.x), Float(p.y))
       tickIfMoved(from: before)
@@ -870,6 +969,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     default:
       endLoupe()
       if rift_view_has_selection(core) { took(rift_view_end_drag(core)) }
+      showMenu()
     }
     dirty = true
     tellSelection()
@@ -1028,6 +1128,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
     let p = g.location(in: self)
     switch g.state {
     case .began, .changed:
+      editMenu.dismissMenu()
       let before = selectionBox()
       heldEnd = rift_view_drag_handle(core, heldEnd, Float(p.x), Float(p.y))
       tickIfMoved(from: before)
@@ -1036,6 +1137,7 @@ final class RiftTermView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDel
       heldEnd = -1
       endLoupe()
       took(rift_view_end_drag(core))
+      showMenu()
     }
     dirty = true
     tellSelection()

@@ -107,7 +107,7 @@ describe("the command line's order", () => {
     expect(source).toContain("sendOn: { backgroundColor: colors.accent },");
     // the completions: three 44 pt rows at most, the one Return takes on the surface
     expect(source).toContain("const MAX_SUGGESTIONS = 3;");
-    expect(source).toContain("offer: { height: TOUCH,");
+    expect(source).toContain("offer: { minHeight: TOUCH,");
     expect(source).toContain("firstOffer: { backgroundColor: colors.surface },");
   });
   it("the key row shows over the keyboard, or closed per its switch, never under the panel; the pane's set; a hardware keyboard hides it", () => {
@@ -135,8 +135,8 @@ describe("the command line's order", () => {
     expect(source).toContain("inputMono: { fontFamily: font.mono.fontFamily },");
     // under a question card the field says it takes an answer too (the PaneAsk board)
     expect(source).toContain('? fitPlaceholder(hint, "Type here", fitWidth)');
-    // the text stops growing with the other controls
-    expect(source).toContain("maxFontSizeMultiplier={CONTROL_FONT_SCALE}");
+    // the text grows with the page's, to 200%
+    expect(source).toContain("maxFontSizeMultiplier={TEXT_FONT_SCALE}");
   });
 });
 

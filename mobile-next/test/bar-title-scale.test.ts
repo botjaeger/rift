@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // A bar's title shares its row with fixed-size round buttons: it grows with the system's text size
-// only up to CONTROL_FONT_SCALE, or at the accessibility sizes the computer's name was cut to
+// only up to TEXT_FONT_SCALE (200%), or at the accessibility sizes the computer's name was cut to
 // "Ale…" and "Portals" broke mid-word.
 describe("the class: a bar's title grows past its row with the system's text size", () => {
   const files: string[] = [];
@@ -18,12 +18,14 @@ describe("the class: a bar's title grows past its row with the system's text siz
   walk(fileURLToPath(new URL("../src", import.meta.url)));
   const tags = files.flatMap((f) => [...readFileSync(f, "utf8").matchAll(/<Text\b[^>]*>/g)].map((m) => ({ f, tag: m[0] })));
   const capped = /maxFontSizeMultiplier=\{CONTROL_FONT_SCALE\}/;
+  // everything but the pane's header and the key row grows to 200% (theme.ts TEXT_FONT_SCALE)
+  const grows = /maxFontSizeMultiplier=\{TEXT_FONT_SCALE\}/;
 
   it("every one-line header is capped", () => {
     // a one-line header is a bar's: the page's and a sheet's (ChevronTitle; All tabs, the root, draws one too)
     const headers = tags.filter((t) => t.tag.includes('accessibilityRole="header"') && t.tag.includes("numberOfLines={1}"));
     expect(headers.length).toBeGreaterThanOrEqual(1);
-    for (const h of headers) expect(h.tag, h.f).toMatch(capped);
+    for (const h of headers) expect(h.tag, h.f).toMatch(grows);
   });
 
   it("the pane's top bar (its rows, the pill and the chips) is capped", () => {
@@ -43,7 +45,7 @@ describe("the class: a bar's title grows past its row with the system's text siz
     }
     const capped1 = tags.filter((t) => t.f.endsWith("ui/AllTabs.tsx") && /styles\.(chipNumber|more)\b/.test(t.tag));
     expect(capped1).toHaveLength(2);
-    for (const t of capped1) expect(t.tag, t.f).toMatch(capped);
+    for (const t of capped1) expect(t.tag, t.f).toMatch(grows);
   });
 
   it("a menu never runs past the screen: it has a most height and its rows scroll", () => {
@@ -76,6 +78,8 @@ describe("the class: a bar's title grows past its row with the system's text siz
       // a style of a fixed height that holds text: `name: { ... height: 32 ...` (not minHeight, not a dot)
       const fixed = [...src.matchAll(/^\s+(\w+): \{[^}]*?[^\w]height: ([A-Z_]+|\d+)[^}]*\}/gm)]
         .filter((m) => !/^(\d+)$/.test(m[2]!) || Number(m[2]) >= 28)
+        // the viewfinder's corners and the splash's cursor hold no text
+        .filter((m) => !/^(corner|cursor)$/.test(m[1]!))
         .map((m) => m[1]!);
       for (const name of fixed) {
         // each element styled with it, through its closing tag
@@ -95,11 +99,11 @@ describe("the class: a bar's title grows past its row with the system's text siz
   it("a bar's subtitle is capped as its title: the page's and the sheet's", () => {
     const page = tags.filter((t) => t.f.endsWith("ui/Screen.tsx") && t.tag.includes("styles.headerSubtitle"));
     expect(page.length).toBe(1);
-    expect(page[0]!.tag).toMatch(capped);
+    expect(page[0]!.tag).toMatch(grows);
     const sheet = readFileSync(files.find((f) => f.endsWith("ui/SheetHeader.tsx"))!, "utf8");
     const at = sheet.indexOf("styles.subtitle,");
     expect(at).toBeGreaterThan(0);
-    expect(sheet.slice(at, sheet.indexOf(">", sheet.indexOf("ellipsizeMode", at)))).toMatch(capped);
+    expect(sheet.slice(at, sheet.indexOf(">", sheet.indexOf("ellipsizeMode", at)))).toMatch(grows);
   });
 
   it("a row's value goes under its label at the accessibility sizes: beside it the label broke mid-word", () => {

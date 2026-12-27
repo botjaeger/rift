@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Pressable, Text, type StyleProp, type ViewStyle } from "react-native";
 import { WaitCursor } from "./StatusMark";
-import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, TOUCH, makeStyles } from "./theme";
 
 /**
  * The app's buttons: `primary` (filled with the accent: the one action a screen asks for, once per
@@ -65,7 +65,7 @@ export function Button({
   const small = size === "small";
   // a small button keeps its 36 pt: its words capped as every fixed-size control's (the ledger's fixed-size
   // text growth), else "Run again" stood 40 pt tall beside its 12 pt icon at AX5
-  const textScale = maxFontSizeMultiplier ?? (small ? CONTROL_FONT_SCALE : undefined);
+  const textScale = maxFontSizeMultiplier ?? (small ? TEXT_FONT_SCALE : undefined);
   return (
     <Pressable
       accessibilityRole="button"

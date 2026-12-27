@@ -120,17 +120,27 @@ differ.
 
 Native menus: **Rift** (About Rift — Settings › About, Check for Updates…, Settings…, Keyboard Shortcuts, Services,
 Hide/Hide Others/Show All, Quit) · **File** (New Tab, New Window, Split Pane
-Right/Down, Reopen Closed Tab, Save Layout as Launch Configuration, Close
-Pane/Other Tabs/Window) · **Edit** (Undo, Redo, Cut, Copy, Paste, Select All,
-Find…, Filter Block Output…, Clear Blocks) · **View** (Command Palette,
-Command History, File Explorer, Code Review, Bigger/Smaller/Actual
-Size, Maximize Pane, Equalize Panes, Toggle Full Screen) · **Blocks** (select/copy/reinput/bookmark/scroll actions, Block Actions…) ·
-**Window** (Minimize, Zoom, Rename Window…, Keep Window on Top, tab and
-pane navigation, Synchronize Inputs, Bring All to Front) · **Help** (What's New, Keyboard Shortcuts).
+Right/Down, Save Layout as Launch Configuration, Close Pane, Close Window) ·
+**Edit** (Undo, Redo, Cut, Copy, Paste, Select All, Find…, Find Next, Find
+Previous, Filter Block Output…, Clear Blocks) · **View** (Command Palette,
+Command History, Show/Hide Files, Changes, Notifications and AI Limits,
+Bigger/Smaller/Actual Size, Maximize/Restore Pane, Equalize Panes,
+Enter/Exit Full Screen) · **Tab** (Rename…, Duplicate, Pin/Unpin, Color, Add
+to Group, Move Left/Right, Move to New Window, Next Tab, Previous Tab,
+Synchronize Inputs, Close Other Tabs, Close Tabs to the Right, Reopen Closed
+Tab) · **Blocks** (select/copy/reinput/bookmark/scroll actions, Block Actions…) ·
+**Window** (Minimize, Zoom, Rename Window…, Keep Window on Top, pane
+navigation, Bring All to Front, then the open windows) · **Help** (What's New,
+Keyboard Shortcuts).
+
+An item that opens or closes something says what it does now (*Show Files*,
+then *Hide Files*). An item that is on has a check mark. An item that can do
+nothing at the moment is dimmed. The Dock icon's menu has *New Window* and
+*New Tab*, and macOS adds the open windows.
 
 Menu items act on the window that last had focus. New Window opens another
 window of the same process, offset from the current one; Close Window closes
-only it while others are open ("Close window?" when commands run in it) and
+only it while others are open ("Close this window?" when commands run in it) and
 quits with the last one; Quit asks "Quit Rift?" for every window at once
 (sessions.md, Durable sessions).
 
@@ -150,12 +160,13 @@ VoiceOver name *Rift*. Its menu while Rift runs: *New Window*, *Settings…*
 dialog as for Quit; then the phone gateway and the shells phones opened stop
 too). Once no window is open, the phone gateway shows the same icon while it
 runs, with *Open Rift* and *Quit Rift Completely*. Turning Remote access off
-removes both within a moment.
+removes both within a moment. *Show Rift in the menu bar* (Settings › Remote
+access, `remote_menu_bar_icon`) hides the icon; remote access goes on.
 
 ## Tab bar
 
 - One tab per shell session group. Its **title** is the name it was given
-  (*Rename tab*), else the folder of its focused pane (`~` for home; before
+  (*Rename…* in its menu), else the folder of its focused pane (`~` for home; before
   any directory is known, the program's OSC 0/2 title): two tabs on folders
   of the same name both show `parent/name` (`rift/src`, `flow/src`), and
   tabs on the same folder number the second and later ones (`src`,
@@ -179,9 +190,10 @@ removes both within a moment.
   renamed tab keeps its status. `tab_style` (Settings › Appearance › Tabs ›
   *Tab style*, three picture cards) says how:
   - **Dot** (default): a 22 px slot at the tab's left end holds the running
-    spinner (accent) or an 8 px dot — `warning` needs you (it pulses unless
-    macOS *Reduce motion* is on), `error` failed, `success` done, `accent`
-    new output. The title is centred between it and the ×'s slot.
+    spinner (accent) or a mark with its own shape — `!` in `warning` needs
+    you (it pulses unless macOS *Reduce motion* is on), ✕ in `error` failed,
+    ✓ in `success` done, an 8 px `accent` dot new output — so no status is
+    told by colour alone. The title is centred between it and the ×'s slot.
   - **Underline**: the title is underlined in the status colour (2 px,
     rounded, its width — at least 24 px, centred, under a one-letter title
     like `~` — 5 px below it, clear of every border); working is
@@ -196,8 +208,8 @@ removes both within a moment.
     and the tab's icon sit on the title's line, so the second line runs the
     tab's whole width.
 
-  A status that comes from another pane than the focused one shows as a
-  ring instead of a dot, a faded spinner, a dashed underline, or a second
+  A status that comes from another pane than the focused one shows its mark
+  in a 13 px ring (new output is the ring alone), a faded spinner, a dashed underline, or a second
   line naming that pane (`atlas · Needs you`). Agents are known by their
   command (`claude`, `codex`, `opencode`, `gemini`, after env assignments,
   `npx`/`bunx` and wrappers) or their own notification. An agent or a
@@ -215,7 +227,8 @@ removes both within a moment.
   colored tab shows its color as the 2 px top edge when inactive too. A tab
   without a color of its own takes the deepest `[[tab_color_rules]]` entry
   matching its active pane's directory.
-- `×` shows on the hovered tab (the active one too only while hovered) and
+- `×` sits in a 20 px box that fills under the pointer and darkens while
+  pressed. It shows on the hovered tab (the active one too only while hovered) and
   closes it (all its panes); `tab_close_side = "left"` puts the ×'s slot at
   the tab's left end (the macOS style) and the status slot at its right.
   `tab_close_button = "always"` shows it on every tab; `"never"` on none
@@ -290,6 +303,10 @@ removes both within a moment.
   toolbar items* opens **Edit toolbar** (also Settings › Appearance ›
   Toolbar buttons). The chips below sit left of the leftmost right-side
   button.
+- **» (More)** — in a narrow window the buttons that have no room go into the
+  menu of a » button at the strip's right end, so the tabs always keep room.
+  The » button carries the dot of a hidden button.
+- An open panel's button has no tooltip: it would cover the panel.
 - **Update Rift** — while a newer release is downloaded and ready (and not
   dismissed with *Later*), a 22 px pill left of the right-side buttons: 1 px `warning` outline,
   `warning` text (12 px medium), no fill, a hover lift. Tooltip `vX.Y.Z
@@ -338,7 +355,7 @@ removes both within a moment.
 tab strip with a 240 px rail on the left (a card in Cards, docked to the
 window's edge in Classic). A 32 px head reads *Tabs* with a + button (a
 new tab). Then one 54 px row per tab: the tab's status as the dot style
-draws it (a spinner, a dot, or a ring for another pane's; else an icon
+draws it (a spinner, a mark, or a mark in a ring for another pane's; else an icon
 for a synced, read-only or pinned tab, else a dot coloured by its last
 command: accent running, red failed, green succeeded), the title (as the
 strip names it), and at the right end of that line the running command's
@@ -416,10 +433,10 @@ switching tabs shows each tab's own.
   terminal.
 - Listings and git colors reload when a command finishes, after a review
   action, and on ↻.
-- Right-click a row: Open (a folder: Expand or collapse) · Copy path · Copy
-  relative path (from the explorer's root; `.` for the root itself) · New
-  file… · Reveal in Finder (Linux: Show in file manager; a headless run only
-  toasts). New file… asks for a name in the palette's text input; the row
+- Right-click a row: Open (a folder: Expand or Collapse) · Copy Path · Copy
+  Relative Path (from the explorer's root; `.` for the root itself) · New
+  File… · Reveal in Finder (Linux: Show in File Manager; a headless run only
+  toasts). New File… asks for a name in the palette's text input; the row
   below shows the path it creates in the folder (the row's folder, or the
   file's parent): ⏎ creates the empty file, opens its folder in the tree and
   selects it. A name only: a path (any `/`), `.`, `..` or nothing is refused,
@@ -435,8 +452,8 @@ pane (click, ⌥⌘arrows) and ⌘W, Esc or ✕ closes it. Its header is the
 pane's title bar (same height, drags the pane): the path centred (it moves
 to the left edge when the pane is too narrow to centre it), then, for
 Markdown files, a **Rendered | Raw** switch (CSV and TSV files: **Table |
-Raw**), a copy button (the whole file's text), ⋮ (Insert path, Copy path,
-Copy contents, Find in file, Send to agent…, Show raw/rendered/table, Close)
+Raw**), a copy button (the whole file's text), ⋮ (Insert Path, Copy Path,
+Copy Contents, Find in File…, Send to Agent…, Show Raw/Rendered/Table, Close)
 and ✕. A 40 px toolbar under it shows the path, a problems badge (`1 error`,
 `2 warnings`), the kind, line count and encoding, **Copy** and **Open in
 editor** (the system's default app; a headless run only toasts). While the
@@ -459,7 +476,7 @@ passes (scrolling on past the top or bottom edge), and ⇧-click or ⇧↑ ⇧�
 extend the selection (a square `selected` fill, no edge bar); Esc clears it
 before it closes the viewer. ⌘A selects every line; ⌘C copies the
 selected lines, or the whole file when none are (a toast says which). `a`
-or ⋮ › Send to agent… sends the selected lines (else the top line on
+or ⋮ › Send to Agent… sends the selected lines (else the top line on
 screen) to a pane; see Code review below.
 
 Markdown files (`.md`, `.markdown`, `.mdx`…) open **Rendered**: headings
@@ -566,7 +583,7 @@ branch: *No changes* · *Nothing differs from <branch>.*).
   as you type). Against a branch a strip under the header reads `vs <branch>
   (merge-base <7-char sha>) · read-only: stage and revert need Uncommitted`;
   the list is one `CHANGES` section (merge base → working tree, untracked
-  files included) with no Stage all, no stage / unstage / revert buttons and a
+  files included) with no Stage All, no stage / unstage / revert buttons and a
   copy-only hunk toolbar, and `s` `u` `r` show a toast with the reason. The
   base is remembered per repository for the session.
 - **Commit box** (the panel's top, under the header): a message field
@@ -580,8 +597,8 @@ branch: *No changes* · *Nothing differs from <branch>.*).
   leaves it. Success shows a toast (`[branch sha] message`, `Pushed <branch>
   to <remote>`); a failure an error toast with git's output (a hook's stderr,
   a rejected push).
-- **Send to agent…**: `a` on a hunk or file (keyboard mode), or right-click a
-  file header, hunk band or diff line → menu `Send to agent…`. The target
+- **Send to Agent…**: `a` on a hunk or file (keyboard mode), or right-click a
+  file header, hunk band or diff line → menu `Send to Agent…`. The target
   picker (`Send to which pane…`) lists `AGENTS` (panes whose running command
   is Claude Code, Codex, OpenCode or Gemini CLI) then `OTHER PANES`, each as
   `<agent or title> — window N · tab N` (plus ` · pane N` in a split tab) with
@@ -592,17 +609,17 @@ branch: *No changes* · *Nothing differs from <branch>.*).
 
 - **Staged** (HEAD → index) and **Changes** (index → working tree, untracked
   files included) sections, each collapsible and titled in uppercase with the
-  file count (`STAGED (3)`, `CHANGES (5)`), with **Unstage all** / **Stage
-  all**; Changes also has **Discard all** (quiet red), which asks first
-  (*Discard all changes?*, the first 8 files named, `and N more`) and then
-  reverts every unstaged change, deleting new files (a new folder is left
+  file count (`STAGED (3)`, `CHANGES (5)`), with **Unstage All** / **Stage
+  All**; Changes also has a ⋮ menu with **Discard All Changes…**, which asks
+  first (*Discard N changed files?*, the first 8 files named, `and N more`)
+  and then reverts every unstaged change, deleting new files (a new folder is left
   alone).
 - Each file is a flat 32 px row (an open one filled with `selected`): status
   letter, name (mono) and folder, `+a −d` (a zero side left out: `+4`, not
   `+4 −0`; `±0` when neither), then 24 px icon buttons: ↗ open in the
   viewer, ⋮ (unstaged only) and + stage / − unstage. The ⋮ — and a
-  right-click on an unstaged file's header, which adds *Send to agent…* —
-  opens *Open file*, *Stage file* and *Revert changes…* (in the error color):
+  right-click on an unstaged file's header, which adds *Send to Agent…* —
+  opens *Open File*, *Stage File* and *Discard Changes…* (in the error color):
   reverting a whole file is never a button beside Stage.
   Click the row to expand its diff on the terminal ground under it.
 - The diff shows two line-number columns, old side then new side (a
@@ -627,8 +644,8 @@ branch: *No changes* · *Nothing differs from <branch>.*).
   bands. A binary file shows a note; a diff past 4 000 lines is cut with a
   note, and a hunk the cut runs through shows `Too long · use file actions`
   on its band and no hunk buttons.
-- Revert asks first ("Revert this change?" / "Revert file?") and discards
-  only unstaged changes; reverting an untracked file deletes it.
+- Discarding asks first (*Discard this change?* / *Discard the changes in this
+  file?*) and drops only unstaged changes; an untracked file is deleted.
 - A hunk action re-reads the diff first and checks the hunk's line ranges and
   content against the same diff it applies; if the hunk no longer matches,
   nothing is written and the panel shows why above the list.
@@ -1039,11 +1056,12 @@ integration). Sits at the bottom of the pane, or at the top with
   (close) show at the right: in Cards on every pane of a split and on a
   focused or hovered one, in Classic on hover. Clicking the bar focuses the pane.
 - Pane menu (⋮, or right-click in the pane outside a block): Copy, Paste,
-  Select all, Export buffer…, Split pane right / down, Maximize pane and
-  Move to new tab (split tabs), Move to new window (disabled for the only
-  pane of a window's only tab), Make read-only / Allow input, Restart pane,
-  Minimize sticky command header / Show sticky command header (while
-  `sticky_command_header` is on), Clear blocks, Close pane.
+  Select All · Split Right, Split Down, Maximize Pane (split tabs) · **More**
+  · Clear Blocks · Close Pane. *More* opens beside the menu: Export Output…,
+  Move to New Tab (split tabs), Move to New Window (left out for the only
+  pane of a window's only tab), Make Read-Only / Allow Input, Restart Pane,
+  Shrink Command Header / Show Command Header (while `sticky_command_header`
+  is on).
 - A read-only pane's title bar shows a lock in place of the terminal icon.
 - A pane kept after its program exited (`close_on_exit = "never"`, or
   `"graceful"` after a non-zero exit; the default `"always"` closes it) shows a 36 px bar
@@ -1122,27 +1140,27 @@ above the command line); in Classic a sheet docked across the pane.
 
 Fuzzy-find modal (nucleo matcher), 640 px, radius 8, over a dimmed window:
 the query with a magnifier, the result count (`N results`, left of the `esc`
-cap, while a query filters; hidden when the query leaves no room) and `esc`, mode chips (**Actions** `>` ·
-**History** `#` · **Sessions** `@`), grouped rows with
+cap, while a query filters; hidden when the query leaves no room) and `esc`, mode chips (**Actions** · **History** · **Tabs**), grouped rows with
 icons, match highlighting and shortcut key caps, and a footer `↑ ↓ navigate
-· ⏎ run · ⇥ next mode`. Typing a mode's prefix into an empty query, ⇥, or a
-click on a chip switches mode. Modes:
+· ⏎ run · ⇥ next mode`. ⇥, a click on a chip, or `>`, `#` or `@` typed into an
+empty query switches mode. An action shows its plain name; its code name
+(`toggle_review`) finds it too. Modes:
 
 - **Actions** — every app action (blocks, scrolling, tabs, panes, font,
   search, history and settings) with the resolved custom shortcut;
   keyboard selection scrolls through long result sets. Also includes `Toggle
-  vim keybindings`, `Toggle secret masking`, one
-  `Launch configuration: <name>` row per file in
+  Vim Mode`, `Toggle Secret Masking`, one
+  `Launch Configuration: <name>` row per file in
   `~/.config/rift/launch_configs/` (re-scanned each time the palette opens),
-  `Theme: <name>` rows, `Pane theme: default` and one `Pane theme: <name>`
+  `Theme: <name>` rows, `Pane Theme: default` and one `Pane Theme: <name>`
   row per theme (the active pane's own colour scheme), `Action: <name>` per
-  `[[actions]]` entry (with its chord), `New tab: <profile>`, `Split right:
-  <profile>` and `Split down: <profile>` per profile, `Install 'rift'
-  command`, `Cycle tab color`, `Set tab color…`, plus recent commands.
+  `[[actions]]` entry (with its chord), `New Tab: <profile>`, `Split Right:
+  <profile>` and `Split Down: <profile>` per profile, `Install 'rift'
+  command`, `Cycle Tab Color`, `Set Tab Color…`, plus recent commands.
 - **History** — imported shell history (zsh, bash or fish, from the
   configured shell's history file) + per-pane local history; Enter runs, or
   insert into the editor. (⌃R in the command line opens the history pane.)
-- **Session switcher** (⇧⌘O) — tabs, panes of split tabs (directory and
+- **Tabs** (the session switcher, ⇧⌘O) — tabs, panes of split tabs (directory and
   running job), the other windows' tabs (`<title> — window N`, N counting
   from 1 in opening order; Enter raises that window), tabs of other Rift
   processes, detached session-service shells, and the 40 newest finished
@@ -1156,8 +1174,8 @@ click on a chip switches mode. Modes:
   `Remote`, one in WSL `WSL`, both last. The footer has the total
   (`11.7 GB in 20 tabs`).
 
-- **Send output to command…** — a fourth mode, opened from the block menu or
-  the action `Send block output to a command`, with no mode chips. The
+- **Send Output to Command…** — a fourth mode, opened from the block menu or
+  the action `Send Output to a Command…`, with no mode chips. The
   placeholder reads `Command that reads the output on stdin…`; an
   `OUTPUT (STDIN)` preview lists the selected block's lines under the row that
   says what will run, and the footer reads `⏎ run with output on stdin`.
@@ -1219,7 +1237,7 @@ Long rows are cut with `…` inside the dialog.
 **Inbox popover** — dropped from the inbox button, or ⇧⌘A, 384 px wide and
 at most 620 px tall.
 
-- Header `Notifications`, `Mark all as read` (while anything is unread) and
+- Header `Notifications`, `Mark All as Read` (while anything is unread) and
   ✕; chips `All (N)`, `Unread (N)` and `Errors (N)` (counts in tabular
   figures, the chosen one on the selected fill) filter the list
   (Tab / ⇧Tab cycle them).
@@ -1240,7 +1258,7 @@ at most 620 px tall.
   read). The wheel scrolls the list. Esc, ✕, a right-click, a click outside
   or a plain key closes it.
 - An entry turns read when you open it, when you look at its pane, or with
-  `Mark all as read`.
+  `Mark All as Read`.
 - An empty list shows an empty state: `Nothing yet` (`Finished commands,
   errors, and background alerts will show up here.`), `Nothing unread`
   (`You're all caught up.`) or `No errors` (`Commands that fail will show
@@ -1314,13 +1332,18 @@ Nothing else changes on screen.
 
 - **Confirm dialogs** — a 460 px card (radius 12): title, description and
   note, the affected lines in an inset list (at most three, then `and N
-  more…`), and a footer bar with Cancel `esc` and a confirm button `⏎` (red
-  for discarding work). Running processes list one row each with the
+  more…`), and a footer bar with Cancel `esc` and a confirm button that names
+  the action (*Close Tab*, *Discard Changes*). For close, quit, paste
+  and update the button is the accent one, and ⏎ presses it. Discard,
+  delete, remove, revoke, replace and revert cannot be undone: the button is
+  red, shows no `⏎`, and Enter does nothing until ⇥ or an arrow picks a
+  button. Running processes list one row each with the
   program's badge (a coding agent's brand disc, such as the Claude mark,
   else a terminal mark), the command, and the agent's name; pasted lines
   and files are plain code lines. Used for closing
-  running commands ("Close window?" for one of several windows, "Quit
-  Rift?" for the last one or ⌘Q, which lists every window's), pasting multi-line text into a shell without bracketed
+  running commands ("Close this pane?", "Close this tab?", "Close this
+  window?" for one of several windows, "Quit Rift?" for the last one or ⌘Q,
+  which lists every window's), pasting multi-line text into a shell without bracketed
   paste ("Paste and run?"), a paste over `large_paste_warning` ("Paste a
   large amount of text?": its size and line count, its first five lines
   masked like the screen), installing shell integration on an SSH host,
@@ -1329,9 +1352,10 @@ Nothing else changes on screen.
   values stay private), and
   updating ("Update to Rift vX.Y.Z?": what the restart keeps — tabs,
   running shells, windows that cannot be reopened — with *Later* `esc` and
-  *Update* `⏎`, or *Open download page* for an install that cannot update
+  *Update* `⏎`, or *Open Download Page* for an install that cannot update
   itself; Later hides the chip for that version).
-  Esc cancels. The confirm button has the keyboard when the dialog opens;
+  Esc cancels. A confirm button that destroys nothing has the keyboard when
+  the dialog opens;
   ⇥ / ⇧⇥ and ← → move it between the two buttons (a 1 px `accent` focus
   ring marks it) and Enter presses the focused one. An Enter that is
   auto-repeated, or that arrives within 300 ms of the dialog opening (a held
@@ -1358,7 +1382,7 @@ Nothing else changes on screen.
   review and inbox buttons, a block's chevron and copy button, a split
   pane's split, ⋮ and ✕, the sticky header ("Scroll to this command"), a
   block's duration (the full time), the history pane's scope chips
-  and ✕, Settings' ↺, "Edit prompt", "Edit toolbar" and "Open config.toml" (with its path),
+  and ✕, Settings' ↺, "Edit prompt" and "Edit toolbar",
   the explorer's and review panel's buttons, the file viewer's ✕ and ⋮, and
   on Linux the drawn traffic lights ("Close window", "Minimize", "Zoom"), the
   toolbar's palette and Settings buttons, and the jump-to-bottom button. A
@@ -1450,25 +1474,24 @@ the accessibility tree (*Match case*, *Regular expression*, *Invert match*,
 
 ## Block context menu (right-click or ⌃M)
 
-Copy command · Copy output · Copy output unmasked (only while
-`mask_secrets` is on) · Copy both · Copy as HTML · Copy as Markdown · Copy
-working directory · Copy git branch · Re-run command · Filter output…/Turn
-off output filter/Turn on output filter · Send output to command… ·
-Bookmark/Remove bookmark · Collapse/Expand · Scroll to top of block · Scroll
-to bottom of block · Save output… · Compare with previous run (⇄ icon; how
-long ago; disabled with the reason: *none found*, *not finished*, *remote
-host unknown*) · Clear output filter (when the block has one) · Open in
-viewer (only on a block that printed one local Markdown file — `cat`,
+Copy Command · Copy Output · Copy Both · **Copy Other** (Output Unmasked,
+only while `mask_secrets` is on, As HTML, As Markdown, Working Directory, Git
+Branch) · Re-run Command · Filter Output…/Turn Off Output Filter/Turn On
+Output Filter · Bookmark/Remove Bookmark · Collapse/Expand · **More** (Send
+Output to Command…, Save Output…, Compare with Previous Run (⇄ icon; how
+long ago; left out when there is no run to compare with), Clear Output Filter (when the block has one), Scroll to Top
+of Block, Scroll to Bottom of Block) · Open in
+Viewer (only on a block that printed one local Markdown file — `cat`,
 `bat`, `less`, `more`, `glow`, `head` or `tail` with one `.md` argument and
 no pipe, redirection or expansion — that still exists: the file opens
 Rendered in the viewer).
-On a block of a multi-block selection: Copy N commands · Copy N outputs ·
-Copy commands and outputs · Insert N commands into the input · Compare
-outputs (exactly two finished) · Bookmark all/Remove bookmarks · Collapse
-all/Expand all.
-Right-clicked on a link, the menu starts with Open link · Copy URL; on an
-existing file path, with Open (at the printed line) · Copy path · Reveal in
-Finder (Linux: Show in file manager) — the pane menu too.
+On a block of a multi-block selection: Copy N Commands · Copy N Outputs ·
+Copy Commands and Outputs · Insert N Commands into the Input · Compare
+Outputs (exactly two finished) · Bookmark All/Remove Bookmarks · Collapse
+All/Expand All.
+Right-clicked on a link, the menu starts with Open Link · Copy URL; on an
+existing file path, with Open (at the printed line) · Copy Path · Reveal in
+Finder (Linux: Show in File Manager) — the pane menu too.
 
 ## Compare outputs
 
@@ -1493,7 +1516,7 @@ while the worker runs. In the accessibility tree a dialog *Compare
 outputs* whose status reads both blocks, the result and the first 50
 changed lines, with a *Close* button.
 
-## Save prompt (Save output… / Export buffer…)
+## Save prompt (Save Output… / Export Output…)
 
 The save dialog (Command palette, Save dialog): its path input prefilled with
 `<dir>/<command>-output.txt` or `<dir>/rift-buffer.txt` (selected: typing
@@ -1510,30 +1533,35 @@ the path for correction; pipes and devices are refused.
 
 ## Menus
 
-Every menu (block, tab, pane, file viewer) is a 224 px list (up to 320 px when a label and its shortcut need it) of 32 px rows with an icon
-column and the row's shortcut from the live keymap at the right; the
-highlighted row takes the shared selected-row fill. Only Close pane, the
-three Close tab rows, Close group and the review's Revert changes… are red. Disabled items are dimmed (e.g.
-Copy output on an output-less block). In a short window the rows shrink
+Every menu (block, tab, pane, file viewer) is a 200 px list (up to 320 px
+when a label needs it) of 32 px rows with an icon column; the highlighted row
+takes the shared selected-row fill. Names are in Title Case, and `…` marks a
+row that asks for more. A right-click menu shows no shortcuts: the menu bar,
+the palette and Settings › Keyboard Shortcuts have them. Only the review's
+Discard Changes… and Discard All Changes… are red. A row that can do nothing
+is left out; only Copy and Paste keep their place, dimmed. In a short window the rows shrink
 (down to half height) so every item stays reachable.
 
-**Tab menu** (right-click a tab): Rename tab · Duplicate tab · Synchronize
-inputs in panes / Stop synchronizing inputs (disabled for a tab with one
-pane) · color swatches Red, Green, Yellow, Blue, Magenta, Cyan · Custom
-color… (the palette's text input: a name or any `#rrggbb`) · No color ·
-Pin tab / Unpin tab · Group tab / Group picked tabs (not on a pinned tab) ·
-for a grouped tab Remove from group, Collapse/Expand group, Rename group,
-Ungroup, Close group ·
-Move to new window (disabled for a window's only tab) · one *Move to window
-N: <its active tab's title>* row per other window (titles cut to 12
-characters), and *Move to hotkey window* while the drop-down window exists ·
-Close tab · Close other tabs · Close tabs to the right.
+A row with › opens a **submenu** beside it: rest the pointer on it, click it,
+or press → or Enter; ← or Esc closes the submenu, and Esc again the menu. The
+submenu opens at the other side when the window has no room.
 
-**Group menu** (right-click a group's pill or rail header): Collapse group /
-Expand group · Rename group · Ungroup · Close group.
+**Tab menu** (right-click a tab): Rename… · Duplicate · Pin / Unpin · **Add
+to Group** (New Group or, with picked tabs, New Group from Picked Tabs, then
+each group; not on a pinned tab) · for a grouped tab Remove from Group,
+Collapse/Expand Group, Rename Group, Ungroup, Close Group · **Move
+to** (New Window, left out for a window's only tab; one *Window N: <its
+active tab's title>* row per other window, titles cut to 12 characters; and
+*Hotkey Window* while the drop-down window exists) · **Color** (No
+Color, a row of six swatches, Custom Color…: the palette's text input, a name
+or any `#rrggbb`) · Close · Close Other Tabs · Close Tabs to the Right.
+*Synchronize Inputs* is in the menu bar's Tab menu and in the palette.
 
-**File viewer menu** (⋮): Insert path · Copy path · Copy contents · Find in
-file · Send to agent… · Show raw / Show rendered (Markdown files only) ·
+**Group menu** (right-click a group's pill or rail header): Collapse Group /
+Expand Group · Rename Group · Ungroup · Close Group.
+
+**File viewer menu** (⋮): Insert Path · Copy Path · Copy Contents · Find in
+File… · Send to Agent… · Show Raw / Show Rendered (Markdown files only) ·
 Close.
 
 **Profile menu** (the `+` button's ⌄), **pane menu**, **block menu** and

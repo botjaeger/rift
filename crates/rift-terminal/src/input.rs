@@ -241,6 +241,12 @@ pub enum AppAction {
     Quit,
     RenameTab,
     CloseOtherTabs,
+    CloseTabsRight,
+    DuplicateTab,
+    /// A new group with the active tab (and the picked ones).
+    GroupTab,
+    /// The active tab leaves for a window of its own.
+    MoveTabToNewWindow,
     /// Zero the tab's "Time on this tab" chip.
     ResetTabTimer,
     SaveLaunchConfig,
@@ -496,6 +502,10 @@ pub fn action_from_name(name: &str) -> Option<AppAction> {
         "quit" => AppAction::Quit,
         "rename_tab" => AppAction::RenameTab,
         "close_other_tabs" => AppAction::CloseOtherTabs,
+        "close_tabs_right" => AppAction::CloseTabsRight,
+        "duplicate_tab" => AppAction::DuplicateTab,
+        "group_tab" => AppAction::GroupTab,
+        "move_tab_to_new_window" => AppAction::MoveTabToNewWindow,
         "reset_tab_timer" => AppAction::ResetTabTimer,
         "save_launch_config" => AppAction::SaveLaunchConfig,
         "session_switcher" => AppAction::SessionSwitcher,

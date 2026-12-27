@@ -109,7 +109,8 @@ are now ignored.)
 everything: every shell, the gateway and the session service. The phone is told with `closing` (reason
 `quit`): it shows "<computer> quit Rift" instead of retrying.
 
-**Menu bar icon** (macOS, with Remote access on; it also lets phones open
+**Menu bar icon** (macOS, with Remote access on and `remote_menu_bar_icon` not
+turned off; it also lets phones open
 tabs while Rift is closed): the app icon as a line drawing in the menu bar
 (a template image, tinted by macOS). While Rift runs its menu has *New Window*, *Settings…* and
 *Quit Rift Completely*. After the window quits, the phone gateway shows it
@@ -263,4 +264,4 @@ signed manifest.
   (Windows; a copy named otherwise is not updated). A copy running from the disk
   image or from macOS's temporary translocated copy says *Move Rift to
   Applications to update it*. Development builds, the `.deb` and the
-  tarball get **Open download page** instead.
+  tarball get **Open Download Page** instead.

@@ -188,9 +188,9 @@ describe("the docked question at the largest text sizes leaves the output its ro
   const big = docked({ fontScale: 3.1, waiting: bash });
   it("caps the head's size and lines", () => {
     const title = findAll(big, (n) => n.type === "Text" && textOf(n) === "Claude needs your OK")[0]!;
-    expect(title.props).toMatchObject({ maxFontSizeMultiplier: 1.35, numberOfLines: 1 });
+    expect(title.props).toMatchObject({ maxFontSizeMultiplier: 2, numberOfLines: 1 });
     const command = findAll(big, (n) => n.type === "Text" && textOf(n) === "git push origin main")[0]!;
-    expect(command.props).toMatchObject({ maxFontSizeMultiplier: 1.35, numberOfLines: 2 });
+    expect(command.props).toMatchObject({ maxFontSizeMultiplier: 2, numberOfLines: 2 });
   });
   it("caps the options' words, in a box that scrolls past a third of the screen", () => {
     const { ANSWER_FONT_SCALE } = card();

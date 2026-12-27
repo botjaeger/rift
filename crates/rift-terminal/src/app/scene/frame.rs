@@ -87,7 +87,7 @@ pub(super) struct FrameCtx {
     pub(super) pane_mouse: (f32, f32),
     /// A tab dragged past the slop floats under the pointer.
     pub(super) lifted_tab: Option<tabbar::Lifted>,
-    pub(super) confirm: Option<(ConfirmAction, Vec<String>, bool)>,
+    pub(super) confirm: Option<(ConfirmAction, Vec<String>, [bool; 2])>,
     pub(super) phones: Vec<String>,
     /// The confirmation is about a quit (it empties the last ordinary window).
     pub(super) quits: bool,
@@ -343,7 +343,7 @@ impl App {
             .win
             .confirm
             .as_ref()
-            .map(|c| (c.action.clone(), c.commands.clone(), c.focus_cancel));
+            .map(|c| (c.action.clone(), c.commands.clone(), c.rings()));
         let phones = self.connected_phones();
         // the confirmation is about a quit (it empties the last ordinary window)
         let quits = confirm
@@ -509,6 +509,13 @@ impl App {
             notifications_open: self.win.notifications.open,
             unread: self.unread_attention(),
             ai_open: self.win.ai_panel.open,
+            more_open: self.win.context_menu.open
+                && self
+                    .win
+                    .context_menu
+                    .items
+                    .first()
+                    .is_some_and(|i| matches!(i.action, MenuAction::Toolbar(_))),
             ai_warns: self.ai_limits_warn(),
             update: self.update_chip().is_some(),
             remote: self.remote_chip(),

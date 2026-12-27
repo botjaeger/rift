@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "./Icon";
-import { CONTROL_FONT_SCALE, font, radius, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, makeStyles, useColors } from "./theme";
 import { useCloseOnLock } from "./useCloseOnLock";
 
 /** The menu's width, and a tile's: two to a row, 6 pt apart, 8 pt in from the menu's edge. */
@@ -76,7 +76,7 @@ export function TileMenu({ label, at, tiles, onDismiss, visible = true, onGone, 
               >
                 <Icon name={t.icon} size={20} color={t.destructive ? colors.error : t.icon === "add" ? colors.accent : colors.textBright} />
                 {/* a half-width tile: its words shrink to fit, never "Close pa…" */}
-                <Text style={[styles.tileText, t.destructive && styles.red]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                <Text style={[styles.tileText, t.destructive && styles.red]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
                   {t.label}
                 </Text>
               </Pressable>

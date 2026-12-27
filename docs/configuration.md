@@ -176,6 +176,8 @@ cursor_hollow_unfocused = false   # outline the cursor outside the focused pane 
 cursor_blink  = true              # the cursor toggles every 550 ms
 theme         = "graphite"        # builtin, or a stem in ~/.config/rift/themes
 theme_light   = "paper"           # theme used while the OS is light (needs sync_os_theme)
+# theme_dark  = "graphite"        # the dark theme to go back to while `theme` is a light one
+#                                 # (Settings writes it; see Light and dark)
 sync_os_theme = false             # follow the OS appearance: theme = dark, theme_light = light
 scrollback    = 10000             # lines kept per pane, clamped 0–1000000
                                   # (the Settings stepper offers 1000–1000000)
@@ -302,6 +304,8 @@ remote_access = false             # phone companion (off by default, never turne
                                   # while no window is open; the old
                                   # background_processes, remote_when_closed and
                                   # menu_bar_icon keys are no longer read.
+remote_menu_bar_icon = true       # macOS: show the menu bar icon while remote access
+                                  # is on; false hides it, remote access goes on
                                   # Windows start the gateway
                                   # (`rift-terminal remote --managed`; log in
                                   # <data dir>/remote/gateway.log); with
@@ -499,7 +503,7 @@ pacing = true                     # mark where even use would be now, and say wh
 # clear_blocks = "none"           # "none" unbinds an action
 ```
 
-Settings → Keybindings writes this table for you: click a row, press the new
+Settings → Keyboard Shortcuts writes this table for you: click a row, press the new
 chord (Esc cancels, ⌫ unbinds, ↺ restores the default). A chord already used
 by another action moves over; the other action keeps its remaining shortcut.
 
@@ -556,8 +560,26 @@ system is light with `sync_os_theme` on) and follow a change within about a
 second, unless the phone chooses its own (docs/remote-protocol.md, The
 desktop's theme).
 
-**Theme picker** (`theme_picker`, unbound; palette *Theme picker (live
-preview)*): the palette lists every theme; the selected one applies at once
+### Light and dark
+
+Settings › Appearance › *Appearance* writes these keys:
+
+- **Match Mac** (`Match system` elsewhere): `sync_os_theme = true`. Rift shows
+  `theme_light` while the system is light, else the dark theme.
+- **Light** or **Dark**: `sync_os_theme = false`, and `theme` names the light
+  or the dark theme. While `theme` is a light one, `theme_dark` keeps the dark
+  one, so *Dark* finds it again.
+
+When Rift starts and no `config.toml` exists, it writes one with
+`sync_os_theme = true`. A file that exists is never changed for this: without
+the key, the value is `false`.
+
+On macOS Rift also reads System Settings › Accessibility › Display, at once
+when it changes. *Reduce Transparency* makes the window 100 % opaque, without a
+change to `window_opacity`. *Increase Contrast* lifts secondary text to 7:1
+and borders to 3:1, in every theme.
+
+**Theme picker** (`theme_picker`, unbound; palette *Theme Picker…*): the palette lists every theme; the selected one applies at once
 as ↑ ↓ or typing moves the selection, nothing is saved. ⏎ keeps it (written
 to `theme`, or to `theme_light` while `sync_os_theme` is on and the system is
 in light mode); Esc, a click outside, closing its window or any other close
@@ -932,7 +954,7 @@ steps = [{ open = "dev" }, { action = "split_horizontal" }, { send = "tail -f lo
   configuration of that name, a confirmation it asked for) stops the action with a toast naming the action and the step.
   Earlier steps are not undone.
 - **Keys:** an action's `key` wins over a default chord; a `[keybindings]`
-  entry on the same chord wins over the action. Settings → Keybindings
+  entry on the same chord wins over the action. Settings → Keyboard Shortcuts
   binding that chord says it is over the action.
 - **Errors:** an empty or repeated `name`, a name that is a built-in action,
   a step naming no action, a step with none or more than one of
@@ -949,7 +971,7 @@ the terminal, block headers and the accessibility tree, and masks them
 wherever text leaves the screen: copies (⌘C, the copy button, Copy output,
 a selection that cuts a secret in half), saved transcripts
 (`save_transcripts`), desktop notifications and what the phone gateway sends.
-The block menu's **Copy output unmasked** copies the output as printed. A
+The block menu's **Copy Other** → **Output Unmasked** copies the output as printed. A
 click on a masked span shows it for 5 seconds.
 
 Built-in patterns: AWS access key ids (`AKIA…`) and secret access keys

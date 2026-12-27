@@ -37,7 +37,7 @@ describe("a refusal on the pane's top bar (sweep B)", () => {
   it("reads red, and its button opens the Connection page instead of trying again", () => {
     const { words, button, onRetry, onRefused } = header(true, "MacBook Pro · Key mismatch");
     expect(flat(words.props.style).color).toBe(stubColors.error);
-    expect(button("Try again")).toBeUndefined();
+    expect(button("Try Again")).toBeUndefined();
     (button("Connection")!.props.onPress as () => void)();
     expect(onRefused).toHaveBeenCalledTimes(1);
     expect(onRetry).not.toHaveBeenCalled();
@@ -45,7 +45,7 @@ describe("a refusal on the pane's top bar (sweep B)", () => {
   it("a computer still out of reach is no error, and its button tries again", () => {
     const { words, button, onRetry, onRefused } = header(false, "MacBook Pro is offline");
     expect(flat(words.props.style).color).toBe(stubColors.textBright);
-    (button("Try again")!.props.onPress as () => void)();
+    (button("Try Again")!.props.onPress as () => void)();
     expect(onRetry).toHaveBeenCalledTimes(1);
     expect(onRefused).not.toHaveBeenCalled();
   });

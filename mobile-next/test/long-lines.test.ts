@@ -23,7 +23,7 @@ function row(settings: object, alt = false) {
 describe("the Long lines row", () => {
   it("Auto, Wrap and Scroll, the saved one chosen, 44 pt high", () => {
     const { tree, choices } = row({ longLines: "scroll" });
-    expect(textOf(tree)).toBe("Long linesAutoWrapScroll");
+    expect(textOf(tree)).toBe("Long LinesAutoWrapScroll");
     expect(choices.map((c) => [c.props.accessibilityLabel, (c.props.accessibilityState as { checked: boolean }).checked])).toEqual([["Auto", false], ["Wrap", false], ["Scroll", true]]);
   });
   it("a choice is saved and counted, the same one again too: the blocks' own switches end", () => {
@@ -47,7 +47,7 @@ describe("the Long lines row", () => {
       return findAll(tree, (n) => n.type === "LongLinesRow").length;
     };
     expect(menu()).toBe(1);
-    expect(menu({ label: "Agent view", onPress: () => {} })).toBe(1);
+    expect(menu({ label: "Agent View", onPress: () => {} })).toBe(1);
     expect(menu({ label: "Screen", onPress: () => {} })).toBe(0);
   });
 });

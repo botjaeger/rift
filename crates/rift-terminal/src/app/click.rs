@@ -12,7 +12,11 @@ impl App {
         event_loop: &ActiveEventLoop,
         window: &Window,
     ) {
-        if state == ElementState::Released {
+        // the button under the pointer shows it is pressed until the release
+        let released = state == ElementState::Released;
+        self.win.press_at = (!released).then_some(self.win.mouse);
+        window.request_redraw();
+        if released {
             self.release_left(event_loop, window);
             return;
         }
@@ -265,6 +269,27 @@ impl App {
         let (mx, my) = self.win.mouse;
         let inside =
             |r: &[f32; 4]| mx >= r[0] && mx < r[0] + r[2] && my >= r[1] && my < r[1] + r[3];
+        // an open menu is drawn over the toasts: its rows come first
+        if self.win.context_menu.open {
+            if let Some((i, _)) = self.win.rename {
+                self.commit_rename(i);
+            }
+            let at = (mx, my);
+            match context_menu::hit_at(&self.win.context_menu_hits, at) {
+                // the tabs changed since the last frame: the row under the
+                // pointer may name another tab
+                Some(_) if self.menu_is_stale() => self.win.context_menu.close(),
+                Some(h) => {
+                    let pick = self.win.context_menu.pick(h.item, h.child);
+                    if let context_menu::MenuPick::Run(action) = pick {
+                        self.run_menu_action(action, event_loop);
+                    }
+                }
+                None => self.win.context_menu.close(),
+            }
+            window.request_redraw();
+            return true;
+        }
         // status toasts: ✕ dismisses, the button acts, the chip eats the click
         if let Some(t) = self
             .win
@@ -306,7 +331,7 @@ impl App {
                     // "Open config.toml" does
                     ToastAction::OpenConfig => {
                         if let Some(path) = rift_core::config::config_path() {
-                            self.win.settings.open_page(self.win.settings.page);
+                            self.open_settings();
                             self.open_config_viewer(&path);
                         }
                     }
@@ -376,25 +401,6 @@ impl App {
                 Some(&(_, i)) => self.apply_chip_menu(i),
                 None if inside(&self.win.chip_menu_card) => {}
                 None => self.win.chip_menu = None,
-            }
-            window.request_redraw();
-            return true;
-        }
-        if self.win.context_menu.open {
-            let row = self
-                .win
-                .context_menu_rects
-                .iter()
-                .position(|r| mx >= r[0] && mx < r[0] + r[2] && my >= r[1] && my < r[1] + r[3]);
-            match row {
-                Some(i) => {
-                    let item = &self.win.context_menu.items[i];
-                    if item.enabled {
-                        let action = item.action;
-                        self.run_menu_action(action, event_loop);
-                    }
-                }
-                None => self.win.context_menu.close(),
             }
             window.request_redraw();
             return true;
@@ -571,6 +577,7 @@ impl App {
             | ClickTarget::ToggleAiLimits
             | ClickTarget::TogglePalette
             | ClickTarget::ToggleSettings
+            | ClickTarget::ToolbarMore(_)
             | ClickTarget::UpdateChip
             | ClickTarget::RemoteChip
             | ClickTarget::AdminBadge
@@ -800,7 +807,7 @@ impl App {
             }
             ClickTarget::TabClose(i) => {
                 // closing a tab closes all its panes (warns if busy)
-                self.request_close(CloseScope::Tab(*i), event_loop);
+                self.request_close(CloseScope::Tab(self.tab_uid(*i)), event_loop);
             }
             ClickTarget::TabNew => self.spawn_new_tab(),
             ClickTarget::TabProfiles => {
@@ -824,6 +831,7 @@ impl App {
             ClickTarget::ToggleAiLimits => self.handle_action(AppAction::AiLimits, event_loop),
             ClickTarget::TogglePalette => self.handle_action(AppAction::TogglePalette, event_loop),
             ClickTarget::ToggleSettings => self.handle_action(AppAction::OpenSettings, event_loop),
+            ClickTarget::ToolbarMore(items) => self.open_toolbar_more(items),
             ClickTarget::UpdateChip => self.handle_action(AppAction::UpdateRift, event_loop),
             ClickTarget::RemoteChip => {
                 self.win

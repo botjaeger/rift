@@ -97,7 +97,7 @@ export default function LocalPageSheet() {
   return (
     <SheetFrame
       board={footer === null ? "localPageBlocked" : "localPage"}
-      title="Open a local page"
+      title="Open a Local Page"
       subtitle={name ? `On ${name}` : "Computer not found"}
       onClose={() => router.back()}
       footer={footer}

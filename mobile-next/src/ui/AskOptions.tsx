@@ -6,7 +6,7 @@ import { optionText } from "@/paneView";
 import type { Waiting } from "@/protocol/types";
 import { Field } from "./Field";
 import { Icon } from "./Icon";
-import { CONTROL_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, space, TOUCH, makeStyles, useColors } from "./theme";
 
 /** An option row's height. */
 export const ASK_OPTION_HEIGHT = 52;
@@ -23,7 +23,7 @@ export function AskOption({
   disabled,
   hint,
   onPress,
-  maxFontSizeMultiplier = CONTROL_FONT_SCALE,
+  maxFontSizeMultiplier = TEXT_FONT_SCALE,
 }: {
   /** The key the program numbers it with ("1"); absent for an unnumbered menu. */
   number?: string;
@@ -78,7 +78,7 @@ export function AskChoices({
   onPick,
   initialReply = false,
   onReplying,
-  maxFontSizeMultiplier = CONTROL_FONT_SCALE,
+  maxFontSizeMultiplier = TEXT_FONT_SCALE,
   children,
 }: {
   w: Waiting;

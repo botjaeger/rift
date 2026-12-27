@@ -93,6 +93,7 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
   const dismissKeyboard = vi.fn();
   const closeShell = vi.fn();
   const setSwiped = vi.fn();
+  const setHeld = vi.fn();
   const moveShell = vi.fn(async (_h: string, _p: number, _k: string, _to: number) => o.moveResult ?? { ok: true });
   const announce = vi.fn();
   /** Each value the rows' drag offsets were set to. */
@@ -133,9 +134,12 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
     "@/allTabs": allTabsModel,
     "@/chips": chips,
     "@/fleet": { canOperate: () => o.operate ?? true, canClose: () => (o.operate ?? true) && (o.close ?? true), canMove: () => o.movable ?? true },
+    "@/ui/ConfirmSheet": { useConfirm: () => ({ ask: vi.fn(), sheet: null }) },
+    "@/ui/TabMenu": { TabMenu: "TabMenu" },
+    "@/ui/UndoClose": { UndoClose: "UndoClose" },
     "@/now": now,
     "@/reorder": reorder,
-    "@/onSwiped": { SWIPED: setSwiped },
+    "@/onSwiped": { SWIPED: setSwiped, HELD: setHeld },
     "@/ui/ReorderRow": reorderRow,
     "@/runtime": {
       fleet: { retry, waitingSince: () => null, retryInit: vi.fn(), moveShell, refreshTabs },
@@ -151,8 +155,8 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
     "@/ui/Field": { Field: "Field" },
     "../../modules/rift-keys": { dismissKeyboard },
     "@/ui/format": format,
-    "@/ui/Home": { Home: "Home" },
-    "@/ui/newTab": { canNewTab: () => true },
+    "@/ui/Home": { Home: "Home", Lines: "Lines" },
+    "@/ui/newTab": { canNewTab: () => true, canNewPane: () => o.operate ?? true },
     "@/ui/Notice": { ErrorText: "ErrorText" },
     "@/ui/Icon": { Icon: "Icon" },
     "@/ui/sheet": { useSheetHeight: () => 744 },
@@ -166,15 +170,16 @@ const sheet = (o: { hosts?: HostView[]; params?: object; query?: string; movable
   const edit = (s: string) =>
     s
       .replace('const [query, setQuery] = useState("");', `const [query, setQuery] = useState(${JSON.stringify(o.query ?? "")});`)
-      .replace('import { useActionScope }', 'import { SWIPED } from "@/onSwiped";\nimport { useActionScope }')
+      .replace('import { useActionScope }', 'import { HELD, SWIPED } from "@/onSwiped";\nimport { useActionScope }')
       .replace("const [swiped, setSwiped] = useState<string | null>(null);", `const [swiped, setSwiped] = [${JSON.stringify(o.swiped ?? null)} as string | null, SWIPED];`)
+      .replace("const [held, setHeld] = useState<TabListItem | null>(null);", "const [held, setHeld] = [null as TabListItem | null, HELD];")
       .replace("useState<ReadonlySet<string>>(() => new Set())", `useState<ReadonlySet<string>>(() => new Set(${JSON.stringify(o.opened ?? [])}))`);
   const { AllTabs } = load("ui/AllTabs.tsx", deps, edit) as { AllTabs: (p: object) => unknown };
   const tree = render({ type: AllTabs, props: { mode: "sheet", children: [] } });
   const list = findAll(tree, (n) => n.type === "FlashList")[0]!;
   const props = list.props as unknown as { data: TabListItem[]; renderItem: (a: { item: TabListItem }) => unknown };
   const items = props.data.map((item) => render(props.renderItem({ item })));
-  return { tree, items, props, router, retry, moveShell, closeShell, setSwiped, announce, focusEffects, dismissKeyboard, refreshTabs, offsets };
+  return { tree, items, props, router, retry, moveShell, closeShell, setSwiped, setHeld, announce, focusEffects, dismissKeyboard, refreshTabs, offsets };
 };
 
 /** The drag of the row labelled `label…`: the pan of the GestureDetector around it. */
@@ -245,7 +250,7 @@ describe("Tabs sheet at 4 tabs", () => {
 
   it("+ in the header opens the New tab sheet; none for a view-only device", () => {
     const add = (t: ReturnType<typeof sheet>) => (findAll(t.tree, (n) => n.type === "SheetHeader")[0]!.props.accessory as Node).props;
-    expect(add(s)).toMatchObject({ icon: "add", label: "New tab", disabled: false });
+    expect(add(s)).toMatchObject({ icon: "add", label: "New Tab", disabled: false });
     (add(s).onPress as () => void)();
     // it starts in the pane's folder, beside it
     expect(s.router.push).toHaveBeenCalledWith({ pathname: "/new", params: { key: "mbp", pane: "4", from: "sheet" } });
@@ -323,7 +328,7 @@ describe("Tabs sheet at 40 and 100 tabs", () => {
   it("the search; no count, nothing at the foot", () => {
     const s = sheet({ hosts: forty() });
     expect(findAll(s.tree, (n) => n.type === "SheetHeader")[0]!.props.title).toBe("Tabs");
-    expect(findAll(s.tree, (n) => n.type === "Field")[0]!.props.label).toBe("Filter tabs");
+    expect(findAll(s.tree, (n) => n.type === "Field")[0]!.props.label).toBe("Search Tabs");
     expect(textOf(s.tree)).not.toMatch(/Showing|Scroll|40/);
     expect(s.items).toHaveLength(40);
   });
@@ -347,7 +352,7 @@ describe("Tabs sheet at 40 and 100 tabs", () => {
   it("an unreachable computer: why, and Try again", () => {
     const s = sheet({ params: { key: "mini" } });
     expect(findAll(s.tree, (n) => n.type === "Text").map(textOf)).toContain("Can’t reach Mac mini");
-    const again = findAll(s.tree, (n) => n.type === "Button" && n.props.label === "Try again")[0]!;
+    const again = findAll(s.tree, (n) => n.type === "Button" && n.props.label === "Try Again")[0]!;
     (again.props.onPress as () => void)();
     expect(s.retry).toHaveBeenCalledWith("mini");
     expect((findAll(s.tree, (n) => n.type === "SheetHeader")[0]!.props.accessory as Node).props.disabled).toBe(true);
@@ -365,7 +370,7 @@ describe("Tabs sheet: tabs and a split tab's panes reorder (hold and drag, Move 
     ]),
   ];
   const actions = (t: ReturnType<typeof sheet>, label: string) =>
-    ((findAll(t.items, (n) => String(n.props.accessibilityLabel ?? "").startsWith(label))[0]!.props.accessibilityActions ?? []) as { label: string }[]).map((a) => a.label).filter((l) => !l.startsWith("Close"));
+    ((findAll(t.items, (n) => String(n.props.accessibilityLabel ?? "").startsWith(label))[0]!.props.accessibilityActions ?? []) as { label: string }[]).map((a) => a.label).filter((l) => !l.startsWith("Close") && l !== "Show menu");
   const act = (t: ReturnType<typeof sheet>, label: string, name: "moveUp" | "moveDown" | "left" | "right") =>
     (findAll(t.items, (n) => String(n.props.accessibilityLabel ?? "").startsWith(label))[0]!.props.onAccessibilityAction as (e: object) => void)({ nativeEvent: { actionName: name } });
 
@@ -374,6 +379,23 @@ describe("Tabs sheet: tabs and a split tab's panes reorder (hold and drag, Move 
     expect(actions(t, "web,")).toEqual(["Move down"]);
     expect(actions(t, "api,")).toEqual(["Move up", "Move down"]);
     expect(actions(t, "ask,")).toEqual(["Move up"]);
+  });
+
+  // the HigHoldNew board: a hold let go in place shows the tab and its actions, as on Tabs
+  it("a hold let go where it was opens the menu and moves nothing; a screen reader has it as an action", () => {
+    const t = sheet({ hosts: fleetOf() });
+    const row = findAll(t.items, (n) => String(n.props.accessibilityLabel ?? "").startsWith("docs,"))[0]!;
+    expect((row.props.accessibilityActions as { name: string; label: string }[]).filter((a) => a.name === "more")).toEqual([{ name: "more", label: "Show menu" }]);
+    const pan = panOf(t.items, "docs,");
+    pan.start();
+    pan.update({ translationX: 2, translationY: -5 });
+    pan.end({ translationX: 2, translationY: -5 });
+    expect(t.moveShell).not.toHaveBeenCalled();
+    expect(t.setHeld).toHaveBeenCalledOnce();
+    // past the slop but not past a neighbour: a drag put back, no menu
+    pan.start();
+    pan.end({ translationX: 0, translationY: -20 });
+    expect(t.setHeld).toHaveBeenCalledOnce();
   });
 
   it("Move down takes the computer's place of the next tab, and says where it went", async () => {
@@ -443,7 +465,8 @@ describe("Tabs sheet: pull to refresh", () => {
 
   it("the words of the empty list let the finger through to the list; Try again still takes a tap", () => {
     const t = sheet({ params: { key: "mini" } });
-    const over = findAll(t.tree, (n) => n.type === "View" && n.props.pointerEvents === "box-none");
+    // the third is the Undo toast's place, over the foot
+    const over = findAll(t.tree, (n) => n.type === "View" && n.props.pointerEvents === "box-none" && findAll(n, (m) => m.type === "UndoClose").length === 0);
     // the overlay and its box
     expect(over).toHaveLength(2);
     const words = findAll(over[1], (n) => n.props.pointerEvents === "none");

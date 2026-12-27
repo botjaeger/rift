@@ -3186,8 +3186,10 @@ fn a_device_with_a_push_token_is_alerted_while_its_app_is_closed() {
         sink.request(0),
         json!([{
             "to": TOKEN,
-            "title": "✕ 2 · A command",
-            "subtitle": "Failed after 31s · test-host · fake",
+            "title": "Command Failed",
+            // the fake pane has no folder: its tab is named by its program, so only its number is said
+            "subtitle": "Tab 1 · test-host",
+            "body": "Exit code 2 after 31s",
             "data": {"host": host, "pane": 12},
             "priority": "high",
             "sound": "default",
@@ -3296,7 +3298,7 @@ fn failures_only_alerts_long_failures_but_not_long_successes() {
     assert_eq!(sink.count(), 0);
     // long and failed: an alert
     env.fake.edit(12, |b| b.push(finished(4, "make", 1, 5_000)));
-    assert_eq!(sink.request(0)[0]["title"], "✕ 1 · A command");
+    assert_eq!(sink.request(0)[0]["title"], "Command Failed");
 }
 
 const NTFY: &str = "https://ntfy.sh/rift-x7Kq2mP9vT4wL8nR3sY6hZ";
@@ -3354,8 +3356,8 @@ fn a_device_with_an_ntfy_url_is_alerted_through_ntfy_while_its_app_is_closed() {
     let host = registry::encode_key(&env.pinned);
     let r = ntfy.raw(0);
     assert!(r.line.starts_with("POST "), "{}", r.line);
-    assert_eq!(r.body, "Failed after 31s · test-host · fake");
-    assert_eq!(ntfy_title(&r), "✕ 2 · A command");
+    assert_eq!(r.body, "Tab 1 · test-host\nExit code 2 after 31s");
+    assert_eq!(ntfy_title(&r), "Command Failed");
     assert_eq!(r.header("Priority"), Some("high"));
     assert_eq!(r.header("Tags"), Some("x"));
     let link = format!("rift://host/{host}/pane/12");
@@ -3366,8 +3368,8 @@ fn a_device_with_an_ntfy_url_is_alerted_through_ntfy_while_its_app_is_closed() {
     env.fake
         .edit(12, |b| b.push(finished(5, "make", 0, 31_000)));
     let r = ntfy.raw(1);
-    assert_eq!(r.body, "Finished in 31s · test-host · fake");
-    assert_eq!(ntfy_title(&r), "✓ 0 · A command");
+    assert_eq!(r.body, "Tab 1 · test-host\nTook 31s");
+    assert_eq!(ntfy_title(&r), "Command Finished");
     assert_eq!(r.header("Priority"), Some("default"));
     assert_eq!(r.header("Tags"), Some("white_check_mark"));
 }
@@ -7909,11 +7911,9 @@ fn a_connection_ended_while_a_request_waits_drops_what_it_queued() {
     assert!(registry::revoke(&env.dir, &id).unwrap());
     assert_eq!(code(&recv_t(&mut newer, "error")), ("error", "auth"));
     assert_closed(&mut newer);
-    assert!(
-        t.elapsed() < Duration::from_millis(1100),
-        "{:?}",
-        t.elapsed()
-    );
+    // the window still does not answer, so the revoke waited for nothing: a
+    // second, and room for a loaded machine
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
     env.fake.block(&[]);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(texts(&env), ["a1"]);

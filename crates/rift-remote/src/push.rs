@@ -14,6 +14,9 @@
 //! host key and pane (to open it on a tap) and, only when the device asked
 //! for it, the command line; never output. An AI limit alert (`limit_alerts`)
 //! carries the two lines the computer worded and the host key, and no pane.
+//! Without `show_command` no alert has a command, an agent's answer or an
+//! account's address, nor a tab's name that can be a command (`tab_names`): a
+//! lock screen shows it to everyone.
 
 use crate::registry::{self, Device};
 use serde_json::{Value, json};
@@ -181,9 +184,9 @@ pub(crate) struct Finished<'a> {
     pub command: &'a str,
     pub exit: Option<i32>,
     pub duration_ms: u64,
-    /// The pane's tab as the phone names it ([`tab_name`]); `None` when the
+    /// The pane's tab as the phone names it ([`tab_names`]); `None` when the
     /// pane is no longer in the topology.
-    pub tab: Option<&'a str>,
+    pub tab: Option<&'a TabNames>,
 }
 
 /// One alert for one device.
@@ -194,10 +197,12 @@ pub(crate) struct Alert {
     pub token: Option<String>,
     /// The ntfy topic URL to send it to, if any.
     pub ntfy: Option<String>,
-    /// "✓ 0 · make release" (the command is "A command" unless asked for).
+    /// "✓ 0 · make release"; "Command Failed" with the command hidden.
     pub title: String,
-    /// "Finished in 113ms · Mac · api".
+    /// "Finished in 113ms · Mac · api"; "api · Mac" with the command hidden.
     pub subtitle: String,
+    /// "Exit code 101 after 8.4s", with the command hidden; else empty.
+    pub body: String,
     /// The pane a tap opens; `None`: an AI limit, whose tap opens the limits.
     pub pane: Option<u64>,
     pub exit: Option<i32>,
@@ -244,6 +249,41 @@ pub fn tab_name(title: &str, index: usize) -> String {
     }
 }
 
+/// A tab's two names in an alert: with "Show the command", and without it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TabNames {
+    shown: String,
+    hidden: String,
+}
+
+impl TabNames {
+    fn get(&self, show_command: bool) -> &str {
+        if show_command {
+            &self.shown
+        } else {
+            &self.hidden
+        }
+    }
+}
+
+/// `tab`'s names. A tab is named by its focused pane's folder; without a
+/// known folder its name is the title the program set, which can be the
+/// command line itself (a shell over ssh), so the hidden name is "Tab N" (the
+/// app's `hiddenTabTitle`).
+pub(crate) fn tab_names(tab: &crate::protocol::Tab) -> TabNames {
+    let shown = tab_name(&tab.title, tab.index);
+    let folder = tab
+        .panes
+        .iter()
+        .any(|p| p.active && p.cwd.as_deref().is_some_and(|c| !c.is_empty()));
+    let hidden = if folder {
+        shown.clone()
+    } else {
+        tab_name("", tab.index)
+    };
+    TabNames { shown, hidden }
+}
+
 /// `command` on one line, cut to [`MAX_TITLE_COMMAND`] characters.
 fn title_command(command: &str) -> String {
     let one: String = command.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -256,12 +296,25 @@ fn title_command(command: &str) -> String {
     cut
 }
 
-/// The alert's title and subtitle, the same words as the app's own
+/// The words of an alert: its title, subtitle and body (often empty).
+type Words = (String, String, String);
+
+/// Where an alert that hides the command comes from: "api · Mac" (the app's
+/// `hiddenPlace`).
+fn place(host: &str, tab: Option<&str>) -> String {
+    match tab {
+        Some(tab) if !tab.is_empty() => format!("{tab} · {host}"),
+        _ => host.to_string(),
+    }
+}
+
+/// The alert's title, subtitle and body, the same words as the app's own
 /// notifications (`mobile-next/src/notifyText.ts`): "✓ 0 · make release" /
 /// "Finished in 2m 5s · Mac · api", "✕ 101 · …" / "Failed after 8.4s · Mac ·
 /// api", "✓ · …" when the shell reported no status; the tab is left out when
-/// unknown. Without `show_command` the command is "A command" (the tab
-/// stays, as the NotifyHidden board shows). Never output.
+/// unknown. Without `show_command`: "Command Failed" / "api · Mac" / "Exit
+/// code 101 after 8.4s", or "Command Finished" / … / "Took 2m 5s". Never
+/// output.
 pub fn alert_text(
     host: &str,
     tab: Option<&str>,
@@ -269,23 +322,24 @@ pub fn alert_text(
     command: &str,
     show_command: bool,
     duration_ms: u64,
-) -> (String, String) {
+) -> Words {
+    let took = duration_text(duration_ms);
+    if !show_command {
+        let (title, body) = match exit {
+            None | Some(0) => ("Command Finished", format!("Took {took}")),
+            Some(code) => ("Command Failed", format!("Exit code {code} after {took}")),
+        };
+        return (title.into(), place(host, tab), body);
+    }
     let mark = match exit {
         None => "✓".to_string(),
         Some(0) => "✓ 0".to_string(),
         Some(code) => format!("✕ {code}"),
     };
-    let what = if show_command {
-        let c = title_command(command);
-        if c.is_empty() {
-            "A command".to_string()
-        } else {
-            c
-        }
-    } else {
-        "A command".to_string()
-    };
-    let took = duration_text(duration_ms);
+    let mut what = title_command(command);
+    if what.is_empty() {
+        what = "A command".to_string();
+    }
     let verb = match exit {
         None | Some(0) => format!("Finished in {took}"),
         Some(_) => format!("Failed after {took}"),
@@ -294,7 +348,7 @@ pub fn alert_text(
         Some(tab) if !tab.is_empty() => format!("{verb} · {host} · {tab}"),
         _ => format!("{verb} · {host}"),
     };
-    (format!("{mark} · {what}"), subtitle)
+    (format!("{mark} · {what}"), subtitle, String::new())
 }
 
 /// Which devices get an alert for `done`: those waiting on its pane (the
@@ -319,9 +373,9 @@ pub(crate) fn alerts(
         if !(asked || long) {
             continue;
         }
-        let (title, subtitle) = alert_text(
+        let (title, subtitle, body) = alert_text(
             host,
-            done.tab,
+            done.tab.map(|t| t.get(reg.show_command)),
             done.exit,
             done.command,
             reg.show_command,
@@ -333,6 +387,7 @@ pub(crate) fn alerts(
             ntfy: reg.ntfy.clone(),
             title,
             subtitle,
+            body,
             pane: Some(done.pane),
             exit: done.exit,
             asked,
@@ -348,16 +403,12 @@ pub(crate) fn alerts(
 /// followed.
 pub(crate) fn agent_alerts(
     a: &crate::AgentAlert,
-    tab: Option<&str>,
+    tab: Option<&TabNames>,
     devices: &[Device],
     host: &str,
 ) -> Vec<Alert> {
     let what = if a.failed { "failed" } else { "done" };
     let title = format!("{} · {what}", a.agent);
-    let place = match tab {
-        Some(tab) if !tab.is_empty() => format!("{host} · {tab}"),
-        _ => host.to_string(),
-    };
     devices
         .iter()
         .filter_map(|d| {
@@ -366,7 +417,7 @@ pub(crate) fn agent_alerts(
             let subtitle = if reg.show_command && !text.is_empty() {
                 title_text(text)
             } else {
-                place.clone()
+                place(host, tab.map(|t| t.get(reg.show_command)))
             };
             Some(Alert {
                 device: d.id.clone(),
@@ -374,6 +425,7 @@ pub(crate) fn agent_alerts(
                 ntfy: reg.ntfy.clone(),
                 title: title.clone(),
                 subtitle,
+                body: String::new(),
                 pane: Some(a.pane),
                 exit: a.failed.then_some(1),
                 asked: true,
@@ -383,7 +435,8 @@ pub(crate) fn agent_alerts(
 }
 
 /// The alerts of an AI limit nearly reached, for every device that asked for
-/// them (`push` with `ai_limits`), in the computer's words.
+/// them (`push` with `ai_limits`), in the computer's words; without "Show the
+/// command" the account stays out.
 pub(crate) fn limit_alerts(a: &crate::AiLimitAlert, devices: &[Device]) -> Vec<Alert> {
     devices
         .iter()
@@ -394,13 +447,28 @@ pub(crate) fn limit_alerts(a: &crate::AiLimitAlert, devices: &[Device]) -> Vec<A
                 token: reg.token,
                 ntfy: reg.ntfy,
                 title: a.title.clone(),
-                subtitle: a.text.clone(),
+                subtitle: limit_text(&a.text, reg.show_command),
+                body: String::new(),
                 pane: None,
                 exit: None,
                 asked: true,
             })
         })
         .collect()
+}
+
+/// An AI limit's second line, "user@example.com · resets at 11:20"; with the
+/// account hidden only the reset time stays: "Resets at 11:20", or nothing
+/// (the app's `limitText`).
+fn limit_text(text: &str, show_command: bool) -> String {
+    if show_command {
+        return text.to_string();
+    }
+    let last = text.rsplit(" · ").next().unwrap_or("");
+    match last.get(..7) {
+        Some(start) if start.eq_ignore_ascii_case("resets ") => format!("Resets {}", &last[7..]),
+        _ => String::new(),
+    }
 }
 
 /// Longest agent answer in a subtitle (characters, `…` included).
@@ -446,14 +514,18 @@ pub(crate) fn payload(alerts: &[&Alert], host_key: &str) -> String {
                 Some(pane) => json!({"host": host_key, "pane": pane}),
                 None => json!({"host": host_key, "limits": true}),
             };
-            json!({
+            let mut msg = json!({
                 "to": a.token,
                 "title": a.title,
                 "subtitle": a.subtitle,
                 "data": data,
                 "priority": "high",
                 "sound": "default",
-            })
+            });
+            if !a.body.is_empty() {
+                msg["body"] = json!(a.body);
+            }
+            msg
         })
         .collect();
     Value::Array(msgs).to_string()
@@ -494,10 +566,18 @@ fn header_value(value: &str) -> String {
 /// The ntfy request for `alert`: its headers (`Name: value`) and its body,
 /// the subtitle ("Finished in 113ms · Mac"), cut at [`MAX_NTFY_BODY`]
 /// (`docs/remote-protocol.md` § Push). ntfy has a title and a message only,
-/// so the message is the subtitle.
+/// so the message is the subtitle, and the body on a line of its own.
 pub(crate) fn ntfy_request(alert: &Alert, host_key: &str) -> (Vec<String>, String) {
     let failed = !matches!(alert.exit, None | Some(0));
     let mut body = alert.subtitle.clone();
+    if !alert.body.is_empty() {
+        body.push('\n');
+        body.push_str(&alert.body);
+    }
+    if body.is_empty() {
+        // ntfy shows an empty message as "triggered"
+        body.push_str("Open Rift to see it.");
+    }
     if body.len() > MAX_NTFY_BODY {
         let mut end = MAX_NTFY_BODY;
         while !body.is_char_boundary(end) {
@@ -849,11 +929,11 @@ mod tests {
             failed: false,
             text: "Fixed the\nlogin form.".into(),
         };
-        let out = agent_alerts(&a, Some("api"), &devices, "Mac");
+        let out = agent_alerts(&a, Some(&named("api")), &devices, "Mac");
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].title, "Claude Code · done");
         assert_eq!(out[0].subtitle, "Fixed the login form.");
-        assert_eq!(out[1].subtitle, "Mac · api");
+        assert_eq!(out[1].subtitle, "api · Mac");
         assert!(
             out.iter()
                 .all(|x| x.asked && x.pane == Some(9) && x.exit.is_none())
@@ -876,7 +956,7 @@ mod tests {
             r.as_mut().unwrap().ai_limits = true;
             r
         };
-        let mut both = asks(reg(None, false));
+        let mut both = asks(reg(None, true));
         both.as_mut().unwrap().ntfy = Some("https://ntfy.sh/t".into());
         let devices = vec![
             device("on", both),
@@ -934,13 +1014,21 @@ mod tests {
         assert_eq!(who(a), ["f"]);
     }
 
+    fn named(name: &str) -> TabNames {
+        TabNames {
+            shown: name.into(),
+            hidden: name.into(),
+        }
+    }
+
     fn done(pane: u64, duration_ms: u64, exit: Option<i32>) -> Finished<'static> {
+        static API: std::sync::LazyLock<TabNames> = std::sync::LazyLock::new(|| named("api"));
         Finished {
             pane,
             command: "make release",
             exit,
             duration_ms,
-            tab: Some("api"),
+            tab: Some(&API),
         }
     }
 
@@ -979,8 +1067,9 @@ mod tests {
             a.iter().map(|a| a.device.as_str()).collect::<Vec<_>>(),
             ["long"]
         );
-        assert_eq!(a[0].title, "✓ 0 · A command");
-        assert_eq!(a[0].subtitle, "Finished in 30s · Mac · api");
+        assert_eq!(a[0].title, "Command Finished");
+        assert_eq!(a[0].subtitle, "api · Mac");
+        assert_eq!(a[0].body, "Took 30s");
         assert!(
             !a[0].title.contains("make"),
             "the command stays out unless asked"
@@ -1026,6 +1115,7 @@ mod tests {
             ntfy: None,
             title: "✓ 0 · make release".into(),
             subtitle: "Finished in 113ms · Mac".into(),
+            body: String::new(),
             pane: Some(12),
             exit: Some(0),
             asked: false,
@@ -1119,6 +1209,7 @@ mod tests {
             ntfy: Some("https://ntfy.sh/t".into()),
             title: title.into(),
             subtitle: subtitle.into(),
+            body: String::new(),
             pane: Some(12),
             exit,
             asked: false,
@@ -1149,7 +1240,11 @@ mod tests {
 
     #[test]
     fn the_alert_words() {
-        let t = |exit, cmd: &str, show, ms| alert_text("Mac", None, exit, cmd, show, ms);
+        let t = |exit, cmd: &str, show, ms| {
+            let (title, subtitle, body) = alert_text("Mac", None, exit, cmd, show, ms);
+            assert_eq!(body.is_empty(), show, "a body only with the command hidden");
+            (title, subtitle)
+        };
         assert_eq!(
             t(Some(0), "psa", true, 113),
             ("✓ 0 · psa".into(), "Finished in 113ms · Mac".into())
@@ -1178,10 +1273,11 @@ mod tests {
             ),
             (
                 "✓ 0 · pnpm build".into(),
-                "Finished in 8.4s · MacBook Pro · api".into()
+                "Finished in 8.4s · MacBook Pro · api".into(),
+                String::new()
             )
         );
-        // the command hidden, the tab kept (the NotifyHidden board)
+        // the command hidden, the tab kept (the HigLockNew board)
         assert_eq!(
             alert_text(
                 "MacBook Pro",
@@ -1192,8 +1288,9 @@ mod tests {
                 3_100
             ),
             (
-                "✕ 1 · A command".into(),
-                "Failed after 3.1s · MacBook Pro · web".into()
+                "Command Failed".into(),
+                "web · MacBook Pro".into(),
+                "Exit code 1 after 3.1s".into()
             )
         );
         // an empty tab name adds nothing
@@ -1204,8 +1301,9 @@ mod tests {
         // privacy: no command unless asked
         assert_eq!(
             t(Some(2), "secret --token x", false, 1_000).0,
-            "✕ 2 · A command"
+            "Command Failed"
         );
+        assert_eq!(t(None, "secret", false, 1_000).0, "Command Finished");
         assert_eq!(t(Some(0), "  \n ", true, 1).0, "✓ 0 · A command");
         // a long command is cut to 40 characters, a multi-line one joined
         let long = t(Some(0), &"é".repeat(60), true, 1).0;
@@ -1213,6 +1311,130 @@ mod tests {
         assert_eq!(t(Some(0), "a\n  b\tc", true, 1).0, "✓ 0 · a b c");
         let exact = "x".repeat(MAX_TITLE_COMMAND);
         assert_eq!(t(Some(0), &exact, true, 1).0, format!("✓ 0 · {exact}"));
+    }
+
+    /// Every alert builder, on both ways out (Expo and ntfy): without "Show
+    /// the command" nothing private leaves, with it the words are there.
+    #[test]
+    fn no_alert_names_a_command_an_answer_or_an_account_with_show_the_command_off() {
+        let now = Instant::now();
+        let sent = |show: bool| {
+            let mut r = reg(Some(0), show);
+            let set = r.as_mut().unwrap();
+            (set.ntfy, set.ai_limits) = (Some("https://ntfy.sh/t".into()), true);
+            let devices = [device("d", r)];
+            let mut all = Vec::new();
+            for exit in [None, Some(0), Some(101)] {
+                let done = Finished {
+                    pane: 1,
+                    command: "deploy --token SECRET",
+                    exit,
+                    duration_ms: 8_400,
+                    tab: Some(&named("api")),
+                };
+                all.extend(alerts(&done, &devices, &mut Watches::default(), "Mac", now));
+            }
+            for failed in [false, true] {
+                let a = crate::AgentAlert {
+                    pane: 1,
+                    agent: "Claude Code".into(),
+                    failed,
+                    text: "The key is SECRET.".into(),
+                };
+                all.extend(agent_alerts(&a, Some(&named("api")), &devices, "Mac"));
+            }
+            for text in [
+                "SECRET@example.com · resets at 11:20",
+                "SECRET@example.com",
+                "SECRET · x · resets Dec 29, 09:41",
+                "",
+            ] {
+                let a = crate::AiLimitAlert {
+                    title: "Claude: 90% of the 5-hour limit".into(),
+                    text: text.into(),
+                };
+                all.extend(limit_alerts(&a, &devices));
+            }
+            assert_eq!(all.len(), 9);
+            all
+        };
+        for a in sent(false) {
+            let (headers, body) = ntfy_request(&a, "K");
+            let out = format!("{}{headers:?}{body}{}", payload(&[&a], "K"), a.title);
+            assert!(!out.contains("SECRET") && !out.contains('@'), "{out}");
+        }
+        let hidden = sent(false);
+        assert_eq!(hidden[2].body, "Exit code 101 after 8.4s");
+        let (_, body) = ntfy_request(&hidden[2], "K");
+        assert_eq!(body, "api · Mac\nExit code 101 after 8.4s");
+        let v: Value = serde_json::from_str(&payload(&[&hidden[2]], "K")).unwrap();
+        assert_eq!(v[0]["body"], "Exit code 101 after 8.4s");
+        assert_eq!(hidden[5].subtitle, "Resets at 11:20");
+        assert_eq!(hidden[6].subtitle, "");
+        assert_eq!(hidden[7].subtitle, "Resets Dec 29, 09:41");
+        assert_eq!(ntfy_request(&hidden[6], "K").1, "Open Rift to see it.");
+        // the same facts with the switch on: each one is there
+        let shown = sent(true);
+        let named = shown.iter().filter(|a| {
+            let v = payload(&[a], "K");
+            v.contains("SECRET")
+        });
+        assert_eq!(named.count(), 8, "all but the limit without a text");
+    }
+
+    /// The desktop names a tab by its focused pane's folder, else by the
+    /// title its program set: that one can be the command line.
+    #[test]
+    fn a_tab_named_by_its_program_is_a_number_with_show_the_command_off() {
+        let tab = |panes: Value| -> crate::protocol::Tab {
+            serde_json::from_value(json!({
+                "index": 1, "title": "ssh SECRET", "active": true, "panes": panes,
+            }))
+            .unwrap()
+        };
+        let pane = |id: u64, active: bool, cwd: Value| {
+            json!({"id": id, "active": active, "cwd": cwd, "job": null,
+                   "last_command": null, "last_exit": null})
+        };
+        let devices = [
+            device("hides", reg(Some(0), false)),
+            device("shows", reg(Some(0), true)),
+        ];
+        let now = Instant::now();
+        for panes in [
+            json!([pane(1, true, Value::Null)]),
+            json!([pane(1, true, json!(""))]),
+            // a split: the other pane's folder does not name the tab
+            json!([
+                pane(1, true, Value::Null),
+                pane(2, false, json!("/code/api"))
+            ]),
+        ] {
+            let names = tab_names(&tab(panes));
+            let turn = crate::AgentAlert {
+                pane: 1,
+                agent: "Claude Code".into(),
+                failed: false,
+                text: String::new(),
+            };
+            let done = Finished {
+                pane: 1,
+                command: "make",
+                exit: Some(0),
+                duration_ms: 1_000,
+                tab: Some(&names),
+            };
+            let mut all = alerts(&done, &devices, &mut Watches::default(), "Mac", now);
+            all.extend(agent_alerts(&turn, Some(&names), &devices, "Mac"));
+            for a in all {
+                let (hides, said) = (a.device == "hides", a.subtitle.contains("SECRET"));
+                assert_eq!(said, !hides, "{a:?}");
+                assert!(!hides || a.subtitle == "Tab 2 · Mac", "{a:?}");
+            }
+        }
+        // the focused pane's folder names it: said on both
+        let names = tab_names(&tab(json!([pane(1, true, json!("/code/api"))])));
+        assert_eq!(names.get(false), names.get(true));
     }
 
     #[test]

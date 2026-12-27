@@ -127,7 +127,7 @@ describe("New tab sheet: folders, Browse…, the programs", () => {
 
   it("is titled New tab, with ✕ and no subtitle", () => {
     const frame = frameOf(s.tree);
-    expect([frame.props.title, frame.props.subtitle, frame.props.board, frame.props.done]).toEqual(["New tab", undefined, "new", true]);
+    expect([frame.props.title, frame.props.subtitle, frame.props.board, frame.props.done]).toEqual(["New Tab", undefined, "new", true]);
   });
 
   it("four programs at the foot, each saying where it opens", () => {
@@ -158,8 +158,8 @@ describe("New tab sheet: what changes it", () => {
   });
 
   it("opened with mode split from a pane that can split: titled Split this tab; with no pane to split, New tab", () => {
-    expect(frameOf(sheet({ initial: "split" }).tree).props.title).toBe("Split this tab");
-    expect(frameOf(sheet({ initial: "split", splittable: false }).tree).props.title).toBe("New tab");
+    expect(frameOf(sheet({ initial: "split" }).tree).props.title).toBe("Split This Tab");
+    expect(frameOf(sheet({ initial: "split", splittable: false }).tree).props.title).toBe("New Tab");
   });
 
   it("a folder tapped is chosen, and the programs open there", () => {

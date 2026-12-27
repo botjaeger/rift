@@ -3,7 +3,7 @@ use crate::pane::{Axis, HandleRect, NodePath, PaneRect, VIEWER_PANE, focus_neigh
 use crate::state::{ClickTarget, Hit, PaneState, TabState};
 use crate::views::completion as completion_view;
 use crate::views::completion::CompletionUi;
-use crate::views::context_menu::{self, ContextMenuState, MenuAction, MenuItem};
+use crate::views::context_menu::{self, ContextMenuState, MenuAction, MenuItem, MenuPick};
 use crate::views::editor::{self, EDITOR_H};
 use crate::views::explorer::{ExplorerHit, ExplorerState};
 use crate::views::notifications::{Kind as AttentionKind, NotificationsHits, NotificationsState};
@@ -94,6 +94,7 @@ mod secrets;
 mod selection;
 mod sessions;
 mod settings_collections;
+mod settings_page;
 mod settings_text;
 mod settings_ui;
 mod shell_widgets;
@@ -123,7 +124,8 @@ use clipboard::large_paste_description;
 use completions::{CompletionRequest, CompletionWorker};
 use config_apply::{config_error_summary, config_errors_note, delete_profile_text};
 use confirm::{
-    CloseScope, ConfigLeave, ConfirmAction, ConfirmClose, close_description, quit_title,
+    CloseScope, ConfigLeave, ConfirmAction, ConfirmClose, ConfirmFocus, close_description,
+    close_text, quit_title, revert_text,
 };
 use editor_keys::{bracketed_paste_on, key_encoding};
 use event_loop::earliest;
@@ -164,6 +166,9 @@ pub enum UserEvent {
     ViewColorRequest(u64, usize, rift_pty::ColorReply),
     /// The system-wide `global_hotkey` was pressed.
     GlobalHotkey,
+    /// macOS's Reduce Transparency or Increase Contrast changed.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    DisplayOptions,
     /// A native menu item was chosen (its id).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Menu(String),
@@ -552,6 +557,11 @@ pub struct App {
     fault_opener: bool,
     /// OS appearance is light (drives `sync_os_theme`).
     os_light: bool,
+    /// The system's display options for drawing (`display_options`).
+    display: crate::display_options::DisplayOptions,
+    /// The Settings page shown last, in any window: where Settings opens
+    /// again (kept across launches, `settings_page.rs`).
+    last_settings_page: crate::views::settings::Page,
     /// Last audible bell: a flood of BELs (`cat` of a binary) plays one sound
     /// per `BELL_SOUND_GAP`, not one process each.
     last_beep: Option<Instant>,
@@ -719,6 +729,10 @@ struct WindowState {
     alt_sides: (bool, bool),
     hits: Vec<Hit>,
     mouse: (f32, f32),
+    /// Where the left button went down, while it is held.
+    press_at: Option<(f32, f32)>,
+    /// The Settings page this window noted last (`remember_settings_page`).
+    noted_page: Option<crate::views::settings::Page>,
     any_running: bool,
     editor_active: bool,
     /// Panes whose command typed while their shell started is due now
@@ -759,7 +773,9 @@ struct WindowState {
     select_scrolled: Option<Instant>,
     last_click: Option<(Instant, (f32, f32), u8)>,
     context_menu: ContextMenuState,
-    context_menu_rects: Vec<[f32; 4]>,
+    /// The OS title last set (`apply_window_title`).
+    title_applied: Option<String>,
+    context_menu_hits: Vec<context_menu::MenuHit>,
     /// The prompt chips' directory / branch picker, its card and rows.
     chip_menu: Option<crate::views::chip_menu::ChipMenu>,
     chip_menu_card: [f32; 4],
@@ -919,7 +935,7 @@ struct WindowState {
     bar_revealed: bool,
     /// Directory the review model was last requested for.
     review_cwd: Option<String>,
-    /// Code "Send to agent…" holds while its target is picked.
+    /// Code "Send to Agent…" holds while its target is picked.
     send_source: Option<crate::views::send_agent::SendSource>,
     /// The link or file path a context menu was opened on: the URL or the
     /// resolved path, the line and column printed with a path, and whether
@@ -1121,7 +1137,8 @@ impl WindowState {
             select_scrolled: None,
             last_click: None,
             context_menu: ContextMenuState::default(),
-            context_menu_rects: Vec::new(),
+            title_applied: None,
+            context_menu_hits: Vec::new(),
             chip_menu: None,
             chip_menu_card: [0.0; 4],
             chip_menu_rows: Vec::new(),
@@ -1200,6 +1217,8 @@ impl WindowState {
             link_press: None,
             link_drag: None,
             tip_hidden_at: None,
+            press_at: None,
+            noted_page: None,
             tip_suppressed: false,
             pointer_in: true,
             bar_revealed: false,
@@ -1324,6 +1343,8 @@ impl App {
             fault_clipboard: false,
             fault_opener: false,
             os_light: false,
+            display: crate::display_options::DisplayOptions::default(),
+            last_settings_page: crate::views::settings::Page::default(),
             last_beep: None,
             attention_requests: 0,
             launch_configs: Vec::new(),

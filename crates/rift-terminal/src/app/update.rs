@@ -527,12 +527,10 @@ impl App {
         let plan = self.update_plan(m, survey);
         self.win.palette.open = false;
         self.win.context_menu.close();
-        self.win.confirm = Some(ConfirmClose {
-            opened: Instant::now(),
-            focus_cancel: false,
-            action: ConfirmAction::Update(Box::new(plan)),
-            commands: Vec::new(),
-        });
+        self.win.confirm = Some(ConfirmClose::new(
+            ConfirmAction::Update(Box::new(plan)),
+            Vec::new(),
+        ));
         if let Some(w) = &self.win.window {
             w.request_redraw();
         }

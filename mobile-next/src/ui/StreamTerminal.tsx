@@ -1,6 +1,6 @@
 import { copied as copyTick } from "@/haptics";
 import * as Clipboard from "expo-clipboard";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   AppState,
@@ -15,7 +15,7 @@ import {
 } from "react-native";
 import { phoneClipboard } from "@/phoneClipboard";
 import { clipboardFiles, dismissKeyboard, KeyCaptureView, type KeyCaptureHandle, type KeyEvent } from "../../modules/rift-keys";
-import { RiftTermView, type RiftTermViewRef, type ScreenInfo, type SelectionInfo, type TapCell } from "../../modules/rift-term";
+import { RiftTermView, type MenuAction, type RiftTermViewRef, type ScreenInfo, type SelectionInfo, type TapCell } from "../../modules/rift-term";
 import { COVER_DRAWN_MS, COVER_MAX_MS, drawn, keepsPicture, OLD_TEXT_MS } from "@/agentView";
 import { showsDeskWidth, wheelTakes } from "@/deskWide";
 import { draftKey } from "@/fleet";
@@ -619,8 +619,9 @@ export function StreamTerminal({
     return () => sub.remove();
   }, []);
 
-  // Selection: the core selects (a hold and a drag, the handles) and tells its text; the
-  // pane's bar copies it, puts it in the command line, finds it or selects all (SelectionBar.tsx).
+  // Selection: the core selects (a hold and a drag, the handles) and tells its text. On iOS the system's
+  // menu over it (RiftTermView.swift), on Android the pane's bar (SelectionBar.tsx) copies it, puts it in
+  // the command line, finds it or selects all.
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState("");
   const [copied, flash] = useFlash();
@@ -708,6 +709,13 @@ export function StreamTerminal({
     );
   }, [selecting, shown, operate, canFind, onSelecting, endSelection]);
   useEffect(() => () => onSelecting?.(null), [onSelecting]);
+  const menuActions = useMemo<MenuAction[]>(() => ["copy", ...(operate ? (["insert"] as const) : []), ...(canFind ? (["find"] as const) : []), "all"], [operate, canFind]);
+  const onMenu = (e: { nativeEvent: { action: MenuAction } }) => {
+    const { action } = e.nativeEvent;
+    if (action === "copy") copySelection();
+    else if (action === "insert") toPrompt();
+    else if (action === "find") findSelection();
+  };
   // ↓: shown while a finger took the view up from the newest output (iOS tells it)
   const [away, setAway] = useState(false);
   const onFollow = (e: { nativeEvent: { away: boolean } }) => setAway(e.nativeEvent.away);
@@ -839,6 +847,9 @@ export function StreamTerminal({
       onCopy={onCopy}
       onZoom={onZoom}
       onSelection={onSelection}
+      menuActions={menuActions}
+      dark={colors.dark}
+      onMenu={onMenu}
       onFollow={onFollow}
       onTabSwipe={onTabSwipe ? (e) => onTabSwipe(e.nativeEvent.dir === 1 ? 1 : -1) : undefined}
       findQuery={findQuery ?? ""}

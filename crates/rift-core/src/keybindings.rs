@@ -627,6 +627,10 @@ pub fn all_actions() -> Vec<&'static str> {
     for extra in [
         "rename_tab",
         "close_other_tabs",
+        "close_tabs_right",
+        "duplicate_tab",
+        "group_tab",
+        "move_tab_to_new_window",
         "reset_tab_timer",
         "save_launch_config",
         "equalize_panes",

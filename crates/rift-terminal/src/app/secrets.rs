@@ -1,7 +1,7 @@
 //! Secret masking in the app (`mask_secrets`; `rift_core::secrets` holds
 //! the patterns, `crate::secret_mask` the rows): the masker in force, a
 //! click that shows a masked span for a while, and copies, which are masked
-//! unless "Copy output unmasked" is asked for.
+//! unless *Copy Other › Output Unmasked* is asked for.
 
 use super::*;
 

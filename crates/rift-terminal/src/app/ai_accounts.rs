@@ -79,12 +79,10 @@ impl App {
         match op {
             AccountOp::Again => self.sign_in_again(&a.id, event_loop),
             AccountOp::Remove => {
-                self.win.confirm = Some(ConfirmClose {
-                    opened: Instant::now(),
-                    focus_cancel: false,
-                    action: ConfirmAction::RemoveAiAccount(a),
-                    commands: Vec::new(),
-                });
+                self.win.confirm = Some(ConfirmClose::new(
+                    ConfirmAction::RemoveAiAccount(a),
+                    Vec::new(),
+                ));
             }
         }
     }

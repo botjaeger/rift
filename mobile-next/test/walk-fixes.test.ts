@@ -23,7 +23,7 @@ describe("the redesign walk's fixes", () => {
   it("says when the keychain could not be read, with Try again, instead of a blank Home", () => {
     const portals = src("src/ui/Home.tsx");
     expect(portals).toContain("if (s.loadError) {");
-    expect(portals).toContain('action="Try again" onPress={() => void fleet.retryInit()}');
+    expect(portals).toContain('action="Try Again" onPress={() => void fleet.retryInit()}');
   });
   it("docks a question in the dock, never as a sheet over the output (UxAsk)", () => {
     const card = src("src/ui/AskCard.tsx");

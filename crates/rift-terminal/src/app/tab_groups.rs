@@ -199,6 +199,22 @@ impl App {
         self.save_session();
     }
 
+    /// Tab `i`, and the picked tabs with it, join group `id`.
+    pub(super) fn join_group(&mut self, i: usize, id: u64) {
+        if !self.win.groups.list.iter().any(|g| g.id == id) {
+            return;
+        }
+        let picked = self.win.tabs.get(i).is_some_and(|t| t.picked);
+        for (j, t) in self.win.tabs.iter_mut().enumerate() {
+            if !t.pinned && (j == i || (picked && t.picked)) {
+                t.group = Some(id);
+            }
+        }
+        self.clear_picks();
+        self.arrange_tabs();
+        self.save_session();
+    }
+
     /// Tab `i` leaves its group (the group goes with its last tab).
     pub(super) fn leave_group(&mut self, i: usize) {
         if let Some(t) = self.win.tabs.get_mut(i) {
@@ -312,7 +328,9 @@ impl App {
     /// The close asks first: it would close a pinned tab.
     pub(super) fn closes_pinned_tab(&self, scope: CloseScope) -> bool {
         match scope {
-            CloseScope::Tab(i) => self.win.tabs.get(i).is_some_and(|t| t.pinned),
+            CloseScope::Tab(_) | CloseScope::TabsRight(_) => {
+                self.tabs_in(scope).iter().any(|t| t.pinned)
+            }
             CloseScope::Pane(id) => self
                 .win
                 .tabs
@@ -415,30 +433,41 @@ impl App {
         let Some(t) = self.win.tabs.get(i) else {
             return Vec::new();
         };
-        let mut items = vec![
-            MenuItem::new(
-                if t.pinned { "Unpin tab" } else { "Pin tab" },
-                MenuAction::PinTab(i),
-            )
-            .sep(),
-        ];
-        let picked = self.win.tabs.iter().filter(|t| t.picked).count();
-        if !t.pinned {
-            items.push(MenuItem::new(
-                if picked > 1 {
-                    "Group picked tabs"
-                } else {
-                    "Group tab"
-                },
-                MenuAction::GroupTabs(i),
-            ));
+        let mut items = vec![MenuItem::new(
+            if t.pinned { "Unpin" } else { "Pin" },
+            MenuAction::PinTab(i),
+        )];
+        // a pinned tab is in no group
+        if t.pinned {
+            return items;
         }
+        let picked = self.win.tabs.iter().filter(|t| t.picked).count();
+        let mut into = vec![MenuItem::new(
+            if picked > 1 {
+                "New Group from Picked Tabs"
+            } else {
+                "New Group"
+            },
+            MenuAction::GroupTabs(i),
+        )];
+        let others = self
+            .win
+            .groups
+            .list
+            .iter()
+            .filter(|g| t.group != Some(g.id));
+        into.extend(others.enumerate().map(|(k, g)| {
+            let row = MenuItem::new(g.name.clone(), MenuAction::JoinGroup(i, g.id));
+            if k == 0 { row.sep() } else { row }
+        }));
+        items.push(MenuItem::submenu("Add to Group", into));
         if let Some(g) = t.group {
-            items.push(MenuItem::new(
-                "Remove from group",
+            let mut of = vec![MenuItem::new(
+                "Remove from Group",
                 MenuAction::LeaveGroup(i),
-            ));
-            items.extend(self.group_items(g));
+            )];
+            of.extend(self.group_items(g));
+            items.push(MenuItem::submenu("Group", of));
         }
         items
     }
@@ -449,16 +478,16 @@ impl App {
         vec![
             MenuItem::new(
                 if collapsed {
-                    "Expand group"
+                    "Expand Group"
                 } else {
-                    "Collapse group"
+                    "Collapse Group"
                 },
                 MenuAction::ToggleGroup(id),
             )
             .sep(),
-            MenuItem::new("Rename group", MenuAction::RenameGroup(id)),
+            MenuItem::new("Rename Group…", MenuAction::RenameGroup(id)),
             MenuItem::new("Ungroup", MenuAction::Ungroup(id)),
-            MenuItem::new("Close group", MenuAction::CloseGroup(id)),
+            MenuItem::new("Close Group", MenuAction::CloseGroup(id)),
         ]
     }
 
@@ -468,14 +497,7 @@ impl App {
         if let Some(first) = items.first_mut() {
             first.separator = false;
         }
-        self.win.context_menu = ContextMenuState {
-            open: true,
-            pane: 0,
-            block: 0,
-            pos,
-            items,
-            selected: None,
-        };
+        self.win.context_menu = ContextMenuState::new(0, 0, pos, items);
     }
 
     /// The window's groups as the session file stores them, and each tab's

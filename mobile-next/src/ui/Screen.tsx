@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Pressable, Text, View, useWindowDimensions, type StyleProp, type TextProps, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "./Icon";
-import { CONTROL_FONT_SCALE, font, mono, radius, space, TOUCH, makeStyles, useColors } from "./theme";
+import { CONTROL_FONT_SCALE, TEXT_FONT_SCALE, font, mono, radius, space, TOUCH, makeStyles, useColors } from "./theme";
 import { toggleA11y } from "./toggle";
 
 /**
@@ -46,7 +46,7 @@ export function ChevronTitle({ title, head, actions }: { title: string; head?: b
   const styles = useStyles();
   return (
     <View style={styles.chevronTitle}>
-      <Text style={[styles.title, head && styles.titleMono]} numberOfLines={1} ellipsizeMode={head ? "head" : "tail"} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header" {...actions}>
+      <Text style={[styles.title, head && styles.titleMono]} numberOfLines={1} ellipsizeMode={head ? "head" : "tail"} maxFontSizeMultiplier={TEXT_FONT_SCALE} accessibilityRole="header" {...actions}>
         {title}
       </Text>
     </View>
@@ -161,14 +161,14 @@ export function PageHeader({
       ) : null}
       <View style={styles.headerText}>
         {title ? (
-          <Text style={styles.pageTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={CONTROL_FONT_SCALE} accessibilityRole="header">
+          <Text style={styles.pageTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={TEXT_FONT_SCALE} accessibilityRole="header">
             {title}
           </Text>
         ) : null}
         {subtitle ? (
           <View style={styles.subtitleRow} accessible accessibilityLiveRegion="polite">
             {dot ? <View style={[styles.dot, { backgroundColor: dot }]} /> : null}
-            <Text style={[styles.headerSubtitle, { color: subtitleColor }]} numberOfLines={subtitleLines} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            <Text style={[styles.headerSubtitle, { color: subtitleColor }]} numberOfLines={subtitleLines} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
               {subtitle}
             </Text>
           </View>

@@ -4,7 +4,7 @@
 # and crates/warp_core/src/ui/theme/color.rs (UI colours are the foreground
 # laid over the background: neutral_1 5%, neutral_2 10%, neutral_3 15%; text
 # main 90%, sub 60%). Text colours keep Rift's floor against `bg`: fg >= 7:1,
-# text_muted >= 3:1, accent and semantic colours >= 4.5:1 — where Warp's own
+# text_muted >= 4.5:1, accent and semantic colours >= 4.5:1 — where Warp's own
 # colour is lighter than that it is darkened along its hue, noted below.
 # Since the Stitch redesign (2026-12-11) the surfaces, text and semantic
 # colours are the Rift desktop spec's light column; ANSI stays Warp's.
@@ -21,7 +21,7 @@ fg = "#09090b"                  # spec bright text
 text_bright = "#09090b"
 text_ui = "#18181b"             # spec ui text
 text_dim = "#52525b"            # spec dim text, >= 4.5:1 on every surface
-text_muted = "#71717a"          # spec muted text (ground and card only)
+text_muted = "#66666e"          # the spec's #71717a, darker: 4.5:1 on a selected row
 
 accent = "#0369a1"              # spec accent
 success = "#166534"             # spec success

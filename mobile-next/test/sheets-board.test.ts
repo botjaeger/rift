@@ -40,13 +40,13 @@ describe("sheet heights: the boards', to the screen's end", () => {
     expect(sheetUnder("android", 48)).toBe(0);
     expect(sheetHeight("folder", 874, 62, sheetUnder("ios", 34))).toBe(700 - 34);
   });
-  it("every board sheet sizes to its content and draws no system grabber", () => {
+  it("every board sheet sizes to its content and shows the system's grabber", () => {
     const layout = src("app/_layout.tsx");
     for (const name of ["new", "new-tab", "new-pane", "whats-new", "confirm"]) {
       const at = layout.indexOf(`name="${name}"`);
       const options = layout.slice(at, layout.indexOf("/>", at));
       expect(options, name).toContain('sheetAllowedDetents: "fitToContents"');
-      expect(options, name).toContain("sheetGrabberVisible: false");
+      expect(options, name).toContain("sheetGrabberVisible: true");
     }
     // every chip menu fits what it holds (Changes and Switch branch too: three rows were a
     // short list in a sheet three quarters of the screen tall)
@@ -59,7 +59,7 @@ describe("sheet heights: the boards', to the screen's end", () => {
       "ui/NewSheet.tsx": "new",
       "app/confirm.tsx": "confirm",
       "app/whats-new.tsx": "whatsNew",
-      "app/chips.tsx": "folder",
+      "ui/ChipSheet.tsx": "folder",
     };
     for (const [file, board] of Object.entries(boards)) expect(src(file), file).toContain(`board="${board}"`);
   });
@@ -80,7 +80,7 @@ describe("SheetFrame: the header, the content scrolling, the actions pinned to t
   const parts = (root: Node) => (root.props.children as unknown[]).flat().filter(Boolean) as Node[];
 
   it("is never flattened and has a height of its own, not a growing root (zero-height sheet on iOS 27)", () => {
-    const root = frame("ios", { type: "Button", props: { label: "Run again", children: [] } });
+    const root = frame("ios", { type: "Button", props: { label: "Run Again", children: [] } });
     expect(root.props.collapsable).toBe(false);
     // the render helper's insets: 47 over, 34 under
     expect(style(root)).toMatchObject({ height: 640 - 34, backgroundColor: stubColors.sheet });
@@ -88,12 +88,12 @@ describe("SheetFrame: the header, the content scrolling, the actions pinned to t
     expect(style(root).flexGrow).toBeUndefined();
   });
   it("header, scrolling content, then the foot with the actions", () => {
-    const root = frame("ios", { type: "Button", props: { label: "Run again", children: [] } });
+    const root = frame("ios", { type: "Button", props: { label: "Run Again", children: [] } });
     const [head, body, foot] = parts(root);
     expect(findAll(head, (n) => n.props.accessibilityRole === "header").map(textOf)).toEqual(["New"]);
     expect(body!.type).toBe("ScrollView");
     expect(style(body)).toMatchObject({ flex: 1 });
-    expect(findAll(foot, (n) => n.type === "Button" && n.props.label === "Run again")).toHaveLength(1);
+    expect(findAll(foot, (n) => n.type === "Button" && n.props.label === "Run Again")).toHaveLength(1);
     // 12 pt to the actions, 20 in; iOS: the system's 34 pt under the content is more than the 28
     expect(style(foot)).toMatchObject({ paddingTop: 12, paddingHorizontal: 20, paddingBottom: 0 });
     // the Stitch renders (Run this?): no hairline over the actions
@@ -136,7 +136,7 @@ describe("the sheets' contents", () => {
     expect(c).toContain("padding: 12 }");
   });
   it("Folder: 52 pt rows from edge to edge, the name, its parent beside `..`, the pane's own with the check", () => {
-    const c = src("app/chips.tsx");
+    const c = src("ui/ChipSheet.tsx");
     expect(c).toMatch(/<MenuRow\s+key=\{d\}/);
     expect(c).toContain("selected={here}");
     expect(c).toContain('beside={up && isAbsolute(cwd) ? tildePath(parentPath(cwd), userHome) : undefined}');

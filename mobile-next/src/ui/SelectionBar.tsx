@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { BackHandler, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
-import { CONTROL_FONT_SCALE, font, TOUCH, makeStyles } from "./theme";
+import { TEXT_FONT_SCALE, font, TOUCH, makeStyles } from "./theme";
 
 /** What can be done with the terminal's selection (ui/StreamTerminal.tsx makes it, the pane shows the bar). */
 export interface SelectionActions {
@@ -13,7 +13,7 @@ export interface SelectionActions {
 }
 
 /**
- * While text is selected on the terminal: Copy, Insert, Find and All at the screen's foot, over the
+ * Android: while text is selected on the terminal (iOS shows its own menu over it): Copy, Insert, Find and All at the screen's foot, over the
  * command line and its keys, so no output is covered. Once the finger lifts the foot is only as tall
  * as the bar (`selectionFoot`). Insert puts the selection in the command line; Find opens the pane's search with it; All
  * selects the whole output. Android's Back ends the selection, not the pane.
@@ -29,7 +29,7 @@ export function SelectionBar({ onCopy, onInsert, onFind, onAll, onCancel, style 
   }, [onCancel]);
   const key = (label: string, hint: string, onPress: () => void) => (
     <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} onPress={onPress} style={({ pressed }) => [styles.key, pressed && styles.pressed]}>
-      <Text style={styles.keyText} numberOfLines={1} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+      <Text style={styles.keyText} numberOfLines={1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
         {label}
       </Text>
     </Pressable>
@@ -51,7 +51,7 @@ export const selectionFoot = (inset: number) => SELECTION_BAR_H - 8 + Math.max(8
 
 const useStyles = makeStyles((colors) => ({
   bar: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 8, paddingHorizontal: 12, backgroundColor: colors.bg },
-  key: { minWidth: TOUCH, height: TOUCH, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
+  key: { minWidth: TOUCH, minHeight: TOUCH, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
   keyText: { ...font.labelSmall, color: colors.accent },
   pressed: { opacity: 0.7 },
 }));

@@ -244,14 +244,7 @@ impl App {
         });
         items.push(MenuItem::new("Command Palette", MenuAction::OpenPalette));
         items.push(MenuItem::new("About Rift", MenuAction::OpenAbout));
-        self.win.context_menu = ContextMenuState {
-            open: true,
-            pane: 0,
-            block: 0,
-            pos,
-            items,
-            selected: None,
-        };
+        self.win.context_menu = ContextMenuState::new(0, 0, pos, items);
     }
 
     /// The menu row `i` (the profiles listed when it opened).

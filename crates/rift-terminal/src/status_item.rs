@@ -84,6 +84,58 @@ pub fn app_menu() -> Submenu {
     menu
 }
 
+/// The Dock icon's own items, above the ones macOS adds.
+fn dock_menu() -> Submenu {
+    let menu = Submenu::new("Rift", true);
+    let _ = menu.append_items(&[
+        &item(&format!("{PREFIX}action:new_window"), "New Window"),
+        &item(&format!("{PREFIX}action:new_tab"), "New Tab"),
+    ]);
+    menu
+}
+
+/// Give the Dock icon's menu New Window and New Tab.
+pub fn install_dock_menu() {
+    use muda::ContextMenu;
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+
+    thread_local! {
+        /// Kept for the whole run: AppKit asks for it at every right-click.
+        static DOCK: Submenu = dock_menu();
+    }
+
+    extern "C-unwind" fn menu(_: *mut AnyObject, _: Sel, _: *mut AnyObject) -> *mut AnyObject {
+        DOCK.with(|m| m.ns_menu().cast())
+    }
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    // SAFETY: `delegate` is winit's application delegate, alive for the
+    // whole run (as in `quit::route_app_quit`); the method has the selector's
+    // exact signature (`- (NSMenu *)applicationDockMenu:(NSApplication *)`,
+    // type "@@:@") and returns a menu that the thread local keeps
+    unsafe {
+        let delegate: *mut AnyObject = msg_send![&*app, delegate];
+        if delegate.is_null() {
+            return;
+        }
+        let cls = objc2::ffi::object_getClass(delegate) as *mut AnyClass;
+        let imp: Imp = std::mem::transmute::<
+            extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> *mut AnyObject,
+            Imp,
+        >(menu);
+        objc2::ffi::class_replaceMethod(
+            cls,
+            objc2::sel!(applicationDockMenu:),
+            imp,
+            c"@@:@".as_ptr(),
+        );
+    }
+}
+
 /// The gateway's menu while no window is open.
 fn helper_menu() -> Submenu {
     let menu = Submenu::new("Rift", true);

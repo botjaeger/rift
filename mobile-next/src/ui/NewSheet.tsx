@@ -13,7 +13,7 @@ import { ErrorText } from "./Notice";
 import { ProgramMark } from "./ProgramMark";
 import { SheetButtons, SheetFrame } from "./SheetFrame";
 import { canStartTab, StartTab } from "./StartTab";
-import { CONTROL_FONT_SCALE, font, radius, space, makeStyles, useColors, useStacked } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, space, makeStyles, useColors, useStacked } from "./theme";
 import { useActionScope } from "./useActionScope";
 import { useLaunch, type Start } from "./useLaunch";
 
@@ -162,10 +162,10 @@ export function NewSheet({ initial }: { initial?: NewMode }) {
             onPress={r.press}
             style={({ pressed }) => [styles.row, (r.on || pressed) && styles.rowOn]}
           >
-            <Text style={styles.rowName} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            <Text style={styles.rowName} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={TEXT_FONT_SCALE}>
               {r.name}
             </Text>
-            <Text style={styles.rowPath} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+            <Text style={styles.rowPath} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={TEXT_FONT_SCALE}>
               {r.path}
             </Text>
             {r.on ? <Icon name="check" size={18} color={colors.accent} /> : null}
@@ -184,9 +184,9 @@ export function NewSheet({ initial }: { initial?: NewMode }) {
     );
   }
   // the NewPartial board: the one way on, the primary button
-  if (launch.opened !== null) footer = <Button label="Go to the new pane" variant="primary" onPress={() => launch.finish(launch.opened ?? undefined)} />;
+  if (launch.opened !== null) footer = <Button label="Go to the New Pane" variant="primary" onPress={() => launch.finish(launch.opened ?? undefined)} />;
   const asking = canStart && !!launch.ask;
-  const title = mode === "split" ? "Split this tab" : "New tab";
+  const title = mode === "split" ? "Split This Tab" : "New Tab";
   const note = !host || !online || !canOperate(host) || (!closed && startPane === null);
   const error = launch.error ?? browseError;
 
@@ -225,7 +225,7 @@ function ProgramButton({ program, where, disabled, onPress }: { program: Program
       style={({ pressed }) => [styles.tile, stacked && styles.tileStacked, pressed && styles.pressed, disabled && styles.disabled]}
     >
       <ProgramMark program={program.command} size={22} />
-      <Text style={styles.tileText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+      <Text style={styles.tileText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
         {program.title}
       </Text>
     </Pressable>
@@ -284,13 +284,13 @@ const useStyles = makeStyles((colors) => ({
   // the rows follow the header's hairline
   listBody: { paddingBottom: 0 },
   list: { marginHorizontal: -space.lg },
-  row: { height: ROW, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg },
+  row: { minHeight: ROW, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg },
   rowOn: { backgroundColor: colors.surface },
   rowName: { ...font.nameSmall, color: colors.textBright, flexShrink: 1 },
   rowPath: { ...font.mono, color: colors.textMuted, flex: 1, minWidth: 0 },
   empty: { ...font.bodySmall, color: colors.textMuted, paddingHorizontal: space.lg, paddingVertical: 14 },
   tiles: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 4 },
-  tile: { flexGrow: 1, flexBasis: 0, minWidth: 0, height: 72, paddingHorizontal: 4, gap: 8, alignItems: "center", justifyContent: "center", borderRadius: radius.control, backgroundColor: colors.surface },
+  tile: { flexGrow: 1, flexBasis: 0, minWidth: 0, minHeight: 72, paddingHorizontal: 4, gap: 8, alignItems: "center", justifyContent: "center", borderRadius: radius.control, backgroundColor: colors.surface },
   tileStacked: { flexBasis: "45%" },
   tileText: { ...font.labelSmall, color: colors.textBright },
   confirm: { gap: 10 },

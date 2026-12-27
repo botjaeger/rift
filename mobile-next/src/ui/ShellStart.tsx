@@ -132,7 +132,7 @@ export function ShellFailed({
         </View>
       </View>
       <View style={[styles.actions, { paddingBottom: bottom + 8 }]}>
-        {onTry ? <Button label="Try again" variant="primary" numberOfLines={1} maxFontSizeMultiplier={DOCKED_FONT_SCALE} busy={busy} onPress={onTry} style={styles.action} /> : null}
+        {onTry ? <Button label="Try Again" variant="primary" numberOfLines={1} maxFontSizeMultiplier={DOCKED_FONT_SCALE} busy={busy} onPress={onTry} style={styles.action} /> : null}
         <Button label={close.label} numberOfLines={1} maxFontSizeMultiplier={DOCKED_FONT_SCALE} onPress={close.onPress} style={styles.action} />
       </View>
     </>

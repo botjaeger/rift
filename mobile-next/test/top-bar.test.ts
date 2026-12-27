@@ -85,25 +85,25 @@ describe("the ⋯ menu (Top bar · ⋯ menu)", () => {
   const all = () => ({ onNewTab: vi.fn(), onSplit: vi.fn(), onClosePane: vi.fn(), onCloseTab: vi.fn(), onFind: vi.fn(), onSelectAll: vi.fn(), onSettings: vi.fn(), onThisPane: vi.fn() });
   const draw = (p: object) => render({ type: MoreMenu, props: { top: 100, visible: true, onDismiss: vi.fn(), children: [], ...p } }) as Node;
   const item = (tree: Node, label: string) => findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityRole === "menuitem" && String(n.props.accessibilityLabel).startsWith(label))[0]!;
-  it("a 2×2 grid (New tab, Split pane, Close pane, Close tab in red words on the neutral tile), then Find, Select all output, Text size with its value, This pane, Settings", () => {
+  it("two tiles (New Tab, Split Pane), then Find, Select All Output, Text Size with its value, This Pane, Settings; Close Pane and Close Tab last, in red words", () => {
     const tree = draw(all());
     const items = findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityRole === "menuitem").map((n) => n.props.accessibilityLabel);
-    expect(items).toEqual(["New tab", "Split pane", "Close pane", "Close tab", "Find", "Select all output", "Text size, 100%", "This pane", "Settings"]);
+    expect(items).toEqual(["New Tab", "Split Pane", "Find", "Select All Output", "Text Size, 100%", "This Pane", "Settings", "Close Pane", "Close Tab"]);
     const menu = findAll(tree, (n) => n.props.accessibilityRole === "menu")[0]!;
     expect(flat(menu.props.style)).toMatchObject({ top: 100, right: 4, width: 268, borderRadius: 12, backgroundColor: stubColors.menu });
-    const red = item(tree, "Close tab");
-    // destructive (R5): red words and icon on the same neutral tile as the others, never a red fill
+    const red = item(tree, "Close Tab");
+    // destructive (R5): red words and icon on the same neutral fill as the others, never a red fill
     expect(flat(red.props.style).backgroundColor).toBe(stubColors.surface);
-    expect(flat(item(tree, "New tab").props.style).backgroundColor).toBe(stubColors.surface);
+    expect(flat(item(tree, "New Tab").props.style).backgroundColor).toBe(stubColors.surface);
     expect(flat(findAll(red, (n) => n.type === "Text")[0]!.props.style).color).toBe(stubColors.error);
     expect(findAll(red, (n) => n.type === "Icon")[0]!.props.color).toBe(stubColors.error);
-    expect(textOf(item(tree, "Text size"))).toContain("100%");
+    expect(textOf(item(tree, "Text Size"))).toContain("100%");
   });
   it("each item closes the menu, then does its one thing", () => {
     const fns = all();
     const onDismiss = vi.fn();
     const tree = draw({ ...fns, onDismiss });
-    for (const [label, fn] of [["New tab", fns.onNewTab], ["Split pane", fns.onSplit], ["Close pane", fns.onClosePane], ["Close tab", fns.onCloseTab], ["Find", fns.onFind], ["Select all output", fns.onSelectAll], ["This pane", fns.onThisPane], ["Settings", fns.onSettings]] as const) {
+    for (const [label, fn] of [["New Tab", fns.onNewTab], ["Split Pane", fns.onSplit], ["Close Pane", fns.onClosePane], ["Close Tab", fns.onCloseTab], ["Find", fns.onFind], ["Select All Output", fns.onSelectAll], ["This Pane", fns.onThisPane], ["Settings", fns.onSettings]] as const) {
       onDismiss.mockClear();
       (item(tree, label).props.onPress as () => void)();
       // a close may ask in a sheet of its own: iOS drops a Modal presented while the menu still goes
@@ -129,9 +129,10 @@ describe("the ⋯ menu (Top bar · ⋯ menu)", () => {
     (menu.props.onAccessibilityEscape as () => void)();
     expect(onDismiss).toHaveBeenCalledTimes(2);
   });
-  it("Close pane is off for a tab of one pane: dim, disabled, does nothing", () => {
+  it("a tab of one pane has no Close Pane: Close Tab closes it; an action that cannot be done is dim", () => {
     const fns = { ...all(), onClosePane: undefined };
-    const close = item(draw(fns), "Close pane");
+    expect(item(draw(fns), "Close Pane")).toBeUndefined();
+    const close = item(draw({ ...fns, onCloseTab: undefined }), "Close Tab");
     expect(close.props.disabled).toBe(true);
     expect(close.props.accessibilityState).toEqual({ disabled: true });
     expect(flat(close.props.style).opacity).toBe(0.4);

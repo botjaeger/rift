@@ -239,8 +239,10 @@ impl App {
                     .map(|i| format!("{}{i}", rift_core::actions::KEYMAP_PREFIX))
                     .unwrap_or_default();
                 if let Some(other) = self.keymap.conflict(&binding, &own) {
+                    let titles = crate::views::palette::action_titles(&self.keymap);
+                    let other = crate::views::palette::action_title(&titles, other);
                     return Err(format!(
-                        "Shortcut is already used by {other}; choose another or change it in Keybindings"
+                        "Shortcut is already used by {other}; choose another or change it in Keyboard Shortcuts"
                     ));
                 }
             }

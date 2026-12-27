@@ -5,6 +5,7 @@ import { homeHost, homeModel, peekLines, previewLines, rowDetail, type HomeFilte
 import * as chips from "../src/chips";
 import * as computers from "../src/computers";
 import type { HostView } from "../src/fleet";
+import { lastTabsOf, rememberedWindows } from "../src/lastTabs";
 import * as now from "../src/now";
 import type { TabRow } from "../src/now";
 import * as paneView from "../src/paneView";
@@ -48,7 +49,10 @@ describe("Home's tabs: what waits first, then what failed, then the rest in the 
     // a search keeps the rows' size: the list does not change shape under the typing
     expect([titles(model(h, "all", "project12").rows), model(h, "all", "project12").compact]).toEqual([["project12"], true]);
     expect(model(null).rows).toEqual([]);
-    expect(model(host("h", "h", UNREACHABLE, many(5))).rows).toEqual([]);
+    // away: its last tabs, with no state (a filter or a search still holds)
+    const away = model({ ...host("h", "h", UNREACHABLE, []), remembered: h.windows.map((w) => ({ ...w, tabs: w.tabs.slice(0, 5) })) });
+    expect([away.rows.length, away.last]).toEqual([5, true]);
+    expect(model(host("h", "h", UNREACHABLE, [])).rows).toEqual([]);
   });
 
   it("the computer it shows: the last one open, else the first reached, else the first paired", () => {
@@ -170,9 +174,9 @@ describe("a row slides left over Close", () => {
 
 // --- the page ------------------------------------------------------------------------------------
 
-const homePage = (o: { hosts?: HostView[]; query?: string; lastView?: object | null; loadError?: string; view?: "list" | "grid"; operate?: boolean; close?: boolean; open?: boolean; newTab?: boolean } = {}) => {
+const homePage = (o: { hosts?: HostView[]; query?: string; lastView?: object | null; loadError?: string; view?: "list" | "grid"; operate?: boolean; close?: boolean; open?: boolean; held?: TabRow; newTab?: boolean; stacked?: boolean } = {}) => {
   const router = { push: vi.fn() };
-  const fleet = { retry: vi.fn(), retryInit: vi.fn(), waitingSince: () => null, updateSettings: vi.fn(), refreshTabs: vi.fn(async () => {}) };
+  const fleet = { retry: vi.fn(), retryInit: vi.fn(), waitingSince: () => null, updateSettings: vi.fn(), refreshTabs: vi.fn(async () => {}), moveShell: vi.fn(async () => ({ ok: true })) };
   const focusEffects: (() => unknown)[] = [];
   const dismissKeyboard = vi.fn();
   const closeShell = vi.fn();
@@ -186,8 +190,9 @@ const homePage = (o: { hosts?: HostView[]; query?: string; lastView?: object | n
     "@/allTabs": allTabsModel,
     "@/chips": chips,
     "@/computers": computers,
-    "@/fleet": { canOperate: () => o.operate ?? true, canClose: () => (o.operate ?? true) && (o.close ?? true), hasFeature: () => o.open ?? true },
+    "@/fleet": { canOperate: () => o.operate ?? true, canClose: () => (o.operate ?? true) && (o.close ?? true), canMove: () => o.operate ?? true, hasFeature: () => o.open ?? true },
     "@/now": now,
+    "@/haptics": { dragLift: vi.fn() },
     "@/paneView": paneView,
     "@/runtime": { fleet, useApp: () => ({ hosts, ready: true, loadError: o.loadError ?? null, asked: [], lastView: o.lastView ?? null, settings: { tabsView: o.view ?? "list" } }) },
     "@/stores": { replacedPairing: () => false },
@@ -200,20 +205,24 @@ const homePage = (o: { hosts?: HostView[]; query?: string; lastView?: object | n
     "@/ui/format": format,
     "@/ui/hostDot": hostDot,
     "@/ui/Icon": { Icon: "Icon" },
-    "@/ui/newTab": { canNewTab: () => o.newTab ?? true },
+    "@/ui/newTab": { canNewTab: () => o.newTab ?? true, canNewPane: () => (o.operate ?? true) && (o.newTab ?? true) },
     "@/ui/Notice": { ErrorText: "ErrorText" },
     "@/ui/ProgramMark": { ProgramMark: "ProgramMark", ProgramTile: "ProgramTile" },
     "@/ui/Screen": { headerTop: () => 55, useOnSide: () => false, IconButton: "IconButton" },
     "@/ui/Splash": { TitleMark: "TitleMark" },
     "@/ui/StatusMark": { KIND_COLOR: { needs: "warning", working: "success", failed: "error", idle: "textMuted" }, StatusMark: "StatusMark" },
-    "@/ui/SwipeRow": { SwipeRow: (p: { children: (h: object) => unknown }) => ({ type: "SwipeRow", props: { ...p, children: [p.children({})] } }) },
-    "@/ui/theme": uiDeps("ios")["./theme"],
+    "@/ui/SwipeRow": { SwipeRow: (p: { children: (h: object) => unknown }) => ({ type: "SwipeRow", props: { ...p, children: [p.children({ accessibilityActions: [], onAccessibilityAction() {} })] } }) },
+    "@/appActions": { onHomeFilter: () => () => {} },
+    "@/ui/TabMenu": { TabMenu: "TabMenu" },
+    "@/ui/UndoClose": { UndoClose: "UndoClose" },
+    "@/ui/theme": { ...(uiDeps("ios")["./theme"] as object), useStacked: () => o.stacked ?? false },
     "@/ui/useClose": { useClose: () => closeShell },
     "@/ui/useNow": { useNow: () => NOW },
     "@/ui/useToast": { Toast: "Toast", TOAST_MS: 1600 },
   });
   deps["@/ui/useTabRefresh"] = load("ui/useTabRefresh.tsx", deps);
-  const edit = (s: string) => s.replace('const [query, setQuery] = useState("");', `const [query, setQuery] = useState(${JSON.stringify(o.query ?? "")});`);
+  const edit = (s: string) => s.replace('const [query, setQuery] = useState("");', `const [query, setQuery] = useState(${JSON.stringify(o.query ?? "")});`)
+    .replace("up: boolean } | null>(null)", () => `up: boolean } | null>(${JSON.stringify(o.held ? { r: o.held, up: true } : null)} as never)`);
   const { Home } = load("ui/Home.tsx", deps, edit) as { Home: () => unknown };
   const tree = render({ type: Home, props: { children: [] } });
   const list = findAll(tree, (n) => n.type === "FlashList")[0];
@@ -221,7 +230,7 @@ const homePage = (o: { hosts?: HostView[]; query?: string; lastView?: object | n
   const rows = list ? props.data.map((item, index) => render(props.renderItem({ item, index }))) : [];
   return { tree, props, header: list ? render(props.ListHeaderComponent) : null, empty: list ? render(props.ListEmptyComponent) : null, rows, router, fleet, closeShell, said, focusEffects, dismissKeyboard };
 };
-const entry = (n: unknown) => findAll(n, (x) => x.props.accessibilityHint === "Opens it")[0]!;
+const entry = (n: unknown) => findAll(n, (x) => x.props.accessibilityHint === "Opens it. Hold for more")[0]!;
 const texts = (n: unknown) => findAll(n, (x) => x.type === "Text").map(textOf);
 const press = (n: Node | undefined) => (n!.props.onPress as () => void)();
 const named = (tree: unknown, label: string | RegExp) => findAll(tree, (n) => (typeof label === "string" ? n.props.accessibilityLabel === label || n.props.label === label : label.test(String(n.props.accessibilityLabel ?? ""))))[0];
@@ -257,37 +266,56 @@ describe("Home, the list", () => {
     expect(flat(entry(h.rows[0]).props.style).backgroundColor).toBe(stubColors.bg);
   });
 
-  it("a tap opens; the swipe's Close and a long press close; a view-only device can do neither of the last two", () => {
+  it("a tap opens; the swipe's Close closes; a view-only device cannot close", () => {
     press(entry(h.rows[1]));
     expect(h.router.push).toHaveBeenCalledWith({ pathname: "/host/[key]/pane/[id]", params: { key: "mbp", id: "2" } });
     const swipe = findAll(h.rows[1], (n) => n.type === "SwipeRow")[0]!;
     (swipe.props.onClose as () => void)();
-    (entry(h.rows[1]).props.onLongPress as () => void)();
-    expect(h.closeShell.mock.calls).toEqual([
-      [2, "tab", undefined],
-      // a hold always asks first
-      [2, "tab", true],
-    ]);
+    // Undo stands behind it, so a swipe asks nothing itself (useClose asks for a running command)
+    expect(h.closeShell.mock.calls).toEqual([[2, "tab"]]);
     const view = homePage({ operate: false });
     expect(findAll(view.rows[1], (n) => n.type === "SwipeRow")[0]!.props.enabled).toBe(false);
-    expect(entry(view.rows[1]).props.onLongPress).toBeUndefined();
-    // nor run anything: the field says so, the + is dimmed
-    expect(named(view.tree, "Find a tab or run a command")).toBeUndefined();
-    expect(named(view.tree, "Find a tab")).toBeDefined();
   });
 
-  it("a Rift without the close feature: no swipe, hold or Close action, in the list and the grid", () => {
-    const list = homePage({ close: false });
-    expect(findAll(list.rows[1], (n) => n.type === "SwipeRow")[0]!.props.enabled).toBe(false);
-    expect(entry(list.rows[1]).props.onLongPress).toBeUndefined();
-    const tile = entry(homePage({ close: false, view: "grid" }).rows[1]);
-    expect([tile.props.onLongPress, tile.props.accessibilityActions]).toEqual([undefined, []]);
+  // the HigHoldNew board: a hold shows the tab and its actions, and never closes by itself
+  const items = (o: Parameters<typeof homePage>[0]) => {
+    const row = homePage(o).props.data[(o as { at?: number }).at ?? 1]!;
+    const page = homePage({ ...o, held: row });
+    const menu = findAll(page.tree, (n) => n.type === "TabMenu")[0]!;
+    return { page, row, menu: menu.props, items: menu.props.items as { label: string; destructive?: boolean; onPress?: () => void }[] };
+  };
+
+  it("a hold: the menu, never a close; the same from a screen reader's actions, in the list and the grid", () => {
+    for (const view of ["list", "grid"] as const) {
+      const p = homePage({ view });
+      const e = entry(p.rows[1]);
+      (e.props.onLongPress as () => void)();
+      expect(p.closeShell).not.toHaveBeenCalled();
+      expect((e.props.accessibilityActions as { name: string }[]).map((a) => a.name)).toContain("more");
+    }
+  });
+
+  it("the menu: Open, Split Pane, Move Up, Move Down, then Close Tab, last and red", () => {
+    const m = items({ at: 3 } as never);
+    expect(m.menu.title).toBe(m.row.title);
+    expect(m.items.map((i) => [i.label, !!i.destructive])).toEqual([["Open", false], ["Split Pane", false], ["Move Up", false], ["Move Down", false], ["Close Tab", true]]);
+    m.items[0]!.onPress!();
+    expect(m.page.router.push).toHaveBeenCalledWith({ pathname: "/host/[key]/pane/[id]", params: { key: "mbp", id: String(m.row.pane) } });
+    m.items[1]!.onPress!();
+    expect(m.page.router.push).toHaveBeenCalledWith({ pathname: "/new", params: { key: "mbp", pane: String(m.row.pane), mode: "split", from: "home" } });
+    m.items[4]!.onPress!();
+    expect(m.page.closeShell.mock.calls).toEqual([[m.row.pane, "tab"]]);
+  });
+
+  it("the menu of a view-only device, and of a Rift without the close feature: what cannot be done is off", () => {
+    expect(items({ operate: false }).items.map((i) => !!i.onPress)).toEqual([true, false, false, false, false]);
+    expect(items({ close: false }).items.at(-1)!.onPress).toBeUndefined();
   });
 
   it("+ that cannot open a tab says why: view only, no tab to open beside, or a Rift too old", () => {
     const said = (o: object) => {
       const h = homePage({ newTab: false, ...o });
-      press(named(h.tree, "New tab"));
+      press(named(h.tree, "New Tab"));
       expect(h.router.push).not.toHaveBeenCalled();
       return h.said.mock.calls.flat();
     };
@@ -303,24 +331,30 @@ describe("Home, the list", () => {
   });
 
   it("the foot: the search and the one accent +, 44 pt with the controls' corner", () => {
-    const plus = named(h.tree, "New tab")!;
+    const plus = named(h.tree, "New Tab")!;
     expect(flat(plus.props.style)).toMatchObject({ width: 44, height: 44, borderRadius: 8, backgroundColor: stubColors.accent });
     press(plus);
     expect(h.router.push).toHaveBeenCalledWith({ pathname: "/new", params: { key: "mbp", from: "home" } });
   });
 
-  it("a search: Run in a new tab over what it finds; Return opens the first match, else runs", () => {
-    const found = homePage({ query: "api" });
-    expect(named(found.header, "Run api in a new tab")).toBeDefined();
-    (named(found.tree, "Find a tab or run a command")!.props.onSubmitEditing as () => void)();
-    expect(found.router.push).toHaveBeenCalledWith({ pathname: "/host/[key]/pane/[id]", params: { key: "mbp", id: "2" } });
-    const run = homePage({ query: "pnpm build" });
-    expect(run.rows).toHaveLength(0);
-    expect(texts(run.empty)).toEqual(["No open tab matches."]);
-    (named(run.tree, "Find a tab or run a command")!.props.onSubmitEditing as () => void)();
-    expect(run.router.push).toHaveBeenCalledWith({ pathname: "/new", params: { key: "mbp", from: "home", run: "pnpm build" } });
+  // the HigSearchNew board: Return in a field named Search never runs a command
+  it("a search only searches: Return runs and opens nothing; its first row runs the words", () => {
+    for (const query of ["api", "pnpm build"]) {
+      const p = homePage({ query });
+      const field = named(p.tree, "Search Tabs")!;
+      expect(field.props.returnKeyType).toBe("search");
+      (field.props.onSubmitEditing as () => void)();
+      expect(p.router.push).not.toHaveBeenCalled();
+      expect(p.dismissKeyboard).toHaveBeenCalled();
+      press(named(p.header, `Run ${query} in a New Tab`));
+      expect(p.router.push).toHaveBeenCalledWith({ pathname: "/new", params: { key: "mbp", from: "home", run: query } });
+    }
+    const none = homePage({ query: "pnpm build" });
+    expect(none.rows).toHaveLength(0);
+    expect(texts(none.empty)).toEqual(["No tab matches “pnpm build”."]);
+    expect(named(none.empty, "Clear Search")).toBeDefined();
     // a view-only device runs nothing
-    expect(named(homePage({ query: "api", operate: false }).tree, "Run api in a new tab")).toBeUndefined();
+    expect(named(homePage({ query: "api", operate: false }).header, "Run api in a New Tab")).toBeUndefined();
   });
 });
 
@@ -334,12 +368,12 @@ describe("Home at other sizes", () => {
     const ground = (n: Node) => flat(n.props.style).backgroundColor;
     expect(g.rows.slice(0, 2).map((r) => ground(entry(r)))).toEqual([stubColors.sheet, undefined]);
     expect(g.rows.flatMap((r) => texts(r))).not.toContain("Current");
-    expect((entry(g.rows[1]).props.accessibilityActions as object[]).length).toBe(1);
+    expect((entry(g.rows[1]).props.accessibilityActions as object[]).length).toBe(2);
   });
 
   it("no tab: how to open one, and no filter over nothing", () => {
     const none = homePage({ hosts: [host("mbp", "MacBook Pro", conn(), [])] });
-    expect(texts(none.empty)).toEqual(["No tabs open", "Type a command below to run it on MacBook Pro, or tap + for a new tab."]);
+    expect(texts(none.empty)).toEqual(["No tabs open", "Tap + for a new tab on MacBook Pro, or type a command below and tap Run."]);
     expect(findAll(none.tree, (n) => n.type === "FilterMenu")).toHaveLength(0);
   });
 
@@ -350,18 +384,48 @@ describe("Home at other sizes", () => {
   });
 
   it("an unreachable computer: why, Try again, and no list; + says it is offline", () => {
-    const away = homePage({ hosts: [board()[0]!] });
+    const away = homePage({ hosts: [{ ...board()[0]!, windows: [] }] });
     expect(texts(away.tree)).toEqual(expect.arrayContaining(["Mac mini is offline", "Last seen 2 h ago. Your tabs keep running there and come back when it connects."]));
-    press(named(away.tree, "Try again"));
+    press(named(away.tree, "Try Again"));
     expect(away.fleet.retry).toHaveBeenCalledWith("mini");
     expect(away.rows).toHaveLength(0);
-    press(named(away.tree, "New tab"));
+    press(named(away.tree, "New Tab"));
     expect(away.router.push).not.toHaveBeenCalled();
+  });
+
+  // the HigLaunchNew board: the last tabs, under who does not answer and since when
+  it("an unreachable computer whose tabs are known: a row says so with Try Again, over its tabs without states", () => {
+    const h = host("mbp", "MacBook Pro", UNREACHABLE, []);
+    const p = homePage({ hosts: [{ ...h, remembered: host("x", "x", conn(), many(20)).windows }] });
+    expect(texts(p.tree)).toEqual(expect.arrayContaining([expect.stringMatching(/^MacBook Pro does not answer$/), expect.stringMatching(/^Last seen .* ago$/)]));
+    expect(p.rows).toHaveLength(20);
+    expect(findAll(p.rows, (n) => n.type === "StatusMark")).toHaveLength(0);
+    // a name alone stands on its tile's middle
+    const leads = (rows: unknown) => findAll(rows, (n) => flat(n.props.style).flexDirection === "row" && flat(n.props.style).gap === 12).map((n) => flat(n.props.style).alignItems);
+    const now = leads(homePage({ hosts: [host("mbp", "MacBook Pro", conn(), many(2))] }).rows);
+    const known = leads(homePage({ hosts: [{ ...h, remembered: rememberedWindows(lastTabsOf(host("x", "x", conn(), many(2)).windows)) }] }).rows);
+    expect(known).toContain("center");
+    expect(new Set(now)).toEqual(new Set(["flex-start"]));
+    press(named(p.tree, "Try Again"));
+    expect(p.fleet.retry).toHaveBeenCalledWith("mbp");
+    // the large text sizes: the row over it has the name, and Try Again stands under the words
+    const big = homePage({ stacked: true, hosts: [{ ...h, remembered: host("x", "x", conn(), many(20)).windows }] }).tree;
+    expect(texts(big)).toContain("Does not answer");
+    const column = findAll(big, (n) => flat(n.props.style).flex === 1 && findAll(n.props.children, (x) => x.props.accessibilityLabel === "Try Again").length === 1 && textOf(n).startsWith("Does not answer"));
+    expect(column.length).toBeGreaterThan(0);
+    // one count, no filter by a state nobody knows
+    const filter = findAll(p.tree, (n) => n.type === "FilterMenu")[0]!.props;
+    expect([filter.value, filter.onChange]).toEqual(["all", undefined]);
+    // the first try says that it connects; one after a failure keeps the row as it is
+    const at = (attempt: number) => texts(homePage({ hosts: [{ ...h, conn: conn({ status: "connecting", attempt }), remembered: h.remembered ?? host("x", "x", conn(), many(2)).windows }] }).tree);
+    expect(at(0)).toContain("Connecting to MacBook Pro");
+    expect(at(0)).not.toContain("Try Again");
+    expect(at(2)).toEqual(expect.arrayContaining(["MacBook Pro does not answer", "Try Again"]));
   });
 
   it("a pull asks the computer shown: on the list, the grid, no tabs and an offline computer; the title has the action", () => {
     const none = [host("mbp", "MacBook Pro", conn(), [])];
-    for (const [o, key] of [[{}, "mbp"], [{ view: "grid" }, "mbp"], [{ hosts: none }, "mbp"], [{ hosts: [board()[0]!] }, "mini"]] as const) {
+    for (const [o, key] of [[{}, "mbp"], [{ view: "grid" }, "mbp"], [{ hosts: none }, "mbp"], [{ hosts: [{ ...board()[0]!, windows: [] }] }, "mini"]] as const) {
       const h = homePage(o as Parameters<typeof homePage>[0]);
       const scrolls = findAll(h.tree, (n) => n.props.refreshControl !== undefined);
       expect(scrolls).toHaveLength(1);
@@ -380,14 +444,14 @@ describe("Home at other sizes", () => {
   it("a computer that refused this device: the way to Connection, never Try again", () => {
     const no = homePage({ hosts: [host("mbp", "MacBook Pro", conn({ status: "failed", failure: "auth", path: null }))] });
     expect(texts(no.tree)).toContain("Can’t connect to MacBook Pro");
-    expect(named(no.tree, "Try again")).toBeUndefined();
+    expect(named(no.tree, "Try Again")).toBeUndefined();
     press(named(no.tree, "Open Connection"));
     expect(no.router.push).toHaveBeenCalledWith({ pathname: "/connection", params: { key: "mbp" } });
   });
 
   it("the keychain could not be read: why, and Try again", () => {
     const h = homePage({ loadError: "locked" });
-    press(named(h.tree, "Try again"));
+    press(named(h.tree, "Try Again"));
     expect(h.fleet.retryInit).toHaveBeenCalled();
   });
 

@@ -4,14 +4,15 @@ import { HOME_FILTERS, type HomeFilter } from "@/allTabs";
 import { spokenLabel } from "./format";
 import { Icon } from "./Icon";
 import { StatusMark } from "./StatusMark";
-import { CONTROL_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
+import { TEXT_FONT_SCALE, font, radius, TOUCH, makeStyles, useColors } from "./theme";
 import { useCloseOnLock } from "./useCloseOnLock";
 
 /**
  * Home's filter: the one in use with its count, a menu of the states some tab is in under it. A
- * state no tab is in is left out, unless it is the one chosen.
+ * state no tab is in is left out, unless it is the one chosen. No `onChange`: the count alone (the
+ * computer does not answer, so no state is known).
  */
-export function FilterMenu({ value, counts, onChange }: { value: HomeFilter; counts: Record<HomeFilter, number>; onChange: (v: HomeFilter) => void }) {
+export function FilterMenu({ value, counts, onChange }: { value: HomeFilter; counts: Record<HomeFilter, number>; onChange?: (v: HomeFilter) => void }) {
   const colors = useColors();
   const styles = useStyles();
   const button = useRef<ComponentRef<typeof View>>(null);
@@ -25,16 +26,17 @@ export function FilterMenu({ value, counts, onChange }: { value: HomeFilter; cou
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Show ${current.text}, ${counts[value]}`}
-        accessibilityHint="Chooses which tabs are listed"
+        accessibilityHint={onChange ? "Chooses which tabs are listed" : undefined}
+        disabled={!onChange}
         accessibilityState={{ expanded: at !== null }}
         onPress={() => button.current?.measureInWindow((x, y, _w, h) => setAt({ left: x, top: y + h + 4 }))}
         style={({ pressed }) => [styles.button, (pressed || at !== null) && styles.pressed]}
       >
-        <Text style={styles.word} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+        <Text style={styles.word} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
           {current.text}
         </Text>
-        <Text style={styles.count} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>{`· ${counts[value]}`}</Text>
-        <Icon name={at ? "chevronUp" : "chevronDown"} size={16} color={at ? colors.accent : colors.textMuted} />
+        <Text style={styles.count} maxFontSizeMultiplier={TEXT_FONT_SCALE}>{`· ${counts[value]}`}</Text>
+        {onChange ? <Icon name={at ? "chevronUp" : "chevronDown"} size={16} color={at ? colors.accent : colors.textMuted} /> : null}
       </Pressable>
       {at ? (
         <Modal transparent visible animationType="fade" onRequestClose={() => setAt(null)} supportedOrientations={["portrait", "landscape"]}>
@@ -50,18 +52,18 @@ export function FilterMenu({ value, counts, onChange }: { value: HomeFilter; cou
                   accessibilityState={{ selected: on }}
                   onPress={() => {
                     setAt(null);
-                    onChange(f.filter);
+                    onChange?.(f.filter);
                   }}
                   style={({ pressed }) => [styles.option, (on || pressed) && styles.pressed]}
                 >
                   <View style={styles.mark}>
                     {f.filter !== "all" ? <StatusMark kind={f.filter} still /> : on ? <Icon name="check" size={16} color={colors.accent} /> : null}
                   </View>
-                  <Text style={[styles.word, styles.grow]} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                  <Text style={[styles.word, styles.grow]} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
                     {f.text}
                   </Text>
                   {on && f.filter !== "all" ? <Icon name="check" size={16} color={colors.accent} /> : null}
-                  <Text style={styles.count} maxFontSizeMultiplier={CONTROL_FONT_SCALE}>
+                  <Text style={styles.count} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
                     {counts[f.filter]}
                   </Text>
                 </Pressable>
@@ -75,7 +77,7 @@ export function FilterMenu({ value, counts, onChange }: { value: HomeFilter; cou
 }
 
 const useStyles = makeStyles((colors) => ({
-  button: { height: TOUCH, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, borderRadius: radius.small },
+  button: { minHeight: TOUCH, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, borderRadius: radius.small },
   pressed: { backgroundColor: colors.surface },
   word: { ...font.labelSmall, color: colors.textBright },
   grow: { flex: 1 },

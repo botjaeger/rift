@@ -28,7 +28,7 @@ describe("describeConn: the path in host status and the pane banner", () => {
     );
     expect(describeConn({ ...base, status: "connecting", closing }).label).toBe("Rift is updating on the computer · reconnecting by itself");
     expect(describeConn({ ...base, status: "failed", failure: "host_quit" }).label).toBe(
-      "Rift quit on this computer. Open Rift there, then tap Try again.",
+      "Rift quit on this computer. Open Rift there, then tap Try Again.",
     );
   });
 });

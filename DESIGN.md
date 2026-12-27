@@ -78,7 +78,7 @@ Both themes pin the derived roles in a `[colors]` table. `dark-default`:
 `#1e1e1e`, `hairline` `#1c1c1f`. `light-default` follows the spec's light
 column: `bg` `#f8f8fa`, `bg_chrome` / `bg_gutter` `#ececef`, `surface`
 `#ffffff`, `border` `#d4d4d8`, `fg` / `text_bright` `#09090b`, `text_ui`
-`#18181b`, `text_dim` `#52525b`, `text_muted` `#71717a`, `accent` /
+`#18181b`, `text_dim` `#52525b`, `text_muted` `#66666e`, `accent` /
 `cursor` / `syntax.command` `#0369a1`, `success` `#166534`, `error`
 `#991b1b`, `warning` `#b45309`; `[colors]` `card` `#ffffff`, `band`
 `#f1f1f4`, `selected` `#e4e4e9`, `selected_band` `#f1f1f4`, `hairline`
@@ -136,8 +136,11 @@ error). After parsing (a Rift theme file or an imported Warp theme),
 drawn on (`Theme::text_surfaces`: `card`, `surface`, `band`, `selected`,
 `selected_band`, `bg_chrome`, `bg` and the error wash over `card`): text
 (`text_bright`, `text_ui`, `text_dim`) and the colours of a result
-(`success`, `error`: words too) to 4.5:1, `text_muted` and `warning`
-(glyphs, icons, dots; words use `components::status_text`) to 3:1. A colour that already reaches it is unchanged; `accent` is the
+(`success`, `error`: words too) to 4.5:1, `text_muted` to 4.5:1 in a light
+theme and 3:1 in a dark one, and `warning`
+(glyphs, icons, dots; words use `components::status_text`) to 3:1. While
+macOS *Increase Contrast* is on, `Theme::high_contrast` lifts `text_dim` and
+`text_muted` to 7:1 and `border` and `hairline` to 3:1, opaque. A colour that already reaches it is unchanged; `accent` is the
 scheme's identity and is left as it is.
 
 | Derived | Dark | Light |
@@ -152,7 +155,7 @@ scheme's identity and is left as it is.
 | `error_wash` (failed and interrupted blocks) | `error` at 10 % | same |
 | `layout_ground(cards)` (the window ground) | `bg_chrome` in Cards, `bg` in Classic | same |
 | `text_bright` | `fg` 60 % toward white | `fg` 60 % toward black |
-| `text_dim` / `text_muted` | `fg` toward `bg`, then settled (above): 4.5:1 / 3:1 on every surface | same |
+| `text_dim` / `text_muted` | `fg` toward `bg`, then settled (above): 4.5:1 / 3:1 on every surface | 4.5:1 for both |
 | `focus` (focused card border) | `card` 55 % toward accent and ANSI blue | `card` 65 % toward accent |
 | `accent` | `cursor`, else ANSI blue desaturated to 60 % | same |
 | `warning` (needs you) | ANSI yellow 33 % toward ANSI red | same |
@@ -219,7 +222,7 @@ One anatomy in Cards and Classic (`views/terminal.rs`):
 | Palette width / search / mode chips / row | 640 px / 48 px / 40 px / 36 px | `MODAL_W`, `SEARCH_H`, `MODES_H`, `ROW_H` |
 | Completion panel header / row / footer | 32 px / 28 px / 30 px (pane width, ≤ 8 rows) | `completion::HEADER_H`, `ROW_H`, `FOOTER_H` |
 | History pane header / row / footer | 36 px / 32 px / 32 px (≤ 8 rows; Cards: an inset card 12 px from the pane's sides, 8 px above the command line) | `history::HEADER_H`, `ROW_H`, `FOOTER_H`, `INSET_X`, `INSET_Y` |
-| Context menu width / row | 224 px (up to 320 px for a long label) / 32 px | `MENU_W`, `MENU_MAX_W`, `ROW_H` |
+| Context menu width / row | 200 px (up to 320 px for a long label) / 32 px | `MENU_W`, `MENU_MAX_W`, `ROW_H` |
 | Notifications popover / toast width | 384 px / 360 px | `notifications::CARD_W`, `TOAST_W` |
 | AI limits panel width / limit row / bar / list height at most | 420 px / 24 px / 4 px / 410 px | `ai_limits::CARD_W`, `ROW_LINE_H`, `BAR_H`, `LIST_MAX_H` |
 | Recent tabs card / row | 448 px, radius 6 / 44 px | `tab_switcher::CARD_W`, `ROW_H` |
@@ -238,6 +241,11 @@ One anatomy in Cards and Classic (`views/terminal.rs`):
 ## Layers and compositing
 
 `Scene` draws layers in order; within a layer quads draw first, then text.
+Everything that floats (a card, a menu, a toast, a dialog, a plate) covers
+what is under it, its text included: it draws on `Scene::surface`, which starts
+a new sheet of the layer, and its fill is opaque. `Layer::shadow` starts one by
+itself. Two cards that can be open together do not overlap when there is room:
+notification toasts go under the open AI limits panel.
 
 | Layer | Contents |
 |---|---|
@@ -315,7 +323,9 @@ No other animation. Motion never delays input.
   Primary `accent` fill, Secondary `selected` fill with a border
   (`surface` on hover), Destructive `error` fill, QuietAccent /
   QuietDestructive (accent or error text on a 15 % wash, 25 % on hover:
-  a paired phone's Revoke, the spec's toast Retry / Open), Ghost, Selected; disabled at 50 % opacity; icon
+  a paired phone's Revoke, the spec's toast Retry / Open), Ghost, Selected; a pressed one mixes 25 % of `bg` into its fill;
+  disabled: a coloured button turns neutral (`band` fill, `border`,
+  `text_dim` at 60 %), the others 50 % opacity; icon
   buttons 24 px; inputs 32 px on `card` (accent border focused, error
   border and a message 4 px below when invalid); segmented control 28 px
   of 24 px pills; key caps 18 px (radius 3; an `error` cap for a
@@ -341,11 +351,13 @@ No other animation. Motion never delays input.
   Shell-prompt mode shows a 9 px muted chevron.
 - **Tabs**: the title in Geist 12.5, centred between two 22 px end slots:
   the × slot (`tab_close_side`) and the status slot. One status per tab,
-  coloured by meaning: `warning` needs you, `error` failed, `success` done,
-  `accent` working and new output; another pane's status is a 1.5 px ring
-  (a dot otherwise), a spinner at 45 %, a dashed underline (4 on, 3 off)
-  or a second line naming the pane. `tab_style`: **dot** — an 8 px dot or
-  the 13 px running spinner in the status slot (needs-you pulses 6.5–8 px);
+  told by shape and by colour: `!` `warning` needs you, ✕ `error` failed, ✓
+  `success` done, a dot `accent` new output, a spinner `accent` working;
+  another pane's mark sits in a 13 px ring (1.5 px; new output is the ring
+  alone), or is a spinner at 45 %, a dashed underline (4 on, 3 off)
+  or a second line naming the pane. `tab_style`: **dot** — a 9 px mark (the
+  dot 8 px) or the 13 px running spinner in the status slot (needs-you
+  pulses);
   **underline** — a 2 px rounded line the title's width 5 px under it,
   working an accent third sweeping a 20 % track; **detailed** — a 44 px
   strip, the title and its slots on the first line (middle − 5.5), an
@@ -358,7 +370,7 @@ No other animation. Motion never delays input.
   its title; a hovered tab lifts 3 %; tabs are divided by 1 px `border`.
   Cards: 28 px pills (radius 7) as wide as their content — a 16 px tile
   (the tab colour at 45 %), the title (≤ 180 px), `N panes` muted, the
-  status dot, × on the active one — the active pill `choice()` (`selected`
+  status mark, × in a 20 px box on the active one — the active pill `choice()` (`selected`
   fill and border), a hovered one a 6 % lift, on `bg` with no hairline.
   × shows on the hovered tab only (`tab_close_button = "hover"`). While ⌘
   is held, every tab's number sits in the × slot: Geist 11 medium on a
@@ -415,7 +427,10 @@ No other animation. Motion never delays input.
   36 px rows with the program's badge (an agent's brand disc, else a
   terminal mark) and the agent's name, other lines as mono code; a sunken
   footer bar under a hairline with Cancel `esc` and the confirm button `⏎`
-  (30 px, radius 6; red for discarding work).
+  (30 px, radius 6). Close, quit, paste and update: the accent button, and
+  Enter presses it. Work, files, accounts or phones that cannot come back:
+  the `error` button, no `⏎`, and Enter does nothing until ⇥ or an arrow
+  picks a button. The button names the action (*Close Tab*), never *OK*.
 - **Arranger dialog** (Edit prompt, Edit toolbar; `views/arranger.rs`): a
   600 px `surface` card, radius 8, over a 40 % black backdrop. Title Geist
   16 semibold with `Restore default` in `accent` on its row (`text_muted`
@@ -441,9 +456,13 @@ No other animation. Motion never delays input.
   Classic square across the pane; header 36 px (icon, `HISTORY`, scope
   chips as `choice()`, count), rows 32 px with the shared selected-row
   fill, footer 32 px on `card`.
-- **Context menus**: 224 px `surface` (wider, up to 320 px, when a label and its shortcut need it), radius 4, 32 px rows (the shared selected-row fill): icon column,
-  label, the shortcut in `text_dim` at the right; rows that close
-  something are `error`; separators are hairlines.
+- **Context menus**: 200 px `surface` (wider, up to 320 px, when a label
+  needs it), radius 4, 32 px rows (the shared selected-row fill): icon
+  column, label in Title Case, `›` at the right of a row with a submenu
+  (the same card, beside it), a check or a radio dot on a row that is on.
+  Right-click menus show no shortcuts. At most about ten rows: the rest goes
+  in a submenu. Only a row that discards work is `error`, never Close;
+  separators are hairlines.
 - **Tooltips**: 24 px `surface` card, radius 4, hairline edge and a soft
   shadow like a context menu; 12 px Geist `text_bright`, then the shortcut
   (or a path) in `text_muted`; 8 px side padding, at most 420 px. Centred
@@ -464,7 +483,7 @@ No other animation. Motion never delays input.
   and the meta line (agent, `⎇ branch`, age) 12, titles `text_bright`
   semibold 13 on 18 px lines, details `text_dim` 12.5. Unread is a 6 px
   `accent` dot. 384 px wide; header 46 px (`Notifications` 13 semibold,
-  `Mark all as read` 11 `text_dim`, ✕); filter chips `All (N)`, `Unread
+  `Mark All as Read` 11 `text_dim`, ✕); filter chips `All (N)`, `Unread
   (N)`, `Errors (N)` in 11 px tabular figures as `choice()` chips, 24 px
   tall in a 34 px row.
 - **AI limits panel**: the notifications popover's card and header, 420 px.
@@ -550,7 +569,7 @@ No other animation. Motion never delays input.
   94 % `bg` backing (radius 8) so it stays readable over a background
   image or a translucent window.
 - **Settings tab**: a 224 px `bg_chrome` sidebar (search field, page rows
-  with icons, *Open config.toml* at the foot) and a body at most 1024 px wide, centred in the room right of the sidebar:
+  with icons) and a body at most 1024 px wide, centred in the room right of the sidebar:
   title Geist 22 semibold, subtitle `text_dim`, group labels in small caps,
   flat 52 px rows divided by 6 % hairlines, label left (description
   `text_muted` under it), control right. A setting changed from its default

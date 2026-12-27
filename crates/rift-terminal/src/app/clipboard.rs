@@ -321,15 +321,13 @@ impl App {
                 .take(LARGE_PASTE_PREVIEW)
                 .map(|l| l.chars().take(200).collect())
                 .collect();
-            self.win.confirm = Some(ConfirmClose {
-                opened: Instant::now(),
-                focus_cancel: false,
-                action: ConfirmAction::LargePaste {
+            self.win.confirm = Some(ConfirmClose::new(
+                ConfirmAction::LargePaste {
                     pane,
                     text: text.to_string(),
                 },
-                commands: preview,
-            });
+                preview,
+            ));
             if let Some(w) = &self.win.window {
                 w.request_redraw();
             }
@@ -371,16 +369,14 @@ impl App {
                 .lines()
                 .map(str::to_string)
                 .collect();
-            self.win.confirm = Some(ConfirmClose {
-                opened: Instant::now(),
-                focus_cancel: false,
-                action: ConfirmAction::Paste {
+            self.win.confirm = Some(ConfirmClose::new(
+                ConfirmAction::Paste {
                     pane: id,
                     text: text.to_string(),
                     synced: true,
                 },
                 commands,
-            });
+            ));
             if let Some(w) = &self.win.window {
                 w.request_redraw();
             }

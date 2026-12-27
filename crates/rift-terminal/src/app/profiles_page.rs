@@ -195,17 +195,15 @@ impl App {
                 }
             }
             ProfileOp::Delete => {
-                self.win.confirm = Some(ConfirmClose {
-                    opened: Instant::now(),
-                    focus_cancel: false,
-                    action: ConfirmAction::DeleteProfile {
+                self.win.confirm = Some(ConfirmClose::new(
+                    ConfirmAction::DeleteProfile {
                         index: i,
                         name: p.name.clone(),
                         detected: p.is_generated(),
                         default: self.default_profile_name().as_deref() == Some(p.name.trim()),
                     },
-                    commands: vec![crate::views::settings::profile_command(&p)],
-                });
+                    vec![crate::views::settings::profile_command(&p)],
+                ));
             }
         }
     }

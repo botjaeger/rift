@@ -38,9 +38,9 @@ describe("what needs you, counted", () => {
     expect([...ts, ...swift].filter(hand)).toEqual([]);
   });
 
-  it("the Live Activity says it as the app does", () => {
+  it("the Live Activity counts the questions", () => {
     const widget = readFileSync(join(root, "targets/RiftLive/RiftLiveWidget.swift"), "utf8");
-    expect(widget).toContain('n == 1 ? "1 needs you" : "\\(n) need you"');
-    expect(widget).toContain("Text(needYou(s.need))");
+    expect(widget).toContain('n == 1 ? "1 question waiting" : "\\(n) questions waiting"');
+    expect(widget).toContain("Text(questions(s.need))");
   });
 });
