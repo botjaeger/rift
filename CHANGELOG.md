@@ -8,6 +8,21 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.53.1 — 2026-12-28
+
+Rift hides more kinds of secrets, and the documentation is checked against the app.
+
+### Improved
+
+- **Secret masking** — Rift now also hides values with a longer name, such as `DB_PASSWORD=`, `GITHUB_TOKEN=` and `DJANGO_SECRET_KEY=`, and keeps such commands out of its saved history.
+- **Shortcuts for two more actions** — You can give *Tabs by Memory* and *AI Limits* a shortcut in Settings → Keyboard Shortcuts.
+- **Documentation** — The docs on the website are corrected and more complete: file explorer keys, mouse actions, agent plugins, Windows shells and more.
+
+### Fixed
+
+- **Block filter** — ⌥⇧F turns the filter off also while its bar is open.
+- **First start on a Mac** — Your login shell is the default profile from the first start, and Rift makes no backup of a settings file that you did not change.
+
 ## 0.53.0 — 2026-12-27
 
 Rift now follows Apple's guidelines more closely: shorter menus, clear questions, marks that you can tell apart without colour, and the display options of your Mac. For the changes on your phone, install app 0.19.0.

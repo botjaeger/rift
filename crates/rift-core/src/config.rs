@@ -1776,6 +1776,7 @@ impl Config {
             .map_err(std::io::Error::other)?;
         if let Some(old) = &existing
             && *old != body
+            && !Config::is_first_run_text(old)
         {
             backup_once(&target, old)?;
         }
@@ -2007,12 +2008,24 @@ impl Config {
         if path.symlink_metadata().is_ok() {
             return Ok(false);
         }
-        let config = Config {
+        Config::for_first_run().save_to(path)?;
+        Ok(true)
+    }
+
+    fn for_first_run() -> Config {
+        Config {
             sync_os_theme: true,
             ..Config::default()
-        };
-        config.save_to(path)?;
-        Ok(true)
+        }
+    }
+
+    /// Whether `text` is the file [`Config::first_run`] writes, untouched:
+    /// nothing of the user's is in it, so it is still the first run and a
+    /// rewrite keeps no backup of it.
+    pub fn is_first_run_text(text: &str) -> bool {
+        Config::for_first_run()
+            .edit_toml(None)
+            .is_ok_and(|t| t == text)
     }
 
     /// Start directory for a new tab or pane. `previous` is the directory of

@@ -263,7 +263,12 @@ impl App {
         let block = f.block;
         // what ends the edit: Some(true) clears the filter, Some(false) keeps it
         let mut done: Option<bool> = None;
-        if mods.alt_key() && !mods.super_key() && !mods.control_key() {
+        // (the filter shortcut itself has ⌥ by default: it is no toggle)
+        if mods.alt_key()
+            && !mods.super_key()
+            && !mods.control_key()
+            && action != Some(AppAction::FilterBlock)
+        {
             // physical key: Option composes on macOS
             let key = match (&event.unmodified, &event.logical_key) {
                 (Some(Key::Character(s)), _) | (None, Key::Character(s)) => s.to_lowercase(),

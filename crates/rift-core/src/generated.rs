@@ -42,7 +42,7 @@ pub fn save_seen(path: &Path, seen: &BTreeSet<String>) -> std::io::Result<()> {
 
 /// `config` with a stub appended for each shell in `shells_file` not in
 /// `seen` and not already run by one of its profiles; each such shell is
-/// added to `seen`. On the `first_run` (no config file existed) with no
+/// added to `seen`. On the `first_run` (no config file of the user's) with no
 /// `default_profile`, the profile running `login_shell` becomes the
 /// default. `None`: nothing changed (the file must not be written); always
 /// so with `discover_shells = false`, which leaves `seen` alone too.
@@ -163,7 +163,10 @@ pub fn sync(
     login_shell: Option<&str>,
 ) -> std::io::Result<Option<Config>> {
     let first_run = match std::fs::symlink_metadata(config_path) {
-        Ok(_) => false,
+        // the file Rift wrote a moment ago (`Config::first_run`, macOS)
+        Ok(_) => {
+            std::fs::read_to_string(config_path).is_ok_and(|text| Config::is_first_run_text(&text))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
         Err(e) => return Err(e),
     };
@@ -391,6 +394,27 @@ mod tests {
         // the second run changes nothing, not one byte
         assert!(f.sync().is_none());
         assert_eq!(f.text(), text);
+    }
+
+    /// On macOS the first launch writes config.toml (`Config::first_run`)
+    /// before the shells are added: it is still the first run.
+    #[test]
+    fn the_file_a_first_run_wrote_still_gets_the_login_shell_as_default() {
+        let f = Fixture::new("first-macos", &["bash", "zsh"]);
+        std::fs::create_dir_all(f.config.parent().unwrap()).unwrap();
+        assert!(Config::first_run(&f.config).unwrap());
+        let c = f.sync().expect("the shells are added");
+        assert!(c.sync_os_theme);
+        assert_eq!(c.default_profile.as_deref(), Some("zsh"));
+        // Rift's own first file is no original to keep
+        let bak = f.dir.join("cfg/config.toml.bak");
+        assert!(!bak.exists());
+        // the user's first edit is: it is backed up before the next rewrite
+        let mine = format!("# mine\n{}", f.text());
+        std::fs::write(&f.config, &mine).unwrap();
+        f.install(&["bash", "zsh", "fish"]);
+        f.sync().expect("fish added");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), mine);
     }
 
     #[test]

@@ -26,7 +26,7 @@ commands and sends keys to them. Remote access is off until you turn it on.
 
 - See windows, tabs and panes; follow a pane's blocks live, page back
   through older ones, and resume after a dropped connection without a gap;
-  get notified when commands finish.
+  get alerts about its commands (see [Notifications](#notifications)).
 - A phone that may run commands also runs a command at a pane's prompt (it
   becomes a normal block and history entry; a pane that is running something
   answers *busy*) and sends keys (Ctrl-C, Esc, Tab, arrows, …), which reach
@@ -38,30 +38,46 @@ commands and sends keys to them. Remote access is off until you turn it on.
   a program", never with the text.
 - A hold on the output selects text: copy it, put it in the command line, or
   find it. *Find* searches the pane's whole output.
-- *New tab* and *Split pane* start a shell, Claude Code, Codex or OpenCode in a
+- *New Tab* and *Split Pane* start a shell, Claude Code, Codex or OpenCode in a
   folder on the computer. A view-only phone cannot open them.
-- On macOS, with Rift closed, a phone that may run commands can still open a
-  tab (after Face ID or the passcode on the phone). The next Rift window
-  shows these shells as tabs.
+- **+** at the message box adds the clipboard and, while a program runs, a
+  photo or a file.
+- A tap on a `localhost` link, or *This Pane* › *Open a Local Page*, opens a page
+  that a server on the computer shows, in the phone's browser. Only a phone that
+  may run commands can do this, and not with a Windows computer.
+- *This Pane* › *Memory and CPU* lists what the programs of each tab use, and
+  *AI Limits* shows how much of each AI plan is used.
+- On macOS, after a quit that leaves the menu bar icon, a phone that may run
+  commands can still open a shell in a new tab (after Face ID or the passcode on
+  the phone). *Keep shells running through updates* must be on. The next Rift
+  window shows these shells as tabs. After *Quit Rift Completely* no phone can
+  connect.
 
 ## Answer a coding agent
 
 The computer tells the phone when a pane's running command waits for you: a
 password prompt (`sudo`, `ssh`), or a Claude Code or Codex question. The
-phone alerts when a question starts, with the program's own choices on the lock
-screen, and shows the question over the message box with its answers; a tap on
-it opens the file and its changed lines. A phone that may run commands answers it; "No" can carry what to do
+phone shows the question over the message box with its answers; a tap on it opens
+the full question, with the changed lines when it is about a change.
+
+While the app is connected (open, or left less than about 30 seconds ago), the
+phone also alerts when a question starts. With *Show the command* on, the alert
+has up to four of the program's own choices. A closed app gets no alert for a
+question.
+
+A phone that may run commands answers it; "No" can carry what to do
 instead, and a password is typed, never shown, logged or kept on either side.
 Each answer is ordinary input: the computer shows its toast and the pane goes
 on.
 
-## Home
+## Tabs
 
-Home lists the computer's tabs, as a list or a grid. Each says
+*Tabs*, the first page, lists the computer's tabs, as a list or a grid. Each says
 what it is doing and for how long, and one that waits for you shows its question;
 a menu filters by state. Type at the foot to
-find a tab, or to run a command in a new one; **+** opens the *New tab* sheet. A
-row slides left to close its tab. The computer's name at the top switches to
+find a tab; *Run "…" in a New Tab* runs what you typed. **+** opens the *New
+Tab* sheet. A row slides left to close its tab, with *Undo* for a moment, and a
+hold on it opens its menu. The computer's name at the top switches to
 another paired computer, and the gear opens Settings.
 
 ## How the phone connects
@@ -73,14 +89,15 @@ through Rift's relay, with nothing to set up.
   *Relay address* (host one with `rift-terminal relay`) and pair again so the
   link includes it.
 - **Your network only.** Clear the *Relay address* field.
-- **Cloudflare tunnel.** *Use a Cloudflare tunnel instead* replaces the relay
+- **Cloudflare tunnel** (macOS and Linux). *Use a Cloudflare tunnel instead* replaces the relay
   with a free tunnel from this computer. Settings offers to install
   `cloudflared`; phones pair again after each restart.
 - **Private network.** A Tailscale or other private-network address of the
   computer works without a relay.
 
-The app tries the computer's own addresses first and the relay second, and
-reconnects at once when the phone changes networks.
+The app tries the computer's own addresses and the relay, and starts with the
+relay when the last connection used it. When the phone changes networks, it
+reconnects at once and tries the computer's own addresses first.
 
 ## Security
 
@@ -88,14 +105,13 @@ reconnects at once when the phone changes networks.
   computer's key.
 - A relay never sees your terminal: it only forwards encrypted traffic.
 - In the app, Settings › *App lock* can require Face ID or a
-  fingerprint on launch or after 5 minutes away. With *Ask before running*
-  on, Settings › *Confirm with Face ID* asks before each
-  command runs.
+  fingerprint on launch or after 5 minutes away. With *App lock* and
+  *Ask before running* on, *Confirm with Face ID* asks before each command runs.
 
 ## Manage paired phones
 
-- While a phone is connected, the tab bar shows a *Remote* chip; a click
-  opens the Remote access page.
+- While a phone is connected, the tab bar shows a *Remote* chip (with
+  several, how many); a click opens the Remote access page.
 - *Paired phones* lists each phone with how it is connected, a *Can run
   commands* / *View only* choice, and *Revoke*, which disconnects it within
   a second. It cannot reconnect without pairing again.
@@ -109,12 +125,20 @@ one, and `remote history` lists connections.
 ## Notifications
 
 - *Commands I ran here* (on by default) tells you about every command
-  run from the phone.
+  run from the phone, except in the pane you are looking at.
 - *Other commands* chooses *Nothing*, *Failures* or *Everything*, and *Only
   if it ran longer than* sets how long a command must run (10 s – 5 min).
-- With the app closed, alerts arrive as push notifications, or through
-  *Alerts through ntfy*: a random ntfy topic that the free ntfy app shows,
-  with no push setup.
+- *A limit reaches 90%* (on by default) tells you when an AI plan is nearly used
+  up.
+- *Show the command* (off by default) puts the command, or the question and its
+  choices, in the alert. Off, an alert names only the tab.
+- Each computer has its own *Notifications* switch, on its page in Settings.
+- `/rift-notify` in Claude Code or Codex, with the Rift plugin, tells you when the
+  agent's turn ends.
+- With the app closed, alerts for finished commands, `/rift-notify` and AI limits
+  arrive as push notifications, or through *Push alerts* › *Alerts through ntfy*: a
+  random ntfy topic that the free ntfy app shows, with no push setup. On iPhone,
+  subscribe to the topic in the ntfy app by hand.
 
 ## Get the app
 

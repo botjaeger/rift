@@ -80,8 +80,8 @@ differ.
 - The window reopens at its last position and size (maximized/fullscreen too)
   when `restore_session` is on; without a saved frame it opens
   `window_width` × `window_height`, and `launch_mode` opens it maximized or
-  full screen. A named window ("Rename window") has its name as its title;
-  `always_on_top` and *Toggle always on top* float it above other apps.
+  full screen. A named window ("Rename Window") has its name as its title;
+  `always_on_top` and *Toggle Always on Top* float it above other apps.
   With `request_attention`, a bell or an alert (finished, failed, waiting)
   from a pane while no Rift window has focus bounces the Dock icon once
   (Linux: the window's urgency hint).
@@ -788,7 +788,7 @@ One anatomy in both layouts (Cards and Classic):
 - **Reverse screen** (DECSCNM, `CSI ? 5 h`, used by vttest and `tput flash`):
   the pane's default foreground and background trade places until the program
   resets it (or a terminal reset).
-- **Masked secrets** (`mask_secrets`, *Toggle secret masking*): API keys,
+- **Masked secrets** (`mask_secrets`, *Toggle Secret Masking*): API keys,
   tokens and the rows of a `-----BEGIN … PRIVATE KEY-----` block draw as
   `•`, one per character, so nothing reflows; a click on a masked span shows
   it for 5 s. Block headers, the history pane, Results, toasts, the side
@@ -1165,7 +1165,7 @@ empty query switches mode. An action shows its plain name; its code name
   from 1 in opening order; Enter raises that window), tabs of other Rift
   processes, detached session-service shells, and the 40 newest finished
   blocks of this window. Enter jumps there.
-- **Tabs by memory** (palette; `tabs_by_memory`, no default key): every
+- **Tabs by Memory** (palette; `tabs_by_memory`, no default key): every
   window's tabs, the heaviest first, with *Memory* and *CPU* columns (72 and
   52 px, right-aligned) and the heaviest program after the name. 580 px wide,
   32 px rows, 10 at most before it scrolls. Typing narrows it; Enter or a
@@ -1180,7 +1180,7 @@ empty query switches mode. An action shows its plain name; its code name
   `OUTPUT (STDIN)` preview lists the selected block's lines under the row that
   says what will run, and the footer reads `⏎ run with output on stdin`.
 
-- **New worktree tab…** — a fifth mode, opened from that action, with no
+- **New Worktree Tab…** — a fifth mode, opened from that action, with no
   mode chips. The query is the new branch's name, prefilled with the first
   free `wt-<n>`, selected (the selection colour behind it): the first key
   typed replaces it, ⌫ clears it, ⏎ takes it (placeholder `Name of the new branch…`); the one row reads
@@ -1189,14 +1189,14 @@ empty query switches mode. An action shows its plain name; its code name
   `⏎ create worktree and open a tab`. A pane without a local directory
   (ssh) gets an error toast instead.
 
-- **Rename window…** — opened from that action, with no mode chips. The
+- **Rename Window** — opened from that action, with no mode chips. The
   query is the window's name, prefilled with its current one and selected;
   the one row reads `Name this window “<name>”` (with nothing typed, `Clear
   this window's name`), the placeholder `Name of this window…` and the
   footer `⏎ name the window`. Control characters are dropped and the name
   is cut at 100 characters.
 
-- **Theme picker** (*Theme picker (live preview)*) — a 672 px dialog
+- **Theme picker** (*Theme Picker…*) — a 672 px dialog
   *Select theme* with an `esc` cap: the theme list on the left (5/12 of
   the width; the one in use checked), a live preview of the highlighted
   theme on the right, and Cancel and Apply. ↑ ↓ preview, ⏎ keeps, Esc
@@ -1279,7 +1279,7 @@ new output), see *Tab bar*.
 ## AI limits
 
 **Panel** — how much of each AI plan is used, dropped from the gauge button,
-or palette → *AI limits* (`ai_limits`, no default key). 420 px wide, at most
+or palette → *AI Limits* (`ai_limits`, no default key). 420 px wide, at most
 the window's width less 16 px, its right edge under the button's. With the
 button hidden it opens at the top right.
 

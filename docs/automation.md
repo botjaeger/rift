@@ -8,12 +8,12 @@ launch configurations, profiles, actions, links and the control socket.
 Warp-compatible YAML or TOML Tab Configs in `~/.config/rift/launch_configs/`
 (and, read-only, Warp's own `tab_configs` directory) — a named set
 of tabs, each with a (possibly nested) split layout, cwds and startup commands.
-⌘P → `Launch configuration: <name>` opens one: tabs are appended, splits are
+⌘P → `Launch Configuration: <name>` opens one: tabs are appended, splits are
 rebuilt, and each pane's `commands[].exec` are sent **at that pane's first
 prompt**. A launch configuration opens in the current window; the tabs of
 all `windows:` entries are appended in document order; `~` in a `cwd` is expanded and a non-existent directory is
-ignored. Warp's own files drop in unchanged. "Save current layout as launch
-configuration" writes one TOML Tab Config per open tab. A pane may name its
+ignored. Warp's own files drop in unchanged. "Save Current Layout as Launch
+Configuration" writes one TOML Tab Config per open tab. A pane may name its
 own program (`shell`, as in Warp), a profile (`profile`) and arguments
 (`args`); a pane whose profile or program cannot open stops the whole
 configuration with a toast.
@@ -37,8 +37,8 @@ panes. A pane remembers its profile through duplicate, save layout and
 restore; a reattached shell is never started twice. An unknown profile or a
 missing program is a toast naming both, and nothing opens. A profile's
 `theme` gives its panes their own colour scheme (terminal content only; the
-chrome keeps the window theme); the palette's `Pane theme: <name>` sets the
-active pane's, `Pane theme: default` restores the window theme, and the
+chrome keeps the window theme); the palette's `Pane Theme: <name>` sets the
+active pane's, `Pane Theme: default` restores the window theme, and the
 session keeps it. **Settings › Profiles** manages them: the default
 profile, the installed-shells switch, and a row per profile (Default,
 Detected, Hidden and Not found tags) with an edit form, Duplicate, Hide /
@@ -148,7 +148,7 @@ Each becomes a `rift://action/new_tab` link (`new_window` with
   `--new-window` alone opens a window where a new tab starts (on a cold
   start, that window is the first one). A folder named like a subcommand
   (`ctl`, `remote`, `relay`) is opened by its path: `rift-terminal ./remote`.
-- **The `rift` command:** the palette's *Install 'rift' command*
+- **The `rift` command:** the palette's *Install 'rift' Command*
   (`install_cli`) links `~/.local/bin/rift` to the running Rift binary, so
   `rift .` works in any shell; JetBrains IDEs and VS Code can use it as
   their external terminal. An earlier link to a Rift binary is replaced; any

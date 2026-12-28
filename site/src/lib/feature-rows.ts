@@ -27,7 +27,7 @@ const CHORD = /[⌘⇧⌥⌃]+(?:[A-Z0-9,=.]|[↑↓←→⏎⌫]|Tab|Space|arro
 const PLACES = [
   ['Automatic', 'Automatic'], ['On by default', 'On'], ['Palette', 'Palette'], ['Right-click', 'Right-click'], ['Block menu', 'Block menu'],
   ['Settings', 'Settings'], ['config.toml', 'config.toml'], ['Hover', 'Hover'], ['Two selected', 'Block menu'], ['block menu', 'Block menu'],
-  ['Double-click', 'Double-click'], ['never', 'config.toml'], ['Review panel', 'Review panel'], ['open "$', 'In any shell'],
+  ['Double-click', 'Double-click'], ['never', 'config.toml'], ['Review panel', 'Review panel'], ['open "$', 'In any shell'], ['claude plugin', 'In any shell'],
   ['ctl list', 'rift-terminal ctl'], ['paste', 'Asks first'], ['true', 'Setting'],
 ] as const;
 

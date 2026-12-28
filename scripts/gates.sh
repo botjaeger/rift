@@ -43,6 +43,8 @@ doc      cargo doc --workspace --no-deps --locked, rustdoc warnings denied
 shell    shellcheck on packaging/*.sh, scripts/*.sh, integrations/*/scripts/*.sh, .githooks/*, bash hooks; zsh -n and fish --no-execute on their hooks
 docs     CLAUDE.md and AGENTS.md identical; every relative link in *.md resolves, its #heading too (scripts/doc-links.py);
          DESIGN.md's metric tables match the constants they name (scripts/doc-metrics.py);
+         the user docs and the website match the app: labels, config values, ctl commands, agents and measured numbers
+         (scripts/doc-truth.py), config keys, defaults, examples, shortcuts and themes (crates/rift-core/tests/docs.rs);
          the terminal's app.rs stays under 2,000 lines (its methods live in src/app/)
 mobile   the phone app in mobile-next/: pnpm install --frozen-lockfile, typecheck, eslint, vitest (incl. the shared protocol fixtures)
 mobile-core  the phone's Rust core (crates/rift-mobile) for the phones: clippy for Android (arm64-v8a, x86_64) and a linked arm64-v8a
@@ -176,6 +178,12 @@ gate_docs() {
     # check reads both and fails on a drift (its self-test must catch one)
     python3 scripts/doc-metrics.py --self-test || rc=1
     python3 scripts/doc-metrics.py || rc=1
+    # The user docs and the website against the source: labels, config
+    # values, ctl commands and measured numbers, then (in Rust) config keys,
+    # defaults, examples, shortcuts and themes
+    python3 scripts/doc-truth.py --self-test || rc=1
+    python3 scripts/doc-truth.py || rc=1
+    cargo test -p rift-core --test docs --locked -q || rc=1
     # App's methods live in crates/rift-terminal/src/app/, by subject: app.rs
     # alone was once 28,000 lines
     local app_lines

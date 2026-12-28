@@ -13,20 +13,20 @@ const groups = groupRows(await featureRows(), [
     shot: 'filter',
     title: 'Command blocks',
     lead: 'Every command, its output, exit status and duration in one unit you can select, copy, search, bookmark, re-run or send to another command.',
-    prefixes: ['Command blocks', "Copy a block's command", 'Exact run time', 'Block menu', 'Bookmarks', "Filter a block's output", 'Several blocks at once', 'Compare two outputs', 'Save output', 'Send block output', 'Clear'],
+    prefixes: ['Command blocks', "Copy a block's command", 'Exact run time', 'Block menu', 'Bookmarks', "Filter a block's output", 'Several blocks at once', 'Compare two outputs', 'Save output', 'Send block output', 'Copy on select', 'Clear', 'Input position'],
   },
   {
     id: 'editor',
     shot: 'editor',
     title: 'The command editor',
     lead: 'The line you type is a real editor, before the shell sees anything.',
-    prefixes: ['Command editor', 'Multi-line commands', 'History search', 'Vim keys', 'Compose a long prompt', 'Several carets', 'What each part', 'Smart selection'],
+    prefixes: ['Command editor', 'Multi-line commands', 'History search', 'Vim keys', 'Compose a long prompt', 'Several carets', 'What each part', 'Smart selection', 'Command corrections', 'Prompt chips'],
   },
   {
     id: 'find',
     shot: 'palette',
     title: 'Find anything',
-    lead: 'Every action is in the command palette, with its shortcut, and can be rebound.',
+    lead: 'Actions, themes and hosts are in the command palette, and every action can be rebound.',
     prefixes: ['Command palette', 'Find in scrollback', 'Select scrollback', 'Session switcher', 'Hint mode', 'Links and paths'],
   },
   {
@@ -34,7 +34,7 @@ const groups = groupRows(await featureRows(), [
     shot: 'rail',
     title: 'Tabs, panes and windows',
     lead: 'Splits, groups, pins, colours and a searchable side rail.',
-    prefixes: ['Tabs and split panes', 'Profiles', 'Tab groups', 'Tab colours', 'Vertical tabs', 'Memory and CPU', 'Read-only panes', 'Keep a pane', 'Synchronized input', 'Window', 'Global hotkey'],
+    prefixes: ['Tabs and split panes', 'Profiles', 'Tab groups', 'Tab colours', 'Vertical tabs', 'Memory and CPU', 'Read-only panes', 'Keep a pane', 'Synchronized input', 'A new git worktree', 'Move a tab', 'Window', 'Global hotkey'],
   },
   {
     id: 'code',
@@ -48,7 +48,7 @@ const groups = groupRows(await featureRows(), [
     shot: 'inbox',
     title: 'Coding agents and notifications',
     lead: 'Know when a command finishes or an agent needs you, without watching the tab.',
-    prefixes: ['Coding agents', 'AI limits', 'Notifications', 'Alert when', 'Progress reports', 'Links back to a pane'],
+    prefixes: ['Coding agents', 'AI limits', 'Agent plugins', 'Notifications', 'Alert when', 'Progress reports', 'Links back to a pane'],
   },
   {
     id: 'sessions',
@@ -62,14 +62,14 @@ const groups = groupRows(await featureRows(), [
     shot: null,
     title: 'A full terminal underneath',
     lead: 'vim, tmux, htop, ssh and every TUI run unchanged, with modern protocols.',
-    prefixes: ['Terminal behavior', 'Inline images', 'Paste safety', 'Secret masking', 'Screen readers'],
+    prefixes: ['Terminal behavior', 'Inline images', 'Paste safety', 'Secret masking', 'Screen readers', 'Permissions', 'Windows shells'],
   },
   {
     id: 'yours',
     shot: 'themes',
     title: 'Make it yours',
     lead: 'Configured with one TOML file; Settings writes the same file.',
-    prefixes: ['Themes', 'A colour scheme', 'Fonts', 'Text and cursor', 'Your own actions', 'Launch configurations'],
+    prefixes: ['Themes', 'A colour scheme', 'Fonts', 'Text and cursor', 'Layout', 'Your own actions', 'Launch configurations'],
   },
   {
     id: 'remote',

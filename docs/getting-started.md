@@ -1,16 +1,18 @@
 # Getting started
 
 This guide takes you from the first launch to everyday use. Shortcuts are
-macOS defaults; on Linux ⌘ is the Super key, and most actions also have a
-⌃⇧ chord (see [keyboard shortcuts](keyboard-shortcuts.md)).
+macOS defaults; Windows and Linux have their own keys (see
+[keyboard shortcuts](keyboard-shortcuts.md#windows-and-linux)).
 
 ## First launch
 
-Rift starts your login shell (`$SHELL`, or `shell = "…"` in config.toml).
+Rift starts your login shell (`$SHELL`, or `shell = "…"` in config.toml; on
+Windows PowerShell 7, else Windows PowerShell, else Command Prompt).
 On macOS it runs as a login shell like Terminal.app, so `~/.zprofile`
 (Homebrew's `brew shellenv`) loads before `~/.zshrc`. On the first start it writes its shell hooks to `~/.local/share/rift/` and
 loads them **after** your own rc files, so your prompt, aliases and plugins
-keep working. zsh, bash and fish are supported; you edit no rc file.
+keep working. zsh, bash, fish, PowerShell and Command Prompt are supported;
+you edit no rc file.
 
 You see two areas:
 
@@ -23,8 +25,8 @@ If commands do not become blocks, the shell is not loading the hooks (see
 
 ## Run commands
 
-- Type and press ⏎. The command becomes a block with a green (`✓ 0`) or red
-  (`✕ N`) badge and its duration.
+- Type and press ⏎. The command becomes a block with a green `❯` before it,
+  or a red `✕` and its exit code (`exit 1`) when it fails, and its duration.
 - ⇧⏎ adds a second line; ⏎ runs the whole command.
 - Gray text after the cursor is a suggestion from your history: → at the end
   of the line accepts it, ⌥→ or ⌃→ one word, Esc dismisses it.
@@ -33,7 +35,7 @@ If commands do not become blocks, the shell is not loading the hooks (see
   subcommands, flags and paths) after filling in what they share; Tab / ⇧Tab
   or ↑ / ↓ choose, ⏎ inserts.
 - ↑ opens the history menu: your earlier commands that start with what you typed, previewed on the line as you move (↑ older, ↓ newer). ⏎ runs one, ⇥ keeps it to edit, and ↓ past the newest or Esc puts back what you typed.
-- ⌃R opens the history pane above the command line: type to narrow it, ⏎ runs, ⇥ edits first, ⌘⏎ runs in a new split. ⌃R again cycles its scopes; **Results** finds past runs by their output too (`is:failed`, `since:7d`, `host:prod` filter), with a preview before you rerun.
+- ⌃R opens the history pane (or your fzf or atuin, where your shell binds ⌃R to it) above the command line: type to narrow it, ⏎ runs, ⇥ edits first, ⌘⏎ runs in a new split. ⌃R again cycles its scopes; **Results** finds past runs by their output too (`is:failed`, `since:7d`, `host:prod` filter), with a preview before you rerun.
 - ⌃C interrupts, ⌃D sends end-of-file, ⌃L redraws.
 - When a program takes over the terminal (vim, less, htop, ssh, a password
   prompt), keys go straight to it. The editor comes back at the next prompt.
@@ -47,7 +49,7 @@ If commands do not become blocks, the shell is not loading the hooks (see
 | Put its command back in the editor | ⌘I |
 | Open the block menu | Right-click, or ⌃M |
 | Re-run it | Block menu → *Re-run Command* |
-| Collapse it | Click the chevron `▾` |
+| Collapse it | Click the `❯` or `✕` before its command |
 | Bookmark it and jump between bookmarks | ⌘B, then ⇧⌘↑ / ⇧⌘↓ |
 | Show only matching output lines | ⌥⇧F and type (⌥C case, ⌥R regex, ⌥I invert, ⌥↑ / ⌥↓ context lines); ⌥⇧F again turns it off, Esc clears it |
 | Select several blocks | ⌘-click each, or ⇧-click a range; the block menu then acts on all of them |
@@ -84,7 +86,8 @@ open shells; its *Quit Rift Completely* ends that too.
 An update's restart or a crash brings every window, its tabs, splits and
 directories back, even with *Restore saved sessions on normal launches* (`restore_session`)
 off. Durable shells keep running and reattach while their session service survives. A
-computer reboot ends the processes; the saved layout opens fresh shells.
+computer reboot ends the processes; the saved layout opens fresh shells (with
+*Restore saved sessions on normal launches* on, as it is by default).
 Turn on *Save block output for restore* to also bring back finished blocks
 when a fresh shell is needed. See [durable
 sessions](sessions.md#durable-sessions) for recovery and quit behavior.
@@ -95,29 +98,30 @@ installs the update and restarts Rift with your tabs and running shells (see
 
 ## Find anything: the palette
 
-⌘P lists every action with its shortcut, plus settings, themes, launch
-configurations, SSH hosts and recent commands. Type a few letters; ⏎ runs.
-If you forget a shortcut, the palette shows it.
+⌘P lists actions with their shortcuts, plus themes, launch configurations,
+profiles, SSH hosts and recent commands. Type a few letters; ⏎ runs. If you
+forget a shortcut, the palette shows it.
 
 Other keyboard-first tools:
 
 - **Hint mode** ⇧⌘H: letters appear over every visible link, path and block.
   Type one to open it; ⇧ + letter copies it.
-- **Composer** ⌃⇧G or ⌘E: write a long prompt for a coding agent or any
+- **Composer** (*Rich Input*) ⌃⇧G or ⌘E: write a long prompt for a coding agent or any
   full-screen program in Rift's editor; ⏎ sends it as one paste.
 - **Mark mode** ⇧⌘M: select scrollback from the keyboard.
-- **File explorer** ⇧⌘E: the project tree; click a file to view it (Markdown
+- **File explorer** (*Files*) ⇧⌘E: the project tree; click a file to view it (Markdown
   renders, and its shell blocks have a *Run…* button that asks first),
   right-click to copy its path, add a file or reveal it.
-- **Code review** ⇧⌘G: the diff of your changes; stage, revert, commit and
+- **Code review** (*Changes*) ⇧⌘G: the diff of your changes; stage, revert, commit and
   push, or *Send to Agent…* a hunk to a coding agent in another pane.
 - **Notifications** ⇧⌘A or the inbox button at the top right: commands that
   finished or failed while you were elsewhere, coding-agent and program
   notifications, password prompts and bells. A blue dot on the button means
   something is unread; a toast pops up for tabs you are not looking at.
-  Settings → Notifications picks what alerts and which sounds play. To get
-  Claude Code's notifications run
-  `claude config set --global preferredNotifChannel iterm2`; for Codex see
+  Settings → Notifications picks what alerts and which sounds play. For
+  exact status and alerts from Claude Code, install Rift's plugin:
+  `claude plugin marketplace add botjaeger/rift`, then
+  `claude plugin install rift@rift`. For Codex and other tools see
   [configuration](configuration.md#notifications--bell).
 
 ## Settings and themes
@@ -127,7 +131,7 @@ Other keyboard-first tools:
 applies the same way. Reference: [configuration](configuration.md).
 
 - **Themes**: Settings → Themes, or palette → *Theme Picker…*:
-  13 built in, each previewed as you move, Esc goes back. Put your own TOML
+  15 built in, each previewed as you move, Esc goes back. Put your own TOML
   or Warp YAML theme in `~/.config/rift/themes/`. Settings → Appearance
   → *Match Mac* follows light and dark mode. Palette → *Pane Theme: name* gives one pane
   its own colours.
@@ -138,7 +142,7 @@ applies the same way. Reference: [configuration](configuration.md).
   chord. Or add a `[keybindings]` table to config.toml.
 - **New tabs start in**: Settings → General; the previous directory, home or
   a path.
-- **Your own prompt**: set *Prompt* to *Shell (PS1)* to keep starship, p10k or
+- **Your own prompt**: Settings → Input, set *Prompt* to *Shell (PS1)* to keep starship, p10k or
   your PS1 visible.
 
 ## Save commands for later
@@ -150,14 +154,14 @@ applies the same way. Reference: [configuration](configuration.md).
 - **Profiles**: Settings › Profiles (or `[[profiles]]` in config.toml) name
   a program, arguments, folder, environment, title, colour and theme; add,
   edit, reorder and pick the default there; open one from the ⌄ beside +.
-- **Actions**: `[[actions]]` in config.toml chain Rift actions, typed text
+- **Actions**: Settings › Actions (or `[[actions]]` in config.toml) chain Rift actions, typed text
   and launch configurations under one name and chord; palette → *Action: name* runs one.
   Reference: [configuration](configuration.md#user-actions).
 
 ## Remote machines
 
 Palette → *SSH: host* opens a tab running your system `ssh` for any `Host`
-in `~/.ssh/config` or any `[[ssh_profiles]]` entry. Once per host, palette →
+in `~/.ssh/config` or any SSH profile of Settings › Profiles. Once per host, palette →
 *Install Rift shell integration on host* (asks first) makes remote commands
 blocks too. Details: [SSH profiles](features.md#ssh-profiles).
 
@@ -167,7 +171,8 @@ blocks too. Details: [SSH profiles](features.md#ssh-profiles).
 
 `rift-terminal ~/src/app` (or `.`, or a file: its folder) opens a tab there
 in the running Rift; `--new-window` opens a window. Palette → *Install 'rift'
-command* adds `~/.local/bin/rift`, so `rift .` works from any shell or as an
+Command* adds `~/.local/bin/rift` (Windows: `rift.cmd` in
+`%LOCALAPPDATA%\Microsoft\WindowsApps`), so `rift .` works from any shell or as an
 editor's external terminal. On macOS, drop a folder on Rift's Dock icon or
 use Finder's *Open With → Rift*. `rift://action/open_file?path=<file>&line=12`
 opens a file in your `link_editor` at line 12. Every shell gets
@@ -186,7 +191,7 @@ rift-terminal ctl focus --tab 2           # --tab/--pane count from 0, like `lis
 rift-terminal ctl open --cwd ~/src -- make test   # needs control_api = "full"
 ```
 
-`ctl --pid PID` picks a window (the newest answers otherwise);
+`ctl --pid PID` picks a running Rift (the newest answers otherwise);
 `rift-terminal --version` and `--help` print the version and usage.
 `control_api` is `navigate` by default (list, status, focus, blocks). Set it to
 `full` in Settings → General → *Control socket* to allow split, open and
@@ -199,32 +204,32 @@ send-text.
    camera). The code works once, for 2 minutes; *Cancel* withdraws it. Tick
    *The new phone can only watch* first for a phone that should not run
    commands.
-3. On the phone, *Home* lists the computer's tabs (a list or a grid), each
+3. On the phone, *Tabs* lists the computer's tabs (a list or a grid), each
    with what it is doing and for how long. Tap a tab and its pane follows
-   live; slide a row left to close it. A pane's top bar has ‹ back to Home, the
-   tab's name (a tap opens *Tabs*, a swipe on it, or two fingers sideways on the
-   output, goes to the previous or next tab), *Find* and ⋯ (new tab, split,
+   live; slide a row left to close it. A pane's top bar has ‹ back to that list, the
+   tab's name (a tap opens *Tabs*, a swipe on it, or on iPhone two fingers sideways
+   on the output, goes to the previous or next tab), *Find* and ⋯ (new tab, split,
    close, find, select all, text size, settings); under it the folder, branch
    and changes open their menus. Type in the message box and tap *Send* to run
    a command at the prompt or send words to a program; while a coding agent
-   works, *Send* becomes ■ *Stop* (⌃C), and **+** adds a photo, a file or the
-   clipboard. The key row under the box holds the arrow key (hold and slide, or
+   works and the box is empty, *Send* becomes ■ *Stop* (⌃C). **+** adds the
+   clipboard and, while a program runs, a photo or a file. The key row under the box holds the arrow key (hold and slide, or
    tap for a round pad), six keys (esc, tab, ctrl, alt, `|`, `~` at a shell)
    and *fn*, which swaps the keyboard for every key and back. The row changes
    with what runs (shell, Claude, full-screen program); a hold on a key, or the
    key panel's *Edit row*, picks its keys. A coding agent's question shows
    above the message box with its answers; the row under it goes to the next
    question that waits. A hardware keyboard hides the row: ⌘T opens a new tab,
-   ⌘[ and ⌘] step through the tabs. + on Home or in *Tabs* starts a shell,
-   Claude, Codex or OpenCode in a folder; a command typed on Home runs in a new
-   tab. If the connection drops, the pane keeps its last screen, dimmed, and a
+   ⌘[ and ⌘] step through the tabs. + starts a shell, Claude, Codex or
+   OpenCode in a folder; a command typed at the foot of the list runs in a new
+   tab when you tap its *Run* row. If the connection drops, the pane keeps its last screen, dimmed, and a
    message typed to a running program sends when the computer is back.
 
 On the same network the phone connects directly. Away from it, it connects
 through Rift's relay, with nothing to set up. To use your own relay instead,
 put its `wss://` address under *Connection settings* › *Relay address* (host one with `rift-terminal relay` or
 `packaging/relay.Dockerfile`) and pair again so the link includes it; to keep
-phones on your network only, clear the field. *Use a Cloudflare tunnel
+phones on your network only, clear the field. On macOS and Linux, *Use a Cloudflare tunnel
 instead* replaces the relay with a free tunnel from this computer (Settings
 offers to install `cloudflared`; phones pair again after each restart), and a
 private network such as Tailscale works too. A relay never sees your
@@ -238,10 +243,10 @@ require Face ID or a fingerprint.
 
 | Symptom | Fix |
 |---|---|
-| Commands do not become blocks | Blocks need zsh, bash or fish; other shells run as a classic terminal. `echo $TERM_PROGRAM` should print `rift`. |
+| Commands do not become blocks | Blocks need zsh, bash, fish, PowerShell or Command Prompt; other shells run as a classic terminal. `echo $TERM_PROGRAM` should print `rift`. |
 | A remote host shows no blocks | Run *Install Rift shell integration on host*, then reconnect. The server must accept `LC_*` variables (`AcceptEnv LC_*`, the default on most systems). |
 | Keys in a program behave oddly | Programs get raw keys; ⌥ sends Meta on Linux, and on macOS only with *Left / Right Option key is Meta* (Settings › Terminal). |
-| Rift does not start on Linux | Check the GPU driver (Vulkan, or GL through Mesa). `RUST_LOG=info rift-terminal` prints the chosen adapter. |
+| Rift does not start on Linux | Check the GPU driver (Vulkan, or GL through Mesa). Run `rift-terminal` in a terminal: its log names the chosen adapter. |
 | AppImage: `Cannot mount AppImage` | `sudo apt install libfuse2t64`, or run with `--appimage-extract-and-run`. |
 | No notifications | Linux needs `notify-send`; Windows uses toasts, so check Focus assist and Settings > Notifications. `RIFT_NO_NOTIFY=1` turns them off on purpose. |
 

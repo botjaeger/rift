@@ -21,16 +21,16 @@ Ctrl, Alt, Shift, Win (Super on Linux), Enter, Backspace.
 | ⇧⌘C | `copy_block_command` | Copy selected (else last) block's command; every selected command with a multi-block selection |
 | ⌥⇧⌘C | `copy_block_output` | Copy selected (else last) block's output; every selected output with a multi-block selection |
 | ⌘I | `reinput` | Insert block's command into the editor (at a prompt) |
-| ⇧⌘I / ⌃⇧I | `inspect_command` | Command inspector: what the part of the command line at the cursor is and does (again, or any other key, puts it away) |
+| ⇧⌘I / ⌃⇧I | `inspect_command` | Command inspector: what the part of the command line at the cursor is and does (again, or any other key, puts it away; passes to a running program) |
 | ⌃M | `block_menu` | Open context menu on selected/last block (passes through as CR in raw mode) |
 | ⌘B / ⌃⇧B | `bookmark_toggle` | Bookmark selected (else last finished) block |
 | ⌘⇧↑ / ⌥⇧↑ | `bookmark_prev` | Jump to previous bookmarked block |
 | ⌘⇧↓ / ⌥⇧↓ | `bookmark_next` | Jump to next bookmarked block |
 | ⌃⇧↑ / ⌃⇧↓ | `add_cursor_above` / `add_cursor_below` | Multi-cursor: a caret on the line above / below (Warp; the same on every platform) |
-| ⌃G | `add_next_occurrence` | Multi-cursor: select the word at the cursor, then add a caret at the selection's next occurrence |
+| ⌃G | `add_next_occurrence` | Multi-cursor: select the word at the cursor, then add a caret at the selection's next occurrence (these and the caret keys above pass to a running program) |
 | ⌥↑ / ⌥↓ | `bookmark_closest_prev` / `_next` | Same jumps (Warp's closest-bookmark keys; editor active only, passes to the program otherwise — Codex reads them) |
 | ⌘K | `clear_blocks` | Clear blocks + scrollback (destructive; `clear` is the soft variant) |
-| ⌥⇧F | `filter_block` | Show only the selected (else newest) block's output lines that match the typed text; Enter keeps the filter, Esc clears it, ⌥⇧F again turns it off (kept; ⌥⇧F once more turns it back on). In the filter bar: ⌥C match case, ⌥R regex, ⌥I invert, ⌥↑ / ⌥↓ context lines (editor active only; passes to a running program) |
+| ⌥⇧F | `filter_block` | Show only the selected (else newest) block's output lines that match the typed text; Enter keeps the filter, Esc clears it, ⌥⇧F again turns it off, from the open bar too (kept; ⌥⇧F once more turns it back on). In the filter bar: ⌥C match case, ⌥R regex, ⌥I invert, ⌥↑ / ⌥↓ context lines (editor active only; passes to a running program) |
 | — | `pipe_block_output` | Send the selected (else newest) block's output to a command's stdin |
 | Esc | — | Deselect block(s) (in raw mode also still reaches the app in the PTY) |
 | ⌘-click / ⇧-click | — | Add or remove a block in the selection / select the range from the selected block |
@@ -57,9 +57,9 @@ Ctrl, Alt, Shift, Win (Super on Linux), Enter, Backspace.
 | ⌃⇧← / ⌃⇧→ | `move_tab_left` / `_right` | Reorder current tab |
 | ⇧⌘T | `reopen_closed_tab` | Reopen last closed tab (its cwd, name, colour and place) |
 | ⇧⌘O | `session_switcher` | Fuzzy switcher over tabs, panes and recent blocks |
-| — | `tabs_by_memory` | Palette *Tabs by memory*: every tab with its memory and CPU, the heaviest first |
-| — | `ai_limits` | Palette *AI limits*: how much of each AI plan is used |
-| — | `new_worktree_tab` | Palette *New worktree tab…*: name a branch, add its git worktree, open a tab there |
+| — | `tabs_by_memory` | Palette *Tabs by Memory*: every tab with its memory and CPU, the heaviest first |
+| — | `ai_limits` | Palette *AI Limits*: how much of each AI plan is used |
+| — | `new_worktree_tab` | Palette *New Worktree Tab…*: name a branch, add its git worktree, open a tab there |
 | — | `toggle_tab_layout` | Tabs on top ↔ vertical rail |
 | — | `rename_tab` | Rename the current tab |
 | — | `pin_tab` | Pin or unpin the current tab (pinned tabs sit first; ⌘W asks first while a command runs) |
@@ -122,7 +122,7 @@ collapsed group); a tab that closes while it shows drops out of it. ⇧⌘} /
 | ⌘, | `open_settings` | Settings tab (again: back to the shell tab) |
 | — | `theme_picker` | Theme picker: the selected theme previews live; ⏎ keeps it, Esc reverts |
 | ⌃⌘K | `open_keybindings` | Settings → Keyboard Shortcuts page |
-| ⌘L | `focus_input` | Scroll to bottom, deselect, focus the editor |
+| ⌘L | `focus_input` | Scroll to bottom and deselect (typing goes to the command line) |
 | ⇧⌘A | `attention_center` | Notifications popover: finished commands, failures, notifications and bells |
 | ⌘E / ⌃⇧G | `rich_input` | Rich input: open (or close) the composer over the running program; ⏎ sends, ⇧⏎ new line, Esc closes keeping the draft (Warp's ⌃G is `add_next_occurrence` here) |
 | ⇧⌘E | `toggle_explorer` | File explorer panel (on its toolbar button's side) |
@@ -132,7 +132,7 @@ collapsed group); a tab that closes while it shows drops out of it. ⇧⌘} /
 | — | `clear_transcripts` | Delete saved block transcripts |
 | — | `check_for_updates` | Look for a new release now; the answer toasts (also Rift → Check for Updates…) |
 | — | `update_rift` | The update dialog for an available release (else a check) |
-| — | `install_cli` | Install 'rift' command: `~/.local/bin/rift` → this Rift, so `rift .` opens a folder; refuses to replace a file that is not Rift's, and says when the folder is not on `PATH` |
+| — | `install_cli` | Install 'rift' Command: `~/.local/bin/rift` → this Rift, so `rift .` opens a folder; refuses to replace a file that is not Rift's, and says when the folder is not on `PATH` |
 | — | `open_about` | Settings → About page: version, copy button, copyright (also Rift → About Rift) |
 | — | `whats_new` | What's New: release notes (also Help → What's New) |
 | ⌘= / ⇧⌘+ | `font_increase` | Font size +1 (persisted to config.toml) |
@@ -140,7 +140,7 @@ collapsed group); a tab that closes while it shows drops out of it. ⇧⌘} /
 | ⌘0 | `font_reset` | Font size → default (13) |
 | — | `opacity_increase` / `opacity_decrease` | Window opacity ±5 % (persisted to config.toml) |
 | — | `opacity_reset` | Window opacity → default (50 %) |
-| ⌘C / ⌃⇧C | `copy` | Copy selection, else last block's output |
+| ⌘C / ⌃⇧C | `copy` | Copy selection, else last block's output (in a program that tracks the mouse, with nothing selected in Rift: its own copy) |
 | ⇧⌘M / ⌃⇧M | `mark_mode` | Mark mode: select text in the scrollback from the keyboard (see Mark mode keys) |
 | ⌥. | `insert_last_argument` | At the prompt: insert the last word of the previous command; again: of the one before (⌥ as Meta: always on Linux, `option_as_meta` on macOS; otherwise ⌥. types its character) |
 | ⌃⌥← / ⌃⌥→ | `subword_left` / `subword_right` | At the prompt: move by word parts (`camelCase`, `snake_case`, `kebab-case`, path segments); ⌃⌥→ at the end of the line accepts one word part of the ghost text |
@@ -204,17 +204,17 @@ Warp, VS Code and Windows Terminal there:
 
 | Windows / Linux | macOS | Gesture |
 |---|---|---|
-| Ctrl+click | ⌘-click | Open a link or file path; add or remove a block in the selection; pick tabs for *Group tabs* |
+| Ctrl+click | ⌘-click | Open a link or file path; add or remove a block in the selection; pick tabs for *New Group from Picked Tabs* |
 | Ctrl+scroll | ⌘-scroll | Zoom the font (`wheel_zoom`) |
 | Ctrl+Enter | ⌘⏎ | History pane: run in a new split; rich input (`rich_input_submit = "cmd_enter"`): send; commit message: commit |
-| Ctrl+Backspace | ⌘⌫ | Clear a Settings field, the tab rename field, the relay field; *Don't Save* in "Save changes?" |
+| Ctrl+Backspace | ⌘⌫ | Clear a Settings field, the tab rename field, the relay field; *Discard* in "Save changes to config.toml?" |
 | Ctrl+A / Ctrl+G / Ctrl+Shift+G, F3 / Shift+F3 | ⌘A / ⌘G / ⇧⌘G | Search: select the query / next / previous match (F3: Warp) |
 | Ctrl+Home / Ctrl+End (Shift selects) | ⌘↑ / ⌘↓ | Start / end of a multi-line command (Ctrl+↑ / ↓ select blocks, Ctrl+Shift+↑ / ↓ add carets) |
 | Ctrl+← / Ctrl+→ (Shift selects) | ⌥← / ⌥→ | Command line: by word (⌥ works too); Ctrl+→ at the end takes a word of the ghost text |
 | Ctrl+Backspace / Ctrl+Delete | ⌥⌫ / ⌥⌦ | Command line: delete a word |
 | Ctrl+Z / Ctrl+Shift+Z | ⌘Z / ⇧⌘Z | Command line: undo / redo |
 | Ctrl+C (Windows only) | ⌘C | Copy the selected text and clear the selection; with nothing selected it interrupts, as everywhere |
-| Ctrl+V (Windows only) | ⌘V | Paste at Rift's command line and in its text fields; a running program gets the key itself |
+| Ctrl+V (Windows only) | ⌘V | Paste at Rift's command line, in Settings, the commit message and the address and key fields; a running program gets the key itself |
 
 The other Ctrl+letters at the prompt stay the shell's (Ctrl+A, Ctrl+E, Ctrl+K,
 Ctrl+U, Ctrl+W …). With AltGr (Windows reports it as Ctrl+Alt) a key that
@@ -242,13 +242,14 @@ Active only while the app owns the command line.
 | ⌫ / ⌦ (Delete) | Delete back / forward |
 | ⌥⌫ / ⌥⌦ | Delete word back / forward |
 | ⌘⌫ / ⌘⌦ | Kill to the start / end of the cursor's line; at the line's start / end they join it to the line above / below |
-| ⌃W / ⌃K | Cut word left / cut to the end of the cursor's line, at its end the newline (emacs) |
+| ⌃W / ⌃K | Delete word left / delete to the end of the cursor's line, at its end the newline (emacs) |
 | ⌃B / ⌃F | Cursor left / right (emacs) |
 | ⌃U | Clear the whole command; the cleared text goes to the clipboard |
 | ⌘Z / ⇧⌘Z | Undo / redo |
 | ⇧← / ⇧→ | Extend the selection by one character |
-| ⌥⇧← / ⌥⇧→ | Extend the selection by one word |
+| ⌥⇧← / ⌥⇧→ | Extend the selection by one word (Windows and Linux: Ctrl+Shift+← / →; Alt+Shift+← / → resizes the pane) |
 | ⇧⌘← / ⇧⌘→, ⇧Home / ⇧End | Extend the selection to line start / end |
+| → / Tab / End | On an empty line, take the offered correction ("Did you mean …") |
 | ⌘X | Cut the selection (⌘C copies it, ⌘A selects all) |
 | ⌃R | History pane above the command line (again: next scope — this pane, all shells, failed, results); in it ↑/↓ move (PageUp/PageDown by 8), ⏎ runs, ⇥ edits first, ⌘⏎ runs in a new split, Esc or ↓ past the last row closes; with no match ⏎ runs the typed line and ⇥ only closes the pane. Where your shell binds ⌃R to its own widget (fzf, atuin), that widget runs on the command line instead (`shell_widgets`) |
 | ⌃T / ⌥C | Where your shell binds them to its own widgets (fzf's file picker / directory jump): run them on the command line (`shell_widgets`; ⌥C with Option as Meta); otherwise nothing |
@@ -299,7 +300,7 @@ below are implemented.
 | `r` + char | Replace the character under the cursor |
 | `~` | Toggle case and advance |
 | `J` | Join the next line (a count joins more) |
-| `p` / `P` | Put the register after / before the cursor |
+| `p` / `P` | Put the register after / before the cursor (a whole-line yank: at the end / start of the command) |
 | `"` + name | The register the next operator or put uses: `a`–`z` (`A`–`Z` append), `0` last yank, `_` black hole, `+` / `*` system clipboard (`"+yy`, `"ap`) |
 | `.` | Repeat the last change (a count replaces its count) |
 | `u` / ⌃R | Undo / redo one change (in Insert, ⌃R stays the history pane) |
@@ -330,10 +331,24 @@ selection, `iw` `a"` … select a text object, and:
 | ⇧Enter / ⇧⌘G | Previous match |
 | ⌥C | Toggle match case (`Aa`) |
 | ⌥R | Toggle regular expression (`.*`) |
-| Esc, or ⌘F again | Close search, snap back to bottom |
+| Esc | Close search, back to the bottom |
+| ⌘F again | Close search, stay where you are |
 
 With the file viewer open, ⌘F finds in the file instead: type the query
 (case-insensitive), Enter / ⇧Enter next / previous match, Esc closes the bar.
+
+## File explorer keys
+
+⇧⌘E opens the explorer (*Files*) and gives it the keyboard.
+
+| Key | Effect |
+|---|---|
+| ↑ / ↓ | Previous / next row |
+| ← / → | Fold the folder (or go to its parent) / unfold it |
+| Enter | Open the file, or fold or unfold the folder |
+| ⌥Enter, ⌥-click | Insert the path at the command line |
+| ⌘C | Copy the path |
+| Esc | Give the keys back to the command line |
 
 ## File viewer and commit message keys
 
@@ -341,8 +356,11 @@ File viewer (focused): click selects a line, a drag selects the lines it
 passes, ⇧-click or ⇧↑ ⇧↓ extend the
 selection · ⌘A selects every line · ⌘C copies the selected lines (none
 selected: the whole file) · `a` sends the selected lines (else the top line on screen) to an
-agent pane through the target picker · Esc clears the selection, then closes
+agent pane through the target picker · ↑ ↓, PageUp / PageDown, Space and Home / End scroll · Esc clears the selection, then closes
 the viewer.
+
+config.toml beside Settings (*Open config.toml*): ⌘S saves · ⌘Z / ⇧⌘Z undo and
+redo · ⌘X ⌘C ⌘V ⌘A and the word and line moves of the command line · Esc closes.
 
 Code review commit message (click the field at the panel's foot): typing and
 ⌘V go into the message · Enter adds a line · ⌘⏎ (or ⌃⏎) commits the staged
@@ -355,16 +373,23 @@ the chosen pane (no Enter is sent after it) · Esc cancels.
 
 | Gesture | Effect |
 |---|---|
-| drag / double-click / triple-click | Select characters / word / line |
+| drag / double-click / triple-click | Select characters / word / line (in the command line, a triple-click takes the whole command) |
 | ⌥-drag | Rectangular (column) selection |
 | ⇧-click/drag | Local selection even when the program tracks the mouse |
-| ⌘-click | Open a URL, OSC 8 hyperlink or existing file path |
-| wheel | Scroll the pane under the pointer (reported to mouse-tracking programs) |
-| ⌘ + wheel / ⌘⇧ + wheel (Ctrl, Ctrl+⇧ on Linux) | With `wheel_zoom`: font size ±1 per notch / window opacity ±5 % (both saved) |
+| click a link | Open a URL, OSC 8 hyperlink or existing file path, a path in its default app (`link_click`) |
+| ⌘-click | The same, a path in your `link_editor` at its line |
+| ⌘-click in the command line (Alt+click on Windows and Linux) | Add a caret |
+| click a block | Select it; again: deselect |
+| right-click | The menu of a block, the terminal, a tab, a group, +, a file, a change or a toolbar button |
+| middle-click | Paste into the pane under the pointer (`middle_click_paste`) |
+| wheel | Scroll the pane under the pointer (reported to mouse-tracking programs; other full-screen programs, such as less, get arrow keys) |
+| ⌘ + wheel / ⌘⇧ + wheel (Ctrl, Ctrl+⇧ on Windows and Linux) | With `wheel_zoom`: font size ±1 per notch / window opacity ±5 % (both saved) |
 | drag the scrollbar thumb / click its track | Scroll there / page one view toward the click (`scrollbar`) |
 | click a masked secret (`••••`) | Show it for 5 s (`mask_secrets`) |
 | drop files | Paste their shell-quoted paths |
-| drag a tab | Reorder tabs (Esc while dragging puts it back) |
+| drag a tab | Reorder tabs; out of the strip, it moves to another window or gets its own (Esc while dragging puts it back) |
+| double-click a tab or a group's header | Rename it |
+| ⌘-click / ⇧-click tabs | Pick them for the tab menu's *New Group from Picked Tabs* |
 | drag a pane title bar | Move the pane: a pane's half splits, its middle swaps, a tab joins (hold 600 ms to open it), the empty strip makes a new tab; Esc cancels |
 
 In the Settings tab, typing outside Keyboard Shortcuts searches every page (⌫
@@ -379,7 +404,11 @@ ESC-prefixed Meta for ⌥ (always on Linux; on macOS with `option_as_meta` for t
 ⌘⌫ sends ⌃U (kill to line start), ⌘← ⌃A (line start) and ⌘→ ⌃E (line
 end), as in Warp, iTerm2 and Ghostty — Claude Code, Codex, readline and zle
 honour them — in the program's kitty keyboard encoding when it asked for
-one; other ⌘ chords stay with Rift.
+one; other ⌘ chords stay with Rift (⌘C: see `copy` above).
+
+In a pane that stays after its program exited, Enter starts it again.
+⌘⏎ (Ctrl+Shift+Enter on Windows and Linux) accepts the offer to add Rift's hooks
+to a subshell.
 
 ## Mark mode keys
 
@@ -390,7 +419,7 @@ follows it.
 | Key | Effect |
 |---|---|
 | ← → ↑ ↓ / h l k j | Move one cell / row |
-| ⇧ + a move | Extend the selection from where it started |
+| ⇧ + a move | Extend the selection from where it started (not with `$` or `G`) |
 | w / b | Next / previous word |
 | 0 / $, Home / End | Start / end of the row |
 | PgUp / PgDn | One screen up / down |
@@ -401,15 +430,15 @@ follows it.
 
 ## Palette keys
 
-Esc (or the palette shortcut again) close · Enter run selected · ↑/↓ move selection · type to filter · ⇥ next mode · `>` `#` `@` typed into an empty query switch to Actions, History, Sessions. The block action *Send output to command…* opens a fourth mode with no prefix, where ⇥ and the prefixes do nothing.
+Esc (or the palette shortcut again) close · Enter run selected · ↑/↓ move selection · type to filter · ⇥ next mode · `>` `#` `@` typed into an empty query switch to Actions, History, Tabs. Rows that ask for something (*Send Output to a Command…*, *New Worktree Tab…*, *Rename Window*, *Theme Picker…*, *Set Tab Color…*, *Tabs by Memory* and the pickers of code review) open a list or a field of their own, where ⇥ and the prefixes do nothing.
 
 ## Code review keys
 
-⌥⌘G (`focus_review`) opens the review panel if needed and gives it the keyboard; a 2 px `accent` ring marks the row it stands on · ↑ ↓ / `j` `k` / ⇥ ⇧⇥ move between sections, files and the hunks of expanded files · Home / End first / last · ← / `h` folds the section or file (else steps out to the file or section) · → / `l` unfolds (else steps in) · Enter or Space folds or unfolds · `s` stages and `u` unstages the file or hunk (on a section: all) · `r` reverts an unstaged file or hunk after the confirm dialog · `o` opens the file · `c` (or ⌘C) copies the hunk · `a` sends the hunk or file to an agent pane (a picker; Enter pastes, no Enter after it) · against a branch `s` `u` `r` only say why they are off · Esc gives the keys back to the command line (maximized: the first Esc, then a second restores the panel). Any other plain key leaves the panel and goes to the command line; ⌘ ⌃ ⌥ chords (but ⌘C) stay app shortcuts. Confirm dialogs: ⇥ ⇧⇥ ← → move between the buttons, Enter presses the focused one, Esc cancels.
+⌥⌘G (`focus_review`) opens the review panel if needed and gives it the keyboard; a 2 px `accent` ring marks the row it stands on · ↑ ↓ / `j` `k` / ⇥ ⇧⇥ move between sections, files and the hunks of expanded files · Home / End first / last · ← / `h` folds the section or file (else steps out to the file or section) · → / `l` unfolds (else steps in) · Enter or Space folds or unfolds · `s` stages and `u` unstages the file or hunk (on a section: all) · `r` reverts an unstaged file or hunk after the confirm dialog · `o` on a file opens it · `c` (or ⌘C) on a hunk copies it · `a` sends the hunk or file to an agent pane (a picker; Enter pastes, no Enter after it) · against a branch `s` `u` `r` only say why they are off · Esc gives the keys back to the command line (maximized: the first Esc, then a second restores the panel). Any other plain key leaves the panel and goes to the command line; ⌘ ⌃ ⌥ chords (but ⌘C) stay app shortcuts. Confirm dialogs: ⇥ ⇧⇥ ← → move between the buttons, Enter presses the focused one, Esc cancels.
 
 ## Settings keys
 
-Typing searches every page (Keyboard Shortcuts filters its own list) · ⇥ / ⇧⇥ move focus between controls · Space or Enter presses the focused control · ← / → adjust a focused slider · ↑ ↓ ← → switch pages (except ← / → on a focused slider) · Home / End go to the first / last page · PageUp / PageDown scroll · Esc drops control focus, then clears the search, then closes the tab.
+Typing searches every page (Keyboard Shortcuts filters its own list) · ⇥ / ⇧⇥ move focus between controls · Space or Enter presses the focused control · ← / → adjust a focused slider · ↑ ↓ ← → switch pages (except ← / → on a focused slider, the arrows on a focused theme card, and ↑ ↓ in an open list or the connection history) · ⌥↑ / ⌥↓ move a focused profile or AI account · Home / End go to the first / last page · PageUp / PageDown scroll · Esc drops control focus, then clears the search, then closes the tab.
 
 ## Customization
 
@@ -436,7 +465,7 @@ filter bar, and while search is open ⇧⌘G (`toggle_review`) is the previous
 match and ⌘A (`select_all`) selects the query.
 
 Or record shortcuts in Settings → Keyboard Shortcuts (⌃⌘K): click a row, press the
-chord (Ctrl+Shift+, on Windows and Linux). A recorded chord needs ⌘, ⌃ or ⌥
+chord (Ctrl+Shift+, on Windows and Linux); Esc cancels, ⌫ unbinds. A recorded chord needs ⌘, ⌃ or ⌥
 (Ctrl or Alt), or a function or navigation key; a bare letter is refused with
 a toast. The macOS menu bar shows the resolved shortcuts. Where an action has
 two (a ⌃⇧ chord and a ⌘ one), the palette, Settings, menus, the welcome list

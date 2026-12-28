@@ -10,17 +10,19 @@
 | `~/.config/rift/launch_configs/*.yaml` · `*.yml` · `*.toml` | Launch configurations (Warp-compatible YAML) and Tab Configs (Warp TOML) |
 | `~/.warp/tab_configs/*.toml`, `~/.warp-preview/tab_configs/*.toml` (macOS); `${XDG_DATA_HOME:-~/.local/share}/warp-terminal[-preview]/tab_configs/*.toml` (Linux) | Warp's own Tab Configs, read-only (see [Tab Configs](#tab-configs-toml)) |
 | `~/.config/rift/config.toml.bak` | config.toml as it was before Rift first rewrote it (written once) |
-| `~/.local/share/rift/` | Materialized shell-integration files |
+| `~/.local/share/rift/` | Materialized shell-integration files, and small state files of the app |
+| `~/.local/share/rift/transcripts/` | Saved block output (`save_transcripts`); turning that off deletes it |
+| `~/.local/share/rift/control/` | Control sockets of the running Rift (`<pid>.sock`) |
 | `~/.local/share/rift/generated-profiles` | Shells already written into config.toml as profiles, one path per line (see [Profiles](#profiles)) |
 | `~/.local/share/rift/session.toml` | Saved session (every window's tabs, cwds and frame), written atomically; see [Session file](#session-file) |
-| `~/.local/share/rift/history.json` | Rift's command history (JSON, version 1, written atomically, readable by you only): each local command finished at the command line with its directory, repository root, finish time, exit code and shell session (an id per shell and its place in it; files without them still read), the newest 10,000 within 2 MiB; it ranks the ghost text, the ↑ history menu and ⌃R by directory, and the ghost text first by what usually follows the pane's previous command (see features.md, Completions). Delete it to forget them. Beside it: `history.json.lock` (Rift processes take turns writing) and, if a file could not be read, `history.json.bad` (moved aside, never written over) |
-| `~/.local/share/rift/ignored-suggestions.json` | The command lines the ghost text's ✕ ignored (`autosuggestion_ignore_button`; JSON, version 1, written atomically, readable by you only): never suggested again by the ghost text, the ↑ history menu or the phone's history rows; running one, or the palette's *Clear ignored suggestions*, suggests it again. The newest 1,000 within 256 KiB (a line over 4 KiB is ignored for that run only). Beside it: `ignored-suggestions.json.lock` and, if the file could not be read, `ignored-suggestions.json.bad` (moved aside, never written over) |
+| `~/.local/share/rift/history.json` | Rift's command history (JSON, version 1, written atomically, readable by you only): each local command finished at the command line (not one that starts with a space, or that holds a secret the built-in patterns know, also with `mask_secrets` off) with its directory, repository root, finish time, exit code and shell session (an id per shell and its place in it; files without them still read), the newest 10,000 within 2 MiB; it ranks the ghost text, the ↑ history menu and ⌃R by directory, and the ghost text first by what usually follows the pane's previous command (see features.md, Completions). Delete it to forget them. Beside it: `history.json.lock` (Rift processes take turns writing) and, if a file could not be read, `history.json.bad` (moved aside, never written over) |
+| `~/.local/share/rift/ignored-suggestions.json` | The command lines the ghost text's ✕ ignored (`autosuggestion_ignore_button`; JSON, version 1, written atomically, readable by you only): never suggested again by the ghost text, the ↑ history menu or the phone's history rows; running one, or the palette's *Clear Ignored Suggestions*, suggests it again. The newest 1,000 within 256 KiB (a line over 4 KiB is ignored for that run only). Beside it: `ignored-suggestions.json.lock` and, if the file could not be read, `ignored-suggestions.json.bad` (moved aside, never written over) |
 | `~/.local/share/rift/last-seen-version` | Version whose What's New was last shown (opens it once after an update) |
 | `~/.local/share/rift/update.json` | Last update check: when, the newest release's manifest, the version *Later* dismissed |
 | `~/.local/share/rift/updates/` | Update downloads (deleted after installing; an interrupted install's leftovers go at the next one), `install.lock` and persistent `install.guard` (one window installs at a time, including after an interrupted install) and `relaunch.log` (the restarted app's output until it is confirmed; emptied past 1 MB) |
 | `~/.local/share/rift/update-pending.json` | An update in progress (readable by you only; holds the token other windows' `prepare-restart` needs); the new version removes it 10 s after its first frame (30 s after startup if no frame is presented). A crash before confirmation puts the old app back (`update-failed.json`); an intentional quit or restart keeps the new version |
 | `~/.local/share/rift/remote/` | Remote access (directory 0700, files 0600): `gateway.key` (the desktop's key phones pin), `devices.json` (paired phones), `pairing.json` (live pairing secrets, hashed), `status.json` and `gateway.lock` (the running gateway), `gateway.log`, `relay.json` (the gateway's secret at the relay), `tunnel.json` (the Cloudflare tunnel's state), `history.jsonl` (the newest 500 connections) |
-| `~/.local/share/rift/ai-limits/` | AI limits (directory 0700, files 0600): `accounts.json` (the accounts in their order; a damaged one is moved to `accounts.json.bad`), `reading-<id>.json` (the last answer for each), `told.json` (the 90% alerts already given), `homes/<id>/` (the folder of a Claude Code or Codex sign-in added in Rift; its tokens stay the tool's) and `key-<id>` (an OpenCode API key). A sign-in folder, a key or a reading that belongs to no account goes after an hour, at the next start, but not while `accounts.json.bad` exists |
+| `~/.local/share/rift/ai-limits/` | AI limits (directory 0700, files 0600): `accounts.json` (the accounts in their order; a damaged one is moved to `accounts.json.bad`), `reading-<id>.json` (the last answer for each), `told.json` (the 90% alerts already given), `homes/<id>/` (the folder of a Claude Code or Codex sign-in added in Rift; its tokens stay the tool's) and `key-<id>` (an OpenCode API key). A sign-in folder without conversations, a key or a reading that belongs to no account goes after an hour, at the next start, but not while `accounts.json.bad` exists |
 | `~/.local/share/rift/ssh/` | SSH profiles' shared-connection sockets (`ControlPath=…/%C`, directory 0700) |
 | `~/.local/share/rift/stalls/` | Stall reports: the window's main thread blocked over 2 s (no repaint, a Quit that does nothing), or the process not ending after a quit; each `stall-<unix time>-<pid>.txt` says what was under way, how long it lasted and, on macOS, every thread's stack (`/usr/bin/sample`, taken again every few seconds while the block lasts, up to 8 times; if Rift ended before `sample` finished, in the `stall-<unix time>-<pid>.sample.txt` beside it); the newest 10 are kept |
 | `~/.local/share/rift/restart/` | Each Rift process's windows while an update restarts them (`<pid>.toml` or `main-<pid>.toml`, the session file's format; consumed on relaunch, every window reopening in the one new process; left by a crash, reopened at the next plain launch) |
@@ -79,7 +81,7 @@ Elapsed chip). Version 5 adds `launch` to an unsplit tab and to each pane of a
 opened with (absent: the default launch), so a restore opens the same profile
 again. Version 6 adds pinned tabs (`pinned`), tab groups (`groups` and each
 tab's `group` index), and read-only panes (`read_only`). Version 7 adds the
-window names ("Rename window"): `window_name` at
+window names ("Rename Window"): `window_name` at
 the top level for the first window, `name` in an `[[other_windows]]` table;
 a quit clears the first one's with its tabs. Version 8 added `kept` (Rift
 0.17–0.23 kept the shells running after a quit with Remote access on); it is
@@ -94,6 +96,8 @@ under 50 px while the window has room, whatever ratio was saved.
 All keys optional; omitted keys use the defaults shown. A key written in
 your file keeps its value when a release changes that default: Rift never
 rewrites your settings to new defaults (only keys you left out follow them).
+One exception: a toolbar button that is new in a release is added once to the
+`toolbar_left` / `toolbar_right` in your file.
 A Settings change rewrites only the key it changed; a whole number you wrote
 (`font_size = 14`) stays as written.
 
@@ -152,13 +156,13 @@ large, or binary) opens read-only, and the status bar says why. Lint runs
 | Problem | Severity |
 |---|---|
 | TOML that does not parse (at the line and column the parser names) | error |
-| A value of the wrong type (`font_size = "big"`) | error |
+| A value of the wrong type (`font_size = "big"`), except in the keys that [fall back to their default](#after-an-edit) | error |
 | An unknown key, with the closest known one (`font_sise` — did you mean `font_size`?) | error |
 | A top-level setting typed under a table (the generated profiles end the file: a line added at the end belongs to the last `[[profiles]]`) | error |
 | `default_profile` naming no profile (new tabs then run the Shell path) | warning |
 | An invalid `[[profiles]]`, `[[actions]]` or `[[secret_patterns]]` entry | error |
 | An unknown action or a chord that does not parse in `[keybindings]` | error |
-| A key Rift no longer reads (`background_processes`, `remote_when_closed`, `menu_bar_icon`) | warning |
+| A key Rift no longer reads (`background_processes`, `remote_when_closed`, `menu_bar_icon`), or an old name still read (`completions_menu`) | warning |
 | A `source = "shells"` profile Rift did not write (it is now yours) | warning |
 
 An error shuts Save: text Rift would reject is never written, so the
@@ -200,7 +204,7 @@ always_on_top = false             # new windows float above other apps' windows
                                   # (toggle_always_on_top switches one window)
 snap_to_cells = false             # resize the window by whole cells (macOS, X11)
 resize_overlay = false            # show the grid's columns × rows while resizing
-wheel_zoom = false                # ⌘ + wheel (Ctrl + wheel on Linux) zooms the font,
+wheel_zoom = false                # ⌘ + wheel (Ctrl + wheel elsewhere) zooms the font,
                                   # ⌘⇧ + wheel steps the opacity (both saved)
 ligatures     = true              # JetBrains Mono ligatures + contextual alternates
 font_weight   = 400               # terminal output text weight, 100–900; the font draws
@@ -221,7 +225,7 @@ ambiguous_width = "narrow"        # narrow | wide: East Asian Ambiguous characte
                                   # stay one cell
 app_icon      = "default"         # default | light | mono | ocean | ember | forest | neon:
                                   # the Dock icon (macOS, also while Rift is not running)
-                                  # and the window icon (Linux); unknown = default
+                                  # and the window icon (elsewhere); unknown = default
 restore_session = true            # reopen saved tabs + cwds on launch (e.g. after reboot)
                                   # (a quit starts fresh; crash recovery and an update
                                   # restore even when false)
@@ -233,14 +237,16 @@ layout        = "cards"           # cards (rounded panes with a 6 px gap, Files 
                                   # panel opens on its button's side (toolbar_left /
                                   # toolbar_right); Settings › Appearance › Layout
 tab_layout    = "horizontal"      # horizontal (tabs on top) | vertical (side rail)
-tab_style     = "dot"             # dot | underline | detailed: how a tab on top shows
-                                  # its status — a dot before the title, the title
+tab_style     = "dot"             # classic layout: how a tab on top shows its status
+                                  # (cards always show a dot after the title): dot |
+                                  # underline | detailed — a dot before the title, the title
                                   # underlined in the status colour, or a second line
                                   # in words (a 44 px strip). The title is the tab's
                                   # name, else its focused pane's folder
-tab_close_button = "hover"        # hover (× on the hovered tab only) | always (every
-                                  # tab) | never (⌘W, tab menu, palette still close);
-                                  # the vertical rail always shows it unless never
+tab_close_button = "hover"        # hover (× on the active tab; classic layout and the
+                                  # vertical rail: on the tab under the pointer) |
+                                  # always (every tab) | never (⌘W, tab menu, palette
+                                  # still close); a pinned tab on top has none
 tab_close_side = "right"          # right | left (macOS style): the × end of a tab on
                                   # top (the vertical rail keeps it right)
 tab_bar       = "always"          # always | hide_fullscreen | on_hover: a hidden strip
@@ -287,34 +293,29 @@ close_on_exit = "always"          # always | never | graceful: when a pane's pro
 durable_sessions = true           # shells live in the session service: they keep
                                   # running through an update's restart or a
                                   # crash and reattach on launch (a quit ends
-                                  # them unless remote_access keeps Rift running;
+                                  # them;
                                   # false keeps them in the window process)
 check_for_updates = true          # look for a new release at launch and every 6 h
                                   # ("Update Rift" chip in the tab bar)
 control_api   = "navigate"        # off | navigate (list/status/focus/blocks, and an
                                   # update's prepare-restart) | full (also
                                   # split/open/send-text); `rift-terminal ctl`.
-                                  # Linux, off: the socket still takes rift://
-                                  # links from a second rift-terminal process
+                                  # Windows, Linux, off: the socket still takes
+                                  # rift:// links from a second rift-terminal process
 remote_access = false             # phone companion (off by default, never turned
-                                  # on for you). macOS: on (with durable_sessions),
-                                  # a quit keeps Rift running (the gateway, the shells in the session
-                                  # service, a menu bar icon with Open Rift and
-                                  # Quit Rift Completely) so phones can open tabs
-                                  # while no window is open; the old
+                                  # on for you). Rift then runs a gateway
+                                  # (`rift-terminal remote --managed`; log in
+                                  # <data dir>/remote/gateway.log); with
+                                  # control_api = "off" the socket then answers
+                                  # only the gateway's own requests.
+                                  # macOS (with durable_sessions): a quit ends your
+                                  # shells, but the gateway and a menu bar icon
+                                  # stay (Open Rift, Quit Rift Completely), so
+                                  # phones can open new tabs; the old
                                   # background_processes, remote_when_closed and
                                   # menu_bar_icon keys are no longer read.
 remote_menu_bar_icon = true       # macOS: show the menu bar icon while remote access
                                   # is on; false hides it, remote access goes on
-                                  # Windows start the gateway
-                                  # (`rift-terminal remote --managed`; log in
-                                  # <data dir>/remote/gateway.log); with
-                                  # control_api = "off" the socket then answers
-                                  # only the gateway's requests (status,
-                                  # blocks, screen, output, menu, diff,
-                                  # complete, remote-input, remote-open,
-                                  # remote-close, remote-restart,
-                                  # remote-status)
 remote_listen = "0.0.0.0:7878"    # where the gateway listens
 remote_relay  = "wss://rift-relay.playhaws.com"
                                   # relay for phones outside your network:
@@ -371,7 +372,8 @@ show_progress = true              # programs' OSC 9;4 progress: a bar under the 
                                   # the Dock badge (macOS); false hides both
 bell          = "both"            # visual | audible | both | none
 request_attention = false         # a bell or alert while no Rift window has focus:
-                                  # bounce the Dock icon once (macOS) / urgency hint (Linux)
+                                  # bounce the Dock icon once (macOS) / flash the taskbar
+                                  # button (Windows) / urgency hint (Linux)
 confirm_close_running = true      # warn before closing a pane/tab/window with a running job
 confirm_multiline_paste = true    # ask before a paste with newlines reaches a program
                                   # without bracketed paste (each newline presses Enter)
@@ -413,7 +415,8 @@ hotkey_window_height = 40         # its depth, percent of the screen (20–100):
                                   # at the top or bottom edge, its width at the sides
 hotkey_window_edge = "top"        # top | bottom | left | right: the edge it hangs from
 hotkey_window_width = 100         # its size along that edge, percent (20–100), centred
-hotkey_window_screen = "pointer"  # pointer (the screen with the mouse) | primary |
+hotkey_window_screen = "pointer"  # pointer (the screen with the mouse; Windows, Linux:
+                                  # the current window's) | primary |
                                   # "1", "2"… or 1, 2… (1 = primary; one not
                                   # connected: pointer)
 hotkey_window_hide_on_blur = true # it hides when it loses keyboard focus
@@ -437,7 +440,8 @@ explorer_hidden_files = true      # file explorer lists dotfiles (.git and ignor
 #                                 # Windows: pwsh, else powershell, else %ComSpec%)
 # default_profile = "dev"         # the profile ⌘T, + and splits open (see Profiles);
 #                                 # unset: `shell` as before
-discover_shells = true            # write new shells from /etc/shells in as [[profiles]]
+discover_shells = true            # write new shells from /etc/shells (Windows: the known
+                                  # shells and WSL distributions) in as [[profiles]]
 
 # [[profiles]]                    # see Profiles below
 # name    = "dev"                 # required, unique
@@ -452,6 +456,7 @@ discover_shells = true            # write new shells from /etc/shells in as [[pr
 #                                 # window's chrome keeps the window theme
 # hidden  = true                  # kept, but offered nowhere (still resolvable)
 # source  = "shells"              # written by Rift for an installed shell
+# admin   = true                  # Windows: run as administrator, in its own window
 # [profiles.env]                  # this profile's panes only
 # NODE_ENV = "development"
 
@@ -513,12 +518,14 @@ maximized, fullscreen); the next launch reopens at the same place.
 The Settings tab (⌘,) edits the same file live; the hot-reload watcher
 applies external edits without restarting.
 
+### After an edit
+
 - **Invalid or unreadable file**: it is not applied. The last good config
   stays live (at startup, the defaults with `control_api = "off"`), a toast
   names the error, and Settings refuses to save over the broken file until it
   is fixed. A missing file means defaults. Exception: a value of the wrong
   type or an unknown name in `cursor_style`, `cursor_hollow_unfocused`,
-  `window_padding*`, `alt_screen_padding`, `font_weight`,
+  `window_padding_left` / `_right` / `_top` / `_bottom`, `alt_screen_padding`, `font_weight`,
   `bold_font_weight`, `font_features`, `minimum_contrast`, `bold_is_bright`,
   `ambiguous_width`, `window_width`, `window_height`, `launch_mode`,
   `always_on_top`, `snap_to_cells`, `resize_overlay`, `wheel_zoom`,
@@ -570,7 +577,7 @@ Settings › Appearance › *Appearance* writes these keys:
   or the dark theme. While `theme` is a light one, `theme_dark` keeps the dark
   one, so *Dark* finds it again.
 
-When Rift starts and no `config.toml` exists, it writes one with
+On macOS, when Rift starts and no `config.toml` exists, it writes one with
 `sync_os_theme = true`. A file that exists is never changed for this: without
 the key, the value is `false`.
 
@@ -590,12 +597,14 @@ to.
 
 ### Rift TOML themes
 
-**Short form** (Graphite and Paper are written this way): four colors and
-the sixteen ANSI ones; Rift derives every other token (DESIGN.md, Theme
+**Short form** (Graphite and Paper are written this way): a name, the
+background, the text and the sixteen ANSI colors (selection and cursor are
+optional); Rift derives every other token (DESIGN.md, Theme
 model). A `[colors]` table overrides any derived token by name: `card`,
-`selected`, `band`, `focus`, `working`, `diff_added`, `diff_removed`, the
-full-form tokens below, and `syntax.command` / `flag` / `string` /
-`ghost`. An unknown name in `[colors]` is an error.
+`selected`, `band`, `focus`, `working`, `diff_added`, `diff_removed`,
+`hairline`, `selected_band`, `error_wash`, the full-form tokens below, and
+`"syntax.command"` / `"syntax.flag"` / `"syntax.string"` / `"syntax.ghost"`
+(with the quotes). An unknown name in `[colors]` is an error.
 
 ```toml
 name       = "My theme"
@@ -610,9 +619,9 @@ ansi = ["#2a2a2e", "#e5706a", "#5fb37a", "#e3c25a", "#7b93d6", "#c88ad6", "#5fb0
 focus = "#55657c"
 ```
 
-**Full form**: a theme TOML with `bg` sets every token (only `background_image`, `bg_gradient`
-and `accent_gradient` are optional):
-`bg`, `bg_chrome`, `bg_gutter`, `surface`, `border`, `pane_border_inactive`,
+**Full form**: a theme TOML with `bg` sets every token (only `background_image`, `bg_gradient`,
+`accent_gradient` and `[colors]` are optional):
+`name`, `bg`, `bg_chrome`, `bg_gutter`, `surface`, `border`, `pane_border_inactive`,
 `fg`, `text_bright`, `text_ui`, `text_dim`, `text_muted`, `accent`,
 `success`, `error`, `warning`, `cursor`, `selection`, `search_match`,
 `search_active`, `ansi` (16 colors), and a `[syntax]` table with `command`,
@@ -632,9 +641,10 @@ Warp's gradient themes work too: `background` or `accent` may be
 `{top, bottom}` (vertical) or `{left, right}` (horizontal). A gradient
 background is drawn behind the panes of an opaque window without a
 background image (a translucent window, `window_opacity` below 1, keeps the
-solid ground); a gradient accent runs across the active tab's top edge.
+solid ground); in the classic layout, a gradient accent runs across the active tab's
+top edge.
 Every derived token (chrome, text ramp, cursor, selection) uses the
-gradient's midpoint. In a TOML theme the same is
+gradient's midpoint. In a full-form TOML theme the same is
 `bg_gradient = { from = "#101040", to = "#402010", vertical = true }` (and
 `accent_gradient`).
 
@@ -655,7 +665,8 @@ background_image:
 ```
 
 Derived mappings worth knowing: `cursor` and `syntax.command` = `accent`,
-`error`/`success`/`warning` = normal red/green/yellow, `syntax.flag` = normal
+`error`/`success`/`warning` = normal red/green/yellow (lifted until they
+read on the background), `syntax.flag` = normal
 cyan, `selection` = accent at 25 %.
 
 ### Background images
@@ -668,7 +679,7 @@ path = "wall.png"   # relative → resolved against ~/.config/rift/themes
 opacity = 0.5       # TOML: 0–1 (default 1.0). Warp YAML: 0–100.
 ```
 
-Pair it with `window_opacity` for a translucent window over the desktop.
+The file is a PNG, JPEG, WebP or GIF and covers the window. Pair it with `window_opacity` for a translucent window over the desktop.
 
 ## Launch configurations
 
@@ -700,7 +711,7 @@ active_window_index: 0
 active_tab_index: 1
 ```
 
-Open one from the command palette (⌘P → `Launch configuration: <name>`);
+Open one from the command palette (⌘P → `Launch Configuration: <name>`);
 configurations are re-scanned when the palette opens.
 
 Semantics:
@@ -708,7 +719,7 @@ Semantics:
 - A launch configuration opens in the current window, so **every window's
   tabs are concatenated** in document order into one flat tab list rather
   than taking `windows[0]`.
-  `active_tab_index` is resolved against that flat list and clamped.
+  `active_tab_index` counts within the `active_window_index` window, clamped.
 - `cwd` gets `~` / `~/…` expanded via `$HOME`; a YAML-null `cwd: ~` means the
   home directory. A pane without `cwd`, or with one that isn't an existing
   directory, opens in the `working_directory` start directory.
@@ -772,9 +783,9 @@ types open a local terminal; a `{{param}}` with no
 and 16 levels of nesting. A Tab Config holds one tab. Splits are always
 equal-sized, as in Warp.
 
-**Save current layout as launch configuration** (palette) writes one Tab Config
-`.toml` per open tab to `~/.config/rift/launch_configs/` (`layout-<time>-1.toml`,
-`-2`, …), never overwriting an existing file, and never writing to Warp's
+**Save Current Layout as Launch Configuration** (palette) writes one Tab Config
+`.toml` per open tab to `~/.config/rift/launch_configs/` (`layout-<time>.toml`, or
+`-1`, `-2`, … with several tabs), never overwriting an existing file, and never writing to Warp's
 directories. Each pane keeps its `profile`, `shell`, `args` and `theme`.
 
 ## Tab colours
@@ -782,12 +793,12 @@ directories. Each pane keeps its `profile`, `shell`, `args` and `theme`.
 A tab's colour is one of `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`
 (drawn from the theme's bright ANSI palette, so they follow the theme) or any
 `#rrggbb` / `#rgb` (the same in every theme). Set it from the tab's menu (the
-six names, *Custom color…*, *No color*), with `set_tab_color` (the palette's
+six names, *Custom Color…*, *No Color*), with `set_tab_color` (the palette's
 text input: a name or a hex), `cycle_tab_color` (none → red … cyan → none),
 a profile's or a launch configuration's `color`. Session restore keeps it.
 
 `[[tab_color_rules]]` colour a tab by its active pane's directory while the
-tab has no colour of its own (a colour set by hand wins; *No color* shows the
+tab has no colour of its own (a colour set by hand wins; *No Color* shows the
 rule again):
 
 ```toml
@@ -893,8 +904,8 @@ args = ["--noprofile"]
   `title` and `color`. The menu, the shortcuts and the palette follow the
   order Settings › Profiles (or the file) gives them.
 - **Shell integration** follows the program each pane runs: zsh, bash and fish
-  load Rift's hooks, as do completions from the shell itself
-  (`shell_completions`).
+  load Rift's hooks, and so do PowerShell and Command Prompt; completions from
+  the shell itself (`shell_completions`) come from zsh, bash and fish.
 - **Environment** values reach that profile's panes only; the app and other
   panes never see them.
 - **Colour scheme:** `theme` (any name `theme` takes: a builtin, or a file in
@@ -902,8 +913,8 @@ args = ["--noprofile"]
   ANSI palette, background, foreground, cursor, selection, block rules and
   the command line; tabs, title bars and the other chrome keep the window
   theme. Programs that ask for the colours (OSC 10/11/4) get the pane's.
-  The palette's **Pane theme: <name>** sets the active pane's own scheme
-  over its profile's, **Pane theme: default** puts it back on the window
+  The palette's **Pane Theme: <name>** sets the active pane's own scheme
+  over its profile's, **Pane Theme: default** puts it back on the window
   theme; the session keeps it, so a restart restores it. A pane theme is
   fixed: `sync_os_theme` does not switch it. On a translucent window the
   pane is filled just enough to show its own ground. A theme name that does
@@ -917,8 +928,8 @@ args = ["--noprofile"]
   launch configuration opens none of its tabs). Only a pane Rift must open
   (a window's first tab, a restored tab, a link, a durable pane whose shell
   had to be started again) runs the global `shell` instead, with that toast. An invalid `[[profiles]]` entry (no or repeated
-  `name`, a `color` that is neither a colour name nor `#rgb` / `#rrggbb`, an empty `command`, a NUL byte, `=` in an
-  environment name) makes config.toml not apply, like any parse error.
+  `name`, a `color` that is neither a colour name nor `#rgb` / `#rrggbb`, an empty `command`, a NUL byte, an
+  empty environment name or one with `=`) makes config.toml not apply, like any parse error.
 
 ## User actions
 
@@ -944,8 +955,8 @@ steps = [{ open = "dev" }, { action = "split_horizontal" }, { send = "tail -f lo
   runs the line; in a running program its keys, `\n` being Enter) or
   `{ open = "<launch configuration>" }`.
 - **Target:** the steps act on the pane focused when the action started. A
-  step that opens a pane (a split, a new tab, a launch configuration) makes
-  that pane the target, and a `send` to it waits for its shell's first
+  step that opens a pane (a split, a new tab, a launch configuration) or moves
+  the focus makes that pane the target, and a `send` to it waits for its shell's first
   prompt (up to 10 s; a shell without integration then gets the text
   as typed input), so the text reaches the new pane even when you focus
   another one meanwhile.
@@ -959,14 +970,15 @@ steps = [{ open = "dev" }, { action = "split_horizontal" }, { send = "tail -f lo
 - **Errors:** an empty or repeated `name`, a name that is a built-in action,
   a step naming no action, a step with none or more than one of
   `action`/`send`/`open`, an empty `steps`, more than 32 steps (also once
-  nested actions are expanded), an invalid or repeated `key`, a `send` with
+  nested actions are expanded), an invalid or repeated `key`, an empty `send`
+  or `open`, a `send` with
   a NUL byte or over 4096 characters, or actions that call each other in a
   cycle make config.toml not apply, with a message naming the action.
 
 ## Secret masking
 
-`mask_secrets = true` (off by default; also the palette's **Toggle secret
-masking**) shows secrets as `•` — one per character, so nothing moves — in
+`mask_secrets = true` (off by default; also the palette's **Toggle Secret
+Masking**) shows secrets as `•` — one per character, so nothing moves — in
 the terminal, block headers and the accessibility tree, and masks them
 wherever text leaves the screen: copies (⌘C, the copy button, Copy output,
 a selection that cuts a secret in half), saved transcripts
@@ -974,12 +986,13 @@ a selection that cuts a secret in half), saved transcripts
 The block menu's **Copy Other** → **Output Unmasked** copies the output as printed. A
 click on a masked span shows it for 5 seconds.
 
-Built-in patterns: AWS access key ids (`AKIA…`) and secret access keys
+Built-in patterns: AWS access key ids (`AKIA…`, `ASIA…`) and secret access keys
 (after `aws_secret_access_key`), GitHub tokens (`ghp_` `gho_` `ghu_` `ghs_`
 `ghr_`, `github_pat_`), Slack tokens (`xox?-`), Stripe live keys
 (`sk_live_`, `rk_live_`), private keys (`-----BEGIN … PRIVATE KEY-----` and
 the block under it), JSON Web Tokens, and the value of `password=`,
-`token:`, `secret=`, `api_key=` and similar assignments. Hashes, UUIDs and
+`token:`, `secret=`, `api_key=` and similar assignments of 4 characters or
+more, also at the end of a longer name (`DB_PASSWORD=`, `GITHUB_TOKEN=`). Hashes, UUIDs and
 git SHAs stay readable. `[[secret_patterns]]` adds more (`name`, `regex`, at
 most 64, each at most 1024 bytes; a pattern that does not compile makes
 config.toml not apply). Matching reads only the rows on screen (a token
@@ -992,7 +1005,8 @@ turned on is not masked, and the shell's own history and logs are untouched.
 
 ## Notifications & bell
 
-Every event lands in the notifications inbox. For a pane you are not looking
+Every event lands in the notifications inbox, except a success or a password
+prompt in a pane you are looking at. For a pane you are not looking
 at, an enabled event also alerts: a toast while Rift is focused, a desktop
 notification (posted by Rift.app with its icon on macOS, `osascript` outside
 an app bundle; `notify-send` on Linux; a toast from Windows PowerShell on Windows) while it is not, plus its sound.
@@ -1010,13 +1024,19 @@ an app bundle; `notify-send` on Linux; a toast from Windows PowerShell on Window
   name is looked up as `<name>.{aiff,aif,wav,caf,mp3,m4a,oga}` in
   `~/Library/Sounds`, `~/.local/share/sounds`, `/System/Library/Sounds` and
   `/usr/share/sounds/freedesktop/stereo`; a value with `/` is a file path.
-  Played with `afplay` (macOS) or `paplay` / `canberra-gtk-play` (Linux).
+  Played with `afplay` (macOS) or `paplay` / `canberra-gtk-play` (Linux). On
+  Windows the defaults are the system's own sounds from `%SystemRoot%\Media`,
+  and a sound file must be a `.wav`.
   In Settings, a sound picker opens the list of sounds; picking one plays it.
 - **Coding agents** are recognized from the running command (`claude`,
-  `codex`, `opencode`, `gemini`, also behind `npx`, `env`, `sudo`, `doas`,
+  `codex`, `opencode`, `gemini`, `agy`, also behind `npx`, `bunx`, `env`, `sudo`, `doas`,
   `nice`, `caffeinate`, `VAR=…` or `&&`, and inside `sh -c '…'` or
   `env -S '…'`).
-  Their notifications carry the agent's badge. Turn them on in the agent:
+  Their notifications carry the agent's badge. Rift's plugin reports the exact
+  state of Claude Code (`claude plugin marketplace add botjaeger/rift`, then
+  `claude plugin install rift@rift`) and Codex (`codex plugin marketplace add
+  botjaeger/rift`, then `codex plugin add rift@rift`). Without it, turn the
+  notifications on in the agent:
   - Claude Code: `claude config set --global preferredNotifChannel iterm2`
     (sends OSC 9).
   - Codex: in `~/.codex/config.toml`, under `[tui]`:
@@ -1026,7 +1046,8 @@ an app bundle; `notify-send` on Linux; a toast from Windows PowerShell on Window
     (`\e]777;notify;title;body\a`).
 - The wording decides the kind: "permission", "approval", "waiting for your
   input" → needs attention; "error", "failed" → error; "complete", "done"
-  from an agent → task completed.
+  from an agent → task completed. A coding agent's own "is waiting for your
+  input" after a finished turn asks nothing and is left out.
 - `bell` handles BEL from the PTY: `visual` = a brief full-window flash,
   `audible` = a sound (`afplay` on macOS, `paplay` / `canberra-gtk-play` on
   Linux), `both`, or `none`. A bell in a background tab also lands in the
@@ -1056,8 +1077,9 @@ an app bundle; `notify-send` on Linux; a toast from Windows PowerShell on Window
 - `RIFT_TEST_HEADLESS_EDITOR` (tests): a headless run launches the
   `link_editor` / `file_editor` editor (a fake one first on `PATH`) instead
   of only reporting it in a toast.
-- `RIFT_CLI_DIR`: the folder the palette's *Install 'rift' command* puts the
-  `rift` link in (default `~/.local/bin`).
+- `RIFT_CLI_DIR`: the folder the palette's *Install 'rift' Command* puts the
+  `rift` command in (default `~/.local/bin`; Windows:
+  `%LOCALAPPDATA%\Microsoft\WindowsApps`).
 
 ## Keybinding overrides
 
@@ -1071,7 +1093,8 @@ leaving the action unbound, so check logs if a key stops working.
 
 ## Shell integration details
 
-Injected automatically at spawn; users' own rc files are always sourced.
+Injected automatically at spawn (zsh, bash, fish, PowerShell, Command Prompt);
+users' own rc files are always sourced.
 
 - Emits OSC 133 A/B/C/D (block boundaries + exit codes) and OSC 7 (cwd).
   `C` carries the command line as the shell read it, percent-encoded
@@ -1086,5 +1109,5 @@ Injected automatically at spawn; users' own rc files are always sourced.
   so it survives a restart; see automation.md, Pane focus links).
 - Coexists with iTerm2/other integrations that emit their own OSC 133 —
   duplicate markers are tolerated.
-- To opt out, unset the injection (zsh: launch with a custom `shell` pointing
-  at a wrapper) — Rift then behaves as a plain terminal without blocks.
+- To opt out in zsh, set `shell` to a script that puts `ZDOTDIR` back to
+  `$RIFT_ORIG_ZDOTDIR` (or unsets it) and then runs `exec zsh` — Rift then behaves as a plain terminal without blocks.

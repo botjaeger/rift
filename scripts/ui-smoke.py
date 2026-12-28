@@ -2115,6 +2115,9 @@ bt2_steps = [
     "key alt+i", f"dump {bt2}/invert.txt", "key alt+i",
     "key alt+up", f"dump {bt2}/context.txt",
     "key alt+r", "type (", f"dump {bt2}/invalid.txt", "key backspace",
+    # the filter shortcut turns it off from the open bar too, not only
+    # once Enter closed it
+    "key alt+shift+f", f"dump {bt2}/off_open.txt", "key alt+shift+f",
     "key enter", "key alt+shift+f", f"dump {bt2}/off.txt",
     "key alt+shift+f", f"dump {bt2}/on.txt", "key escape", "key escape",
     # coloured by the printf builtin: a forked tput sometimes adds bash
@@ -2171,6 +2174,8 @@ assert bt2_rows("context") == "H_GGGSGGG", bt2_rows("context")
 inv = bt2_state("invalid")
 assert 'query="error(" ' in inv and "error=Some(" in inv and "applied=true" in inv, inv[:3000]
 assert bt2_rows("invalid") == "H_GGGSGGG", "an invalid regex dropped the last valid filter"
+assert "enabled=false" in bt2_state("off_open") and bt2_rows("off_open") == "HGGGGGGG", \
+    "the filter shortcut did not turn the filter off from its open bar"
 assert "enabled=false" in bt2_state("off") and bt2_rows("off") == "HGGGGGGG"
 on = bt2_state("on")
 assert 'query="error" ' in on and "enabled=true" in on and "context=1" in on, on[:3000]
@@ -5837,7 +5842,10 @@ ow.mkdir(parents=True, exist_ok=True)
     "os.write(1, b'\\x1b[?1049h\\x1b[?1000;1006h')\n"
     "draw()\n"
     "while True:\n"
-    "    ready = select.select([sized, fd], [], [])[0]\n"
+    # on a busy machine one wake-up can report the key alone, though the
+    # resize came first: its signal is handled as select returns, so look again
+    "    select.select([sized, fd], [], [])\n"
+    "    ready = select.select([sized, fd], [], [], 0)[0]\n"
     "    if sized in ready:\n"
     "        os.read(sized, 4096)\n"
     "        draw()\n"

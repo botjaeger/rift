@@ -104,7 +104,7 @@ the `.desktop` file, the icon and `docs/`; put `rift-terminal` on your
 1. Open Rift. Your login shell (`$SHELL`) starts with Rift's integration
    loaded — nothing to add to your rc files.
 2. Type a command and press ⏎. It becomes a block.
-3. Press ⌘↑ to select it, ⌥⇧⌘C to copy its output, ⌘P to see every action.
+3. Press ⌘↑ to select it, ⌥⇧⌘C to copy its output, ⌘P to open the command palette.
 4. Change settings with ⌘, — they are saved to `~/.config/rift/config.toml`
    and apply instantly. Editing the file by hand works too.
 

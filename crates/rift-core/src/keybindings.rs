@@ -641,6 +641,8 @@ pub fn all_actions() -> Vec<&'static str> {
         "toggle_rail_fold",
         "pipe_block_output",
         "new_worktree_tab",
+        "tabs_by_memory",
+        "ai_limits",
         "toggle_tab_layout",
         "clear_transcripts",
         "clear_ignored_suggestions",

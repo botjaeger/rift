@@ -61,7 +61,7 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ),
     (
         "Password or token assignment",
-        r#"(?i)\b(?:password|passwd|pwd|secret|token|api_?key|access_?token|auth_?token|client_?secret)["']?[ \t]*[=:][ \t]*["']?([^\s"'&;,]{4,})"#,
+        r#"(?i)(?:\b|_)(?:password|passwd|pwd|secret|secret_?key|token|api_?key)["']?[ \t]*[=:][ \t]*["']?([^\s"'&;,]{4,})"#,
     ),
 ];
 
@@ -281,6 +281,16 @@ mod tests {
                 "hunter2x".into(),
             ),
             ("API_KEY: 'abcd1234efgh'".into(), "abcd1234efgh".into()),
+            // an environment variable's name ends in the word
+            ("export DB_PASSWORD=hunter2x".into(), "hunter2x".into()),
+            ("GITHUB_TOKEN=abcd1234efgh".into(), "abcd1234efgh".into()),
+            ("MY_APP_API_KEY=abcd1234efgh".into(), "abcd1234efgh".into()),
+            (
+                "DJANGO_SECRET_KEY='abcd1234efgh'".into(),
+                "abcd1234efgh".into(),
+            ),
+            ("access_token=abcd1234efgh".into(), "abcd1234efgh".into()),
+            ("client-secret: abcd1234efgh".into(), "abcd1234efgh".into()),
         ];
         for (text, secret) in cases {
             let got = found(&text);
@@ -301,6 +311,8 @@ mod tests {
             "Password:",
             "the token was rotated",
             "ghp_short",
+            "max_tokens=4096",
+            "passwords=4096",
             "sk_test_FAKEfakeFAKEfakeFAKEfake",
             "AKIA lowercase akiaexample0example",
         ] {

@@ -5832,7 +5832,7 @@ fn appearance_settings(form: &mut Form, config: &Config) {
     form.segment_desc(
         y,
         "Close buttons",
-        "On hover shows × only on the tab under the pointer",
+        "On hover shows × on the active tab (Classic: the tab under the pointer)",
         &["On hover", "Always", "Never"],
         match config.tab_close_button {
             TabCloseButton::Hover => 0,

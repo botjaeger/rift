@@ -10,7 +10,7 @@ interface Props {
 const { top = false } = Astro.props;
 const Title = top ? 'h1' : 'h2';
 const steps: [ShotName, string, string][] = [
-  ['step-alert', 'Claude asks', 'Your phone tells you. Tap Answer, then pick a reply.'],
+  ['step-alert', 'Claude asks', 'While the app is connected, your phone tells you. Tap Answer, then pick a reply.'],
   ['step-diff', 'Check the change', 'Read what Claude changed, line by line.'],
   ['step-tests', 'Run the tests', 'Same shell, same folder, same history.'],
   ['step-page', 'See the result', 'Tap the localhost link. The page from your computer opens.'],

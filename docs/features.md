@@ -907,7 +907,7 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   (Settings › Appearance › Tabs › *Tab style*, picture cards) draws it as a
   dot, an underline, or a second line in words. The tooltip card lists
   every pane's path and state.
-- Memory and CPU: the tab card, *Tabs by memory* (command palette) and the
+- Memory and CPU: the tab card, *Tabs by Memory* (command palette) and the
   phone show what a pane's shell and every program started from it use.
   Memory is the figure Activity Monitor shows on macOS, resident less shared
   memory on Linux, and private memory on Windows. CPU is a percent of one
@@ -959,10 +959,10 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   takes the size of the window it came from. `launch_mode` opens every new
   window `maximized` or `fullscreen` (`default`: as its saved frame says).
 - **Always on top** (`always_on_top`, off): new windows float above other
-  apps' windows; *Toggle always on top* (`toggle_always_on_top`, Window ›
+  apps' windows; *Toggle Always on Top* (`toggle_always_on_top`, Window ›
   Keep Window on Top) switches the current window, until the setting
   itself changes.
-- **Named windows**: *Rename window* (`rename_window`, Window › Rename
+- **Named windows**: *Rename Window* (`rename_window`, Window › Rename
   Window…) names the current window in the palette (prefilled with its
   name; nothing typed clears it). The name is its title (the Window menu,
   Mission Control, the taskbar; secrets masked while `mask_secrets` is on)
@@ -1134,7 +1134,7 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   checkout keeps `directory · branch`. Identity is the repository's common
   git directory plus the worktree path, so a branch switch updates the
   label without changing the pane. Remote panes are never inspected locally.
-- **New worktree tab…** (palette, `new_worktree_tab`, unbound): asks for a
+- **New Worktree Tab…** (palette, `new_worktree_tab`, unbound): asks for a
   branch name (suggests the first free `wt-<n>`), runs `git worktree add -b
   <branch> <repo-parent>/<repo>.worktrees/<branch> HEAD` (an argument list,
   no shell, `GIT_TERMINAL_PROMPT=0`, off the UI thread) from the active

@@ -57,12 +57,14 @@ const script = new URL(url('/bench/compare.sh'), Astro.site).href;
   <section class="st-wrap st-sec">
     <h2>How it was measured</h2>
     <dl class="st-dl">
-      <div><dt>Machine</dt><dd>{RUN.machine}, {RUN.system}, {RUN.date}, with everyday apps open.</dd></div>
+      <div><dt>Machine</dt><dd>{RUN.machine}, {RUN.system}. The comparison: {RUN.date}, with everyday apps open.</dd></div>
       <div><dt>Versions</dt><dd>{RESULTS.map((r) => `${r.name} ${r.version}`).join(', ')}.</dd></div>
       <div><dt>Settings</dt><dd>Each app’s defaults. The window is 120 columns by 40 rows.</dd></div>
       <div><dt>Runs</dt><dd>Three rounds, one app at a time, in a new order each round. The table shows the median.</dd></div>
-      <div><dt>Startup</dt><dd>Process start to the first shell prompt, best of 3.</dd></div>
-      <div><dt>Key to frame</dt><dd>A raw key write to the first frame after the echo, 41 keys into <code>cat</code>.</dd></div>
+      <div><dt>Startup</dt><dd>Process start to the first shell prompt, best of 3. 14 October 2026.</dd></div>
+      <div><dt>Key to frame</dt><dd>A raw key write to the first frame after the echo, 41 keys into <code>cat</code>. 23 September 2026.</dd></div>
+      <div><dt>New window</dt><dd>Window, surface and first tab, best of 3. 17 October 2026.</dd></div>
+      <div><dt>Programs draw right</dt><dd>esctest2, ucs-detect and vttest. 10 October 2026.</dd></div>
     </dl>
   </section>
 
