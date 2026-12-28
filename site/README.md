@@ -10,7 +10,7 @@ changes `site/`, `docs/` or the keymap.
 pnpm install      # pnpm downloads the Node version pinned in package.json (devEngines)
 pnpm dev          # http://localhost:4321 (syncs the docs pages first)
 pnpm check        # type-check (syncs the docs pages first)
-pnpm test         # the docs transforms, key tables, feature rows and home terminal
+pnpm test         # the docs transforms, key tables, feature rows and terminal comparison
 pnpm build        # static site in dist/ (syncs the docs pages first)
 ```
 
@@ -23,15 +23,32 @@ pnpm build        # static site in dist/ (syncs the docs pages first)
 - `src/pages/`: home, features, phone, performance, download, about, 404 and `docs/`.
 - `src/styles/global.css`: the Rift Paper design system (`DESIGN.md`): colour tokens, type and the
   `st-*` classes. A style only one page needs stays in that page.
-- `src/components/`: `Sample` (the drawn Rift windows), `Bars` (before and now), `Package`,
-  `PlatformTabs`, `Commands` (copy box), `DocsSearch`, `Icon`, `Mark` (a program's logo) and `Logo`.
-- `src/lib/`: `release.ts` and `downloads.ts` (what each platform downloads and types),
-  `feature-rows.ts` (the table in `docs/functions.md`), `docs.ts`, `tabs.ts`, `theme.ts`, `url.ts`.
+- `src/components/`: `Shot` (a screenshot of Rift), `Story` (the five steps on the phone), `Comparison`,
+  `ComparisonLead` and `ComparisonTable` (Rift beside other terminals), `Package`, `PlatformTabs`,
+  `Commands` (copy box), `DocsSearch`, `Icon` and `Logo`.
+- `src/lib/`: `shots.ts` (every screenshot, its size and alt text), `comparison.ts`, `release.ts` and
+  `downloads.ts` (what each platform downloads and types), `feature-rows.ts` (the table in
+  `docs/functions.md`), `docs.ts`, `tabs.ts`, `url.ts`.
 
-Dark is the default on every system; the nav's button switches to light and the browser remembers it
-(`rift-theme`). Colours come from the tokens, so both themes follow; terminal windows and code stay
-dark in both. `[data-for="mac|linux|win"]` shows a variant for the visitor's system, and `js-only`
-hides a control that needs JavaScript when there is none: the pages read in full without it.
+The site follows the system's light or dark appearance (`prefers-color-scheme`), screenshots too; it has
+no switch of its own. Colours come from the tokens; code stays dark in both. `[data-for="mac|linux|win"]`
+shows a variant for the visitor's system, and `js-only` hides a control that needs JavaScript when there
+is none: the pages read in full without it.
+
+## Screenshots
+
+Every picture is Rift itself, in `public/shots/`: `<name>-dark.webp` and `<name>-light.webp`, at twice the
+size in `src/lib/shots.ts`, and `<name>-narrow-…` for widths up to 680 px. Take the desktop ones with the
+script driver ([docs/development.md](../docs/development.md#verifying-ui-changes)) and the phone ones in
+the iOS simulator, with generic names (`project1`, `~/code`) and no account in view. The getting-started
+page's picture is placed by `scripts/sync-docs.mjs` (`shot`), which stops when its line is gone.
+
+## Terminal comparison
+
+`src/data/terminal-comparison.json` holds every sample; the pages work their numbers out from it and
+serve it as `/bench/results.json`. `public/bench/compare.sh` is the script visitors run. After a new
+measurement, replace the data, then the wording in `src/lib/comparison.ts`: `pnpm test` fails when it
+claims more than the numbers say. Always name the terminals that are faster.
 
 ## Release data
 
@@ -82,7 +99,3 @@ asset is missing.
 - Geist and JetBrains Mono come from Google Fonts. `src/styles/keys.woff2` adds JetBrains Mono's key
   symbols (⌘ ⇧ ⌥ ⌃ ⏎ ⌫ ⌦ ❯), which Google's files leave out:
   `pyftsubset ../assets/fonts/JetBrainsMono-Regular.ttf --unicodes=2318,21E7,2325,2303,23CE,232B,2326,276F --flavor=woff2 --layout-features= --output-file=src/styles/keys.woff2`.
-
-## Placeholders
-
-`[APP STORE LINK]` and `[GOOGLE PLAY LINK]` are still to be filled in.

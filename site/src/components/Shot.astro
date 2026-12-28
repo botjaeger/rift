@@ -1,0 +1,23 @@
+---
+// A screenshot of Rift in the visitor's light or dark appearance, with its own picture for a phone's width.
+import { SHOTS, type ShotName } from '../lib/shots';
+import { url } from '../lib/url';
+
+interface Props {
+  name: ShotName;
+  /** On screen at the first paint: load it at once. */
+  first?: boolean;
+}
+const { name, first = false } = Astro.props;
+const { alt, size, narrow, phone } = { ...SHOTS[name], phone: /^(phone|step)-/.test(name) };
+const file = (n: string, theme: 'dark' | 'light') => url(`/shots/${n}-${theme}.webp`);
+---
+
+<div class={phone ? 'st-ph' : 'st-shot'}>
+  <picture>
+    {narrow && <source media="(max-width: 680px) and (prefers-color-scheme: light)" srcset={file(`${name}-narrow`, 'light')} width={narrow[0]} height={narrow[1]} />}
+    {narrow && <source media="(max-width: 680px)" srcset={file(`${name}-narrow`, 'dark')} width={narrow[0]} height={narrow[1]} />}
+    <source media="(prefers-color-scheme: light)" srcset={file(name, 'light')} width={size[0]} height={size[1]} />
+    <img src={file(name, 'dark')} width={size[0]} height={size[1]} alt={alt} loading={first ? 'eager' : 'lazy'} fetchpriority={first ? 'high' : undefined} decoding="async" />
+  </picture>
+</div>

@@ -156,7 +156,29 @@ export function dropTestItems(md) {
     .join('\n');
 }
 
-// page: { from, title, description, order, section?, drop? }; defaults: the app's key defaults
+// The HTML of a screenshot in a docs page: what components/Shot.astro writes on the other pages.
+export function shotHtml({ name, alt, size, narrow }) {
+  const at = (n, theme, [w, h]) => `="${base}/shots/${n}-${theme}.webp" width="${w}" height="${h}"`;
+  return [
+    '<div class="st-shot"><picture>',
+    `<source media="(max-width: 680px) and (prefers-color-scheme: light)" srcset${at(`${name}-narrow`, 'light', narrow)}>`,
+    `<source media="(max-width: 680px)" srcset${at(`${name}-narrow`, 'dark', narrow)}>`,
+    `<source media="(prefers-color-scheme: light)" srcset${at(name, 'light', size)}>`,
+    `<img src${at(name, 'dark', size)} alt="${alt}" loading="lazy" decoding="async">`,
+    '</picture></div>',
+  ].join('');
+}
+
+// Puts page.shot under the paragraph it names.
+export function addShot(md, shot) {
+  const lines = md.split('\n');
+  const at = lines.indexOf(shot.after);
+  if (at < 0) throw new Error(`screenshot "${shot.name}": no line "${shot.after}"`);
+  lines.splice(at + 1, 0, '', shotHtml(shot));
+  return lines.join('\n');
+}
+
+// page: { from, title, description, order, section?, drop?, shot? }; defaults: the app's key defaults
 // (os-keys parseDefaults; optional). Returns the file's full text.
 export function transformPage(source, page, defaults) {
   let md = page.section ? takeSection(source, page.section) : source.replace(/^# .*\n+/, ''); // the layout prints the title
@@ -165,6 +187,7 @@ export function transformPage(source, page, defaults) {
   md = osKeyTables(escapePlaceholders(rewriteLinks(md)), defaults);
   for (const [from, to] of [...SAMPLES, ...PROSE]) md = typeof from === 'string' ? md.split(from).join(to) : md.replace(from, to);
   check(md, page.from);
+  if (page.shot) md = addShot(md, page.shot);
   const front = [
     '---',
     `title: ${JSON.stringify(page.title)}`,

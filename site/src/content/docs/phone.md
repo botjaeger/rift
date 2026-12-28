@@ -118,7 +118,4 @@ one, and `remote history` lists connections.
 
 ## Get the app
 
-<div class="store-row">
-<span class="btn">[APP STORE LINK]</span>
-<span class="btn">[GOOGLE PLAY LINK]</span>
-</div>
+The phone app is not in the App Store or on Google Play yet.

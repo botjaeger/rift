@@ -2,7 +2,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { base } from '../base.mjs';
-import { dropSection, dropTestItems, escapePlaceholders, rewriteLinks, takeSection, transformPage } from './docs-transform.mjs';
+import { addShot, dropSection, dropTestItems, escapePlaceholders, rewriteLinks, takeSection, transformPage } from './docs-transform.mjs';
+
+test('a screenshot stands under the line it names; a line that is gone stops the sync', () => {
+  const shot = { after: 'Two areas:', name: 'start', alt: 'A', size: [680, 350], narrow: [385, 350] };
+  const lines = addShot('Two areas:\n\n- one', shot).split('\n');
+  assert.equal(lines[0], 'Two areas:');
+  assert.match(lines[2], new RegExp(`<img src="${base}/shots/start-dark.webp" width="680" height="350" alt="A"`));
+  assert.deepEqual(lines.slice(3), ['', '- one']);
+  assert.throws(() => addShot('Three areas:', shot), /no line/);
+});
 
 const page = { from: 'docs/x.md', title: 'X', description: 'd', order: 1 };
 

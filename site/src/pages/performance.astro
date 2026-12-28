@@ -1,72 +1,48 @@
 ---
 import Base from '../layouts/Base.astro';
-import Bars from '../components/Bars.astro';
+import Commands from '../components/Commands.astro';
+import Comparison from '../components/Comparison.astro';
+import ComparisonLead from '../components/ComparisonLead.astro';
+import ComparisonTable from '../components/ComparisonTable.astro';
+import { CLAIM, RESULTS, RUN } from '../lib/comparison';
+import { url } from '../lib/url';
 
-// Every number here is from the Rift performance baseline (docs/performance.md): macOS 27, Apple M3 Max,
-// release build, wall clock. Compare runs on the same machine only.
-
-// vtebench: median ms to read 1 MiB of each workload (A/B in the same minutes).
-const workloads = [
-  ['scrolling', 63, 36], ['scrolling_bottom_small_region', 52, 34], ['scrolling_top_region', 49, 32],
-  ['scrolling_bottom_region', 37, 24], ['scrolling_top_small_region', 34, 24], ['dense_cells', 22, 11],
-  ['sync_medium_cells', 19, 16], ['cursor_motion', 18, 11], ['medium_cells', 18, 11],
-  ['scrolling_fullscreen', 15, 10], ['light_cells', 13, 9], ['unicode', 9, 9],
-] as const;
-const ms = (n: number) => `${n} ms`;
-const ms2 = (n: number) => `${n < 10 ? n.toFixed(2) : n} ms`;
-
-const throughput = workloads.map(([name, before, now]) => ({ name, before, now, label: ms }));
-
-// What the first measurements found, and the same scenario after the fix. Each is its own scale.
-const found = [
-  { name: '500,000 lines of output', before: 4161, now: 544, label: (n: number) => `${n.toLocaleString('en-US')} ms` },
-  { name: '100,000 lines of scrollback', before: 442, now: 76, label: (n: number) => `${n} MB` },
-  { name: 'cat a 20 MiB file', before: 320, now: 290, label: ms },
-];
-
-// Completion work per keystroke, p95 (first of two runs). Git refs: 5,000 loose and 20,000 packed.
-const completions = [
-  { name: 'Paths, 10,000 files in one folder', before: 27.3, now: 2.02, label: ms2 },
-  { name: 'Git refs, 25,000', before: 4.92, now: 0.31, label: ms2 },
-  { name: 'History, 50,000 lines', before: 0.02, now: 0.19, label: ms2 },
-  { name: 'Command names on $PATH', before: 0, now: 0.25, label: ms2 },
-];
+// The comparison comes from src/data/terminal-comparison.json. Rift's own numbers are from its baseline
+// (docs/performance.md): macOS 27, Apple M3 Max, release build, wall clock.
+const script = new URL(url('/bench/compare.sh'), Astro.site).href;
 ---
 
 <Base
   page="performance"
-  title="Rift performance: startup, latency, throughput and compatibility"
-  description="Measured Rift numbers: 322 ms to the first prompt, 4.34 ms key-to-frame, half a million lines in 544 ms, 12 ms per extra window, vtebench before and after, and 524 of 524 esctest tests passing."
+  title="Rift performance: compared with six other terminals"
+  description={`${CLAIM.title} in vtebench, about level with kitty, behind Ghostty and Alacritty: all 12 tests, the raw results and the script to run it yourself.`}
 >
   <section class="st-wrap">
     <div class="st-top">
-      <h1>Fast where you feel it</h1>
-      <p class="lead">Measured on a release build, on an Apple M3 Max with macOS 27.</p>
+      <h1 class="wide">{CLAIM.title}</h1>
+      <ComparisonLead />
     </div>
-    <dl class="st-nums four" style="margin-top: 24px;">
+    <Comparison />
+  </section>
+
+  <section class="st-wrap st-sec" id="tests">
+    <h2>All 12 tests</h2>
+    <p class="q sub">Milliseconds to take in 1 MiB. Lower is faster.</p>
+    <ComparisonTable />
+    <div class="st-more">
+      <a class="btn" href="#run">Run it yourself</a>
+      <a class="link" href={url('/bench/results.json')}>Raw results</a>
+    </div>
+  </section>
+
+  <section class="st-wrap st-sec">
+    <h2>Rift on its own</h2>
+    <p class="q sub">Not compared with other terminals yet.</p>
+    <dl class="st-nums">
       <div><dt>322 ms</dt><dd>from launch to the first prompt</dd></div>
-      <div><dt>4.34 ms</dt><dd>from a key press to its frame, p50</dd></div>
-      <div><dt>544 ms</dt><dd>to print 500,000 lines as one block</dd></div>
+      <div><dt>4.34 ms</dt><dd>from a key press to its frame, median</dd></div>
       <div><dt>12 ms</dt><dd>to open another window</dd></div>
     </dl>
-  </section>
-
-  <section class="st-wrap st-sec">
-    <h2>Throughput</h2>
-    <p class="q say">vtebench, median time to read 1 MiB of each workload. Shorter is faster.</p>
-    <Bars rows={throughput} max={63} mono />
-  </section>
-
-  <section class="st-wrap st-sec">
-    <h2>What measuring found</h2>
-    <p class="q say">The first runs found real costs. Each was fixed and measured again.</p>
-    <Bars rows={found} />
-  </section>
-
-  <section class="st-wrap st-sec">
-    <h2>Completions on every keystroke</h2>
-    <p class="q say">The slowest 5% (p95). The benchmark fails when any passes 5 ms. History and command names gained ranking and fuzzy matching.</p>
-    <Bars rows={completions} max={27.3} />
   </section>
 
   <section class="st-wrap st-sec">
@@ -81,14 +57,25 @@ const completions = [
   <section class="st-wrap st-sec">
     <h2>How it was measured</h2>
     <dl class="st-dl">
+      <div><dt>Machine</dt><dd>{RUN.machine}, {RUN.system}, {RUN.date}, with everyday apps open.</dd></div>
+      <div><dt>Versions</dt><dd>{RESULTS.map((r) => `${r.name} ${r.version}`).join(', ')}.</dd></div>
+      <div><dt>Settings</dt><dd>Each app’s defaults. The window is 120 columns by 40 rows.</dd></div>
+      <div><dt>Runs</dt><dd>Three rounds, one app at a time, in a new order each round. The table shows the median.</dd></div>
       <div><dt>Startup</dt><dd>Process start to the first shell prompt, best of 3.</dd></div>
       <div><dt>Key to frame</dt><dd>A raw key write to the first frame after the echo, 41 keys into <code>cat</code>.</dd></div>
-      <div><dt>Throughput</dt><dd>The finished block’s own duration.</dd></div>
-      <div><dt>Before and now</dt><dd>For vtebench, both builds ran in turns, in the same minutes, on the same machine.</dd></div>
     </dl>
+  </section>
+
+  <section class="st-wrap st-sec" id="run">
+    <h2>Run it yourself</h2>
+    <p class="lead">Run <a class="u" href={url('/bench/compare.sh')}>the script</a> once in each terminal. It needs git and Rust, and builds vtebench the first time.</p>
+    <div class="commands"><Commands code={`curl -fsSLO ${script}\nbash compare.sh`} what="commands" /></div>
   </section>
 </Base>
 
 <style>
-  .say { margin-top: 12px; max-width: 640px; }
+  .wide { max-width: 820px; }
+  .sub { margin-top: 8px; }
+  #run .lead { margin-top: 16px; }
+  .commands { max-width: 760px; margin-top: 28px; }
 </style>

@@ -1,14 +1,14 @@
 ---
 import Base from '../layouts/Base.astro';
 import Commands from '../components/Commands.astro';
-import HeroTerminal from '../components/HeroTerminal.astro';
+import Comparison from '../components/Comparison.astro';
+import ComparisonLead from '../components/ComparisonLead.astro';
 import Icon from '../components/Icon.astro';
 import Package from '../components/Package.astro';
-import Pick from '../components/Pick.astro';
 import PlatformTabs from '../components/PlatformTabs.astro';
-import RiftPhone from '../components/RiftPhone.astro';
-import Sample from '../components/Sample.astro';
-import Stores from '../components/Stores.astro';
+import Shot from '../components/Shot.astro';
+import Story from '../components/Story.astro';
+import { CLAIM, RUN } from '../lib/comparison';
 import { downloads } from '../lib/downloads';
 import { featureRows } from '../lib/features';
 import { getRelease, platforms } from '../lib/release';
@@ -18,14 +18,7 @@ const release = await getRelease();
 const systems = downloads(release);
 const [mac, linux, win] = systems;
 const count = (await featureRows()).length;
-
-const show = [
-  { id: 'filter', title: 'Filter any output', text: 'Text or regex. Only the matching lines stay, and the rest comes back when you are done.', key: '⌥⇧F' },
-  { id: 'review', title: 'Review your changes', text: 'Stage, unstage or revert a hunk, then commit and push in the same window.', key: '⇧⌘G' },
-  { id: 'files', title: 'Browse the project', text: 'The tree with git status, and a viewer that renders Markdown.', key: '⇧⌘E' },
-  { id: 'split', title: 'Split and group', text: 'Panes, tab groups, pins and an optional side rail.', key: '⌘D' },
-  { id: 'agents', title: 'Hear from your agents', text: 'Claude Code and Codex spin only while they work, and say so when they need you.', key: '⇧⌘A' },
-] as const;
+const others = (id: string) => systems.filter((p) => p.id !== id).map((p) => p.label).join(' and ');
 ---
 
 <Base
@@ -40,56 +33,91 @@ const show = [
         A fast terminal for {platforms(release)}. Each command keeps its output, exit status and time together, so you can
         copy it, filter it or run it again.
       </p>
-      <div class="st-cta">
-        {systems.map((p) => <a class="btn go big" data-for={p.id} href={p.packages[0].url}>Download for {p.label}<Icon name="download" size={18} /></a>)}
-        {systems.map((p) => <span class="m q" data-for={p.id}>v{release.version} · {p.packages[0].sizeLabel} · no account, no telemetry</span>)}
-      </div>
+      {systems.map((p) => (
+        <div data-for={p.id}>
+          <div class="st-cta">
+            <a class="btn go big" href={p.packages[0].url}>Download for {p.label}<Icon name="download" size={18} /></a>
+            <a class="link" href={url('/download/')}>{others(p.id)}</a>
+          </div>
+          <p class="note version">Version {release.version} · {p.packages[0].sizeLabel} · no account, no telemetry</p>
+        </div>
+      ))}
     </div>
-    <HeroTerminal />
+    <Shot name="hero" first />
   </section>
 
   <section class="st-wrap st-sec">
-    <h2>Built for a whole day in the terminal</h2>
-    <div class="st-show">
+    <Story><a class="btn" href={url('/phone/')}>See how the phone works</a></Story>
+  </section>
+
+  <section class="st-wrap st-sec">
+    <div class="st-row">
+      <div class="st-text">
+        <h2>Find the line that matters</h2>
+        <p class="lead">Filter any output by text or regex. Only the matching lines stay, and the rest comes back when you are done.</p>
+        <span class="st-key m mac-key">⌥⇧F</span>
+      </div>
+      <Shot name="filter" />
+    </div>
+  </section>
+
+  <section class="st-wrap st-sec">
+    <div class="st-text over">
+      <h2>Review your changes where you made them</h2>
+      <p class="lead">Stage, unstage or discard one hunk at a time, then commit and push in the same window.</p>
+      <span class="st-key m mac-key">⇧⌘G</span>
+    </div>
+    <Shot name="review" />
+  </section>
+
+  <section class="st-wrap st-sec">
+    <div class="pair">
       <div>
-        <Pick id="show" label="Features" items={[...show]} />
-        <div class="all"><a class="link" href={url('/features/')}>All {count} features</a></div>
+        <Shot name="palette" />
+        <h3>Find any action</h3>
+        <p>The command palette lists every action with its shortcut.</p>
+        <span class="st-key m mac-key">⌘P</span>
       </div>
-      <div class="samples">{show.map((s, i) => <div role="tabpanel" id={`show-${s.id}`} aria-labelledby={`show-tab-${s.id}`} data-later={i > 0}><Sample name={s.id} /></div>)}</div>
-      {/* One sample from the first paint on; the list shows the others. */}
-      <script is:inline>for (const panel of document.querySelectorAll('[data-later="true"]')) panel.hidden = true;</script>
+      <div>
+        <Shot name="files" />
+        <h3>Read files beside the shell</h3>
+        <p>Browse the project tree with its git status, and read Markdown as a page.</p>
+        <span class="st-key m mac-key">⇧⌘E</span>
+      </div>
     </div>
   </section>
 
   <section class="st-wrap st-sec">
-    <div class="st-two">
-      <div class="st-copy">
-        <h2>Your terminal, away from your desk</h2>
-        <p class="lead">Scan a code and your tabs are on your phone. Follow them live, answer an agent, run a command.</p>
-        <ul class="st-say">
-          <li><Icon name="lock" /><span>Encrypted from end to end</span></li>
-          <li><Icon name="computer" /><span>Straight to your computer on your own network</span></li>
-          <li><Icon name="relay" /><span>Through a relay that reads nothing when you are away</span></li>
-        </ul>
-        <Stores />
-        <a class="link" href={url('/phone/')}>How the phone works</a>
-      </div>
-      <RiftPhone kind="tabs" />
+    <div class="st-text over">
+      <h2>Keep your agent next to your shell</h2>
+      <p class="lead">Split a tab as far as you need. Claude Code, git and your tests stay on one screen.</p>
+      <span class="st-key m mac-key">⌘D</span>
     </div>
+    <Shot name="split" />
+    <div class="st-row flip">
+      <Shot name="inbox" />
+      <div class="st-text">
+        <h2>Know when it needs you</h2>
+        <p class="lead">Rift tells you when an agent waits for an answer, and when a long command ends. Work in another tab until then.</p>
+        <span class="st-key m mac-key">⇧⌘A</span>
+      </div>
+    </div>
+    <div class="st-more"><a class="btn" href={url('/features/')}>See all {count} features</a></div>
   </section>
 
   <section class="st-wrap st-sec">
-    <h2>Fast where you feel it</h2>
-    <dl class="st-nums">
-      <div><dt>4.34 ms</dt><dd>from a key press to the frame that shows it</dd></div>
-      <div><dt>0.54 s</dt><dd>to render 500,000 lines of output</dd></div>
-      <div><dt>322 ms</dt><dd>from launch to the first prompt</dd></div>
-    </dl>
-    <div style="padding-top: 16px;"><a class="link" href={url('/performance/')}>All the numbers, and how they were measured</a></div>
+    <h2 class="wide">{CLAIM.title}</h2>
+    <ComparisonLead />
+    <Comparison />
+    <p class="note run">{RUN.machine}, {RUN.system}, {RUN.date}. Each app with its default settings, at 120 × 40.</p>
+    <div class="st-more">
+      <a class="btn" href={url('/performance/#tests')}>See all 12 tests</a>
+      <a class="link" href={url('/performance/#run')}>Run it yourself</a>
+    </div>
   </section>
 
   <section class="st-wrap st-sec" id="get">
-    <h2 style="margin-bottom: 28px;">Get Rift</h2>
+    <h2>Get Rift</h2>
     <PlatformTabs id="get" platforms={systems}>
       <div class="st-get" slot="mac">
         <div class="st-pkgs">
@@ -119,6 +147,22 @@ const show = [
 </Base>
 
 <style>
-  .all { padding: 8px 0; }
-  .samples { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .version { margin-top: 12px; }
+  .over { max-width: 680px; margin-bottom: 40px; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
+  .pair h3 { margin-top: 20px; font-size: 20px; line-height: 28px; }
+  .pair p { max-width: 460px; margin: 4px 0 12px; color: var(--secondary-ink); }
+  .flip { grid-template-columns: auto minmax(0, 1fr); margin-top: 104px; }
+  .wide { max-width: 820px; }
+  .run { max-width: 640px; margin-top: 28px; }
+  @media (max-width: 1183px) {
+    .pair { grid-template-columns: minmax(0, 1fr); gap: 48px; }
+    .flip { grid-template-columns: minmax(0, 1fr); }
+    .flip .st-text { order: -1; }
+  }
+  @media (max-width: 680px) {
+    .over { margin-bottom: 28px; }
+    .flip { margin-top: 72px; }
+    .st-hero .btn { width: 100%; }
+  }
 </style>

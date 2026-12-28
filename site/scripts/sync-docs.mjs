@@ -22,6 +22,7 @@ const PAGES = [
     title: 'Getting started',
     description: 'From the first launch to everyday use.',
     order: 1,
+    shot: { after: 'You see two areas:', name: 'start', alt: 'The newest block above, and the command editor under it', size: [680, 350], narrow: [385, 350] },
   },
   {
     slug: 'features',

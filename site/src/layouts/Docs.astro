@@ -165,7 +165,7 @@ const docs = await getDocs();
   .st-art > h1 + .lead { margin-top: 12px; }
 
   .contents { display: none; margin: 20px 0 0; border-radius: 8px; background: var(--sheet); }
-  :global([data-theme='light']) .contents { background: var(--pressed); }
+  @media (prefers-color-scheme: light) { .contents { background: var(--pressed); } }
   .contents summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 16px; border-radius: 8px; font-size: 15px; font-weight: 500; cursor: pointer; }
   .contents summary::-webkit-details-marker { display: none; }
   .contents[open] summary :global(svg) { transform: rotate(180deg); }
@@ -175,7 +175,7 @@ const docs = await getDocs();
   .os { margin: 24px 0 0; }
   .os button { flex: 1 1 auto; padding: 0 12px; }
   :global(html:not([data-os='linux'])) .os [data-os='mac'],
-  :global(html[data-os='linux']) .os [data-os='linux'] { background: var(--sheet); border-color: var(--rule); color: var(--accent-ink); }
+  :global(html[data-os='linux']) .os [data-os='linux'] { background: var(--seg-on); font-weight: 600; }
   .os-note { display: none; }
   :global(html[data-os='linux']) .os-note { display: block; }
   .st-art :global(.os-linux) { display: none; }
@@ -227,7 +227,7 @@ const docs = await getDocs();
   .st-art :global(blockquote) { margin: 16px 0; padding: 14px 20px; border-radius: 8px; background: var(--sheet); }
   .st-art :global(blockquote > :first-child) { margin-top: 0; }
   .st-art :global(blockquote > :last-child) { margin-bottom: 0; }
-  .st-art :global(img) { max-width: 100%; height: auto; border-radius: 12px; }
+  .st-art :global(.st-shot) { margin: 20px 0; }
   .st-art :global(hr) { height: 1px; margin: 32px 0; border: 0; background: var(--rule); }
   .st-art :global(table) { display: block; max-width: 100%; margin: 16px 0; overflow-x: auto; border-collapse: collapse; font-size: 15px; line-height: 23px; }
   .st-art :global(:is(th, td)) { padding: 10px 20px 10px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
@@ -235,7 +235,7 @@ const docs = await getDocs();
   .st-art :global(th) { font-size: 14px; font-weight: 500; color: var(--secondary-ink); white-space: nowrap; }
   .st-art :global(td:first-child) { min-width: 120px; }
   .st-art :global(:is(.os-mac, .os-linux)) { font-family: var(--font-mono); font-size: 13px; }
-  .st-art :global(.store-row) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .st-art :global(:is(.os-mac, .os-linux) code) { font-size: inherit; }
   /* Phones: each row becomes a stacked entry, its first cell as the title. */
   @media (max-width: 680px) {
     .st-art :global(table) { overflow: visible; }

@@ -1,0 +1,11 @@
+---
+// Where Rift stands, the faster ones named too, and whose test it is.
+import { CLAIM, VTEBENCH_URL } from '../lib/comparison';
+---
+
+<p class="lead">{CLAIM.near} {CLAIM.behind} The test is <a class="u" href={VTEBENCH_URL}>vtebench</a>, made by the Alacritty team.</p>
+
+<style>
+  p { max-width: 640px; }
+  :global(h2) + p { margin-top: 16px; }
+</style>

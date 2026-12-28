@@ -1,0 +1,29 @@
+---
+// The terminals as bars from zero, the fastest first, each with its number.
+import { RESULTS } from '../lib/comparison';
+
+const top = Math.max(...RESULTS.map((r) => r.mean));
+---
+
+<p class="q cap">Time to take in 1 MiB of terminal output, across 12 tests. Shorter is faster.</p>
+<ol class="cmp">
+  {RESULTS.map((r) => (
+    <li class:list={[r.id === 'rift' && 'me']}>
+      <span>{r.name}</span>
+      <span class="p"><i style={`--f: ${(r.mean / top).toFixed(4)}`} aria-hidden="true"></i><b>{r.mean.toFixed(0)} ms</b></span>
+    </li>
+  ))}
+</ol>
+
+<style>
+  .cap { margin-top: 32px; }
+  .cmp { display: grid; gap: 12px; margin-top: 16px; }
+  li { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 20px; align-items: center; color: var(--secondary-ink); }
+  .p { display: flex; align-items: center; gap: 12px; height: 24px; }
+  /* A bar is a share of the room beside its number, so the proportions hold on a narrow screen. */
+  i { display: block; flex: none; width: calc((100% - 84px) * var(--f)); min-width: 2px; height: 20px; border-radius: 2px; background: color-mix(in srgb, var(--secondary-ink) 45%, var(--paper)); }
+  b { font: 500 14px/24px var(--font-mono); white-space: nowrap; }
+  .me { color: var(--ink); font-weight: 600; }
+  .me i { background: var(--ink); }
+  @media (max-width: 680px) { li { grid-template-columns: 80px minmax(0, 1fr); gap: 12px; } }
+</style>

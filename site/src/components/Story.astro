@@ -1,0 +1,51 @@
+---
+// "Leave your desk. Keep your terminal.": five steps on the phone, on the home page and at the top of the phone page.
+import type { ShotName } from '../lib/shots';
+import Shot from './Shot.astro';
+
+interface Props {
+  /** It opens the page: its title is the page's. */
+  top?: boolean;
+}
+const { top = false } = Astro.props;
+const Title = top ? 'h1' : 'h2';
+const steps: [ShotName, string, string][] = [
+  ['step-alert', 'Claude asks', 'Your phone tells you. Tap Answer, then pick a reply.'],
+  ['step-diff', 'Check the change', 'Read what Claude changed, line by line.'],
+  ['step-tests', 'Run the tests', 'Same shell, same folder, same history.'],
+  ['step-page', 'See the result', 'Tap the localhost link. The page from your computer opens.'],
+  ['step-push', 'Push', 'Commit and push from the shell you left open.'],
+];
+---
+
+<div class="story">
+  <div class="st-text">
+    <Title class="title">Leave your desk. Keep your terminal.</Title>
+    <p class="lead">Claude asks, you answer. Read the diff, run the tests, open your dev server, push. All from your phone, in the tabs you left open.</p>
+    <p>Your computer stays on and does the work. To pair, scan a code.</p>
+    <slot />
+    <p class="note">The phone app is not in the App Store or on Google Play yet.</p>
+  </div>
+  <ol>
+    {steps.map(([shot, title, text], i) => (
+      <li>
+        <Shot name={shot} first={top && i === 0} />
+        <h3><span class="n" aria-hidden="true">{i + 1}</span>{title}</h3>
+        <p>{text}</p>
+      </li>
+    ))}
+  </ol>
+</div>
+
+<style>
+  .story { display: grid; grid-template-columns: repeat(3, minmax(0, 352px)); justify-content: space-between; gap: 56px 32px; align-items: start; }
+  ol { display: contents; }
+  .st-text { align-self: center; }
+  h1.title { font-size: 36px; line-height: 42px; }
+  h3 { display: flex; align-items: center; gap: 10px; margin-top: 20px; font-size: 20px; line-height: 28px; }
+  .n { font: 500 14px/28px var(--font-mono); color: var(--secondary-ink); }
+  li > p { margin-top: 4px; color: var(--secondary-ink); }
+  @media (max-width: 1183px) { .story { grid-template-columns: repeat(2, minmax(0, 352px)); justify-content: center; } }
+  @media (max-width: 680px) { .story { grid-template-columns: minmax(0, 352px); gap: 40px; } }
+  @media (max-width: 300px) { h1.title { font-size: 26px; line-height: 1.1; } }
+</style>

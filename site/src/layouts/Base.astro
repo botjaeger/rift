@@ -5,7 +5,6 @@ import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
 import { platformFromUA } from '../lib/platform.mjs';
 import { getRelease } from '../lib/release';
-import { PAPER } from '../lib/theme';
 
 interface Props {
   title: string;
@@ -26,17 +25,10 @@ const platformScript = `(() => {
   d.platform = p;
   d.get = p === 'win' && !${hasWindows} ? 'mac' : p;
 })();`;
-// The saved theme, before the first paint. Dark is the default, whatever the system uses.
-const themeScript = `try {
-  if (localStorage.getItem('rift-theme') === 'light') {
-    document.documentElement.dataset.theme = 'light';
-    document.querySelector('meta[name="theme-color"]').content = '${PAPER.light}';
-  }
-} catch {}`;
 ---
 
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -46,8 +38,9 @@ const themeScript = `try {
     <title>{title}</title>
     <meta name="description" content={description} />
     {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
-    <meta name="theme-color" content={PAPER.dark} />
-    <script is:inline set:html={themeScript} />
+    <!-- --paper in global.css -->
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F6F3EC" />
+    <meta name="theme-color" content="#1C1B18" />
     <link rel="icon" href={url('/favicon.ico')} sizes="48x48" />
     <link rel="icon" href={url('/favicon-32.png')} type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href={url('/apple-touch-icon.png')} />

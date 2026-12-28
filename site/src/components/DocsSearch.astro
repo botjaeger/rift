@@ -190,7 +190,7 @@ const { size = 'small' } = Astro.props;
   .large:has(.results:not([hidden])) { max-width: 720px; }
   input { height: 100%; }
   kbd { flex: none; padding: 0 7px; border-radius: 4px; background: var(--pressed); }
-  :global([data-theme='light']) kbd { background: var(--sheet); }
+  @media (prefers-color-scheme: light) { kbd { background: var(--sheet); } }
   .st-field:focus-within kbd { display: none; }
   @media (hover: none) { kbd { display: none; } }
   .small .st-field { height: 44px; padding: 0 12px; gap: 10px; }

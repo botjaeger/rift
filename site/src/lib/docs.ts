@@ -24,7 +24,7 @@ export const docUrl = (slug: string, anchor = '') => url(`/docs/${slug}/${anchor
 // Markdown to the plain words a reader sees, for the search index.
 function plain(md: string): string {
   return md
-    .replace(/<\/?(a|br|div|span|kbd|img|p|sub|sup|details|summary|code|pre)\b[^>]*>/gi, ' ') // real tags, not <data dir>
+    .replace(/<\/?(a|br|div|span|kbd|img|p|sub|sup|details|summary|code|pre|picture|source)\b[^>]*>/gi, ' ') // real tags, not <data dir>
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^\s*```.*$/gm, ' ')
     .replace(/^\s*[-+] /gm, ' ') // list markers

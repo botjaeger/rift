@@ -22,7 +22,7 @@ const [mac, linux, win] = all;
   <section class="st-wrap">
     <div class="st-top">
       <h1>Download Rift</h1>
-      <p class="lead">Version {r.version}. <a class="u" href={r.notesUrl}>See what changed</a> or <a class="u" href={RELEASES_URL}>all releases</a></p>
+      <p class="lead">Version {r.version}. <a class="u" href={r.notesUrl}>See what changed</a> or <a class="u" href={RELEASES_URL}>see all releases</a>.</p>
       {
         all.map((p) => (
           <div class="st-cta main" data-for={p.id}>
@@ -51,7 +51,7 @@ const [mac, linux, win] = all;
   </section>
 
   <section class="st-wrap st-sec">
-    <h2 class="first">First launch</h2>
+    <h2>First launch</h2>
     <PlatformTabs id="launch" platforms={all}>
       <div class="st-get" slot="mac"><Commands code={mac.code} what="macOS commands" /><p class="note" set:html={mac.note} /></div>
       <div class="st-get" slot="linux"><Commands code={linux.code} what="Linux commands" /><p class="note" set:html={linux.note} /></div>
@@ -62,7 +62,7 @@ const [mac, linux, win] = all;
   <section class="st-wrap st-sec">
     <dl class="st-dl" style="margin-top: 0;">
       <div><dt>Verified updates</dt><dd>Each package is checked against a manifest signed with the maintainer’s offline key before it installs.</dd></div>
-      <div id="phone"><dt>On your phone</dt><dd>Install the app, then pair it from Settings › Remote access. <a class="u" href={url('/phone/')}>See the phone app</a></dd></div>
+      <div id="phone"><dt>On your phone</dt><dd>The phone app is not in the stores yet. <a class="u" href={url('/phone/')}>See what it does</a></dd></div>
     </dl>
   </section>
 </Base>
@@ -70,7 +70,6 @@ const [mac, linux, win] = all;
 <style>
   .main { padding-top: 8px; }
   .main .m { overflow-wrap: anywhere; }
-  .first { margin-bottom: 28px; }
   .st-get { margin-top: 20px; }
   /* A release without a Windows build. */
   @media (min-width: 901px) { .st-cols.two { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

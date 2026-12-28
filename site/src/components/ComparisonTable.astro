@@ -1,0 +1,39 @@
+---
+// Every test and terminal. On a phone it scrolls sideways and the test's name stays in view.
+import { RESULTS, TESTS } from '../lib/comparison';
+
+const me = (id: string) => (id === 'rift' ? 'me' : undefined);
+---
+
+<div class="box" role="region" aria-label="All 12 tests" data-wide>
+  <table>
+    <thead><tr><th scope="col">Test</th>{RESULTS.map((r) => <th scope="col" class={me(r.id)}>{r.name}</th>)}</tr></thead>
+    <tbody>
+      {TESTS.map((t) => (
+        <tr><th scope="row">{t.split('_').map((word, i) => <>{i > 0 && <>_<wbr /></>}{word}</>)}</th>{RESULTS.map((r) => <td class={me(r.id)}>{r.tests[t].toFixed(0)}</td>)}</tr>
+      ))}
+      <tr class="mean"><th scope="row">Geometric mean</th>{RESULTS.map((r) => <td>{r.mean.toFixed(0)}</td>)}</tr>
+    </tbody>
+  </table>
+</div>
+
+<script>
+  import { reachable } from '../lib/scrollable';
+
+  const wide = () => reachable(document.querySelectorAll<HTMLElement>('[data-wide]'));
+  wide();
+  addEventListener('resize', wide);
+</script>
+
+<style>
+  .box { margin-top: 16px; overflow-x: auto; }
+  table { width: 100%; min-width: 900px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 12px 16px 12px 0; text-align: right; font-weight: 400; color: var(--secondary-ink); border-bottom: 1px solid var(--rule); }
+  th:first-child { text-align: left; font-family: var(--font-mono); font-size: 13px; }
+  .me, thead th { color: var(--ink); font-weight: 600; }
+  .mean :is(th, td) { color: var(--ink); font-weight: 600; border-bottom: 0; }
+  @media (max-width: 680px) {
+    table { min-width: 600px; }
+    th:first-child { position: sticky; left: 0; min-width: 132px; max-width: 132px; background: var(--paper); }
+  }
+</style>

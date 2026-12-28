@@ -1,25 +1,26 @@
 ---
 import Base from '../layouts/Base.astro';
 import Icon from '../components/Icon.astro';
-import Pick from '../components/Pick.astro';
-import RiftPhone from '../components/RiftPhone.astro';
-import Stores from '../components/Stores.astro';
-import { SCENES } from '../lib/phone-panes';
+import Shot from '../components/Shot.astro';
+import Story from '../components/Story.astro';
+import type { ShotName } from '../lib/shots';
 
 // Every claim here comes from the Rift docs: features.md, Remote access (phone companion), and the
-// mobile trust model. The pairing card and the code in it are drawn, not a real, scannable code.
-
-// A drawn QR-like pattern: the three finder squares and seeded noise. It encodes nothing.
-const N = 25;
-let seed = 7n;
-const random = () => Number((seed = (seed * 1103515245n + 12345n) % 2147483648n)) / 2147483648;
-const FINDERS = [[0, 0], [N - 7, 0], [0, N - 7]];
-const inFinder = (x: number, y: number) => FINDERS.some(([fx, fy]) => x >= fx - 1 && x <= fx + 7 && y >= fy - 1 && y <= fy + 7);
-let cells = '';
-for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!inFinder(x, y) && random() < 0.48) cells += `M${x} ${y}h1v1h-1z`;
-
+// mobile trust model.
+const screens: [ShotName, string, string][] = [
+  ['phone-tabs', 'See every tab', 'Which one waits, which one failed, which one still runs.'],
+  ['phone-grid', 'See what is on them', 'Switch to the grid for a picture of each tab.'],
+  ['phone-ask', 'Answer an agent', 'When Claude Code or Codex asks, its choices come up as rows. Tap one.'],
+];
+const more = [
+  ['Follow a pane live', 'Output streams in as it runs, and picks up after a dropped connection without a gap.'],
+  ['Send any key', 'The key row has esc, tab and ctrl. fn opens the rest.'],
+  ['Use full-screen programs', 'vim, less and htop, in their own colours.'],
+  ['Type a password', 'Never shown, logged or kept on either side.'],
+  ['Send a photo or file', 'From the camera, your photos or Files.'],
+];
 const steps = [
-  ['Turn it on', 'Settings › Remote access › Allow remote access.'],
+  ['Turn it on', 'Open Settings › Remote access and turn on the switch.'],
   ['Scan the code', 'With the Rift app or the phone’s camera. It works once, for 2 minutes.'],
   ['Pick a tab', 'It follows live from there.'],
 ];
@@ -37,45 +38,25 @@ const security = [
 
 <Base
   page="phone"
-  title="Rift on your phone: your terminal, away from your desk"
-  description="The Rift phone app for iPhone and Android: follow your terminal's tabs live, answer coding agents and run commands, encrypted end to end. Pair by scanning a code."
+  title="Rift on your phone: leave your desk, keep your terminal"
+  description="The Rift phone app for iPhone and Android: answer coding agents, read the diff, run commands and open your dev server in the tabs you left open, encrypted end to end. Pair by scanning a code."
 >
-  <section class="st-wrap" style="padding-top: 56px;">
-    <div class="st-two">
-      <div class="st-copy">
-        <h1 style="font-size: clamp(36px, 5vw, 60px);">Your terminal, away from your desk</h1>
-        <p class="lead">Rift on your phone shows the tabs open on your computer. Follow them, answer an agent, run a command.<span class="js-only"> This one works: tap a tab.</span></p>
-        <Stores />
-      </div>
-      <RiftPhone kind="tabs" />
-    </div>
+  <section class="st-wrap" style="padding-top: 56px;"><Story top /></section>
+
+  <section class="st-wrap st-sec">
+    <h2>What it can do</h2>
+    <div class="screens">{screens.map(([shot, title, text]) => <div><Shot name={shot} /><h3>{title}</h3><p>{text}</p></div>)}</div>
+    <dl class="st-dl">{more.map(([title, text]) => <div><dt>{title}</dt><dd>{text}</dd></div>)}</dl>
   </section>
 
   <section class="st-wrap st-sec">
-    <div class="st-two">
+    <div class="st-row">
       <div>
         <h2>Pair in three steps</h2>
         <ol class="st-steps">{steps.map(([title, text], i) => <li><span class="n" aria-hidden="true">{i + 1}</span><h3>{title}</h3><p>{text}</p></li>)}</ol>
         <p class="note" style="margin-top: 28px;">From a terminal, <code>rift-terminal remote pair</code> prints the same code.</p>
       </div>
-      <figure class="st-pair" role="img" aria-label="Drawn sample of the Pair a phone card. The code is not real.">
-        <div class="h"><span>Pair a phone</span><span class="m q num">1:54</span></div>
-        <svg class="qr" viewBox={`-2 -2 ${N + 4} ${N + 4}`} aria-hidden="true" shape-rendering="crispEdges" fill="#1C1B18">
-          <path d={cells}></path>
-          {FINDERS.map(([x, y]) => <path fill-rule="evenodd" d={`M${x} ${y}h7v7h-7zM${x + 1} ${y + 1}v5h5v-5zM${x + 2} ${y + 2}h3v3h-3z`}></path>)}
-        </svg>
-        <div class="st-cta"><span class="btn">Copy link</span><span class="btn">Cancel</span></div>
-      </figure>
-    </div>
-  </section>
-
-  <section class="st-wrap st-sec">
-    <div class="st-two">
-      <div>
-        <h2 style="margin-bottom: 28px;">What it can do</h2>
-        <Pick id="scene" label="What the phone can do" items={SCENES.map(({ id, title, text }) => ({ id, title, text }))} />
-      </div>
-      <RiftPhone kind="scenes" />
+      <Shot name="remote" />
     </div>
   </section>
 
@@ -100,6 +81,12 @@ const security = [
 </Base>
 
 <style>
-  .st-pair .btn, .st-pair .btn:hover { flex: 1; background: var(--pressed); cursor: default; }
+  .screens { display: grid; grid-template-columns: repeat(3, minmax(0, 352px)); justify-content: space-between; gap: 32px; margin-top: 40px; }
+  .screens h3 { margin-top: 20px; font-size: 20px; line-height: 28px; }
+  .screens p { margin: 4px 0 12px; color: var(--secondary-ink); }
+  @media (max-width: 680px) {
+    .screens { display: flex; flex-direction: column; align-items: center; gap: 48px; }
+    .screens > div { width: 100%; max-width: 352px; }
+  }
   @media (max-width: 365px) { .st-way { gap: 6px; } .st-way span { gap: 6px; } .st-way .w { min-width: 8px; } }
 </style>

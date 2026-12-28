@@ -27,7 +27,7 @@ const hasId = (file, id) => {
 };
 for (const page of pages) {
   const html = readFileSync(page, 'utf8');
-  for (const [, attr, value] of html.matchAll(/\s(href|src|action)="((?:\/|#)[^"]*)"/g)) {
+  for (const [, attr, value] of html.matchAll(/\s(href|src|srcset|action)="((?:\/|#)[^"]*)"/g)) {
     if (value.startsWith('//')) continue;
     const hash = decodeURIComponent(value.split('#')[1] ?? '').split(':~:')[0];
     if (value.startsWith('#')) {

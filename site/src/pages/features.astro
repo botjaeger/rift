@@ -1,79 +1,79 @@
 ---
 import Base from '../layouts/Base.astro';
 import Icon from '../components/Icon.astro';
-import Sample from '../components/Sample.astro';
+import Shot from '../components/Shot.astro';
 import { featureRows, groupRows } from '../lib/features';
 import { url } from '../lib/url';
 
-// The rows are the Features table of docs/functions.md; this page only groups them and draws a sample per group.
+// The rows are the Features table of docs/functions.md; this page only groups them and shows a screenshot per group.
 // A row that fits no group, or a prefix that matches no row, fails the build.
 const groups = groupRows(await featureRows(), [
   {
     id: 'blocks',
-    sample: 'filter',
+    shot: 'filter',
     title: 'Command blocks',
     lead: 'Every command, its output, exit status and duration in one unit you can select, copy, search, bookmark, re-run or send to another command.',
     prefixes: ['Command blocks', "Copy a block's command", 'Exact run time', 'Block menu', 'Bookmarks', "Filter a block's output", 'Several blocks at once', 'Compare two outputs', 'Save output', 'Send block output', 'Clear'],
   },
   {
     id: 'editor',
-    sample: 'editor',
+    shot: 'editor',
     title: 'The command editor',
     lead: 'The line you type is a real editor, before the shell sees anything.',
     prefixes: ['Command editor', 'Multi-line commands', 'History search', 'Vim keys', 'Compose a long prompt', 'Several carets', 'What each part', 'Smart selection'],
   },
   {
     id: 'find',
-    sample: 'palette',
+    shot: 'palette',
     title: 'Find anything',
     lead: 'Every action is in the command palette, with its shortcut, and can be rebound.',
     prefixes: ['Command palette', 'Find in scrollback', 'Select scrollback', 'Session switcher', 'Hint mode', 'Links and paths'],
   },
   {
     id: 'tabs',
-    sample: 'split',
+    shot: 'rail',
     title: 'Tabs, panes and windows',
     lead: 'Splits, groups, pins, colours and a searchable side rail.',
     prefixes: ['Tabs and split panes', 'Profiles', 'Tab groups', 'Tab colours', 'Vertical tabs', 'Memory and CPU', 'Read-only panes', 'Keep a pane', 'Synchronized input', 'Window', 'Global hotkey'],
   },
   {
     id: 'code',
-    sample: 'review',
+    shot: 'review-half',
     title: 'Files and code review',
     lead: 'The project tree, a Markdown viewer and your diff, beside the terminal.',
     prefixes: ['File explorer', 'Run a Markdown', 'Code review', 'Send code'],
   },
   {
     id: 'agents',
-    sample: 'agents',
+    shot: 'inbox',
     title: 'Coding agents and notifications',
     lead: 'Know when a command finishes or an agent needs you, without watching the tab.',
     prefixes: ['Coding agents', 'AI limits', 'Notifications', 'Alert when', 'Progress reports', 'Links back to a pane'],
   },
   {
     id: 'sessions',
-    sample: null,
+    shot: null,
     title: 'Sessions and updates',
     lead: 'Your tabs and running shells come back after an update or a crash.',
     prefixes: ['Session restore', 'Saved block output', 'Durable sessions', 'Updates'],
   },
   {
     id: 'terminal',
-    sample: null,
+    shot: null,
     title: 'A full terminal underneath',
     lead: 'vim, tmux, htop, ssh and every TUI run unchanged, with modern protocols.',
     prefixes: ['Terminal behavior', 'Inline images', 'Paste safety', 'Secret masking', 'Screen readers'],
   },
   {
     id: 'yours',
-    sample: 'toml',
+    shot: 'themes',
     title: 'Make it yours',
     lead: 'Configured with one TOML file; Settings writes the same file.',
     prefixes: ['Themes', 'A colour scheme', 'Fonts', 'Text and cursor', 'Your own actions', 'Launch configurations'],
   },
   {
     id: 'remote',
-    sample: null,
+    shot: null,
     title: 'Remote, automation and phone',
     lead: 'Blocks on remote hosts, a control socket for scripts, and your panes on your phone.',
     prefixes: ['SSH profiles', 'Instant typing echo', 'Automation socket', 'The rift command', 'Phone companion'],
@@ -90,8 +90,8 @@ const count = groups.reduce((n, g) => n + g.rows.length, 0);
   <section class="st-wrap" data-features>
     <div class="st-top">
       <h1>Features</h1>
-      <p class="lead">All {count}, each with the shortcut, menu or setting that reaches it. Open one for the details.</p>
-      <label class="st-field js-only"><Icon name="search" /><input type="text" placeholder="Find a feature" aria-label="Find a feature" autocomplete="off" spellcheck="false" /></label>
+      <p class="lead">All {count}, each with the shortcut, menu or setting that opens it.</p>
+      <label class="st-field js-only"><Icon name="search" /><input type="text" placeholder="Search features" aria-label="Search features" autocomplete="off" spellcheck="false" /><button type="button" class="clear" aria-label="Clear the search" hidden><Icon name="close" size={18} /></button></label>
       <p class="note other-keys">Shortcuts here are the macOS ones. <a class="u" href={url('/docs/keyboard-shortcuts/')}>Windows and Linux shortcuts</a></p>
       <p class="sr-only" role="status"></p>
     </div>
@@ -102,13 +102,13 @@ const count = groups.reduce((n, g) => n + g.rows.length, 0);
           <div class="l">
             <h2 id={`${g.id}-h`}>{g.title}</h2>
             <p class="q">{g.lead}</p>
-            {g.sample && <div data-sample><Sample name={g.sample} /></div>}
+            {g.shot && <div data-shot><Shot name={g.shot} /></div>}
           </div>
           <ul class="st-fl">
             {g.rows.map((r, j) => (
               <li>
                 <details name="feature" open={i === 0 && j === 0}>
-                  <summary><span>{r.name}</span><span class="k m">{r.key}</span></summary>
+                  <summary><span>{r.name}</span><span class="k m">{r.key}</span><Icon name="chevron" size={18} /></summary>
                   <div class="h" set:html={r.details} />
                 </details>
               </li>
@@ -125,7 +125,8 @@ const count = groups.reduce((n, g) => n + g.rows.length, 0);
   const input = page.querySelector('input')!;
   const status = page.querySelector('[role="status"]')!;
   const none = page.querySelector<HTMLElement>('[data-none]')!;
-  const samples = page.querySelectorAll<HTMLElement>('[data-sample]');
+  const shots = page.querySelectorAll<HTMLElement>('[data-shot]');
+  const clear = page.querySelector<HTMLButtonElement>('.clear')!;
   const groups = [...page.querySelectorAll<HTMLElement>('.st-grp')].map((el) => ({
     el,
     rows: [...el.querySelectorAll<HTMLElement>('.st-fl > li')].map((li) => ({
@@ -150,16 +151,25 @@ const count = groups.reduce((n, g) => n + g.rows.length, 0);
       }
       g.el.hidden = !any;
     }
-    for (const s of samples) s.hidden = q !== '';
+    for (const s of shots) s.hidden = q !== '';
+    clear.hidden = !input.value;
     none.hidden = hits > 0;
-    none.textContent = hits ? '' : `No feature matches “${query}”.`;
+    none.textContent = hits ? '' : `No feature matches “${query}”. Try a shorter word.`;
     status.textContent = !q ? '' : hits ? `${hits} feature${hits === 1 ? '' : 's'}` : `No feature matches “${query}”.`;
   }
   input.addEventListener('input', filter);
+  clear.addEventListener('click', () => {
+    input.value = '';
+    filter();
+    input.focus();
+  });
   if (input.value) filter(); // the browser kept the text across a reload
 </script>
 
 <style>
+  .st-field { max-width: 560px; padding-right: 4px; }
+  .clear { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 8px; color: var(--secondary-ink); }
+  .clear:active { opacity: .7; }
   .none { padding: 48px 0 120px; overflow-wrap: anywhere; }
   .h :global(em) { font-style: normal; color: var(--ink); }
 </style>
