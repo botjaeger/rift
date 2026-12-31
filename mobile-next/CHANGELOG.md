@@ -6,6 +6,24 @@ build (`## <version> — <YYYY-MM-DD>`) or an over-the-air update to one
 message its download carries. Items use `### New`, `### Improved` or
 `### Fixed` sections of `- **Title** — text`.
 
+## 0.19.0 · update 2 — 2026-12-31
+
+An arrow beside the computer's name shows that it opens your list of computers.
+
+### Improved
+
+- **Switch computers** — The name of the computer above your tabs has an arrow.
+  Tap it, and your computers open in a sheet over the tabs. Tap one to see its
+  tabs.
+- **Add a computer** — *Add a Computer* and *Paste a Pairing Link* are in the
+  same sheet.
+- **All Computers** — The list in *Settings* opens the page of each computer.
+
+### Fixed
+
+- **Large text** — A long computer name and the red reason beside it are no
+  longer cut off in the list of computers.
+
 ## 0.19.0 · update 1 — 2026-12-27
 
 Hold a tab in the grid, and its menu opens beside it.
