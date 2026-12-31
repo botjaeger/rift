@@ -73,7 +73,12 @@ fn the_reference_names_every_config_key() {
 
 #[test]
 fn the_reference_has_the_default_values() {
-    let doc: toml::Table = toml::from_str(reference()).expect("the reference block parses");
+    let mut doc: toml::Table = toml::from_str(reference()).expect("the reference block parses");
+    // the reference has the other platforms' list; its comment adds Windows'
+    if cfg!(windows) {
+        let right = doc["toolbar_right"].as_array_mut().unwrap();
+        right.push("settings".into());
+    }
     let problems = lint(reference());
     assert!(problems.is_empty(), "{problems:?}");
     let defaults = toml::Table::try_from(Config::default()).unwrap();

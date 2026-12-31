@@ -8,6 +8,14 @@ Format: `## <version> — <YYYY-MM-DD>`, an optional one-paragraph summary, then
 `### New`, `### Improved` or `### Fixed` sections of `- **Title** — text`
 items.
 
+## 0.53.2 — 2026-12-31
+
+Settings is one click away on Windows.
+
+### Improved
+
+- **Settings button on Windows** — The toolbar shows a Settings button, left of the window buttons. A toolbar you arranged gets it once; to hide it, right-click the toolbar and choose *Rearrange toolbar items*.
+
 ## 0.53.1 — 2026-12-28
 
 Rift hides more kinds of secrets, and the documentation is checked against the app.

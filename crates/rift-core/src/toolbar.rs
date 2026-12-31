@@ -13,20 +13,29 @@ use std::path::Path;
 /// The seen list's file name in the data directory.
 pub const SEEN_FILE: &str = "toolbar-buttons";
 
-/// The buttons added after toolbars could be arranged, with their config
-/// name and the button each one goes in front of.
-const ADDED: [(&str, ToolbarItem, ToolbarItem); 1] =
-    [("ai_limits", ToolbarItem::AiLimits, ToolbarItem::Review)];
+/// The buttons added to the defaults after toolbars could be arranged, with
+/// their config name and the button each one goes in front of (`None`: the
+/// right end).
+const ADDED: &[(&str, ToolbarItem, Option<ToolbarItem>)] = if crate::sys::SETTINGS_BUTTON {
+    &[AI_LIMITS, ("settings", ToolbarItem::Settings, None)]
+} else {
+    &[AI_LIMITS]
+};
+const AI_LIMITS: (&str, ToolbarItem, Option<ToolbarItem>) = (
+    "ai_limits",
+    ToolbarItem::AiLimits,
+    Some(ToolbarItem::Review),
+);
 
 /// Put `item` in front of `before`, on the side that shows it; without it,
 /// at the right end. False: the toolbar has `item` already.
-fn insert(config: &mut Config, item: ToolbarItem, before: ToolbarItem) -> bool {
+fn insert(config: &mut Config, item: ToolbarItem, before: Option<ToolbarItem>) -> bool {
     let (left, right) = config.toolbar();
     if left.contains(&item) || right.contains(&item) {
         return false;
     }
     for side in [&mut config.toolbar_left, &mut config.toolbar_right] {
-        if let Some(i) = side.iter().position(|x| *x == before) {
+        if let Some(i) = side.iter().position(|x| Some(*x) == before) {
             side.insert(i, item);
             return true;
         }
@@ -93,6 +102,36 @@ mod tests {
         Config::try_load_from(config).unwrap().unwrap().toolbar()
     }
 
+    /// `right` as [`sync`] leaves it: with Settings at its end on Windows.
+    fn offered(mut right: Vec<ToolbarItem>) -> Vec<ToolbarItem> {
+        if cfg!(windows) {
+            right.push(Settings);
+        }
+        right
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_offers_settings_once_at_the_right_end() {
+        let (config, seen) = files(
+            "settings",
+            Some("toolbar_left = []\ntoolbar_right = [\"review\", \"notifications\"]\n"),
+        );
+        // AI limits came with an earlier version, and the user removed it
+        std::fs::write(&seen, "ai_limits\n").unwrap();
+        assert!(sync(&config, &seen).unwrap());
+        assert_eq!(
+            toolbar(&config),
+            (vec![], vec![Review, Notifications, Settings])
+        );
+        // removed by the user: it stays away
+        let mut c = Config::try_load_from(&config).unwrap().unwrap();
+        c.toolbar_right.retain(|i| *i != Settings);
+        c.save_to(&config).unwrap();
+        assert!(!sync(&config, &seen).unwrap());
+        assert_eq!(toolbar(&config).1, vec![Review, Notifications]);
+    }
+
     #[test]
     fn an_arranged_toolbar_gets_the_button_once_in_front_of_changes() {
         let (config, seen) = files(
@@ -122,13 +161,16 @@ mod tests {
             Some("toolbar_left = [\"review\"]\ntoolbar_right = []\n"),
         );
         assert!(sync(&config, &seen).unwrap());
-        assert_eq!(toolbar(&config), (vec![AiLimits, Review], vec![]));
+        assert_eq!(toolbar(&config), (vec![AiLimits, Review], offered(vec![])));
         let (config, seen) = files(
             "end",
             Some("toolbar_left = []\ntoolbar_right = [\"notifications\"]\n"),
         );
         assert!(sync(&config, &seen).unwrap());
-        assert_eq!(toolbar(&config), (vec![], vec![Notifications, AiLimits]));
+        assert_eq!(
+            toolbar(&config),
+            (vec![], offered(vec![Notifications, AiLimits]))
+        );
     }
 
     #[test]
@@ -155,6 +197,6 @@ mod tests {
         assert!(!seen.exists());
         std::fs::write(&config, "toolbar_right = [\"review\"]\n").unwrap();
         assert!(sync(&config, &seen).unwrap());
-        assert_eq!(toolbar(&config).1, vec![AiLimits, Review]);
+        assert_eq!(toolbar(&config).1, offered(vec![AiLimits, Review]));
     }
 }

@@ -299,9 +299,10 @@ access, `remote_menu_bar_icon`) hides the icon; remote access goes on.
 - **Configurable toolbar** (Warp): those buttons, plus *Command palette*
   (search icon) and *Settings*, can go left of the tabs or at the strip's
   right end, in the order `toolbar_left` / `toolbar_right` list them, or be
-  hidden. Right-click a toolbar button or the empty strip → *Rearrange
-  toolbar items* opens **Edit toolbar** (also Settings › Appearance ›
-  Toolbar buttons). The chips below sit left of the leftmost right-side
+  hidden. On Windows, which has no menu bar, *Settings* shows by default, at
+  the right end beside the window buttons. Right-click a toolbar button or
+  the empty strip → *Rearrange toolbar items* opens **Edit toolbar** (also
+  Settings › Appearance › Toolbar buttons). The chips below sit left of the leftmost right-side
   button.
 - **» (More)** — in a narrow window the buttons that have no room go into the
   menu of a » button at the strip's right end, so the tabs always keep room.

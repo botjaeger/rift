@@ -1215,19 +1215,25 @@ impl Default for Config {
             } else {
                 Vec::new()
             },
-            toolbar_right: if classic {
-                vec![
-                    ToolbarItem::Notifications,
-                    ToolbarItem::AiLimits,
-                    ToolbarItem::Review,
-                ]
-            } else {
-                vec![
-                    ToolbarItem::Explorer,
-                    ToolbarItem::AiLimits,
-                    ToolbarItem::Review,
-                    ToolbarItem::Notifications,
-                ]
+            toolbar_right: {
+                let mut right = if classic {
+                    vec![
+                        ToolbarItem::Notifications,
+                        ToolbarItem::AiLimits,
+                        ToolbarItem::Review,
+                    ]
+                } else {
+                    vec![
+                        ToolbarItem::Explorer,
+                        ToolbarItem::AiLimits,
+                        ToolbarItem::Review,
+                        ToolbarItem::Notifications,
+                    ]
+                };
+                if crate::sys::SETTINGS_BUTTON {
+                    right.push(ToolbarItem::Settings);
+                }
+                right
             },
             tab_bar_with_one_tab: true,
             sticky_command_header: true,
@@ -2618,11 +2624,15 @@ mod tests {
         let mut c: Config = toml::from_str("font_size = 14").unwrap();
         // the default: Files, Changes and the bell on the right (cards), or
         // the explorer left of the tabs (classic defaults, scripted runs)
-        let want = if classic_defaults() {
+        let mut want = if classic_defaults() {
             (vec![Explorer], vec![Notifications, AiLimits, Review])
         } else {
             (vec![], vec![Explorer, AiLimits, Review, Notifications])
         };
+        // Windows: Settings at the right end
+        if cfg!(windows) {
+            want.1.push(Settings);
+        }
         assert_eq!(c.toolbar(), want);
         c.toolbar_left = vec![Review, Palette];
         c.toolbar_right = vec![Notifications];

@@ -14,6 +14,10 @@ pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Whether the default toolbar has the Settings button: Windows has no menu
+/// bar that shows Settings.
+pub const SETTINGS_BUTTON: bool = cfg!(windows);
+
 /// Start `cmd` in its own process group, so [`kill_group`] stops whatever it
 /// started too. On Windows also without a console window.
 pub fn own_group(cmd: &mut Command) -> &mut Command {

@@ -96,8 +96,8 @@ under 50 px while the window has room, whatever ratio was saved.
 All keys optional; omitted keys use the defaults shown. A key written in
 your file keeps its value when a release changes that default: Rift never
 rewrites your settings to new defaults (only keys you left out follow them).
-One exception: a toolbar button that is new in a release is added once to the
-`toolbar_left` / `toolbar_right` in your file.
+One exception: a default toolbar button that is new in a release is added once
+to the `toolbar_left` / `toolbar_right` in your file.
 A Settings change rewrites only the key it changed; a whole number you wrote
 (`font_size = 14`) stays as written.
 
@@ -260,10 +260,11 @@ tab_bar_with_one_tab = true       # false: no tab in the strip (and no vertical 
                                   # while one tab is open; the bar's buttons and + stay
 toolbar_left  = []                # toolbar buttons left of the tabs, in order
 toolbar_right = ["explorer", "ai_limits", "review", "notifications"]  # and at the bar's right end
-                                  # (in cards too, explorer and review are icon
+                                  # (Windows: then "settings");
+                                  # in cards too, explorer and review are icon
                                   # buttons, named Files and Changes; each one's
                                   # panel opens on its side, a hidden one's on the
-                                  # layout's: classic explorer left, else right); each of
+                                  # layout's: classic explorer left, else right; each of
                                   # explorer | ai_limits | review | notifications |
                                   # palette | settings, in neither list = hidden (listed twice:
                                   # the first place wins; an unknown name is skipped)

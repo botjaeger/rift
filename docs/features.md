@@ -928,7 +928,9 @@ integration (bash 4.3 or newer); a line over 4 KiB keeps Rift's behaviour.
   add it at the right end, × or drag out to hide one, Tab / ← → / Delete
   by keyboard; Save writes the config. A button that came in a later version
   joins a toolbar you arranged before one time (AI limits: in front of
-  Changes); once you remove it, it stays away.
+  Changes; Settings on Windows: at the right end); once you remove it, it
+  stays away. Settings is on by default on Windows, which has no menu bar;
+  elsewhere it and the command palette start hidden.
 - ⌃Tab order (`tab_switch_order`): the strip's order (default), or `mru`:
   the tabs last used first, per window, with a *Recent tabs* switcher while
   ⌃ is held (release switches, Esc cancels; a quick ⌃Tab toggles the two
