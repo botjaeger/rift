@@ -46,6 +46,19 @@ rift_target_arch() {
     esac
 }
 
+# Beside the DMG of a local release: its SHA-256 and its app's signature
+# (read by scripts/publish-release.sh where no DMG can be opened).
+RIFT_DMG_RECORD="dmg-signature.txt"
+
+# Write that record for DMG, made from APP (macOS).
+rift_record_dmg() {
+    local app="$1" dmg="$2"
+    {
+        printf '%s  %s\n' "$(shasum -a 256 "$dmg" | cut -d' ' -f1)" "${dmg##*/}"
+        codesign -d -r- "$app" 2>&1
+    } >"$(dirname "$dmg")/$RIFT_DMG_RECORD"
+}
+
 # The calling script's header comment (everything after the shebang up to
 # the first code line), without the comment markers: its --help text.
 rift_usage() {

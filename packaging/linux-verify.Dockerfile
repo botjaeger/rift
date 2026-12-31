@@ -24,6 +24,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       # winit / wgpu build deps
       libxkbcommon-dev libwayland-dev libxcb1-dev libxcb-render0-dev \
       libxcb-shape0-dev libxcb-xfixes0-dev pkg-config dpkg-dev file \
+      # the Windows zip (scripts/release-local.sh)
+      gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip \
       # headless display + software Vulkan (lavapipe)
       xvfb xauth dbus-x11 \
       mesa-vulkan-drivers libvulkan1 vulkan-tools libgl1-mesa-dri libegl1 libgl1 \

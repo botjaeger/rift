@@ -6,7 +6,7 @@
 # Usage: scripts/publish-release.sh vX.Y.Z [--run RUN_ID | --dist DIR] [--draft]
 #   --run    use that workflow run instead of the newest successful one
 #   --dist   use artifacts built locally by scripts/release-local.sh instead
-#            of a workflow run (for when GitHub Actions cannot run)
+#            of a workflow run (the usual way: it uses no Actions minutes)
 #   --draft  create the release as a draft (the updater ignores drafts)
 # A version with a pre-release suffix (v1.2.0-rc.1) is published as a
 # GitHub pre-release.
@@ -21,6 +21,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=packaging/lib.sh
 . packaging/lib.sh
+# CHANGELOG.md is UTF-8; Windows' default codec is not
+export PYTHONUTF8=1
 
 SOURCE_REPO=botjaeger/rift
 PUBLIC_REPO=botjaeger/rift-releases
@@ -86,7 +88,7 @@ echo "release artifacts: $SOURCE"
 MANIFEST="$(find "$DIST" -type f -name latest.json | head -n 1)"
 [ -n "$MANIFEST" ] || rift_die "$SOURCE has no latest.json artifact"
 python3 scripts/release-manifest.py --verify "$MANIFEST" "$DIST"
-GOT="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$MANIFEST")"
+GOT="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$MANIFEST" | tr -d '\r')"
 [ "$GOT" = "$VERSION" ] || rift_die "latest.json is for $GOT, not $TAG"
 # every DMG's Rift.app is signed by a certificate, never ad hoc: macOS ties
 # users' privacy grants (Full Disk Access) to the signature, and an ad hoc one
@@ -96,16 +98,27 @@ while IFS= read -r -d '' f; do
     DMGS+=("$f")
 done < <(find "$DIST" -type f -name '*.dmg' -print0)
 if [ "${#DMGS[@]}" -gt 0 ]; then
-    command -v hdiutil >/dev/null || rift_die "checking the DMGs' signatures needs macOS (hdiutil)"
     for dmg in "${DMGS[@]}"; do
-        MNT="$(mktemp -d)"
-        hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MNT" "$dmg"
-        REQ="$(codesign -d -r- "$MNT/Rift.app" 2>&1 || true)"
-        hdiutil detach -quiet "$MNT"
-        rmdir "$MNT"
+        if command -v hdiutil >/dev/null; then
+            MNT="$(mktemp -d)"
+            hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MNT" "$dmg"
+            REQ="$(codesign -d -r- "$MNT/Rift.app" 2>&1 || true)"
+            hdiutil detach -quiet "$MNT"
+            rmdir "$MNT"
+        else
+            # not a Mac: what release-local.sh recorded for exactly this file
+            # on the Mac that built it
+            RECORD="$(dirname "$dmg")/$RIFT_DMG_RECORD"
+            [ -f "$RECORD" ] ||
+                rift_die "no $RIFT_DMG_RECORD beside ${dmg##*/}: build it again, or publish from a Mac"
+            SUM="$(sha256sum <"$dmg" | cut -d' ' -f1)"
+            [ "$(head -n 1 "$RECORD")" = "$SUM  ${dmg##*/}" ] ||
+                rift_die "$RIFT_DMG_RECORD is not for this ${dmg##*/}"
+            REQ="$(tail -n +2 "$RECORD")"
+        fi
         case "$REQ" in
             *"designated => "*"certificate leaf"*) ;;
-            *) rift_die "${dmg##*/} is not signed with the release identity (build it with scripts/release-local.sh): $REQ" ;;
+            *) rift_die "${dmg##*/} is not signed with the release identity (scripts/release-local.sh or the Release workflow signs it): $REQ" ;;
         esac
     done
 fi
@@ -118,7 +131,7 @@ scripts/sign-manifest.sh --verify "$MANIFEST"
 FILES=()
 while IFS= read -r -d '' f; do
     FILES+=("$f")
-done < <(find "$DIST" -type f -print0 | sort -z)
+done < <(find "$DIST" -type f ! -name "$RIFT_DMG_RECORD" -print0 | sort -z)
 # a release asset is named by its file name: two artifacts with one name
 # (e.g. both macOS tarballs named for the build host) would collide
 DUPES="$(printf '%s\n' "${FILES[@]##*/}" | sort | uniq -d)"

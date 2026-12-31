@@ -266,7 +266,7 @@ passing silently. CI (`.github/workflows/ci.yml`) runs `scripts/gates.sh`
 on macOS 14 (fmt clippy test doc docs release) and Ubuntu 24.04 (the same plus
 `shell`, `mobile`, `ui` and `leak` under Xvfb/Mesa). Only `scripts/gates.sh all`
 covers both (the `linux` gate is the Ubuntu job): run it before every push,
-so CI is a formality. The Release workflow runs that same
+so CI is a formality. The Release workflow (started by hand) runs that same
 reusable validation workflow on the tagged revision before it writes
 `latest.json`.
 
@@ -479,35 +479,44 @@ downloaded). The app's updater reads
 
 1. Bump `[workspace.package] version`, add the `CHANGELOG.md` section, run
    `scripts/gates.sh all`, commit, and push a tag `vX.Y.Z` (the tag must
-   equal the Cargo.toml version).
-2. The tag runs `.github/workflows/release.yml`: the validation workflow
-   alongside the package builds — Rift.app/DMG/tarball for Apple silicon
-   (`macos-15`; Intel Macs are not supported after v0.35.0), the `.deb`, AppImage
-   and tarball for Linux. Once validation and all package builds pass,
-   `latest.json` is written by `scripts/release-manifest.py` from the
-   downloaded artifacts (version,
-   date and summary from `CHANGELOG.md`, `protocol` =
-   `ipc::PROTOCOL_VERSION`, each asset's URL in the public release and its
-   SHA-256) and checked with `--verify`. Everything is uploaded as workflow
-   artifacts; the workflow publishes nothing and signs nothing.
-3. On your machine, logged in with `gh` (access to both repositories):
-   `scripts/publish-release.sh vX.Y.Z` downloads that run's artifacts,
-   refuses unless `latest.json` names the tag's version and every asset
-   matches its SHA-256, signs `latest.json` (below), and creates the release
-   `vX.Y.Z` in `botjaeger/rift-releases` with every package, `latest.json`,
-   `latest.json.sig`, and the CHANGELOG section as notes (`--draft` to
-   review first; `--run ID` to pick a workflow run).
+   equal the Cargo.toml version). The tag builds nothing by itself.
+2. Build it, either way. Both make the same packages (the DMG and tarball for
+   Apple silicon, Intel Macs not being supported after v0.35.0; the `.deb`,
+   AppImage and tarball for Linux; the Windows zip) and `latest.json`, which
+   `scripts/release-manifest.py` writes from them (version, date and summary
+   from `CHANGELOG.md`, `protocol` = `ipc::PROTOCOL_VERSION`, each asset's URL
+   in the public release and its SHA-256) and checks with `--verify`.
+   - **On your machines** (no Actions minutes): `scripts/release-local.sh
+     vX.Y.Z` checks out the tag in a temporary worktree and builds into
+     `target/release-local/vX.Y.Z`. A Mac builds everything. Windows (Git
+     Bash) and Linux build the Linux and Windows packages; the macOS part
+     needs a Mac: run it there with `--only macos`, copy its
+     `target/release-local/vX.Y.Z/macos-arm64` folder into the same folder
+     here, then run it here with `--manifest`. Linux and Windows packages are
+     built in docker (`linux/amd64`: native on a PC, emulated on Apple
+     silicon). It builds without checking: run `scripts/gates.sh all` on the
+     tag first.
+   - **On GitHub**: `gh workflow run release.yml --ref vX.Y.Z` starts
+     `.github/workflows/release.yml`, which runs the validation workflow
+     beside the builds and keeps everything as workflow artifacts. It
+     publishes nothing. It needs two repository secrets: `RIFT_SIGN_P12` (the
+     `Rift Signing` certificate with its key, exported from Keychain Access as
+     `.p12`, in base64) and `RIFT_SIGN_P12_PASSWORD`. Whoever can change
+     workflows in this repository can use that certificate.
+3. Publish it from a machine logged in with `gh` (access to both
+   repositories) that has the release signing key (below):
+   `scripts/publish-release.sh vX.Y.Z --dist target/release-local/vX.Y.Z` for
+   a local build, or without `--dist` for the newest successful workflow run
+   on the tag (`--run ID` picks another). It refuses unless `latest.json`
+   names the tag's version and every asset matches its SHA-256, signs
+   `latest.json`, and creates the release `vX.Y.Z` in
+   `botjaeger/rift-releases` with every package, `latest.json`,
+   `latest.json.sig`, and the CHANGELOG section as notes (`--draft` to review
+   first).
 
-   `publish-release.sh` also mounts every DMG and refuses one whose
-   Rift.app is not signed by a certificate. The workflow signs ad hoc (the
-   certificate never reaches CI), so releases are built on the maintainer's
-   Mac instead: `scripts/release-local.sh vX.Y.Z` checks out
-   the tag in a temporary worktree, builds both macOS targets on the Mac
-   (cross-compiling the other architecture) and Linux x86_64 in docker
-   (`linux/amd64`, emulated on Apple silicon), and
-   writes `latest.json` into `target/release-local/vX.Y.Z`; then
-   `scripts/publish-release.sh vX.Y.Z --dist target/release-local/vX.Y.Z`.
-   It builds without checking: run `scripts/gates.sh all` on the tag first.
+   It also refuses a DMG whose Rift.app is not signed by a certificate. A Mac
+   opens the DMG to see; elsewhere it reads `dmg-signature.txt`, which the
+   build wrote beside the DMG with the DMG's SHA-256.
 4. Running copies see the release within 6 hours (or at once via *Check for
    updates*).
 
@@ -547,7 +556,8 @@ re-verified every time it is read.
 
 - **The private key** lives only at
   `~/.config/rift-release/signing-key.pem` on the maintainer's machine
-  (directory `0700`, file `0600`; `RIFT_SIGNING_KEY` points elsewhere). It
+  (directory `0700`, file `0600`; on Windows the user folder's own access
+  list, without Everyone or Users; `RIFT_SIGNING_KEY` points elsewhere). It
   is never committed and never given to CI. **Back it up** offline (a
   password manager or an encrypted drive): losing it means installed copies
   cannot verify any new release until they are updated by hand.

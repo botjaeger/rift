@@ -51,14 +51,25 @@ trap 'rm -rf "$TMP"' EXIT
 
 if [ "$VERIFY_ONLY" = 0 ]; then
     [ -f "$KEY" ] || rift_die "no signing key at $KEY (see docs/development.md, Releases)"
-    if [ "$(uname -s)" = Darwin ]; then
-        MODE="$(stat -f %Lp "$KEY")"
-    else
-        MODE="$(stat -c %a "$KEY")"
-    fi
+    case "$(uname -s)" in
+        Darwin) MODE="$(stat -f %Lp "$KEY")" ;;
+        MINGW* | MSYS* | CYGWIN*)
+            # Git Bash invents file modes: read the ACL. Everyone, Users,
+            # Authenticated Users or Guests in it is not "owner only".
+            # shellcheck disable=SC2016 # PowerShell's own variable
+            ACL="$(RIFT_KEY_FILE="$(cygpath -w "$KEY")" powershell.exe -NoProfile -NonInteractive \
+                -Command '(Get-Acl -LiteralPath $env:RIFT_KEY_FILE -ErrorAction Stop).Sddl' </dev/null)" ||
+                rift_die "cannot read who may open $KEY"
+            case "$ACL" in
+                *";WD)"* | *";BU)"* | *";AU)"* | *";BG)"*) MODE="open to other users" ;;
+                *"D:"*"("*) MODE=600 ;;
+                *) MODE="without an access list" ;;
+            esac ;;
+        *) MODE="$(stat -c %a "$KEY")" ;;
+    esac
     case "$MODE" in
         400 | 600) ;;
-        *) rift_die "$KEY is mode $MODE: the signing key must be readable by its owner only (chmod 600)" ;;
+        *) rift_die "$KEY is mode $MODE: the signing key must be readable by its owner only (chmod 600; on Windows, in your user folder)" ;;
     esac
     "$OSSL" pkeyutl -sign -rawin -inkey "$KEY" -in "$MANIFEST" -out "$TMP/sig.bin" ||
         rift_die "signing failed"

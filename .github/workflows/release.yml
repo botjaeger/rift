@@ -10,8 +10,8 @@ name: Release
 # latest.json.sig; the updater refuses a manifest without it.
 
 on:
-  push:
-    tags: ['v*']
+  # by hand only, on the tag: the other way to build a release is
+  # scripts/release-local.sh, which uses no Actions minutes
   workflow_dispatch:
 
 env:
@@ -47,11 +47,37 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      # The self-signed `Rift Signing` certificate with its key: macOS ties
+      # users' privacy grants to it, and publish-release.sh refuses a DMG
+      # without it (docs/development.md, "Packaging and releases")
+      - name: Import the signing certificate
+        env:
+          P12: ${{ secrets.RIFT_SIGN_P12 }}
+          P12_PASSWORD: ${{ secrets.RIFT_SIGN_P12_PASSWORD }}
+        run: |
+          if [ -z "$P12" ]; then
+            echo "::error::set the secrets RIFT_SIGN_P12 and RIFT_SIGN_P12_PASSWORD, or build with scripts/release-local.sh"
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/rift.keychain-db"
+          pass="$(openssl rand -hex 16)"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/rift.p12"
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$RUNNER_TEMP/rift.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/rift.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
       - name: Build Rift.app
-        run: packaging/make-app.sh --target ${{ matrix.target }}
+        run: packaging/make-app.sh --target ${{ matrix.target }} --sign "Rift Signing"
 
       - name: Build DMG
-        run: packaging/make-dmg.sh --arch ${{ matrix.arch }}
+        run: |
+          packaging/make-dmg.sh --arch ${{ matrix.arch }}
+          . packaging/lib.sh
+          rift_record_dmg target/Rift.app "target/Rift-$(rift_version)-${{ matrix.arch }}.dmg"
 
       - name: Build tarball
         run: packaging/make-tarball.sh --target ${{ matrix.target }} --no-build
@@ -61,6 +87,7 @@ jobs:
           name: macos-${{ matrix.arch }}
           path: |
             target/*.dmg
+            target/dmg-signature.txt
             target/*.tar.gz
           if-no-files-found: error
 
