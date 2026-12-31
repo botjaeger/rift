@@ -644,11 +644,10 @@ impl App {
                     subtitle: t
                         .active()
                         .map(|p| {
+                            // (the branch beside it is of the same folder)
                             let cwd = p
-                                .session
-                                .cwd
-                                .lock()
-                                .unwrap()
+                                .work_dir()
+                                .or_else(|| p.session.cwd.lock().unwrap().clone())
                                 .as_deref()
                                 .map(editor::shorten_home)
                                 .unwrap_or_default();

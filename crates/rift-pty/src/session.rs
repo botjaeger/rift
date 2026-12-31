@@ -683,7 +683,7 @@ pub(crate) fn pty_pid(pty: &tty::Pty) -> u32 {
 /// [`Session::has_foreground_job`] rules it out at a waiting prompt.
 #[cfg(windows)]
 pub(crate) fn foreground_job_name(pty: &tty::Pty) -> Option<String> {
-    newest_child(&process_table(), pty.child_pid())
+    newest_child(&process_table(), pty.child_pid()).map(|(_, name)| name)
 }
 
 /// Every process as (pid, parent pid, executable name), oldest snapshot
@@ -728,11 +728,11 @@ fn process_table() -> Arc<Vec<(u32, u32, String)>> {
     table
 }
 
-/// The last listed child of `shell`, by name without `.exe`. A shell that is
+/// The last listed child of `shell`: its pid and name without `.exe`. A shell that is
 /// only a launcher (Git's `bin\bash.exe` starts `usr\bin\bash.exe`) hands
 /// over to the child of its own name.
 #[cfg(windows)]
-fn newest_child(table: &[(u32, u32, String)], shell: u32) -> Option<String> {
+fn newest_child(table: &[(u32, u32, String)], shell: u32) -> Option<(u32, String)> {
     let name_of = |pid| table.iter().find(|p| p.0 == pid).map(|p| p.2.as_str());
     let mut shell = shell;
     for _ in 0..3 {
@@ -744,9 +744,20 @@ fn newest_child(table: &[(u32, u32, String)], shell: u32) -> Option<String> {
             shell = child.0;
             continue;
         }
-        return Some(rift_core::profiles::basename(&child.2).to_lowercase());
+        let name = rift_core::profiles::basename(&child.2).to_lowercase();
+        return Some((child.0, name));
     }
     None
+}
+
+/// The process in the foreground of the shell with process id `shell` (the
+/// shell itself at its prompt). Windows: its newest child, as
+/// [`Session::foreground_job_name`] names it.
+pub fn foreground_pid(shell: u32) -> Option<u32> {
+    #[cfg(unix)]
+    return rift_core::sys::foreground_group(shell);
+    #[cfg(windows)]
+    return newest_child(&process_table(), shell).map(|(pid, _)| pid);
 }
 
 /// Windows: ConPTY does not expose the console's input mode.
@@ -6209,14 +6220,14 @@ mod windows_job_tests {
         assert_eq!(newest_child(&table, 10), None);
         table.push(p(12, 10, "ping.exe"));
         table.push(p(13, 12, "other.exe"));
-        assert_eq!(newest_child(&table, 10).as_deref(), Some("ping"));
+        assert_eq!(newest_child(&table, 10), Some((12, "ping".into())));
         // Git's launcher bash
         let bash = [
             p(20, 1, "bash.exe"),
             p(21, 20, "bash.exe"),
             p(22, 21, "vim.exe"),
         ];
-        assert_eq!(newest_child(&bash, 20).as_deref(), Some("vim"));
+        assert_eq!(newest_child(&bash, 20), Some((22, "vim".into())));
         assert_eq!(newest_child(&bash[..2], 20), None);
     }
 }

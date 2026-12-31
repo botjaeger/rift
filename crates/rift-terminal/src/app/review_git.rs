@@ -338,7 +338,7 @@ impl App {
         let Some(p) = tab.pane_mut(pane) else {
             return;
         };
-        let cwd = p.session.local_cwd();
+        let cwd = p.work_dir();
         let text = send_agent::format(&source, cwd.as_deref().map(std::path::Path::new));
         let what = source
             .path

@@ -33,7 +33,7 @@ impl App {
             .filter(|(ti, _)| status_tab_watched(phones, *ti, active_tab))
             .flat_map(|(_, t)| t.panes.iter_mut())
         {
-            let cwd = pane.session.local_cwd();
+            let cwd = pane.work_dir();
             let blocks = pane
                 .session
                 .blocks
@@ -41,6 +41,13 @@ impl App {
                 .unwrap()
                 .last()
                 .map_or(0, |b| b.id);
+            // the agent in it may have moved to another worktree
+            if (git_due || pane.last_git_block != blocks || refocused && pane.session.id == active)
+                && let Some(worker) = &self.agent_dirs
+                && let Some(ask) = agent_dir::ask(pane)
+            {
+                worker.request(ask);
+            }
             let Some(cwd) = cwd else {
                 // a directory on another host (ssh): the local repo's
                 // branch and compose project no longer describe it
@@ -108,7 +115,7 @@ impl App {
             .tabs
             .get(self.win.active)
             .and_then(|t| t.active())
-            .and_then(|p| p.session.local_cwd())
+            .and_then(|p| p.work_dir())
         else {
             return;
         };
@@ -148,7 +155,7 @@ impl App {
             .tabs
             .get(self.win.active)
             .and_then(|t| t.active())
-            .and_then(|p| p.session.local_cwd());
+            .and_then(|p| p.work_dir());
         if cwd.is_some() && cwd != self.win.review_cwd {
             self.win.review_cwd = cwd;
             self.request_review();
@@ -210,7 +217,7 @@ impl App {
             .tabs
             .get(self.win.active)
             .and_then(|t| t.active())
-            .and_then(|p| p.session.local_cwd());
+            .and_then(|p| p.work_dir());
         if let Some(cwd) = cwd
             && self.win.explorer.follow(std::path::Path::new(&cwd))
         {

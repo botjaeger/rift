@@ -218,7 +218,7 @@ impl App {
             let _ = p.reply.send(Response::error("no such pane"));
             return;
         };
-        let cwd = pn.session.local_cwd();
+        let cwd = pn.work_dir();
         // the chips that read the window's own state answer at once; the
         // interpreters' installs are looked up on the thread below
         let detail = match &p.request {

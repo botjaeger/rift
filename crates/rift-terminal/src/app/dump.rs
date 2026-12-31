@@ -1006,8 +1006,10 @@ impl App {
                 );
                 let _ = writeln!(
                     out,
-                    "    activity {:?} title={:?}",
-                    p.screen_activity, p.title
+                    "    activity {:?} title={:?} work_dir={:?}",
+                    p.screen_activity,
+                    p.title,
+                    p.work_dir()
                 );
                 let _ = writeln!(
                     out,

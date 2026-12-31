@@ -496,7 +496,11 @@ impl App {
     /// printed it ran in; the pane's current one for unattributed rows).
     fn resolve_path(pane: &PaneState, abs: u64, path: &str) -> Option<String> {
         use rift_core::block::OutputDir;
-        let origin = pane.session.blocks.lock().unwrap().output_dir(abs);
+        let (origin, runs) = {
+            let blocks = pane.session.blocks.lock().unwrap();
+            let runs = (blocks.block_at(abs)).is_none_or(|b| Some(b.id) == blocks.running());
+            (blocks.output_dir(abs), runs)
+        };
         let (dir, remote) = match origin {
             OutputDir::Local(dir) => (Some(dir), false),
             // ran on another host (ssh): its paths are not on this disk
@@ -509,7 +513,13 @@ impl App {
             ),
         };
         let inside = pane.wsl_view().and_then(|v| v.to_windows(path));
-        resolve_output_path(dir.as_deref(), remote, inside.as_deref().unwrap_or(path))
+        let path = inside.as_deref().unwrap_or(path);
+        // an agent that moved names files from its new folder; what it
+        // printed before is from the old one
+        let moved = (runs && !remote).then(|| pane.moved_agent_dir()).flatten();
+        moved
+            .and_then(|d| resolve_output_path(Some(&d), false, path))
+            .or_else(|| resolve_output_path(dir.as_deref(), remote, path))
     }
 
     /// Hint mode: label every visible link, existing path and block header

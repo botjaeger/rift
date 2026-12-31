@@ -264,7 +264,9 @@ pipes or devices. RTF is not offered.
   also while the window is not in use, when a phone is connected) are also
   asked again every 3 s for git status and every 10 s for Docker Compose state, so files
   an agent or an editor changes while a pane is busy show without a command
-  ending. Each pane reads its own directory's repository; the review panel and
+  ending. Each pane reads its own directory's repository, or, while a coding
+  agent runs that moved to another folder (Claude Code entering a git
+  worktree), that folder's, within 3 s of the move; the review panel, the explorer and
   the top bar's `±` button (brighter, with an accent dot, while it has changes) follow the focused pane, reload when
   its status changes, and never show another repository's changes while the
   focused one's load. Settings › Input › Prompt

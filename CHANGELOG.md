@@ -10,11 +10,16 @@ items.
 
 ## 0.53.2 — 2026-12-31
 
-Settings is one click away on Windows.
+The Changes and Files panels follow a coding agent into another git worktree, and Settings is one click away on Windows.
 
 ### Improved
 
 - **Settings button on Windows** — The toolbar shows a Settings button, left of the window buttons. A toolbar you arranged gets it once; to hide it, right-click the toolbar and choose *Rearrange toolbar items*.
+
+### Fixed
+
+- **Changes and Files follow the agent** — When Claude Code or another coding agent moves to a different git worktree, both panels, the branch and the diff counts show that worktree, also on your phone. Before, they stayed on the folder the tab started in. When the agent ends, they return to the tab's folder. Tabs in WSL or over SSH still show the tab's folder.
+- **File paths an agent prints** — After such a move, a click opens the file in the agent's new folder.
 
 ## 0.53.1 — 2026-12-28
 

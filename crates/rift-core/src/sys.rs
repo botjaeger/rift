@@ -675,7 +675,74 @@ pub fn process_dir(pid: u32) -> Option<std::path::PathBuf> {
     {
         std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Wdk::System::Threading::{
+            NtQueryInformationProcess, ProcessBasicInformation,
+        };
+        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PEB, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_INFORMATION,
+            PROCESS_VM_READ, RTL_USER_PROCESS_PARAMETERS,
+        };
+        /// `len` values of `T` at `at` in the process.
+        ///
+        /// # Safety
+        /// `T` is plain data, valid for any bytes.
+        unsafe fn read<T: Copy>(h: HANDLE, at: *const T, len: usize) -> Option<Vec<T>> {
+            let mut out: Vec<T> = Vec::with_capacity(len);
+            let size = len * size_of::<T>();
+            let mut got = 0;
+            // SAFETY: fills at most the reserved size
+            unsafe {
+                let ok = ReadProcessMemory(h, at.cast(), out.as_mut_ptr().cast(), size, &mut got);
+                if ok == 0 || got != size {
+                    return None;
+                }
+                out.set_len(len);
+            }
+            Some(out)
+        }
+        // no call tells another process's folder: it stands in the
+        // parameters its environment block points to
+        // SAFETY: structs of the sizes they are told; every address of the
+        // other process goes through ReadProcessMemory
+        let dir = unsafe {
+            let h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            let look = || {
+                let mut info: PROCESS_BASIC_INFORMATION = std::mem::zeroed();
+                let size = size_of::<PROCESS_BASIC_INFORMATION>() as u32;
+                let out = (&raw mut info).cast();
+                let none = std::ptr::null_mut();
+                if NtQueryInformationProcess(h, ProcessBasicInformation, out, size, none) < 0 {
+                    return None;
+                }
+                let peb: PEB = read(h, info.PebBaseAddress.cast_const(), 1)?[0];
+                let params: RTL_USER_PROCESS_PARAMETERS =
+                    read(h, peb.ProcessParameters.cast_const(), 1)?[0];
+                // CurrentDirectory.DosPath, a UNICODE_STRING: its length in
+                // bytes, then where its text is
+                let len = params.Reserved2[5] as usize & 0xffff;
+                read(h, params.Reserved2[6].cast_const().cast::<u16>(), len / 2)
+            };
+            let dir = look();
+            CloseHandle(h);
+            dir?
+        };
+        // (it ends in a separator; the shells report `C:/Users/…`)
+        let dir = String::from_utf16_lossy(&dir).replace('\\', "/");
+        let dir = match dir.trim_end_matches('/') {
+            "" => return None,
+            drive if drive.ends_with(':') => format!("{drive}/"),
+            dir => dir.to_string(),
+        };
+        Some(dir.into())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = pid;
         None
@@ -1164,9 +1231,9 @@ mod tests {
         assert!(!child_ended(child.id()));
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn a_process_tells_its_folder() {
+        let process_dir = |pid| Some(process_dir(pid)?.canonicalize().unwrap());
         let here = std::env::current_dir().unwrap().canonicalize().unwrap();
         assert_eq!(process_dir(std::process::id()), Some(here));
         let there = std::env::temp_dir().canonicalize().unwrap();

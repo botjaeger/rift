@@ -551,6 +551,7 @@ impl App {
             | E::PtyServiceFailed(p, _)
             | E::PtyServiceReady(p)
             | E::GitStatus(p, _)
+            | E::AgentDir(p, ..)
             | E::PrStatus(p, _)
             | E::DockerStatus(p, _) => Some(*p),
             E::NotificationResponse(r) => Some(r.pane),

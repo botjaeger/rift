@@ -70,6 +70,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.create_window(event_loop, frame);
 
         let git_proxy = self.proxy.clone();
+        self.agent_dirs = Some(agent_dir::AgentDirWorker::new(self.proxy.clone()));
         self.git = Some(GitWorker::new(Arc::new(move |pane, info| {
             let _ = git_proxy.send_event(UserEvent::GitStatus(pane, info));
         })));
@@ -757,6 +758,7 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                 }
             }
+            UserEvent::AgentDir(pane, block, dir) => self.on_agent_dir(pane, block, dir),
             UserEvent::GitStatus(pane, info) => {
                 let pr_chip = self
                     .config
@@ -776,7 +778,7 @@ impl ApplicationHandler<UserEvent> for App {
                     // edit): the review panel and the top bar follow
                     reload_review = p.git != info;
                     p.git = info;
-                    let cwd = p.session.local_cwd();
+                    let cwd = p.work_dir();
                     if pr_chip && let (Some(cwd), Some(branch)) = (cwd, branch) {
                         lookup = Some((cwd, branch));
                     }

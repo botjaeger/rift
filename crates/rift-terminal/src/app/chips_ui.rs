@@ -98,7 +98,7 @@ impl App {
             .prompt_chips
             .contains(&rift_core::PromptChip::Docker);
         for pane in self.all_panes() {
-            let Some(cwd) = pane.session.local_cwd() else {
+            let Some(cwd) = pane.work_dir() else {
                 continue;
             };
             if let Some(worker) = &self.git {
@@ -134,7 +134,7 @@ impl App {
         let Some(p) = tab.pane(pane) else {
             return;
         };
-        let cwd = p.session.local_cwd();
+        let cwd = p.work_dir();
         let Some(cwd) = cwd.map(std::path::PathBuf::from) else {
             return;
         };

@@ -1241,6 +1241,9 @@ pub struct PaneState {
     pub editor: EditorState,
     pub git: Option<GitInfo>,
     pub last_git_cwd: Option<String>,
+    /// Where the coding agent of a command (`agent_block`) works, when that
+    /// is not the shell's folder ([`Self::work_dir`]).
+    pub agent_dir: Option<(u64, String)>,
     /// Canonical directory for color rules, resolved only when the cwd changes.
     pub color_cwd: std::cell::RefCell<Option<(String, String)>>,
     /// The last block when git was last asked: the next prompt after a
@@ -1467,6 +1470,7 @@ impl PaneState {
             editor: EditorState::default(),
             git: None,
             last_git_cwd: None,
+            agent_dir: None,
             color_cwd: Default::default(),
             last_git_block: 0,
             pr: None,
@@ -1638,6 +1642,21 @@ impl PaneState {
         if let Some((cols, rows, cell)) = self.program_grid.filter(|_| !self.on_phone()) {
             self.session.resize(rift_pty::GridSize { cols, rows }, cell);
         }
+    }
+
+    /// The folder the running coding agent moved to, away from the shell's.
+    /// Takes the lock on `blocks`.
+    pub fn moved_agent_dir(&self) -> Option<String> {
+        let (block, dir) = self.agent_dir.as_ref()?;
+        (agent_block(&self.session) == Some(*block)).then(|| dir.clone())
+    }
+
+    /// The local folder work happens in now: the running coding agent's
+    /// when it moved to another one (a git worktree), else the shell's.
+    /// What shows the pane's repository reads this one; a new shell starts
+    /// in [`Session::local_cwd`]. Takes the lock on `blocks`.
+    pub fn work_dir(&self) -> Option<String> {
+        self.moved_agent_dir().or_else(|| self.session.local_cwd())
     }
 
     /// The syntax a command line for this pane's program is written in.

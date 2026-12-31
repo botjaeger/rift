@@ -36,6 +36,7 @@ use winit::window::{Window, WindowAttributes, WindowId};
 
 mod a11y_tree;
 mod actions;
+mod agent_dir;
 mod agent_ui;
 mod ai_accounts;
 mod ai_limits_ui;
@@ -222,6 +223,9 @@ pub enum UserEvent {
     Control(crate::control::Pending),
     /// A program asked for a notification (OSC 9 / 777 / 99).
     PtyNotify(PaneId, String, String),
+    /// The coding agent in command `.1` of pane `.0` works in folder `.2`
+    /// (`None`: in the shell's own).
+    AgentDir(PaneId, u64, Option<String>),
     /// A desktop notification was clicked, or its Show / Rerun pressed.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NotificationResponse(crate::notify::Response),
@@ -500,6 +504,8 @@ pub struct App {
     tab_rules: Vec<rift_core::tab_color::TabColorRule>,
     text: Option<TextEngine>,
     git: Option<GitWorker>,
+    /// Where the panes' coding agents work (`agent_dir`).
+    agent_dirs: Option<agent_dir::AgentDirWorker>,
     pr_worker: Option<rift_core::github::PrWorker>,
     docker_worker: Option<rift_core::docker::DockerWorker>,
     /// The prompt chips the panes' git and Docker state was last fetched for.
@@ -1310,6 +1316,7 @@ impl App {
             tab_rules: Vec::new(),
             text: None,
             git: None,
+            agent_dirs: None,
             pr_worker: None,
             docker_worker: None,
             chips_applied: Vec::new(),

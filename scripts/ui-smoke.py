@@ -2051,6 +2051,50 @@ assert "any_running=true" in busy, busy[:600]
 assert re.search(r"^review=\S+ load=ready staged=\S+ unstaged=Some\(\[\"Mf.txt\"\]\)", busy, re.M), \
     busy[-3000:]
 
+# an agent that moves to another git worktree while it runs (Claude Code's
+# "Entering worktree"): the shell stays in its folder, but the Changes model,
+# the Files panel and the pane's git status are the worktree's, until the agent ends
+aw = scratch / "agent-worktree"
+for sub in ("cfg/rift", "data", "bin"):
+    (aw / sub).mkdir(parents=True, exist_ok=True)
+aw_git = ["git", "-C", str(aw / "main"), "-c", "user.email=t@t", "-c", "user.name=t",
+          "-c", "commit.gpgsign=false"]
+subprocess.run(["git", "init", "-q", "-b", "main", str(aw / "main")], check=True)
+(aw / "main/f.txt").write_text("one\n")
+subprocess.run([*aw_git, "add", "."], check=True)
+subprocess.run([*aw_git, "commit", "-qm", "init"], check=True)
+subprocess.run([*aw_git, "worktree", "add", "-q", "-b", "fix", str(aw / "tree")], check=True)
+(aw / "main/only-main.txt").write_text("m\n")
+(aw / "tree/f.txt").write_text("one\ntwo\n")
+(aw / "bin/claude").write_text(
+    f"#!/bin/sh\ntouch {aw}/started\nwhile [ ! -e {aw}/go ]; do sleep 0.1; done\n"
+    f"cd {aw}/tree\nwhile [ ! -e {aw}/end ]; do sleep 0.1; done\n")
+(aw / "bin/claude").chmod(0o755)
+(aw / "cfg/rift/config.toml").write_text(
+    'shell = "/bin/bash"\nrestore_session = false\ndurable_sessions = false\n'
+    f'sync_os_theme = false\nworking_directory = {json.dumps(str(aw / "main"))}\n')
+(aw / "t.rift").write_text("\n".join([
+    "resize 1400 800", "focus on", "wait_prompt", "key shift+cmd+g", "key shift+cmd+e",
+    "type claude\\n", f"wait_file {aw}/started 15000", "wait 4500", f"dump {aw}/before.txt",
+    f"sh touch {aw}/go", "wait 7500", f"dump {aw}/moved.txt",
+    f"sh touch {aw}/end", "wait_prompt", "wait 1500", f"dump {aw}/ended.txt", "quit"]) + "\n")
+with (aw / "app.log").open("w") as log:
+    rc = subprocess.run([str(binary), "--script", str(aw / "t.rift"), "--headless"],
+                        env=dict(env, XDG_CONFIG_HOME=str(aw / "cfg"), XDG_DATA_HOME=str(aw / "data"),
+                                 PATH=f"{aw / 'bin'}:{env['PATH']}",
+                                 BASH_SILENCE_DEPRECATION_WARNING="1"),
+                        stdout=log, stderr=log, timeout=60).returncode
+assert rc == 0, died("agent-worktree run failed", aw / "app.log")
+def aw_state(name):
+    d = (aw / f"{name}.txt").read_text()
+    review = re.search(r"^review=\S+ load=\S+ staged=\S+ unstaged=(\S+)", d, re.M)[1]
+    work = re.search(r'work_dir=Some\("([^"]*)"\)', d)[1]
+    files = re.search(r'^explorer=true .*? root=Some\("([^"]*)"\)', d, re.M)[1]
+    return review, re.search(r' git=Some\("([^"]*)"\)', d)[1], Path(work).name, Path(files).name
+assert aw_state("before") == ('Some(["?only-main.txt"])', "main", "main", "main"), aw_state("before")
+assert aw_state("moved") == ('Some(["Mf.txt"])', "fix", "tree", "tree"), aw_state("moved")
+assert aw_state("ended") == ('Some(["?only-main.txt"])', "main", "main", "main"), aw_state("ended")
+
 # ⌘ arrows in a multi-line command: ⌘←/⌘→ the cursor's line, ⌘↑/⌘↓ the
 # command's start/end (⇧ selects); on its first line ⌘↑ selects the block
 # above again; held keys (auto-repeat) move once per repeat
