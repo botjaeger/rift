@@ -37,7 +37,7 @@ export function RefusedPill({ word, name, onPress }: { word: string; name: strin
 }
 
 const useStyles = makeStyles((colors) => ({
-  pill: { flexShrink: 0, height: 32, flexDirection: "row", alignItems: "center", paddingHorizontal: 10, borderRadius: radius.small, backgroundColor: colors.tints.errorBadge },
+  pill: { flexShrink: 0, minHeight: 32, flexDirection: "row", alignItems: "center", paddingHorizontal: 10, borderRadius: radius.small, backgroundColor: colors.tints.errorBadge },
   pressed: { opacity: 0.7 },
   text: { ...font.labelSmall, color: colors.error },
 }));

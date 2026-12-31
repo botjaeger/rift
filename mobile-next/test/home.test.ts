@@ -245,7 +245,10 @@ describe("Home, the list", () => {
     const computer = named(h.tree, /^MacBook Pro/)!;
     expect(computer.props.accessibilityLabel).toBe("MacBook Pro, connected, 1 other computer");
     press(computer);
-    expect(h.router.push).toHaveBeenCalledWith({ pathname: "/computers", params: { key: "mbp", from: "home" } });
+    expect(h.router.push).toHaveBeenCalledWith({ pathname: "/switch-computer", params: { key: "mbp" } });
+    // the arrow says it opens: the filter's
+    expect(findAll(computer, (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["computer", "chevronDown"]);
+    expect(computer.props.accessibilityState).toEqual({ expanded: false });
   });
 
   it("every row says what it is doing and its state; the question shows its answers", () => {

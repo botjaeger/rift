@@ -90,7 +90,7 @@ describe("Settings", () => {
     expect(many.shown).toBe(3);
     expect(many.all.props).toMatchObject({ value: "12", monoValue: true });
     tap(many.all);
-    expect(many.push).toHaveBeenCalledWith({ pathname: "/computers", params: { manage: "1" } });
+    expect(many.push).toHaveBeenCalledWith("/computers");
   });
   it("an update that waits is a row with Restart, never an alert over the work", () => {
     const reloadAsync = vi.fn(() => Promise.resolve());

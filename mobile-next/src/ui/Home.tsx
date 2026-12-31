@@ -47,7 +47,7 @@ const TALL = 60;
 
 /**
  * Home: Rift's mark (the splash glides into it, ui/Splash.tsx TitleMark), "Tabs", the computer with
- * its round trip (a tap opens Computers) and Settings; the state filter and the list or grid; then
+ * its round trip (a down arrow: a tap opens the Computers sheet) and Settings; the state filter and the list or grid; then
  * the tabs, what waits for you and what failed first, each with what it is doing. A row
  * slides left to Close; a hold shows its preview and its menu (TabMenu.tsx). While the computer does
  * not answer, a row under the header says so with Try Again, and the last tabs it had show without
@@ -399,12 +399,15 @@ function AwayRow({ host, now }: { host: HostView; now: number }) {
   );
 }
 
-/** The computer in the header: its state's colour on its icon, its name, its round trip or what it is doing. A tap opens Computers. `own`: a row of its own (the large text sizes). */
+/** The computer in the header: its state's colour on its icon, its name, its round trip or what it is doing. A tap opens the Computers sheet, its arrow turned while it is open, as the filter's. `own`: a row of its own (the large text sizes). */
 function Computer({ host, others, own }: { host: HostView; others: number; own?: boolean }) {
   const colors = useColors();
   const styles = useStyles();
   const router = useRouter();
   const { key, name } = host.record;
+  // the sheet over Home takes the focus: it comes back as the sheet closes
+  const [open, setOpen] = useState(false);
+  useFocusEffect(useCallback(() => setOpen(false), []));
   const online = host.conn.status === "open";
   const ms = online ? roundTrip(host.conn) : null;
   const trying = hostDot(host) === "accent";
@@ -415,9 +418,14 @@ function Computer({ host, others, own }: { host: HostView; others: number; own?:
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={spokenLabel(name, online ? "connected" : null, online && ms !== null ? `${ms} ms` : word, others > 0 ? `${others} other ${others === 1 ? "computer" : "computers"}` : null)}
-      accessibilityHint="Opens Computers"
-      onPress={() => router.push({ pathname: "/computers", params: { key, from: "home" } })}
-      style={({ pressed }) => [styles.computer, own && styles.computerRow, pressed && styles.pressed]}
+      accessibilityHint="Chooses the computer"
+      accessibilityState={{ expanded: open }}
+      onPress={() => {
+        dismissKeyboard();
+        setOpen(true);
+        router.push({ pathname: "/switch-computer", params: { key } });
+      }}
+      style={({ pressed }) => [styles.computer, own && styles.computerRow, (pressed || open) && styles.pressed]}
     >
       <Icon name="computer" size={own ? 24 : 16} color={away ? colors.warning : colors[hostDot(host)]} />
       <Text style={[styles.computerName, own && styles.computerOwn]} numberOfLines={own ? 2 : 1} maxFontSizeMultiplier={TEXT_FONT_SCALE}>
@@ -428,7 +436,7 @@ function Computer({ host, others, own }: { host: HostView; others: number; own?:
           {word}
         </Text>
       ) : null}
-      {own ? <Icon name="chevronRight" size={20} color={colors.textMuted} /> : null}
+      <Icon name={open ? "chevronUp" : "chevronDown"} size={own ? 24 : 16} color={open ? colors.accent : colors.textMuted} />
     </Pressable>
   );
 }

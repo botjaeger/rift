@@ -8,8 +8,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
  */
 export const SHEET_HEIGHTS = {
   // the redesign canvas's sheet boards (ChangeFolder, New, Confirm, WhatsNew, LocalPage,
-  // AllTabsSheet): each sheet's height from its top edge to the foot (Computers and Connection are
-  // pushed pages now, R1)
+  // AllTabsSheet): each sheet's height from its top edge to the foot (Connection is a pushed page
+  // now, R1)
   folder: 700,
   new: 640,
   confirm: 330,
@@ -22,6 +22,8 @@ export const SHEET_HEIGHTS = {
   // what the pane has (`fit`), up to the screen: the computer's rows and more chips must not push
   // the actions out of sight (788: the whole room under the 402 × 874 phone's status bar)
   thisPane: 788,
+  // Home's Computers (the "Computer list" boards): as tall as its rows, up to the whole room
+  computers: 788,
 } as const;
 
 export type SheetBoard = keyof typeof SHEET_HEIGHTS;

@@ -476,9 +476,9 @@ on the desktop (also for shells a phone started while no window is open).
   after Rift's mark (the opening animation's mark glides into it); at the right
   the computer whose tabs it shows, with its round trip or what it is doing
   (*MacBook Pro 3ms*, *Connecting*, *Offline*, or its refusal in red), and the
-  gear to *Settings*. A tap on the computer opens *Computers*, and picking one
-  there comes back with that one's tabs. Home starts with the computer whose
-  pane was open last (else the first one reached). Under the title a menu
+  gear to *Settings*. The down arrow after the computer's name shows that a tap
+  opens *Computers*, a sheet over the tabs; a tap on one there closes it and
+  shows that one's tabs. Home starts with the computer whose pane was open last (else the first one reached). Under the title a menu
   filters the tabs by state (*All · 12*, then *Waiting*, *Running*, *Failed*
   and *Idle* with their counts; a state no tab is in is left out), and two
   buttons choose a list or a grid, kept on the phone. In the list a tab
@@ -528,13 +528,14 @@ on the desktop (also for shells a phone started while no window is open).
   each pane (the pane exchanging its place in the split layout). A desktop
   without the `move` feature shows no drag; a view-only phone, neither drag nor
   *Close*.
-- **Computers** (a page: the computer in Home's header, or Settings › *All
-  computers*). *Add a computer* first, then each paired computer: its icon in
-  its state's colour, its name, *N need you* when some do, how it is reached
+- **Computers** (a sheet over Home: the computer in its header). Each paired
+  computer: its icon in its state's colour, its name, *N need you* when some do, how it is reached
   with its round trip and tabs (*This network · 3ms · 4 tabs*), and *Try
   again* beside one that cannot be reached; the one in view has a check. A tap
   shows that computer's tabs on Home; a hold, or the screen reader's *Computer
-  settings* action, opens its page. Opened from Settings, a tap opens its page.
+  settings* action, opens its page. *Add a Computer* and *Paste a Pairing Link*
+  stay at the foot while the list scrolls. Settings › *All computers* is a page
+  of its own: the same two rows, then each computer, a tap opening its page.
 - **A computer's page**, titled with its name: *Name* (edited in place; the name
   stays on this phone over the one the computer sends, and an empty name goes
   back to the computer's own), *Connection* (how it is reached, a tap opening

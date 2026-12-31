@@ -1,7 +1,7 @@
 // How a pushed page (R1: Computers, a computer, Connection, Speed test, Appearance, Keys,
 // Notifications, Push alerts, About, Add a computer, Paste a pairing link, Pair) is presented, free of React Native
 // imports. Pushed from a page it slides in as a card. Pushed while a sheet is open (Connection
-// from This pane, Computers from the tab list), a card would go under the sheet (react-native-
+// from This pane, a computer's page from Home's Computers), a card would go under the sheet (react-native-
 // screens keeps the sheet presented over the stack), so it comes up full screen over the sheet.
 
 /** The routes presented as sheets (`presentation: "formSheet"` in app/_layout.tsx). */
@@ -15,6 +15,7 @@ export const SHEET_ROUTES: ReadonlySet<string> = new Set([
   "whats-new",
   "chips",
   "this-pane",
+  "switch-computer",
   "pane-chips",
   "usage",
   "ai-limits",

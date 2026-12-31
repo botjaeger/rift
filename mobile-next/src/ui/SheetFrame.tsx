@@ -27,6 +27,7 @@ export function SheetFrame({
   done,
   board,
   footer,
+  footerStyle,
   bodyStyle,
   fill = false,
   fit = false,
@@ -47,6 +48,8 @@ export function SheetFrame({
   done?: boolean;
   board: SheetBoard;
   footer?: ReactNode;
+  /** The footer's edges, when it is rows rather than buttons (Computers): full width, a line over them. */
+  footerStyle?: StyleProp<ViewStyle>;
   /** The content's gutter and gaps, when a sheet's differ. */
   bodyStyle?: StyleProp<ViewStyle>;
   /** The content fills the sheet and does not scroll: a child scrolls itself (Block's long
@@ -101,7 +104,7 @@ export function SheetFrame({
         </ScrollView>
       )}
       {footer ? (
-        <View style={[styles.pinned, { paddingBottom: foot }]} onLayout={fit ? (e) => measure("foot", e.nativeEvent.layout.height) : undefined}>
+        <View style={[styles.pinned, footerStyle, { paddingBottom: foot }]} onLayout={fit ? (e) => measure("foot", e.nativeEvent.layout.height) : undefined}>
           {footer}
         </View>
       ) : null}

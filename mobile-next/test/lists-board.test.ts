@@ -169,7 +169,7 @@ describe("Connection page: a row per path, the one in use ticked, Run a speed te
     // the pane, This pane, and the ones without a pane: a computer's page, and a refusal's red pill
     // on Settings, Computers, Home and a computer's tab list (sweep C2)
     expect(opens).toHaveLength(7);
-    expect(opens.filter((x) => !x.params.includes("pane:")).map((x) => x.f).sort()).toEqual(["app/computer.tsx", "app/computers.tsx", "ui/AllTabs.tsx", "ui/Home.tsx", "ui/Home.tsx", "ui/HostRow.tsx"]);
+    expect(opens.filter((x) => !x.params.includes("pane:")).map((x) => x.f).sort()).toEqual(["app/computer.tsx", "app/switch-computer.tsx", "ui/AllTabs.tsx", "ui/Home.tsx", "ui/Home.tsx", "ui/HostRow.tsx"]);
     const withPane = opens.filter((x) => x.params.includes("pane:"));
     for (const o of withPane) expect(o.params).toContain('view: screenShown ? "screen" : "blocks"');
     expect(withPane.map((x) => x.f)).toEqual(["app/host/[key]/pane/[id].tsx"]);

@@ -23,7 +23,7 @@ const { SHEET_HEIGHTS, SHEET_TOP_ROOM, sheetHeight, sheetUnder } = load("ui/shee
 
 describe("sheet heights: the boards', to the screen's end", () => {
   it("each board sheet has its board's height on the 402 × 874 phone", () => {
-    expect(SHEET_HEIGHTS).toEqual({ folder: 700, new: 640, confirm: 330, whatsNew: 640, localPage: 560, localPageBlocked: 260, allTabs: 790, thisPane: 788 });
+    expect(SHEET_HEIGHTS).toEqual({ folder: 700, new: 640, confirm: 330, whatsNew: 640, localPage: 560, localPageBlocked: 260, allTabs: 790, thisPane: 788, computers: 788 });
     // up to the room under the status bar (874 − 62 − 24 = 788): All tabs' 790 (an 844 pt board's) stops there
     for (const board of Object.keys(SHEET_HEIGHTS)) expect(sheetHeight(board, 874, 62), board).toBe(Math.min(SHEET_HEIGHTS[board]!, 874 - 62 - SHEET_TOP_ROOM));
     expect(sheetHeight("allTabs", 874, 62)).toBe(788);
@@ -42,7 +42,7 @@ describe("sheet heights: the boards', to the screen's end", () => {
   });
   it("every board sheet sizes to its content and shows the system's grabber", () => {
     const layout = src("app/_layout.tsx");
-    for (const name of ["new", "new-tab", "new-pane", "whats-new", "confirm"]) {
+    for (const name of ["new", "new-tab", "new-pane", "whats-new", "confirm", "switch-computer"]) {
       const at = layout.indexOf(`name="${name}"`);
       const options = layout.slice(at, layout.indexOf("/>", at));
       expect(options, name).toContain('sheetAllowedDetents: "fitToContents"');
@@ -59,6 +59,7 @@ describe("sheet heights: the boards', to the screen's end", () => {
       "ui/NewSheet.tsx": "new",
       "app/confirm.tsx": "confirm",
       "app/whats-new.tsx": "whatsNew",
+      "app/switch-computer.tsx": "computers",
       "ui/ChipSheet.tsx": "folder",
     };
     for (const [file, board] of Object.entries(boards)) expect(src(file), file).toContain(`board="${board}"`);

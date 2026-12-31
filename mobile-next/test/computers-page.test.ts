@@ -10,45 +10,55 @@ import { board, conn, host, NOW, UNREACHABLE } from "./helpers/hosts";
 import { findAll, flat, load, render, textOf, uiDeps } from "./helpers/render";
 import { stubColors } from "./helpers/themeStub";
 
-describe("Computers, opened from a pane or Home: Add a computer, then every computer, ✓ on the one on screen", () => {
-  const make = (key: string | undefined, below: object | null = null, last: Record<string, number> = {}, opts: { manage?: string; from?: string; hosts?: HostView[] } = {}) => {
-    const router = { push: vi.fn(), back: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), replace: vi.fn(), canGoBack: () => true };
-    const nav = { getState: () => ({ routes: [...(below ? [below] : []), { name: "computers" }] }) };
+const deps = (hosts: HostView[], more: object) =>
+  uiDeps("ios", {
+    "@/computers": computers,
+    "@/ui/needYou": needYouMod,
+    "@/stores": { replacedPairing: () => false },
+    "@/ui/Button": { Button: "Button" },
+    "@/ui/connStatus": connStatus,
+    "@/ui/RefusedPill": { RefusedPill: "RefusedPill" },
+    "@/ui/format": format,
+    "@/ui/hostDot": hostDot,
+    "@/ui/Icon": { Icon: "Icon" },
+    "@/ui/Rows": { PageGroup: "PageGroup", RowCard: "RowCard", RowGlyph: "RowGlyph", SettingsPage: "SettingsPage" },
+    "@/ui/HostRow": { AddComputerRow: "AddComputerRow", HostRow: "HostRow" },
+    "@/ui/Notice": { Note: "Note" },
+    "@/ui/settingsText": settingsText,
+    "@/ui/useNow": { useNow: () => NOW },
+    "@/runtime": { useApp: () => ({ hosts, asked: [] }) },
+    ...more,
+  });
+
+describe("Computers, the sheet over Home: every computer, ✓ on the one on screen", () => {
+  const make = (key: string | undefined, last: Record<string, number> = {}, opts: { hosts?: HostView[]; stacked?: boolean } = {}) => {
+    const router = { push: vi.fn(), back: vi.fn() };
     const retry = vi.fn();
     const setLastView = vi.fn(async () => {});
-    const opened: unknown[] = [];
-    const deps = uiDeps("ios", {
-      "expo-router": { useRouter: () => router, useNavigation: () => nav, useLocalSearchParams: () => ({ key, manage: opts.manage, from: opts.from }) },
-      "@/computers": computers,
-      "@/ui/needYou": needYouMod,
-      "@/runtime": { fleet: { retry, setLastView }, useApp: () => ({ hosts: opts.hosts ?? board(), asked: [] }) },
-      "@/stores": { replacedPairing: () => false },
-      "@/ui/Button": { Button: "Button" },
-      "@/ui/connStatus": connStatus,
-      "@/ui/RefusedPill": { RefusedPill: "RefusedPill" },
-      "@/ui/format": format,
-      "@/ui/hostDot": hostDot,
-      "@/ui/hostPanes": { hostPanes: { get: (k: string) => last[k] } },
-      "@/ui/Icon": { Icon: "Icon" },
-      "@/ui/openOnTop": { openOnTop: (_r: unknown, to: unknown) => opened.push(to) },
-      "@/ui/Rows": { CHEVRON: 16, PageGroup: "PageGroup", RowCard: "RowCard", RowGlyph: "RowGlyph", SettingsPage: "SettingsPage" },
-      "@/ui/HostRow": { AddComputerRow: "AddComputerRow", HostRow: "HostRow" },
-      "@/ui/Notice": { Note: "Note" },
-      "@/ui/settingsText": settingsText,
-      "@/ui/theme": uiDeps("ios")["./theme"],
-      "@/ui/useNow": { useNow: () => NOW },
-    });
-    const { default: Computers } = load("app/computers.tsx", deps) as { default: () => unknown };
-    return { tree: render({ type: Computers, props: { children: [] } }), router, retry, opened, setLastView };
+    const hosts = opts.hosts ?? board();
+    const { default: Sheet } = load(
+      "app/switch-computer.tsx",
+      deps(hosts, {
+        "expo-router": { useRouter: () => router, useLocalSearchParams: () => ({ key }) },
+        "@/runtime": { fleet: { retry, setLastView }, useApp: () => ({ hosts, asked: [] }) },
+        "@/ui/hostPanes": { hostPanes: { get: (k: string) => last[k] } },
+        "@/ui/SheetFrame": { SheetFrame: "SheetFrame" },
+        "@/ui/theme": { ...(uiDeps("ios")["./theme"] as object), useStacked: () => opts.stacked ?? false },
+      }),
+    ) as { default: () => unknown };
+    return { tree: render({ type: Sheet, props: { children: [] } }), router, retry, setLastView };
   };
-  const rows = (tree: unknown) => findAll(tree, (n) => n.type === "Pressable" && String(n.props.accessibilityHint ?? "").startsWith("Opens its last pane"));
+  const rows = (tree: unknown) => findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityHint === "Shows its tabs. Hold for its settings");
+  const frame = (tree: unknown) => findAll(tree, (n) => n.type === "SheetFrame")[0]!;
 
   it("each computer: its name, the needs-you badge, how it is reached with its round trip and tabs; ✓ on the current only", () => {
     const { tree } = make("mbp");
+    expect(frame(tree).props).toMatchObject({ title: "Computers", board: "computers", fit: true });
     expect(rows(tree).map((n) => n.props.accessibilityLabel)).toEqual(["Mac mini, Can’t reach it · last seen 2 h ago", "MacBook Pro, 1 needs you, This network · 4 tabs, on screen"]);
     const cards = findAll(tree, (n) => n.type === "RowCard");
     expect(cards.map((c) => !!c.props.selected)).toEqual([false, true]);
-    expect(findAll(cards[1]!, (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["check"]);
+    // a tap chooses, it does not lead on: no ›
+    expect(findAll(tree, (n) => n.type === "Icon").map((n) => n.props.name)).toEqual(["check"]);
     // each leads with its icon in its state's colour; what needs you in the caution's words, no pill
     expect(findAll(tree, (n) => n.type === "RowGlyph").map((n) => [n.props.name, n.props.tint])).toEqual([["computer", expect.any(String)], ["computer", stubColors.success]]);
     const badge = findAll(cards[1]!, (n) => n.type === "Text" && textOf(n) === "1 needs you")[0]!;
@@ -56,60 +66,62 @@ describe("Computers, opened from a pane or Home: Add a computer, then every comp
     expect(flat(badge.props.style)).toMatchObject({ fontFamily: "mono", color: stubColors.warning });
   });
 
-  it("from Home a tap shows that computer's tabs there, never a pane of it", () => {
-    const { tree, router, opened, setLastView } = make("mbp", { name: "index" }, { mini: 7 }, { from: "home" });
-    const mini = findAll(tree, (n) => n.type === "Pressable" && n.props.accessibilityHint === "Shows its tabs. Hold for its settings")[0]!;
-    (mini.props.onPress as () => void)();
-    expect(setLastView).toHaveBeenCalledWith({ host: "mini", pane: expect.anything() });
-    expect(router.back).toHaveBeenCalledTimes(1);
-    expect(opened).toEqual([]);
+  it("a tap shows that computer's tabs and closes the sheet: its last pane, gone its active one, offline the one remembered", () => {
+    const tap = (last: Record<string, number>, i: number) => {
+      const m = make("mbp", last);
+      (rows(m.tree)[i]!.props.onPress as () => void)();
+      expect(m.router.back).toHaveBeenCalledTimes(1);
+      expect(m.router.push).not.toHaveBeenCalled();
+      return m.setLastView.mock.calls[0]! as unknown[];
+    };
+    expect(tap({ mbp: 4 }, 1)).toEqual([{ host: "mbp", pane: 4 }]);
+    expect(tap({ mbp: 99 }, 1)).toEqual([{ host: "mbp", pane: 1 }]);
+    expect(tap({ mini: 7 }, 0)).toEqual([{ host: "mini", pane: 7 }]);
   });
 
-  it("Try again for the one it cannot reach, in place of its ›", () => {
-    const { tree, retry } = make("mbp");
+  it("a long press opens its page; Try Again only for the one it cannot reach; a refusal opens Connection", () => {
+    const { tree, router, retry } = make("mbp");
+    (rows(tree)[1]!.props.onLongPress as () => void)();
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/computer", params: { key: "mbp" } });
     const again = findAll(tree, (n) => n.type === "Button" && n.props.label === "Try Again");
     expect(again.map((n) => n.props.accessibilityLabel)).toEqual(["Try again to reach Mac mini"]);
     (again[0]!.props.onPress as () => void)();
     expect(retry).toHaveBeenCalledWith("mini");
+    const refused = make("a", {}, { hosts: [host("a", "mac", conn({ status: "failed", failure: "key_mismatch", path: null }))] });
+    (findAll(refused.tree, (n) => n.type === "RefusedPill")[0]!.props.onPress as () => void)();
+    expect(refused.router.push).toHaveBeenCalledWith({ pathname: "/connection", params: { key: "a" } });
   });
 
-  it("Add a computer first, the same row as Settings'; with none paired, how to pair", () => {
-    const { tree } = make("mbp");
+  it("Add a Computer is pinned at the foot, over 100 computers too; at the large text sizes it ends the list", () => {
+    const hosts = Array.from({ length: 100 }, (_, i) => host(`k${i}`, `mac-${i}`, conn()));
+    const { tree } = make("k0", {}, { hosts });
+    expect(rows(tree)).toHaveLength(100);
+    expect((frame(tree).props.footer as { type: string }).type).toBe("AddComputerRow");
+    expect(findAll(frame(tree).props.children, (n) => n.type === "AddComputerRow")).toHaveLength(0);
+    const large = make("k0", {}, { hosts, stacked: true }).tree;
+    expect(frame(large).props.footer).toBeUndefined();
+    expect(findAll(frame(large).props.children, (n) => n.type === "AddComputerRow")).toHaveLength(1);
+  });
+
+  it("with none paired, how to pair", () => {
+    expect(textOf(findAll(make(undefined, {}, { hosts: [] }).tree, (n) => n.type === "Note")[0])).toContain("No computer is paired yet");
+  });
+});
+
+describe("Settings › All computers, a page", () => {
+  const page = (hosts: HostView[]) => {
+    const { default: Page } = load("app/computers.tsx", deps(hosts, {})) as { default: () => unknown };
+    return render({ type: Page, props: { children: [] } });
+  };
+  it("Add a Computer first, then 12 computers, the connected first", () => {
+    const tree = page(Array.from({ length: 12 }, (_, i) => host(`k${i}`, `mac-${i}`, i % 2 ? conn() : UNREACHABLE)));
     expect(findAll(tree, (n) => n.type === "SettingsPage")[0]!.props.title).toBe("Computers");
-    expect(findAll(tree, (n) => ["AddComputerRow", "RowCard"].includes(String(n.type))).map((n) => n.type)).toEqual(["AddComputerRow", "RowCard", "RowCard"]);
-    const none = make(undefined, null, {}, { hosts: [] }).tree;
-    expect(findAll(none, (n) => n.type === "AddComputerRow")).toHaveLength(1);
-    expect(textOf(findAll(none, (n) => n.type === "Note")[0])).toContain("No computer is paired yet");
-  });
-
-  it("from Settings (12 computers): connected first, each row opens its page, none switches", () => {
-    const hosts = Array.from({ length: 12 }, (_, i) => host(`k${i}`, `mac-${i}`, i % 2 ? conn() : UNREACHABLE));
-    const { tree } = make(undefined, null, {}, { manage: "1", hosts });
+    expect(findAll(tree, (n) => ["AddComputerRow", "HostRow"].includes(String(n.type)))[0]!.type).toBe("AddComputerRow");
     const shown = findAll(tree, (n) => n.type === "HostRow").map((n) => (n.props.host as HostView).record.name);
     expect(shown).toEqual(["mac-1", "mac-3", "mac-5", "mac-7", "mac-9", "mac-11", "mac-0", "mac-2", "mac-4", "mac-6", "mac-8", "mac-10"]);
-    expect(rows(tree)).toHaveLength(0);
   });
-
-  it("a tap switches to that computer's last pane; gone, its active pane; a long press opens its page", () => {
-    const { tree, opened, router } = make(undefined, null, { mbp: 4 });
-    (rows(tree)[1]!.props.onPress as () => void)();
-    expect(opened.at(-1)).toEqual({ pathname: "/host/[key]/pane/[id]", params: { key: "mbp", id: "4" } });
-    const gone = make(undefined, null, { mbp: 99 });
-    (rows(gone.tree)[1]!.props.onPress as () => void)();
-    expect(gone.opened.at(-1)).toEqual({ pathname: "/host/[key]/pane/[id]", params: { key: "mbp", id: "1" } });
-    // offline: its tabs unknown, it reopens on the pane remembered
-    const offline = make(undefined, null, { mini: 7 });
-    (rows(offline.tree)[0]!.props.onPress as () => void)();
-    expect(offline.opened.at(-1)).toEqual({ pathname: "/host/[key]/pane/[id]", params: { key: "mini", id: "7" } });
-    (rows(tree)[1]!.props.onLongPress as () => void)();
-    expect(router.push).toHaveBeenCalledWith({ pathname: "/computer", params: { key: "mbp" } });
-  });
-
-  it("opened over that very pane: back to it, never a second copy", () => {
-    const { tree, router, opened } = make("mbp", { name: "host/[key]/pane/[id]", params: { key: "mbp", id: "4" } }, { mbp: 4 });
-    (rows(tree)[1]!.props.onPress as () => void)();
-    expect(router.back).toHaveBeenCalled();
-    expect(opened).toHaveLength(0);
+  it("with none paired, how to pair", () => {
+    expect(textOf(findAll(page([]), (n) => n.type === "Note")[0])).toContain("No computer is paired yet");
   });
 });
 

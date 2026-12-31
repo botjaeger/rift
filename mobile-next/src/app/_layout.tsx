@@ -293,6 +293,19 @@ export default function RootLayout() {
                 contentStyle: { backgroundColor: colors.sheet },
               }}
             />
+            {/* Home's Computers (the "Computer list" boards): a sheet over the tabs it switches */}
+            <Stack.Screen
+              name="switch-computer"
+              options={{
+                title: "Computers",
+                presentation: "formSheet",
+                sheetAllowedDetents: "fitToContents",
+                sheetGrabberVisible: true,
+                sheetCornerRadius: radius.control,
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.sheet },
+              }}
+            />
             {/* the New sheet (the UxNew board); the old New tab and New pane routes land in it too */}
             <Stack.Screen
               name="new"

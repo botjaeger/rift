@@ -68,7 +68,8 @@ describe("the red pill", () => {
     expect(flat(pill.props.style)).toMatchObject({
       backgroundColor: stubColors.tints.errorBadge,
       borderRadius: 6,
-      height: 32,
+      // grows with its word at the large text sizes
+      minHeight: 32,
     });
     expect(pill.props.accessibilityLabel).toBe("MacBook Pro, Key mismatch");
     expect(findAll(pill, (n) => n.type === "Text").map((t) => flat(t.props.style).color)).toEqual([stubColors.error]);
@@ -86,7 +87,7 @@ describe("every surface that shows a computer's state draws a refusal as the red
   // inside the row that opens Connection; Connection itself says the refusal's sentence in red
   const own = new Set(["app/host/[key]/pane/[id].tsx", "app/this-pane.tsx", "ui/ConnectionPage.tsx"]);
   it("finds the surfaces", () => {
-    expect(files.filter((f) => !own.has(f)).sort()).toEqual(["app/computer.tsx", "app/computers.tsx", "ui/AllTabs.tsx", "ui/Home.tsx", "ui/HostRow.tsx"]);
+    expect(files.filter((f) => !own.has(f)).sort()).toEqual(["app/computer.tsx", "app/switch-computer.tsx", "ui/AllTabs.tsx", "ui/Home.tsx", "ui/HostRow.tsx"]);
   });
   it("Home names it in its header, in red, and gives the page's one action to Connection", () => {
     const src = readFileSync(new URL("../src/ui/Home.tsx", import.meta.url), "utf8");

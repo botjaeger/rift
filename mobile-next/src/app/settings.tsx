@@ -247,7 +247,7 @@ export default function SettingsScreen() {
               label="All computers"
               value={String(hosts.length)}
               monoValue
-              onPress={() => router.push({ pathname: "/computers", params: { manage: "1" } })}
+              onPress={() => router.push("/computers")}
             />
           </RowCard>
         ) : null}
